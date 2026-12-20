@@ -17,6 +17,7 @@
 #                     splitting row is skipped if unset
 #   SD_CORPUS         unit file corpus (the directory holding
 #                     provenance.jsonl and blobs/); default: corpus/
+#   SD_STATS_LOG      file to append the full output of every test run to
 #   SD_REF            checkout of upstream systemd, for its unit corpora
 #                     (default: the repository root, which is upstream at v263)
 set -u
@@ -33,6 +34,7 @@ export SD_ORACLE_ESCAPE="${SD_ORACLE_ESCAPE:-systemd-escape}"
 export SD_ORACLE_CASES="${SD_ORACLE_CASES:-5000}"
 ref="${SD_REF:-..}"
 corpus="${SD_CORPUS:-corpus}"
+log="${SD_STATS_LOG:-/dev/null}"
 
 commit=$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 [ -n "$(git status --porcelain 2>/dev/null)" ] && commit="$commit-dirty"
@@ -48,6 +50,7 @@ cargo build --release --quiet || exit 1
 
 # 1. Unit name escaping against systemd-escape.
 out=$(cargo test --release --quiet --test escape_differential -- --nocapture 2>&1)
+printf '%s\n' "$out" >>"$log"
 oracle=$(printf '%s\n' "$out" | sed -n 's/^oracle: .*: \(systemd [0-9][^ ]*\).*/\1/p' | head -1)
 counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
 if [ -n "$counts" ]; then
@@ -59,6 +62,7 @@ fi
 
 # 2. Unit name parsing against systemd-escape, on generated names.
 out=$(cargo test --release --quiet --test name_differential matches_systemd_escape_on_generated_names -- --nocapture 2>&1)
+printf '%s\n' "$out" >>"$log"
 counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
 accepted=$(printf '%s\n' "$out" | sed -n 's/^upstream accepted \([0-9]*\) of .*/"accepted":\1/p' | head -1)
 if [ -n "$counts" ]; then
@@ -72,6 +76,7 @@ fi
 #    oracle built by tools/oracle/build-extract-word-oracle.sh.
 if [ -n "${SD_ORACLE_EXTRACT:-}" ]; then
     out=$(cargo test --release --quiet --test words_differential -- --nocapture 2>&1)
+    printf '%s\n' "$out" >>"$log"
     counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
     given=$(printf '%s\n' "$out" | sed -n 's/^upstream gave \([0-9]*\) words and \([0-9]*\) errors$/"words":\1,"errors":\2/p' | head -1)
     if [ -n "$counts" ]; then
@@ -105,6 +110,7 @@ names_corpus() { # name, file list on stdin (NUL separated)
     xargs -0 -r -n1 printf '%s\n' | sed -e 's|\.d/[^/]*\.conf$||' -e 's|.*/||' | sort -u >"$list"
     if [ -s "$list" ]; then
         out=$(SD_ORACLE_NAMES="$list" cargo test --release --quiet --test name_differential matches_systemd_escape_on_names -- --nocapture 2>&1)
+        printf '%s\n' "$out" >>"$log"
         counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
         kinds=$(printf '%s\n' "$out" | sed -n 's/^names: \([0-9]*\) plain, \([0-9]*\) template, \([0-9]*\) instance, \([0-9]*\) invalid$/"plain":\1,"template":\2,"instance":\3,"invalid":\4/p' | head -1)
         if [ -n "$counts" ]; then
