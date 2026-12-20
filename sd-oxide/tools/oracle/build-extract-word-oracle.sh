@@ -15,7 +15,7 @@ build=$(cd "${1:?usage: $0 BUILD_DIR [OUTPUT]}" && pwd)
 out=${2:-$build/sd-oxide-extract-word-oracle}
 here=$(cd "$(dirname "$0")" && pwd)
 
-ninja -C "$build" src/basic/libbasic.a
+ninja -C "$build" src/basic/libbasic.a src/libc/libc-wrapper.a
 
 # The compile command meson uses for extract-word.c, minus -o, -c, the
 # dependency file options and the source itself.
@@ -49,6 +49,9 @@ cflags=$(printf '%s\n' "$flags" | sed -n 2p)
 cd "$dir"
 # shellcheck disable=SC2086
 eval cc $cflags -c "$here/extract-word-oracle.c" -o "$out.o"
-cc "$out.o" "$build/src/basic/libbasic.a" -lcap -lm -o "$out"
+# libbasic calls the syscall shims in libc-wrapper, as upstream's own
+# static links do.
+cc "$out.o" -Wl,--start-group "$build/src/basic/libbasic.a" \
+        "$build/src/libc/libc-wrapper.a" -Wl,--end-group -lcap -lm -o "$out"
 rm -f "$out.o"
 echo "$out"
