@@ -350,7 +350,7 @@ fn passes_through(c: u8) -> (r: bool)
 }
 
 /// `hexchar()` for a value below 16.
-fn hexchar(n: u8) -> (r: u8)
+pub(crate) fn hexchar(n: u8) -> (r: u8)
     requires
         n < 16,
     ensures

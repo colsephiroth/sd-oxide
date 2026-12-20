@@ -5,7 +5,7 @@
 //! The functions inside `verus!` are checked by Verus not to panic: every
 //! index is in bounds, no arithmetic overflows and every loop ends. That
 //! proof is why indexing is allowed here.
-#![allow(clippy::indexing_slicing)]
+#![allow(clippy::indexing_slicing, clippy::byte_char_slices)]
 
 use vstd::prelude::*;
 
@@ -306,20 +306,26 @@ pub(crate) fn startswith_at(path: &[u8], prefix: &[u8]) -> (r: Option<usize>)
     }
 }
 
+/// `is_device_path()`: the path is below `/dev/` or `/sys/`, with something
+/// after the prefix. Nothing is resolved.
+pub(crate) fn is_device_path(path: &[u8]) -> bool {
+    let dev: [u8; 5] = [b'/', b'd', b'e', b'v', b'/'];
+    let sys: [u8; 5] = [b'/', b's', b'y', b's', b'/'];
+    // A path is below at most one of the two, so the order does not matter.
+    match startswith_at(path, &dev) {
+        Some(i) => i < path.len(),
+        None => match startswith_at(path, &sys) {
+            Some(i) => i < path.len(),
+            None => false,
+        },
+    }
+}
+
 } // verus!
 
 /// `path_startswith()`, giving the rest of `path`.
 pub(crate) fn startswith<'a>(path: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
     startswith_at(path, prefix).and_then(|i| path.get(i..))
-}
-
-/// `is_device_path()`: the path is below `/dev/` or `/sys/`, with something
-/// after the prefix. Nothing is resolved.
-pub(crate) fn is_device_path(path: &[u8]) -> bool {
-    [b"/dev/", b"/sys/"]
-        .into_iter()
-        .find_map(|prefix| startswith(path, prefix))
-        .is_some_and(|rest| !rest.is_empty())
 }
 
 #[cfg(test)]
