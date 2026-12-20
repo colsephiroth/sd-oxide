@@ -7,8 +7,11 @@
 pub mod lexer;
 pub mod name;
 mod path;
+mod siphash;
 pub mod unit;
+pub mod unit_type;
 
 pub use lexer::{lex, Diagnostic, DiagnosticKind, Entry, Level, Lexed, Sections};
-pub use name::{escape, path_escape, path_unescape, unescape, NameError};
+pub use name::{escape, path_escape, path_unescape, unescape, NameError, NameFlags, NameKind, UnitName};
+pub use unit_type::UnitType;
 pub use unit::{load_file, sections_for_unit_type, SourcedDiagnostic, SourcedEntry, UnitView};

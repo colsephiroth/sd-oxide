@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: LGPL-2.1-or-later
 #
-# Run the differential tests and the lexer over each corpus, and append one
-# JSON line per measurement to stats/history.jsonl, so results can be compared
-# from one iteration to the next.
+# Run the differential tests, then the lexer and the unit name comparison over
+# each corpus, and append one JSON line per measurement to
+# stats/history.jsonl, so results can be compared from one iteration to the
+# next.
 #
 #   tools/stats.sh            run and append
 #   tools/stats.sh --show     print the history as a table
@@ -52,7 +53,18 @@ else
     printf '%s\n' "$out" | tail -5 >&2
 fi
 
-# 2. Lexer over each corpus. There is no automated upstream comparison for
+# 2. Unit name parsing against systemd-escape, on generated names.
+out=$(cargo test --release --quiet --test name_differential matches_systemd_escape_on_generated_names -- --nocapture 2>&1)
+counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+accepted=$(printf '%s\n' "$out" | sed -n 's/^upstream accepted \([0-9]*\) of .*/"accepted":\1/p' | head -1)
+if [ -n "$counts" ]; then
+    record name-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown}" "$counts${accepted:+,$accepted}"
+else
+    echo "name differential test produced no result:" >&2
+    printf '%s\n' "$out" | tail -5 >&2
+fi
+
+# 3. Lexer over each corpus. There is no automated upstream comparison for
 #    the lexer yet, so the oracle is "none" and only our own counts are kept.
 unit_files() { # dir...
     local types='service\|socket\|target\|mount\|automount\|swap\|timer\|path\|slice\|scope'
@@ -67,15 +79,42 @@ lex_corpus() { # name, file list on stdin (NUL separated)
         END { if (NR) printf "\"files\":%d,\"entries\":%d,\"warnings\":%d,\"rejected\":%d,\"unreadable\":%d", f, e, w, r, u }')
     [ -n "$summary" ] && record lex "$name" none "$summary"
 }
+# Unit names in a corpus: each unit file's name, and the unit a drop-in
+# directory belongs to. Mangled and split by systemd-escape and by us.
+names_corpus() { # name, file list on stdin (NUL separated)
+    local name=$1 list out counts kinds
+    list=$(mktemp)
+    xargs -0 -r -n1 printf '%s\n' | sed -e 's|\.d/[^/]*\.conf$||' -e 's|.*/||' | sort -u >"$list"
+    if [ -s "$list" ]; then
+        out=$(SD_ORACLE_NAMES="$list" cargo test --release --quiet --test name_differential matches_systemd_escape_on_names -- --nocapture 2>&1)
+        counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+        kinds=$(printf '%s\n' "$out" | sed -n 's/^names: \([0-9]*\) plain, \([0-9]*\) template, \([0-9]*\) instance, \([0-9]*\) invalid$/"plain":\1,"template":\2,"instance":\3,"invalid":\4/p' | head -1)
+        if [ -n "$counts" ]; then
+            record name-corpus-diff "$name" "${oracle:-unknown}" "$counts${kinds:+,$kinds}"
+        else
+            echo "name corpus test produced no result for $name:" >&2
+            printf '%s\n' "$out" | tail -5 >&2
+        fi
+    fi
+    rm -f "$list"
+}
+each_corpus() { # name, file list on stdin: run every per-corpus measurement
+    local files
+    files=$(mktemp)
+    cat >"$files"
+    lex_corpus "$1" <"$files"
+    names_corpus "$1" <"$files"
+    rm -f "$files"
+}
 
-[ -d /usr/lib/systemd/system ] && unit_files /usr/lib/systemd/system | lex_corpus "distro-units $host_os"
+[ -d /usr/lib/systemd/system ] && unit_files /usr/lib/systemd/system | each_corpus "distro-units $host_os"
 if [ -d "$ref" ]; then
     tag=$(cat "$ref/meson.version" 2>/dev/null || echo unknown); tag="v$tag"
-    unit_files "$ref/units" "$ref/test" | lex_corpus "upstream-units-and-tests $tag"
+    unit_files "$ref/units" "$ref/test" | each_corpus "upstream-units-and-tests $tag"
     find "$ref/test/fuzz/fuzz-unit-file" -type f -print0 | lex_corpus "upstream-fuzz-unit-file $tag"
 fi
 
-# 3. Lexer over the collected distro corpus, one row per source and release.
+# 4. Lexer over the collected distro corpus, one row per source and release.
 #    The corpus stores contents by hash, so lay each source out as a tree of
 #    symlinks first: the lexer takes the unit type from the file name.
 if [ -n "${SD_CORPUS:-}" ] && [ -f "$SD_CORPUS/provenance.jsonl" ]; then
@@ -97,6 +136,6 @@ for line in open(os.path.join(corpus, "provenance.jsonl")):
         os.symlink(os.path.join(corpus, "blobs", row["sha256"]), dest)
 PY
     for dir in "$tree"/*/; do
-        unit_files "$dir" | lex_corpus "$corpus_id $(basename "$dir")"
+        unit_files "$dir" | each_corpus "$corpus_id $(basename "$dir")"
     done
 fi

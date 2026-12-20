@@ -10,19 +10,23 @@ unchanged, and serves as read-only reference: source, tests and fuzz corpora.
 ## Layout
 
 - `crates/sd-unit-file`: library for the unit file syntax layer. Lexer
-  (`lexer.rs`, follows `src/shared/conf-parser.c`), unit name escaping
-  (`name.rs`, follows `src/basic/unit-name.c`), merged view (`unit.rs`).
-  No dependencies.
+  (`lexer.rs`, follows `src/shared/conf-parser.c`), unit names: escaping,
+  validation, templates and instances, names from paths, mangling, slices
+  (`name.rs`, follows `src/basic/unit-name.c`), unit types (`unit_type.rs`,
+  follows `src/basic/unit-def.c`), merged view (`unit.rs`). No dependencies.
 - `crates/sd-unit`: CLI. `sd-unit show FILE`, `sd-unit lex FILE...`,
-  `sd-unit escape [-p] [-u] STRING...`.
-- `tools/stats.sh`: runs the differential tests and the lexer over each
-  corpus and appends the numbers to `stats/history.jsonl`.
+  `sd-unit escape [-p] [-u] STRING...`, `sd-unit name NAME...`.
+- `tools/stats.sh`: runs the differential tests, the lexer and the unit name
+  comparison over each corpus, and appends the numbers to
+  `stats/history.jsonl`.
 
 ## Testing against upstream
 
     cargo test                                  # uses systemd-escape from $PATH
     SD_ORACLE_ESCAPE=/path/to/systemd-escape cargo test
     SD_ORACLE_SKIP=1 cargo test                 # no systemd on this machine
+    SD_ORACLE_NAMES=names.txt cargo test --test name_differential
+                                                # also compare a list of unit names
     tools/stats.sh && tools/stats.sh --show
 
 The oracle should be systemd 263. Older versions differ: 255 accepts `\x00`

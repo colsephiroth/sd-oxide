@@ -133,9 +133,68 @@ pub(crate) fn is_normalized(p: &[u8]) -> bool {
         && !contains(p, b"//")
 }
 
+/// `path_startswith()`: the rest of `path` after the components of
+/// `prefix`, or `None` when `prefix` doesn't match component by component.
+/// Both must be absolute or both relative. The rest is empty when the two
+/// are equivalent.
+pub(crate) fn startswith<'a>(path: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
+    if (path.first() == Some(&b'/')) != (prefix.first() == Some(&b'/')) {
+        return None;
+    }
+    let (mut pp, mut qp) = (0, 0);
+    loop {
+        let m = find_first_component(path, pp, true);
+        let n = find_first_component(prefix, qp, true);
+        match (m, n) {
+            (Component::Invalid, _) | (_, Component::Invalid) => return None,
+            (Component::Found { start, .. }, Component::End { .. }) => return path.get(start..),
+            (Component::End { next }, Component::End { .. }) => return path.get(next..),
+            (Component::End { .. }, Component::Found { .. }) => return None,
+            (
+                Component::Found { start: a, len: m, next: an },
+                Component::Found { start: b, len: n, next: bn },
+            ) => {
+                if m != n || path.get(a..a + m) != prefix.get(b..b + n) {
+                    return None;
+                }
+                (pp, qp) = (an, bn);
+            }
+        }
+    }
+}
+
+/// `is_device_path()`: the path is below `/dev/` or `/sys/`, with something
+/// after the prefix. Nothing is resolved.
+pub(crate) fn is_device_path(path: &[u8]) -> bool {
+    [b"/dev/", b"/sys/"]
+        .into_iter()
+        .find_map(|prefix| startswith(path, prefix))
+        .is_some_and(|rest| !rest.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_paths() {
+        // The examples from upstream's comment on is_device_path().
+        for p in ["/dev/sda", "/dev/sda/foo", "/sys/class", "/dev/..", "/sys/..", "/./dev/foo"] {
+            assert!(is_device_path(p.as_bytes()), "{p}");
+        }
+        for p in ["/../dev/sda", "/dev", "/sys", "/usr/path", "/usr/../dev/sda", "/dev/", "dev/sda"] {
+            assert!(!is_device_path(p.as_bytes()), "{p}");
+        }
+    }
+
+    #[test]
+    fn startswith_examples() {
+        assert_eq!(startswith(b"/foo/bar", b"/foo"), Some(&b"bar"[..]));
+        assert_eq!(startswith(b"//foo//bar/", b"/foo/"), Some(&b"bar/"[..]));
+        assert_eq!(startswith(b"/foo", b"/foo"), Some(&b""[..]));
+        assert_eq!(startswith(b"/foobar", b"/foo"), None);
+        assert_eq!(startswith(b"foo/bar", b"/foo"), None);
+    }
 
     #[test]
     fn simplify_matches_upstream_examples() {
