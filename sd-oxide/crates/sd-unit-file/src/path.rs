@@ -7,6 +7,7 @@
 //! proof is why indexing is allowed here.
 #![allow(clippy::indexing_slicing, clippy::byte_char_slices)]
 
+use sd_verified::bytes::{push_range, range_eq};
 use vstd::prelude::*;
 
 
@@ -89,25 +90,6 @@ pub(crate) fn find_first_component(p: &[u8], from: usize, accept_dot_dot: bool) 
         next = n;
     }
     Component::Found { start: first, len, next }
-}
-
-/// Appends `p[start..end]` to `out`.
-fn push_range(out: &mut Vec<u8>, p: &[u8], start: usize, end: usize)
-    requires
-        start <= end <= p.len(),
-    ensures
-        final(out)@ == old(out)@ + p@.subrange(start as int, end as int),
-{
-    let mut i = start;
-    while i < end
-        invariant
-            start <= i <= end <= p.len(),
-            out@ == old(out)@ + p@.subrange(start as int, i as int),
-        decreases end - i,
-    {
-        out.push(p[i]);
-        i += 1;
-    }
 }
 
 /// `path_simplify()`: drop redundant slashes and `.` components. An absolute
@@ -246,28 +228,6 @@ pub(crate) fn is_normalized(p: &[u8]) -> bool
         i += 1;
     }
     !contains_pair(p, b'/', b'/')
-}
-
-/// Whether `a[i..i + len]` and `b[j..j + len]` are the same bytes.
-fn range_eq(a: &[u8], i: usize, b: &[u8], j: usize, len: usize) -> bool
-    requires
-        i + len <= a.len(),
-        j + len <= b.len(),
-{
-    let mut k = 0;
-    while k < len
-        invariant
-            k <= len,
-            i + len <= a.len(),
-            j + len <= b.len(),
-        decreases len - k,
-    {
-        if a[i + k] != b[j + k] {
-            return false;
-        }
-        k += 1;
-    }
-    true
 }
 
 /// `path_startswith()`: where in `path` the rest after the components of

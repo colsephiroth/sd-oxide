@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/sd-unit-file", "crates/sd-unit"]
+members = ["crates/sd-verified", "crates/sd-unit-file", "crates/sd-unit"]
 
 [workspace.package]
 version = "0.0.0"
@@ -10,6 +10,9 @@ publish = false
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+# Set by Verus while it checks the proofs; guards imports of spec and proof
+# functions, which a plain build erases.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(verus_keep_ghost)"] }
 
 [workspace.lints.clippy]
 unwrap_used = "deny"

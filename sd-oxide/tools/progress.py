@@ -918,7 +918,9 @@ def properties(files):
     rows cover, and what is wrong with them.
 
     A row is `| property | source | proved by | covers | status |` with
-    item paths in backticks, relative to the sd_unit_file crate. "Proved
+    item paths in backticks, relative to the crate that has the module the
+    file is named after (module names are unique across the crates, which
+    this checks); a path can also start with a crate's name. "Proved
     by" names proof functions and executable functions (for a property that
     is in the function's own ensures clause). A proved row is accepted when
     each of them is checked by Verus, and each covered function either is
@@ -946,7 +948,11 @@ def properties(files):
         return seen
 
     rows, errors, covered = [], [], set()
-    modules = {"::".join(rf.module) for rf in files if rf.crate == "sd_unit_file" and rf.module}
+    modules = {}
+    for rf in files:
+        if rf.module:
+            modules.setdefault("::".join(rf.module), set()).add(rf.crate)
+    crates = {rf.crate for rf in files}
     try:
         names = sorted(n for n in os.listdir(PROPERTIES) if n.endswith(".md") and n != "README.md")
     except FileNotFoundError:
@@ -954,7 +960,10 @@ def properties(files):
     text = []
     for n in names:
         if n[:-3] not in modules:
-            errors.append("docs/properties/%s: no module `%s` in the sd_unit_file crate" % (n, n[:-3]))
+            errors.append("docs/properties/%s: no module `%s` in any crate" % (n, n[:-3]))
+        elif len(modules[n[:-3]]) > 1:
+            errors.append("docs/properties/%s: more than one crate has a module `%s`: %s"
+                          % (n, n[:-3], ", ".join(sorted(modules[n[:-3]]))))
         with open(os.path.join(PROPERTIES, n), encoding="utf-8") as f:
             text += [(n, k, line) for k, line in enumerate(f.read().split("\n"), 1)]
     for name, number, line in text:
@@ -975,7 +984,12 @@ def properties(files):
         provers, covers = [], []
         for cell, out in ((cells[2], provers), (cells[3], covers)):
             for name in re.findall(r"`([^`]+)`", cell):
-                f = by_item.get("sd_unit_file::" + name)
+                if name.split("::")[0] in crates:
+                    f = by_item.get(name)
+                else:
+                    f = None
+                    for crate in sorted(modules.get(section, ())):
+                        f = f or by_item.get(crate + "::" + name)
                 if f is None or not f.in_verus:
                     errors.append("%s: no `%s` inside verus!" % (where, name))
                 else:
@@ -1152,6 +1166,12 @@ def reached_names(files, crate, test):
     only, so it is a floor under the `tested=` claim, not a proof of it."""
     crate_dir = os.path.join(OXIDE, "crates", crate.replace("_", "-"), "tests")
     path = os.path.join(crate_dir, test + ".rs")
+    if not os.path.exists(path):
+        # A crate of primitives is compared through the tests of the crates
+        # built on it: the test of that name in any crate.
+        found = sorted(glob.glob(os.path.join(OXIDE, "crates", "*", "tests", test + ".rs")))
+        if len(found) == 1:
+            path, crate_dir = found[0], os.path.dirname(found[0])
     if not DIFFERENTIAL.search(test) or not os.path.exists(path):
         return None
     with open(path, encoding="utf-8") as f:
@@ -1258,7 +1278,9 @@ def run_verus(files):
     if not os.environ.get("VERUS"):
         return "unchecked"
     run = subprocess.run([os.path.join(TOOLS, "verus.sh")], capture_output=True, text=True)
-    m = re.search(r"verification results:: (\d+) verified, (\d+) errors", run.stdout + run.stderr)
+    # One line per crate, then the script's sum of them.
+    all_lines = re.findall(r"verification results:: (\d+) verified, (\d+) errors( \(\d+ crates\))?", run.stdout + run.stderr)
+    m = re.match(r"(\d+) (\d+)", "%s %s" % all_lines[-1][:2]) if all_lines and all_lines[-1][2] else None
     if not m or run.returncode != 0 or m.group(2) != "0":
         return "failed" + (" %s errors" % m.group(2) if m else "")
     return "ok %s verified" % m.group(1)

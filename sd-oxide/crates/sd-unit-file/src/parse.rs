@@ -3,9 +3,6 @@
 //! systemd v263 and kept free of anything but bytes and numbers:
 //!
 //! - `parse_boolean()` in `src/basic/parse-util.c` ([`parse_boolean`]);
-//! - `strtoull()` as glibc 2.38 and later give it to a program built with
-//!   `_GNU_SOURCE` ([`strtoull`]): white space, a sign, `0x`, `0b` and `0`
-//!   prefixes, digits, and overflow;
 //! - `safe_atou_full()`, `safe_atollu_full()` and their fixed width
 //!   variants ([`safe_atou`]), `safe_atoi()` and its variants
 //!   ([`safe_atoi`]), `parse_mode()` ([`parse_mode`]), all in
@@ -21,6 +18,10 @@
 //!   `config_parse_unit_condition_path()` and
 //!   `config_parse_unit_condition_string()` ([`condition_prefix`]).
 //!
+//! The loops over bytes and numbers this is built from (character classes,
+//! literal prefixes, `strtoull()`) are in the `sd-verified` crate, proved
+//! there.
+//!
 //! The code sits in `verus!` and is checked by [Verus]. A plain build erases
 //! the specifications and proofs. Verus proves, for all inputs:
 //!
@@ -28,10 +29,6 @@
 //!   overflows, every loop ends;
 //! - [`parse_boolean`] returns exactly `parse_boolean_spec()`: the twelve
 //!   words, compared without regard to ASCII case;
-//! - [`strtoull`] returns what `scan_spec()`, `digits_end()` and
-//!   `digits_value()` say: where the digits start and in which base, where
-//!   they end, their value as an unbounded integer, and that overflow is
-//!   reported exactly when that value does not fit 64 bits;
 //! - [`parse_time`] returns exactly `time_spec()`, which is written with
 //!   unbounded integers: `infinity`, or a sum of terms, each a decimal
 //!   number with an optional fraction and an optional unit, `-ERANGE` where
@@ -97,7 +94,7 @@
 //!   fraction. It is plain Rust outside the proofs (`external_body`); the
 //!   specification only names its result;
 //! - [`safe_atou`], [`safe_atoi`] and [`parse_mode`] have no functional
-//!   specification beyond what [`strtoull`] gives them: they are proved not
+//!   specification beyond what `strtoull()` gives them: they are proved not
 //!   to panic, and to return a number within the bounds they were given;
 //! - that the specifications say what upstream does. They are a reading of
 //!   the C code; the differential test (`tests/settings_differential.rs`)
@@ -126,6 +123,8 @@
     clippy::question_mark
 )]
 
+use sd_verified::ascii::*;
+use sd_verified::num::*;
 use vstd::prelude::*;
 
 verus! {
@@ -156,59 +155,6 @@ pub const USEC_PER_MONTH: u64 = 2629800 * 1000000;
 pub const USEC_PER_YEAR: u64 = 31557600 * 1000000;
 
 // ---------------------------------------------------------------------------
-// Specification: characters and literal strings.
-// ---------------------------------------------------------------------------
-/// `isspace()` in the C locale.
-pub open spec fn space_spec(c: u8) -> bool {
-    c == 32 || (9 <= c && c <= 13)
-}
-
-/// A byte of upstream's `WHITESPACE`, `" \t\n\r"`.
-pub open spec fn blank_spec(c: u8) -> bool {
-    c == 32 || c == 9 || c == 10 || c == 13
-}
-
-pub open spec fn lower_spec(c: u8) -> u8 {
-    if b'A' <= c && c <= b'Z' {
-        (c + 32) as u8
-    } else {
-        c
-    }
-}
-
-/// `s` is `lit` when ASCII case is ignored. `lit` is in lower case.
-pub open spec fn eq_nocase_spec(s: Seq<u8>, lit: Seq<u8>) -> bool {
-    s.len() == lit.len() && forall|i: int| 0 <= i < s.len() ==> lower_spec(s[i]) == lit[i]
-}
-
-/// `s[p..]` starts with `lit`.
-pub open spec fn has_prefix(s: Seq<u8>, p: int, lit: Seq<u8>) -> bool {
-    0 <= p && p + lit.len() <= s.len() && forall|i: int| 0 <= i < lit.len() ==> s[p + i] == lit[i]
-}
-
-/// The first index from `i` on that holds no blank.
-pub open spec fn skip_blank(s: Seq<u8>, i: int) -> int
-    decreases s.len() - i,
-{
-    if 0 <= i < s.len() && blank_spec(s[i]) {
-        skip_blank(s, i + 1)
-    } else {
-        i
-    }
-}
-
-/// The first index from `i` on that holds no `isspace()` byte.
-pub open spec fn skip_space(s: Seq<u8>, i: int) -> int
-    decreases s.len() - i,
-{
-    if 0 <= i < s.len() && space_spec(s[i]) {
-        skip_space(s, i + 1)
-    } else {
-        i
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Specification: parse_boolean().
 // ---------------------------------------------------------------------------
 pub open spec fn parse_boolean_spec(s: Seq<u8>) -> Option<bool> {
@@ -230,192 +176,8 @@ pub open spec fn parse_boolean_spec(s: Seq<u8>) -> Option<bool> {
 }
 
 // ---------------------------------------------------------------------------
-// Specification: strtoull().
+// The code: booleans.
 // ---------------------------------------------------------------------------
-/// The value of a digit in any base up to 36, or 255.
-pub open spec fn digit_spec(c: u8) -> int {
-    if b'0' <= c && c <= b'9' {
-        c - b'0'
-    } else if b'a' <= c && c <= b'z' {
-        c - b'a' + 10
-    } else if b'A' <= c && c <= b'Z' {
-        c - b'A' + 10
-    } else {
-        255
-    }
-}
-
-/// Where the run of digits that starts at `i` ends.
-pub open spec fn digits_end(s: Seq<u8>, i: int, base: int) -> int
-    decreases s.len() - i,
-{
-    if 0 <= i < s.len() && digit_spec(s[i]) < base {
-        digits_end(s, i + 1, base)
-    } else {
-        i
-    }
-}
-
-/// The number the digits `s[i..j]` spell, however large.
-pub open spec fn digits_value(s: Seq<u8>, i: int, j: int, base: int) -> int
-    decreases j - i,
-{
-    if j <= i || j > s.len() {
-        0
-    } else {
-        digits_value(s, i, j - 1, base) * base + digit_spec(s[j - 1])
-    }
-}
-
-/// What comes before the digits of a number at `s[from..]` read in `base`
-/// (0 for C's guess, or 2, 8, 10, 16): the index of the first digit, the
-/// base they are in, and whether there is a minus sign.
-pub open spec fn scan_spec(s: Seq<u8>, from: int, base: int) -> (int, int, bool) {
-    let i = skip_space(s, from);
-    let negative = i < s.len() && s[i] == b'-';
-    let j = if i < s.len() && (s[i] == b'-' || s[i] == b'+') {
-        i + 1
-    } else {
-        i
-    };
-    let zero = j + 2 < s.len() && s[j] == b'0';
-    if (base == 0 || base == 16) && zero && (s[j + 1] == b'x' || s[j + 1] == b'X') && digit_spec(s[j + 2])
-        < 16 {
-        (j + 2, 16, negative)
-    } else if (base == 0 || base == 2) && zero && (s[j + 1] == b'b' || s[j + 1] == b'B') && digit_spec(
-        s[j + 2],
-    ) < 2 {
-        (j + 2, 2, negative)
-    } else if base == 0 {
-        if j < s.len() && s[j] == b'0' {
-            (j, 8, negative)
-        } else {
-            (j, 10, negative)
-        }
-    } else {
-        (j, base, negative)
-    }
-}
-
-/// What `strtoull()` found.
-pub struct Number {
-    /// Where the number ends: `endptr`. Equal to where the scan began
-    /// when there are no digits.
-    pub end: usize,
-    /// The digits' value, without the sign, unless `overflow`.
-    pub value: u64,
-    /// The value does not fit: `ERANGE`.
-    pub overflow: bool,
-    /// There is a minus sign.
-    pub negative: bool,
-}
-
-// ---------------------------------------------------------------------------
-// The code: characters, booleans, numbers.
-// ---------------------------------------------------------------------------
-fn space(c: u8) -> (r: bool)
-    ensures
-        r == space_spec(c),
-{
-    c == 32 || (9 <= c && c <= 13)
-}
-
-fn blank(c: u8) -> (r: bool)
-    ensures
-        r == blank_spec(c),
-{
-    c == 32 || c == 9 || c == 10 || c == 13
-}
-
-fn lower(c: u8) -> (r: u8)
-    ensures
-        r == lower_spec(c),
-{
-    if b'A' <= c && c <= b'Z' {
-        c + 32
-    } else {
-        c
-    }
-}
-
-fn eq_nocase(s: &[u8], lit: &[u8]) -> (r: bool)
-    ensures
-        r == eq_nocase_spec(s@, lit@),
-{
-    if s.len() != lit.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < s.len()
-        invariant
-            i <= s.len(),
-            s.len() == lit.len(),
-            forall|j: int| 0 <= j < i ==> lower_spec(s[j]) == lit[j],
-        decreases s.len() - i,
-    {
-        if lower(s[i]) != lit[i] {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-/// Whether `s[p..]` starts with `lit`.
-pub fn starts_with(s: &[u8], p: usize, lit: &[u8]) -> (r: bool)
-    ensures
-        r == has_prefix(s@, p as int, lit@),
-{
-    if p > s.len() || lit.len() > s.len() - p {
-        return false;
-    }
-    let mut i = 0;
-    while i < lit.len()
-        invariant
-            i <= lit.len(),
-            p + lit.len() <= s.len(),
-            forall|j: int| 0 <= j < i ==> s[p + j] == lit[j],
-        decreases lit.len() - i,
-    {
-        if s[p + i] != lit[i] {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-/// `skip_leading_chars(s + i, WHITESPACE)`
-pub fn skip_blanks(s: &[u8], i: usize) -> (r: usize)
-    requires
-        i <= s.len(),
-    ensures
-        r == skip_blank(s@, i as int),
-        i <= r <= s.len(),
-    decreases s.len() - i,
-{
-    if i < s.len() && blank(s[i]) {
-        skip_blanks(s, i + 1)
-    } else {
-        i
-    }
-}
-
-fn skip_spaces(s: &[u8], i: usize) -> (r: usize)
-    requires
-        i <= s.len(),
-    ensures
-        r == skip_space(s@, i as int),
-        i <= r <= s.len(),
-    decreases s.len() - i,
-{
-    if i < s.len() && space(s[i]) {
-        skip_spaces(s, i + 1)
-    } else {
-        i
-    }
-}
-
 /// `parse_boolean()`
 // port: src/basic/parse-util.c parse_boolean tested=settings_differential
 pub fn parse_boolean(s: &[u8]) -> (r: Option<bool>)
@@ -459,149 +221,6 @@ pub fn parse_boolean(s: &[u8]) -> (r: Option<bool>)
     } else {
         None
     }
-}
-
-fn digit(c: u8) -> (r: u8)
-    ensures
-        r == digit_spec(c),
-{
-    if b'0' <= c && c <= b'9' {
-        c - b'0'
-    } else if b'a' <= c && c <= b'z' {
-        c - b'a' + 10
-    } else if b'A' <= c && c <= b'Z' {
-        c - b'A' + 10
-    } else {
-        255
-    }
-}
-
-proof fn lemma_digits_end(s: Seq<u8>, i: int, k: int, base: int)
-    requires
-        0 <= i <= k <= s.len(),
-        forall|j: int| i <= j < k ==> digit_spec(s[j]) < base,
-        k == s.len() || !(digit_spec(s[k]) < base),
-    ensures
-        digits_end(s, i, base) == k,
-    decreases k - i,
-{
-    if i < k {
-        lemma_digits_end(s, i + 1, k, base);
-    }
-}
-
-proof fn lemma_digits_value_nonneg(s: Seq<u8>, i: int, j: int, base: int)
-    requires
-        base >= 1,
-    ensures
-        digits_value(s, i, j, base) >= 0,
-    decreases j - i,
-{
-    if j <= i || j > s.len() {
-    } else {
-        lemma_digits_value_nonneg(s, i, j - 1, base);
-        let v = digits_value(s, i, j - 1, base);
-        assert(v * base >= 0) by (nonlinear_arith)
-            requires
-                v >= 0,
-                base >= 1,
-        ;
-    }
-}
-
-/// `strtoull(s + from, &end, base)` for a base of 0, 2, 8, 10 or 16.
-pub fn strtoull(s: &[u8], from: usize, base: u64) -> (n: Number)
-    requires
-        from <= s.len(),
-        base == 0 || base == 2 || base == 8 || base == 10 || base == 16,
-    ensures
-        ({
-            let (d, b, negative) = scan_spec(s@, from as int, base as int);
-            let e = digits_end(s@, d, b);
-            &&& from as int <= d <= e <= s.len()
-            &&& (b == 2 || b == 8 || b == 10 || b == 16)
-            &&& n.negative == negative
-            &&& n.end == if e == d {
-                from as int
-            } else {
-                e
-            }
-            &&& n.overflow == (digits_value(s@, d, e, b) > u64::MAX)
-            &&& !n.overflow ==> n.value == digits_value(s@, d, e, b)
-        }),
-{
-    let i = skip_spaces(s, from);
-    let negative = i < s.len() && s[i] == b'-';
-    let j = if i < s.len() && (s[i] == b'-' || s[i] == b'+') {
-        i + 1
-    } else {
-        i
-    };
-    let zero = j < s.len() && s.len() - j > 2 && s[j] == b'0';
-    let (d, b): (usize, u64) = if (base == 0 || base == 16) && zero && (s[j + 1] == b'x' || s[j + 1] == b'X')
-        && digit(s[j + 2]) < 16 {
-        (j + 2, 16)
-    } else if (base == 0 || base == 2) && zero && (s[j + 1] == b'b' || s[j + 1] == b'B') && digit(s[j + 2])
-        < 2 {
-        (j + 2, 2)
-    } else if base == 0 {
-        if j < s.len() && s[j] == b'0' {
-            (j, 8)
-        } else {
-            (j, 10)
-        }
-    } else {
-        (j, base)
-    };
-    assert(scan_spec(s@, from as int, base as int) == (d as int, b as int, negative));
-    let mut k = d;
-    let mut value: u64 = 0;
-    let mut overflow = false;
-    while k < s.len() && (digit(s[k]) as u64) < b
-        invariant
-            d <= k <= s.len(),
-            b == 2 || b == 8 || b == 10 || b == 16,
-            forall|j: int| d <= j < k ==> digit_spec(s[j]) < b,
-            overflow == (digits_value(s@, d as int, k as int, b as int) > u64::MAX),
-            !overflow ==> value == digits_value(s@, d as int, k as int, b as int),
-        decreases s.len() - k,
-    {
-        let c = digit(s[k]) as u64;
-        proof {
-            let v = digits_value(s@, d as int, k as int, b as int);
-            lemma_digits_value_nonneg(s@, d as int, k as int, b as int);
-            assert(digits_value(s@, d as int, k + 1, b as int) == v * b + c);
-            assert(v * b >= v) by (nonlinear_arith)
-                requires
-                    v >= 0,
-                    b >= 1,
-            ;
-        }
-        if !overflow {
-            match value.checked_mul(b) {
-                None => {
-                    overflow = true;
-                },
-                Some(m) => match m.checked_add(c) {
-                    None => {
-                        overflow = true;
-                    },
-                    Some(a) => {
-                        value = a;
-                    },
-                },
-            }
-        }
-        k += 1;
-    }
-    proof {
-        lemma_digits_end(s@, d as int, k as int, b as int);
-    }
-    Number { end: if k == d {
-        from
-    } else {
-        k
-    }, value, overflow, negative }
 }
 
 // ---------------------------------------------------------------------------

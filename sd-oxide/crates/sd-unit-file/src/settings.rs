@@ -49,7 +49,7 @@
 
 use crate::command::{self, ExecEnd};
 use crate::facts::{self, FactsError, Getenv, UnitInput};
-use crate::lexer::{self, lex, Sections};
+use crate::lexer::{lex, Sections};
 use crate::lookup::{ResolvedUnit, UnitFiles};
 use crate::name;
 use crate::parse::{self, AtoFlags, EINVAL, ERANGE, USEC_INFINITY, USEC_PER_MSEC, USEC_PER_SEC};
@@ -623,7 +623,7 @@ fn all_digits(s: &[u8]) -> bool {
 /// `string_is_safe()` with `STRING_ALLOW_BACKSLASHES|STRING_ALLOW_QUOTES|
 /// STRING_ALLOW_GLOBS`, for a string that may be empty.
 fn description_is_valid(s: &[u8]) -> bool {
-    lexer::utf8_valid(s) && !has_control(s)
+    sd_verified::utf8::utf8_valid(s) && !has_control(s)
 }
 
 /// `documentation_url_is_valid()`
@@ -643,7 +643,7 @@ fn env_assignment_is_valid(e: &[u8]) -> bool {
         return false;
     };
     let (name, value) = (e.get(..eq).unwrap_or_default(), e.get(eq + 1..).unwrap_or_default());
-    env_name_is_valid(name) && lexer::utf8_valid(value) && e.len() < ARG_MAX
+    env_name_is_valid(name) && sd_verified::utf8::utf8_valid(value) && e.len() < ARG_MAX
 }
 
 /// `env_name_is_valid()`
@@ -680,7 +680,7 @@ fn valid_user_group_name(u: &[u8]) -> bool {
     }
     !(u.starts_with(b" ")
         || u.ends_with(b" ")
-        || !lexer::utf8_valid(u)
+        || !sd_verified::utf8::utf8_valid(u)
         || has_control(u)
         || u.contains(&b':')
         || u.contains(&b'/')
@@ -798,7 +798,7 @@ fn cescape_char(c: u8, out: &mut Vec<u8>) {
 
 /// The length of the UTF-8 sequence at the start of `s`, if it is valid.
 fn utf8_char_len(s: &[u8]) -> Option<usize> {
-    (1..=4usize.min(s.len())).find(|&n| s.get(..n).is_some_and(|c| n == utf8_len(c) && lexer::utf8_valid(c)))
+    (1..=4usize.min(s.len())).find(|&n| s.get(..n).is_some_and(|c| n == utf8_len(c) && sd_verified::utf8::utf8_valid(c)))
 }
 
 fn utf8_len(c: &[u8]) -> usize {
@@ -991,7 +991,7 @@ impl Loader<'_> {
     // port: src/shared/parse-helpers.c path_simplify_and_warn partial
     fn simplify_path_as(&mut self, p: &[u8], key: &str, fatal: bool, non_api_vfs: bool, relative: bool) -> Option<Vec<u8>> {
         let severity = if fatal { Severity::Error } else { Severity::Warning };
-        let complaint = if !lexer::utf8_valid(p) {
+        let complaint = if !sd_verified::utf8::utf8_valid(p) {
             // log_syntax_invalid_utf8() is always an error.
             self.log(Severity::Error, format!("{key}= path is not valid UTF-8"));
             return None;

@@ -59,6 +59,14 @@ dependencies = [
 name = "sd-unit-file"
 version = "0.0.0"
 dependencies = [
+ "sd-verified",
+ "vstd",
+]
+
+[[package]]
+name = "sd-verified"
+version = "0.0.0"
+dependencies = [
  "vstd",
 ]
 

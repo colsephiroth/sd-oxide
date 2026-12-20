@@ -46,9 +46,12 @@ Run from `sd-oxide/`:
   settings test (`settings_differential`) needs the last three together,
   and `SD_CORPUS` for its corpus half.
 - `cargo clippy --all-targets`: must be clean.
-- `tools/verus.sh`: checks the proofs in the `verus!` blocks (`escape.rs`,
-  `path.rs`, `resolve.rs`, `specifier.rs`, `env_file.rs`, `name.rs`,
-  `words.rs`, `lexer.rs`, `siphash.rs`, `parse.rs`, `command.rs`). Must pass when that code changes.
+- `tools/verus.sh`: checks the proofs in the `verus!` blocks, crate by
+  crate: all of `sd-verified` (shared primitives; general helpers on bytes
+  and numbers go there, not into `sd-unit-file`), then `sd-unit-file`
+  (`escape.rs`, `path.rs`, `resolve.rs`, `specifier.rs`, `env_file.rs`,
+  `name.rs`, `words.rs`, `lexer.rs`, `siphash.rs`, `parse.rs`,
+  `command.rs`). Must pass when that code changes.
   `VERUS` names the `verus` binary; see the README for the version.
 - `tools/oracle/build-unit-oracle.sh BUILD_DIR`: builds
   `sd-oxide-unit-oracle`, a 263 manager in test mode that expands specifiers,
@@ -63,6 +66,6 @@ Run from `sd-oxide/`:
   `tested=TEST` where that holds); after adding or changing one, run
   `tools/progress.py --write` and commit `port-map.tsv`. A property proved
   in `verus!` that stands apart from the code goes into
-  `docs/properties/<module>.md`. The README section "Progress numbers" has the rules.
+  `docs/properties/<module>.md` (module names are unique across the crates). The README section "Progress numbers" has the rules.
 - `tools/stats.sh`: appends this run's numbers to `stats/history.jsonl`. Run it
   when a change affects results, and commit the new lines with the change.

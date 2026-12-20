@@ -996,7 +996,7 @@ src/basic/hexdecoct.c	base64_append_width	45	not-started
 src/basic/hexdecoct.c	base64char	4	not-started
 src/basic/hexdecoct.c	base64mem_full	54	not-started
 src/basic/hexdecoct.c	decchar	3	not-started
-src/basic/hexdecoct.c	hexchar	4	tested	sd_unit_file::escape::hexchar	escape_differential
+src/basic/hexdecoct.c	hexchar	4	tested	sd_verified::hex::hexchar	escape_differential
 src/basic/hexdecoct.c	hexmem	14	not-started
 src/basic/hexdecoct.c	maybe_line_break	12	not-started
 src/basic/hexdecoct.c	octchar	3	not-started
@@ -1007,7 +1007,7 @@ src/basic/hexdecoct.c	unbase64char	18	not-started
 src/basic/hexdecoct.c	unbase64mem_full	69	not-started
 src/basic/hexdecoct.c	undecchar	5	not-started
 src/basic/hexdecoct.c	unhex_next	21	not-started
-src/basic/hexdecoct.c	unhexchar	9	tested	sd_unit_file::escape::unhexchar,sd_unit_file::words::unhexchar	escape_differential,words_differential
+src/basic/hexdecoct.c	unhexchar	9	tested	sd_unit_file::words::unhexchar,sd_verified::hex::unhexchar	escape_differential,words_differential
 src/basic/hexdecoct.c	unhexmem_full	37	not-started
 src/basic/hexdecoct.c	unoctchar	5	tested	sd_unit_file::words::unoctchar	words_differential
 src/basic/hexdecoct.c	urlsafe_base64char	4	not-started
@@ -2227,7 +2227,7 @@ src/basic/string-util.c	strrstr_internal	14	not-started
 src/basic/string-util.c	strrstr_no_case_internal	8	not-started
 src/basic/string-util.c	strshorten	8	not-started
 src/basic/string-util.c	strspn_from_end	10	not-started
-src/basic/string-util.c	strstrip	5	tested	sd_unit_file::lexer::strip	settings_differential
+src/basic/string-util.c	strstrip	5	tested	sd_verified::ascii::strip	settings_differential
 src/basic/string-util.c	truncate_nl_full	9	not-started
 src/basic/string-util.c	version_is_valid	13	not-started
 src/basic/string-util.c	write_ellipsis	6	not-started
@@ -2769,19 +2769,19 @@ src/basic/utf8.c	char16_strsize	4	not-started
 src/basic/utf8.c	is_printable_fastpath_u64	7	not-started
 src/basic/utf8.c	unichar_console_width	5	not-started
 src/basic/utf8.c	unichar_is_control	4	not-started
-src/basic/utf8.c	unichar_is_valid	11	tested	sd_unit_file::words::unichar_is_valid	words_differential
+src/basic/utf8.c	unichar_is_valid	11	tested	sd_verified::utf8::unichar_is_valid	words_differential
 src/basic/utf8.c	utf16_encode_unichar	16	not-started
 src/basic/utf8.c	utf16_to_utf8	42	not-started
 src/basic/utf8.c	utf8_char_console_width	10	not-started
 src/basic/utf8.c	utf8_console_width	15	not-started
-src/basic/utf8.c	utf8_encode_unichar	29	tested	sd_unit_file::words::push_utf8	words_differential
+src/basic/utf8.c	utf8_encode_unichar	29	tested	sd_verified::utf8::push_utf8	words_differential
 src/basic/utf8.c	utf8_encoded_expected_len	15	not-started
 src/basic/utf8.c	utf8_encoded_to_unichar	37	not-started
-src/basic/utf8.c	utf8_encoded_valid_unichar_full	30	ported	sd_unit_file::lexer::char_len
+src/basic/utf8.c	utf8_encoded_valid_unichar_full	30	ported	sd_verified::utf8::char_len
 src/basic/utf8.c	utf8_escape_invalid	20	not-started
 src/basic/utf8.c	utf8_escape_non_printable_full	60	not-started
 src/basic/utf8.c	utf8_is_printable_newline	34	not-started
-src/basic/utf8.c	utf8_is_valid_n	14	partial	sd_unit_file::lexer::utf8_valid
+src/basic/utf8.c	utf8_is_valid_n	14	partial	sd_verified::utf8::utf8_valid
 src/basic/utf8.c	utf8_last_length	16	not-started
 src/basic/utf8.c	utf8_n_codepoints	13	not-started
 src/basic/utf8.c	utf8_to_ascii	22	not-started
@@ -2791,9 +2791,9 @@ src/basic/utf8.h	ascii_is_valid	3	not-started
 src/basic/utf8.h	utf16_is_surrogate	3	not-started
 src/basic/utf8.h	utf16_is_trailing_surrogate	3	not-started
 src/basic/utf8.h	utf16_surrogate_pair_to_unichar	3	not-started
-src/basic/utf8.h	utf8_encoded_valid_unichar	3	ported	sd_unit_file::lexer::char_len
+src/basic/utf8.h	utf8_encoded_valid_unichar	3	ported	sd_verified::utf8::char_len
 src/basic/utf8.h	utf8_escape_non_printable	3	not-started
-src/basic/utf8.h	utf8_is_valid	3	ported	sd_unit_file::lexer::utf8_valid
+src/basic/utf8.h	utf8_is_valid	3	ported	sd_verified::utf8::utf8_valid
 src/basic/virt.c	container_from_string	1	not-started
 src/basic/virt.c	cpu_known_features	40	not-started
 src/basic/virt.c	detect_container	105	not-started

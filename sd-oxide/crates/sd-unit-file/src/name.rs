@@ -75,9 +75,11 @@
     clippy::single_match
 )]
 
-use crate::escape::{self, hexchar, EscapeError};
+use crate::escape::{self, EscapeError};
+use sd_verified::bytes::{append, bytes_eq, find_last, tail_eq, to_vec};
+use sd_verified::hex::hexchar;
 use crate::path;
-use crate::resolve::{append, bytes_eq, find_last, name_template, parse, tail_eq, to_vec, type_of, Parts, Ty};
+use crate::resolve::{name_template, parse, type_of, Parts, Ty};
 use crate::siphash::siphash24_string;
 use crate::unit_type::UnitType;
 use std::fmt;
@@ -443,7 +445,7 @@ pub open spec fn hex_le_spec(h: u64, k: nat) -> Seq<u8>
     if k == 0 {
         Seq::empty()
     } else {
-        seq![escape::hexchar_spec(((h & 0xff) as u8) >> 4), escape::hexchar_spec(((h & 0xff) as u8) & 15)] + hex_le_spec(
+        seq![sd_verified::hex::hexchar_spec(((h & 0xff) as u8) >> 4), sd_verified::hex::hexchar_spec(((h & 0xff) as u8) & 15)] + hex_le_spec(
             h >> 8,
             (k - 1) as nat,
         )
@@ -452,7 +454,7 @@ pub open spec fn hex_le_spec(h: u64, k: nat) -> Seq<u8>
 
 /// `unit_name_hash_long()`, given the hash `h` of the name.
 pub open spec fn hash_long_spec(n: Seq<u8>, h: u64) -> Result<Seq<u8>, NameError> {
-    let dot = crate::resolve::rindex(n, b'.');
+    let dot = sd_verified::bytes::rindex(n, b'.');
     if n.len() < 256 {
         Err(NameError::HashNotNeeded)
     } else if dot < 0 || crate::resolve::type_spec(n.subrange(dot + 1, n.len() as int)) is None {
@@ -480,7 +482,7 @@ pub open spec fn mangle_byte(c: u8, glob: bool) -> Seq<u8> {
     ) {
         seq![c]
     } else {
-        seq![b'\\', b'x', escape::hexchar_spec(c >> 4), escape::hexchar_spec(c & 15)]
+        seq![b'\\', b'x', sd_verified::hex::hexchar_spec(c >> 4), sd_verified::hex::hexchar_spec(c & 15)]
     }
 }
 
@@ -564,7 +566,7 @@ pub open spec fn slice_valid_spec(n: Seq<u8>) -> bool {
 
 /// `slice_build_parent_slice()`: `None` for the root slice.
 pub open spec fn slice_parent_spec(s: Seq<u8>) -> Result<Option<Seq<u8>>, NameError> {
-    let dash = crate::resolve::rindex(s, b'-');
+    let dash = sd_verified::bytes::rindex(s, b'-');
     if !slice_valid_spec(s) {
         Err(NameError::InvalidName)
     } else if s == root_slice_spec() {
@@ -630,14 +632,14 @@ pub open spec fn pview(r: Result<Option<Vec<u8>>, NameError>) -> Result<Option<S
 /// What `rindex()` returns: the place of the last `c`.
 pub proof fn lemma_rindex(s: Seq<u8>, c: u8)
     ensures
-        -1 <= crate::resolve::rindex(s, c) < s.len(),
-        crate::resolve::rindex(s, c) >= 0 ==> s[crate::resolve::rindex(s, c)] == c,
-        forall|j: int| crate::resolve::rindex(s, c) < j < s.len() ==> #[trigger] s[j] != c,
+        -1 <= sd_verified::bytes::rindex(s, c) < s.len(),
+        sd_verified::bytes::rindex(s, c) >= 0 ==> s[sd_verified::bytes::rindex(s, c)] == c,
+        forall|j: int| sd_verified::bytes::rindex(s, c) < j < s.len() ==> #[trigger] s[j] != c,
     decreases s.len(),
 {
     if s.len() > 0 && s.last() != c {
         lemma_rindex(s.drop_last(), c);
-        assert forall|j: int| crate::resolve::rindex(s, c) < j < s.len() implies #[trigger] s[j] != c by {
+        assert forall|j: int| sd_verified::bytes::rindex(s, c) < j < s.len() implies #[trigger] s[j] != c by {
             if j < s.len() - 1 {
                 assert(s.drop_last()[j] == s[j]);
             }
@@ -648,11 +650,11 @@ pub proof fn lemma_rindex(s: Seq<u8>, c: u8)
 /// What `index()` returns: the place of the first `c`.
 pub proof fn lemma_index(s: Seq<u8>, c: u8)
     ensures
-        -1 <= crate::resolve::index(s, c) < s.len(),
-        crate::resolve::index(s, c) >= 0 ==> s[crate::resolve::index(s, c)] == c,
+        -1 <= sd_verified::bytes::index(s, c) < s.len(),
+        sd_verified::bytes::index(s, c) >= 0 ==> s[sd_verified::bytes::index(s, c)] == c,
         forall|j: int|
-            0 <= j < (if crate::resolve::index(s, c) >= 0 {
-                crate::resolve::index(s, c)
+            0 <= j < (if sd_verified::bytes::index(s, c) >= 0 {
+                sd_verified::bytes::index(s, c)
             } else {
                 s.len() as int
             }) ==> #[trigger] s[j] != c,
@@ -660,8 +662,8 @@ pub proof fn lemma_index(s: Seq<u8>, c: u8)
 {
     if s.len() > 0 {
         lemma_index(s.drop_last(), c);
-        let end = if crate::resolve::index(s, c) >= 0 {
-            crate::resolve::index(s, c)
+        let end = if sd_verified::bytes::index(s, c) >= 0 {
+            sd_verified::bytes::index(s, c)
         } else {
             s.len() as int
         };
@@ -703,13 +705,13 @@ pub proof fn lemma_grammar_plain(prefix: Seq<u8>, ty: Seq<u8>)
     assert forall|j: int| dot < j < n.len() implies #[trigger] n[j] != b'.' by {
         assert(n[j] == ty[j - dot - 1]);
     }
-    assert(crate::resolve::rindex(n, b'.') == dot);
+    assert(sd_verified::bytes::rindex(n, b'.') == dot);
     assert(n.subrange(dot + 1, n.len() as int) =~= ty);
     assert(n.subrange(0, dot) =~= prefix);
     lemma_index(prefix, b'@');
-    assert(crate::resolve::index(prefix, b'@') < 0) by {
-        if crate::resolve::index(prefix, b'@') >= 0 {
-            assert(in_charset_spec(Charset::Plain, prefix[crate::resolve::index(prefix, b'@')]));
+    assert(sd_verified::bytes::index(prefix, b'@') < 0) by {
+        if sd_verified::bytes::index(prefix, b'@') >= 0 {
+            assert(in_charset_spec(Charset::Plain, prefix[sd_verified::bytes::index(prefix, b'@')]));
         }
     }
     assert forall|j: int| 0 <= j < prefix.len() implies crate::resolve::valid_char_spec(#[trigger] prefix[j]) by {
@@ -750,7 +752,7 @@ pub proof fn lemma_grammar_at(prefix: Seq<u8>, instance: Seq<u8>, ty: Seq<u8>)
     assert forall|j: int| dot < j < n.len() implies #[trigger] n[j] != b'.' by {
         assert(n[j] == ty[j - dot - 1]);
     }
-    assert(crate::resolve::rindex(n, b'.') == dot);
+    assert(sd_verified::bytes::rindex(n, b'.') == dot);
     assert(n.subrange(dot + 1, n.len() as int) =~= ty);
     let head = n.subrange(0, dot);
     assert(head =~= prefix + seq![b'@'] + instance);
@@ -759,7 +761,7 @@ pub proof fn lemma_grammar_at(prefix: Seq<u8>, instance: Seq<u8>, ty: Seq<u8>)
     assert forall|j: int| 0 <= j < at implies #[trigger] head[j] != b'@' by {
         assert(in_charset_spec(Charset::Plain, prefix[j]));
     }
-    assert(crate::resolve::index(head, b'@') == at);
+    assert(sd_verified::bytes::index(head, b'@') == at);
     assert forall|j: int| 0 <= j < head.len() implies crate::resolve::valid_char_spec(#[trigger] head[j]) by {
         if j < at {
             assert(in_charset_spec(Charset::Plain, prefix[j]));
@@ -1395,7 +1397,7 @@ fn push_hex_le(out: &mut Vec<u8>, h: u64)
         let ghost rest = hex_le_spec(x >> 8, (8 - k - 1) as nat);
         out.push(hexchar(b >> 4));
         out.push(hexchar(b & 15));
-        assert(out@ + rest =~= before + (seq![escape::hexchar_spec(b >> 4), escape::hexchar_spec(b & 15)] + rest));
+        assert(out@ + rest =~= before + (seq![sd_verified::hex::hexchar_spec(b >> 4), sd_verified::hex::hexchar_spec(b & 15)] + rest));
         x = x >> 8;
         k += 1;
     }

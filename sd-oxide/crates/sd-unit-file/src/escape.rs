@@ -4,6 +4,9 @@
 //! and `unit_name_path_unescape()` in `src/basic/unit-name.c`, on byte
 //! strings.
 //!
+//! The loops over bytes and numbers this is built from (`hexchar()`,
+//! `unhexchar()`) are in the `sd-verified` crate, proved there.
+//!
 //! The code sits in `verus!` and is checked by [Verus]. A plain build erases
 //! the specifications and proofs. Verus proves, for all inputs:
 //!
@@ -32,6 +35,9 @@
 #![allow(clippy::indexing_slicing, clippy::manual_range_contains)]
 
 use crate::path;
+use sd_verified::hex::{hexchar, unhexchar};
+#[cfg(verus_keep_ghost)]
+use sd_verified::hex::{hexchar_spec, lemma_nibbles, unhexchar_spec};
 use vstd::prelude::*;
 
 verus! {
@@ -58,28 +64,6 @@ pub open spec fn passes_through_spec(c: u8) -> bool {
 /// The only bytes an escaped string is made of: `[A-Za-z0-9:_.\\-]`.
 pub open spec fn allowed(c: u8) -> bool {
     passes_through_spec(c) || c == b'-' || c == b'\\'
-}
-
-/// The lower-case hex digit for a value below 16.
-pub open spec fn hexchar_spec(n: u8) -> u8 {
-    if n < 10 {
-        (b'0' + n) as u8
-    } else {
-        (b'a' + n - 10) as u8
-    }
-}
-
-/// The value of a hex digit of either case.
-pub open spec fn unhexchar_spec(c: u8) -> Option<u8> {
-    if b'0' <= c <= b'9' {
-        Some((c - b'0') as u8)
-    } else if b'a' <= c <= b'f' {
-        Some((c - b'a' + 10) as u8)
-    } else if b'A' <= c <= b'F' {
-        Some((c - b'A' + 10) as u8)
-    } else {
-        None
-    }
 }
 
 /// How one byte is escaped. `first` says it is the first byte of the string.
@@ -195,17 +179,6 @@ pub open spec fn path_unescape_spec(e: Seq<u8>) -> Option<Seq<u8>> {
 // ---------------------------------------------------------------------------
 // Theorems about the specification.
 // ---------------------------------------------------------------------------
-
-proof fn lemma_nibbles(c: u8)
-    ensures
-        c >> 4 < 16,
-        c & 15 < 16,
-        ((c >> 4) << 4) | (c & 15) == c,
-{
-    assert(c >> 4 < 16) by (bit_vector);
-    assert(c & 15 < 16) by (bit_vector);
-    assert(((c >> 4) << 4) | (c & 15) == c) by (bit_vector);
-}
 
 /// Unescaping undoes escaping: `unescape(escape(x)) == x` for every string
 /// without NUL.
@@ -373,38 +346,6 @@ fn passes_through(c: u8) -> (r: bool)
 {
     (b'a' <= c && c <= b'z') || (b'A' <= c && c <= b'Z') || (b'0' <= c && c <= b'9')
         || c == b':' || c == b'_' || c == b'.'
-}
-
-/// `hexchar()` for a value below 16.
-// port: src/basic/hexdecoct.c hexchar tested=escape_differential
-pub(crate) fn hexchar(n: u8) -> (r: u8)
-    requires
-        n < 16,
-    ensures
-        r == hexchar_spec(n),
-{
-    if n < 10 {
-        b'0' + n
-    } else {
-        b'a' + (n - 10)
-    }
-}
-
-/// `unhexchar()`.
-// port: src/basic/hexdecoct.c unhexchar tested=escape_differential
-fn unhexchar(c: u8) -> (r: Option<u8>)
-    ensures
-        r == unhexchar_spec(c),
-{
-    if b'0' <= c && c <= b'9' {
-        Some(c - b'0')
-    } else if b'a' <= c && c <= b'f' {
-        Some(c - b'a' + 10)
-    } else if b'A' <= c && c <= b'F' {
-        Some(c - b'A' + 10)
-    } else {
-        None
-    }
 }
 
 /// `unit_name_escape()`: `/` becomes `-`, a leading `.` and everything

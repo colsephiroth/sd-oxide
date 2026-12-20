@@ -284,7 +284,7 @@ pub open spec fn until(s: Seq<u8>, c: u8) -> Seq<u8>
 
 /// What follows the last `c` in `s`, all of it when there is none.
 pub open spec fn after_last(s: Seq<u8>, c: u8) -> Seq<u8> {
-    let r = resolve::rindex(s, c);
+    let r = sd_verified::bytes::rindex(s, c);
     if r < 0 {
         s
     } else {
@@ -982,7 +982,7 @@ fn is_none_name(s: &[u8]) -> (r: bool)
 {
     let none: [u8; 6] = [b'(', b'n', b'o', b'n', b'e', b')'];
     assert(none@ =~= s_none());
-    resolve::bytes_eq(s, none.as_slice())
+    sd_verified::bytes::bytes_eq(s, none.as_slice())
 }
 
 fn run_dir() -> (v: Vec<u8>)
@@ -1078,7 +1078,7 @@ fn take_after_last(s: &[u8], c: u8) -> (v: Vec<u8>)
 /// The last `c` in `s`.
 fn find_last(s: &[u8], c: u8) -> (r: Option<usize>)
     ensures
-        resolve::opt_int(r) == resolve::rindex(s@, c),
+        sd_verified::bytes::opt_int(r) == sd_verified::bytes::rindex(s@, c),
         r matches Some(i) ==> i < s.len(),
 {
     let mut r = None;
@@ -1087,7 +1087,7 @@ fn find_last(s: &[u8], c: u8) -> (r: Option<usize>)
     while i < s.len()
         invariant
             i <= s.len(),
-            resolve::opt_int(r) == resolve::rindex(s@.subrange(0, i as int), c),
+            sd_verified::bytes::opt_int(r) == sd_verified::bytes::rindex(s@.subrange(0, i as int), c),
             r matches Some(j) ==> j < i,
         decreases s.len() - i,
     {

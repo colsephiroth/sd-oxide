@@ -366,7 +366,7 @@ pub fn parse_exec(rvalue: &[u8], scope: Scope, facts: &Facts) -> (r: ExecLine)
                 };
                 // Empty path, special characters, a directory, or neither
                 // a valid executable name nor an absolute path.
-                if exe.len() == 0 || !lexer::utf8_valid(exe.as_slice()) || !lexer::string_is_safe(exe.as_slice())
+                if exe.len() == 0 || !sd_verified::utf8::utf8_valid(exe.as_slice()) || !lexer::string_is_safe(exe.as_slice())
                     || implies_directory(exe.as_slice()) || !filename_or_absolute_path_is_valid(
                     exe.as_slice(),
                 ) {
@@ -401,12 +401,12 @@ pub fn parse_exec(rvalue: &[u8], scope: Scope, facts: &Facts) -> (r: ExecLine)
                 }
                 match parse::exec_separator(rvalue, i) {
                     Separator::Semicolon => {
-                        p = Some(parse::skip_blanks(rvalue, i + 1));
+                        p = Some(sd_verified::ascii::skip_blanks(rvalue, i + 1));
                         semicolon = true;
                         break ;
                     },
                     Separator::Escaped => {
-                        p = Some(parse::skip_blanks(rvalue, i + 2));
+                        p = Some(sd_verified::ascii::skip_blanks(rvalue, i + 2));
                         args.push(vec![b';']);
                     },
                     Separator::No => {

@@ -9,6 +9,11 @@ unchanged, and serves as read-only reference: source, tests and fuzz corpora.
 
 ## Layout
 
+- `crates/sd-verified`: verified primitives that the other crates share,
+  and nothing about unit files: byte strings (`bytes.rs`: compare, copy,
+  append, search), ASCII classes, case and stripping (`ascii.rs`), hex
+  digits (`hex.rs`), `strtoull()` (`num.rs`) and UTF-8 (`utf8.rs`). Each
+  is written in `verus!` and proved once; each header says what is proved.
 - `crates/sd-unit-file`: library for the unit file syntax layer. Lexer
   (`lexer.rs`, follows `src/shared/conf-parser.c`), unit names: validation,
   templates and instances, names from paths, mangling, slices (`name.rs`,
@@ -36,7 +41,8 @@ unchanged, and serves as read-only reference: source, tests and fuzz corpora.
   verified with Verus; follows `src/core/load-fragment.c`,
   `src/shared/conf-parser.c`, `src/core/unit.c` and `src/core/service.c`).
   The header of `settings.rs` says which keys are read and which are not.
-  One dependency, `vstd`, which erases the Verus annotations in a plain build.
+  Dependencies: `sd-verified`, and `vstd`, which erases the Verus
+  annotations in a plain build.
 - `crates/sd-unit`: CLI. `sd-unit show FILE`, `sd-unit lex FILE...`,
   `sd-unit escape [-p] [-u] STRING...`, `sd-unit name NAME...`,
   `sd-unit unit-paths`, `sd-unit unit-files`, `sd-unit resolve NAME...`
@@ -156,6 +162,16 @@ to install with rustup), then:
 
 It takes about six seconds. A change to the code inside `verus!` must keep this
 passing as well as `cargo test`.
+
+The script checks the crates one after the other, in the order of their
+dependencies. This release ships `cargo verus`, but the script uses Verus
+directly, which needs no cargo registry for the Verus toolchain: a crate
+that others build on is verified with `--export target/verus/NAME.vir
+--compile --out-dir target/verus`, which writes its specifications and an
+`.rlib`, and a crate that uses it is verified with `--import
+NAME=target/verus/NAME.vir --extern NAME=target/verus/libNAME.rlib`. Verus
+prints one result line per crate and the script a last line with the sum,
+which is the number `tools/progress.py` records.
 
 ## Progress numbers
 
