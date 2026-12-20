@@ -1,0 +1,42 @@
+Candidate fix for upstream-issues.md #20, against systemd main at d478e6a6fd (2026-12-20).
+Not sent upstream. Checked with 20-watchdog-usec-before-start.sh (absent after the patch); no unit test. A stopped service still reports the value of its last start.
+
+diff --git a/src/core/dbus-service.c b/src/core/dbus-service.c
+index f318f0c8b2..c133fe9ae9 100644
+--- a/src/core/dbus-service.c
++++ b/src/core/dbus-service.c
+@@ -43,7 +43,33 @@ static BUS_DEFINE_PROPERTY_GET_ENUM(property_get_emergency_action, emergency_act
+ static BUS_DEFINE_PROPERTY_GET2(property_get_notify_access, "s", Service, service_get_notify_access, notify_access_to_string);
+ static BUS_DEFINE_PROPERTY_GET(property_get_restart_usec_next, "t", Service, service_restart_usec_next);
+ static BUS_DEFINE_PROPERTY_GET(property_get_timeout_abort_usec, "t", Service, service_timeout_abort_usec);
+-static BUS_DEFINE_PROPERTY_GET(property_get_watchdog_usec, "t", Service, service_get_watchdog_usec);
++
++static int property_get_watchdog_usec(
++                sd_bus *bus,
++                const char *path,
++                const char *interface,
++                const char *property,
++                sd_bus_message *reply,
++                void *userdata,
++                sd_bus_error *reterr_error) {
++
++        Service *s = ASSERT_PTR(userdata);
++        usec_t t;
++
++        assert(bus);
++        assert(reply);
++
++        /* watchdog_original_usec is a copy of watchdog_usec made when the service is started. Until
++         * then, report what is configured rather than the initial USEC_INFINITY. */
++        if (s->watchdog_override_enable)
++                t = s->watchdog_override_usec;
++        else if (s->watchdog_original_usec != USEC_INFINITY)
++                t = s->watchdog_original_usec;
++        else
++                t = s->watchdog_usec;
++
++        return sd_bus_message_append(reply, "t", t);
++}
+ static BUS_DEFINE_PROPERTY_GET_ENUM(property_get_timeout_failure_mode, service_timeout_failure_mode, ServiceTimeoutFailureMode);
+ 
+ static int property_get_open_files(

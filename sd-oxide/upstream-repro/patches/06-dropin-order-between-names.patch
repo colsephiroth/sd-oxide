@@ -1,0 +1,52 @@
+Candidate fix for upstream-issues.md #6, against systemd main at d478e6a6fd (2026-12-20).
+Not sent upstream. Checked with 06-dropin-order-between-names.sh (absent after the patch); no unit test.
+
+diff --git a/src/shared/dropin.c b/src/shared/dropin.c
+index 1700890bef..3f0fe04227 100644
+--- a/src/shared/dropin.c
++++ b/src/shared/dropin.c
+@@ -358,18 +358,28 @@ static int unit_file_find_dropin_dirs(
+                 char ***ret) {
+ 
+         _cleanup_strv_free_ char **dirs = NULL;
++        _cleanup_free_ const char **sorted = NULL;
++        size_t n_sorted = 0;
+         const char *n;
++        int r;
+ 
+         assert(ret);
+ 
+         if (name)
+                 (void) unit_file_find_dirs(original_root, unit_path_cache, lookup_path, name, dir_suffix, resolve, &dirs);
+ 
+-        SET_FOREACH(n, aliases)
+-                (void) unit_file_find_dirs(original_root, unit_path_cache, lookup_path, n, dir_suffix, resolve, &dirs);
++        /* The order of the directories decides which of two drop-ins of the same file name is used,
++         * hence do not leave it to the hash order of the set, which differs from one process to the
++         * next. */
++        r = set_dump_sorted((Set*) aliases, (void***) &sorted, &n_sorted);
++        if (r < 0)
++                return r;
++
++        FOREACH_ARRAY(a, sorted, n_sorted)
++                (void) unit_file_find_dirs(original_root, unit_path_cache, lookup_path, *a, dir_suffix, resolve, &dirs);
+ 
+         /* All the names in the unit are of the same type so just grab one. */
+-        n = name ?: (const char*) set_first(aliases);
++        n = name ?: (n_sorted > 0 ? sorted[0] : NULL);
+         if (n) {
+                 UnitType type = _UNIT_TYPE_INVALID;
+ 
+diff --git a/src/systemctl/systemctl-util.c b/src/systemctl/systemctl-util.c
+index 43ab0a3a90..45c71790df 100644
+--- a/src/systemctl/systemctl-util.c
++++ b/src/systemctl/systemctl-util.c
+@@ -609,7 +609,7 @@ int unit_find_paths(
+                 if (ret_dropin_paths) {
+                         r = unit_file_find_dropin_paths(arg_root, lp->search_path, /* unit_path_cache= */ NULL,
+                                                         ".d", ".conf",
+-                                                        /* name= */ NULL, names, &dropins);
++                                                        unit_name, names, &dropins);
+                         if (r < 0)
+                                 return r;
+                 }
