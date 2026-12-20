@@ -364,6 +364,7 @@ through `malloc()`.
     tools/progress.py --check     # annotations, port map and property list agree with the code
     tools/progress.py --write     # regenerate port-map.tsv
     tools/progress.py --functions # every Rust function and how it counts
+    tools/progress.py --api       # every exported symbol of libsystemd.so.0 with its API and status
 
 **Converted** is the share of upstream's C code, at v263, that has a Rust
 port, in lines of code per function.
@@ -463,5 +464,52 @@ port, in lines of code per function.
 - The numbers hold only if the proofs pass. With `$VERUS` set the script
   runs `tools/verus.sh` and records `"verus":"ok N verified"` with
   Verus's own count, or `failed`; without it the row says `unchecked`.
+
+**The libsystemd track** has the same two numbers for a second, separate
+scope: the public library `libsystemd.so.0`. The summary prints them after
+the ones above, `tools/stats.sh` records them as a second `converted` row
+(corpus `upstream v263 public libsystemd.so.0`), a second `verified` row
+(corpus `sd-oxide libsystemd crates`) and one `exported-api` row per API,
+and its port map is `port-map-libsystemd.tsv`, in the format of
+`port-map.tsv`.
+
+- In scope: every `.c` and `.h` file of `src/libsystemd` (tests left out
+  as above), and the sources outside it that the exported symbols need,
+  each with the header of its name. Those are
+  `tools/libsystemd-public-scope.txt`, derived from the build: the library
+  is linked from all of `libsystemd_static.a` and what that needs of
+  `libbasic.a` (the objects of `src/basic` and `src/fundamental`) and
+  `libc-wrapper.a` (`src/libc`); starting from the 27 objects that define
+  the 910 symbols of `src/libsystemd/libsystemd.sym`, undefined symbols
+  are followed to the objects that define them, one object at a time. That
+  reaches 68 of the 79 objects of libsystemd, 113 of the 135 of libbasic
+  (108 sources of `src/basic`, 4 of `src/fundamental`, one object the
+  build generates) and 10 of the 17 of libc-wrapper: 190 sources.
+  `tools/progress.py --public-libsystemd-scope BUILD` recomputes the file.
+  The 11 libsystemd sources not reached (`sd-network`, `sd-resolve`,
+  journal verification and a few more, none of which exports a symbol)
+  are in the scope all the same, as part of `src/libsystemd`.
+- At v263 that is 5491 functions and 98433 lines in 288 files with
+  functions. The two scopes overlap: 5102 of those functions (90345 lines)
+  are rows of `port-map.tsv` as well, and a function in both counts in
+  both, with the same status. What only this scope has is 41 files of
+  `src/libsystemd` that PID 1 does not reach, and `src/libc`, whose
+  syscall wrappers are almost all defined by a macro and so are not rows.
+- An annotation may name a function of either scope. The swapped set is
+  one set for both (`swapped_functions()` in the script).
+- The summary also lists the exported symbols by API, which is the
+  directory of `src/libsystemd` whose file defines the function
+  (`sd-daemon`, `sd-id128`, `sd-bus`, ...): how many are exported, and of
+  those ported, tested and swapped. Three of the 910 symbols are not rows
+  of the port map and can only count as exported: the variable
+  `sd_bus_object_vtable_format`, and `sd_json_variant_type_to_string()`
+  and `_from_string()`, which a macro defines.
+- Verified, for this track, is counted over the Rust the library is made
+  of: every module of the crates in `LIBSYSTEMD_TRACK_CRATES`
+  (`crates/libsystemd`) and the modules of the other crates that they
+  name (`sd_verified::hex`), followed through those crates
+  (`crate::bytes`). The levels are the ones above; the properties are
+  counted once, for all crates. Until the crate exists the figures are
+  zero.
 
 Licence: LGPL-2.1-or-later, see `LICENSE.LGPL2.1` at the repository root.
