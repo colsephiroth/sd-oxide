@@ -63,6 +63,6 @@ Run from `sd-oxide/`:
   `tested=TEST` where that holds); after adding or changing one, run
   `tools/progress.py --write` and commit `port-map.tsv`. A property proved
   in `verus!` that stands apart from the code goes into
-  `docs/properties.md`. The README section "Progress numbers" has the rules.
+  `docs/properties/<module>.md`. The README section "Progress numbers" has the rules.
 - `tools/stats.sh`: appends this run's numbers to `stats/history.jsonl`. Run it
   when a change affects results, and commit the new lines with the change.

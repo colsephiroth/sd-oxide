@@ -242,7 +242,7 @@ port, in lines of code per function.
   `unwrap` justified and every loop finite. Executable code in `verus!`
   that Verus does not check counts as not verified, like code outside.
 - *Independent property*: the function is also covered by a proved row of
-  `docs/properties.md`. That file lists, per module, properties that can
+  `docs/properties/`. Its files list, one per module, properties that can
   be judged without reading the code (round trips, bounds, "no
   duplicates", "sorted and nothing lost"), each with its source in
   upstream's documentation or `code only`, the lemma or `ensures` clause
@@ -251,15 +251,17 @@ port, in lines of code per function.
   proved row is checked by Verus without `assume` or `admit`, and that
   each covered function is tied to the lemma through a spec fn in its
   postcondition. Whether a property is worth the name is for a reader of
-  that file to judge; the script cannot.
+  those files to judge; the script cannot. `docs/properties/README.md`
+  explains the columns and has an index with the counts per module, which
+  `--write` generates and `--check` verifies. A `trusted` row names a
+  function whose contract Verus takes on trust; it covers nothing.
 - *Mirror spec* is a third, weaker figure: the function's `ensures` calls
   a spec fn of the crate. Most of those specifications restate upstream's
   algorithm step by step, so this says "the code does what the
   transcription says" and no more. It is recorded but is not the
   headline.
 - The numbers hold only if the proofs pass. With `$VERUS` set the script
-  runs `tools/verus.sh` and records `"verus":"ok N verified"`, after
-  comparing N with the number of functions and solver assertions it
-  expects Verus to check; without it the row says `unchecked`.
+  runs `tools/verus.sh` and records `"verus":"ok N verified"` with
+  Verus's own count, or `failed`; without it the row says `unchecked`.
 
 Licence: LGPL-2.1-or-later, see `LICENSE.LGPL2.1` at the repository root.

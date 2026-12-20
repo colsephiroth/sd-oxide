@@ -426,8 +426,8 @@ entries at the end.
   an error), and no word made of a quoted and an unquoted part.
 - **Status:** confirmed against 263 (`extract_first_word()` from the 263
   build, flags `EXTRACT_UNQUOTE`). The code is probably what is meant (shell
-  behaviour); the man page is stricter than the code. `docs/properties.md`,
-  words, has it as contradicted.
+  behaviour); the man page is stricter than the code. `docs/properties/words.md`
+  has it as contradicted.
 
 ## 26. systemd.syntax(7) says a line ending in a backslash is continued; one ending in two is not
 
@@ -446,7 +446,7 @@ entries at the end.
   continuation; its Quoting section only says "any backslashes should be
   doubled".
 - **Status:** confirmed against 263. A gap in the documentation, not a bug
-  in the code. `docs/properties.md`, lexer, has it as contradicted;
+  in the code. `docs/properties/lexer.md` has it as contradicted;
   `lexer::lemma_escaped` proves the odd/even rule for our port.
 
 ## 27. systemd.unit(5) calls unit name escaping "fully reversible" and its results "valid unit names"; the empty string and relative paths are neither
@@ -470,4 +470,4 @@ entries at the end.
 - **Status:** confirmed against 263 (`systemd-escape`). Documentation only;
   the tool knows. What does hold is proved: `escape::lemma_roundtrip`,
   `escape::lemma_path_roundtrip` and `name::lemma_escape_is_prefix` in
-  `docs/properties.md`.
+  `docs/properties/escape.md`.

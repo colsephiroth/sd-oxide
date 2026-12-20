@@ -6,7 +6,7 @@ much of our Rust is verified.
   tools/progress.py             print both summaries
   tools/progress.py --write     regenerate port-map.tsv
   tools/progress.py --check     fail if port-map.tsv is out of date, an
-                                annotation is wrong, or docs/properties.md
+                                annotation is wrong, or docs/properties/
                                 names something that is not there or not
                                 proved
   tools/progress.py --json      one JSON object per metric, for stats.sh
@@ -51,7 +51,9 @@ TOOLS = os.path.dirname(os.path.abspath(__file__))
 OXIDE = os.path.dirname(TOOLS)
 ROOT = os.path.dirname(OXIDE)
 PORT_MAP = os.path.join(OXIDE, "port-map.tsv")
-PROPERTIES = os.path.join(OXIDE, "docs", "properties.md")
+PROPERTIES = os.path.join(OXIDE, "docs", "properties")
+INDEX_BEGIN = "<!-- index: written by tools/progress.py --write -->"
+INDEX_END = "<!-- end of index -->"
 LIBSYSTEMD_SCOPE = os.path.join(TOOLS, "libsystemd-scope.txt")
 
 # ---------------------------------------------------------------------------
@@ -603,7 +605,7 @@ class RustFn:
 
     def level(self, covered, spec_names):
         """0: not checked by Verus. 1: checked, so proved not to panic.
-        2: and an independent property of docs/properties.md covers it.
+        2: and an independent property of docs/properties/ covers it.
         The second value says whether the postcondition calls a spec fn
         of the crate, the "mirror spec" count."""
         if self.mode != "exec" or self.test:
@@ -908,12 +910,12 @@ def rust_files():
     return files
 
 
-STATUSES = ("proved", "stated", "wanted", "contradicted")
+STATUSES = ("proved", "stated", "wanted", "contradicted", "trusted")
 
 
 def properties(files):
-    """The rows of docs/properties.md, the functions its proved rows cover,
-    and what is wrong with it.
+    """The rows of docs/properties/<module>.md, the functions their proved
+    rows cover, and what is wrong with them.
 
     A row is `| property | source | proved by | covers | status |` with
     item paths in backticks, relative to the sd_unit_file crate. "Proved
@@ -921,7 +923,9 @@ def properties(files):
     is in the function's own ensures clause). A proved row is accepted when
     each of them is checked by Verus, and each covered function either is
     one of them or has a postcondition built on a spec fn that one of the
-    proof functions talks about."""
+    proof functions talks about. A trusted row is the opposite of a proof:
+    it names a function with a contract that Verus takes on trust
+    (`external_body`), so that what the proofs lean on is listed."""
     by_item = {}
     for rf in files:
         for f in rf.fns:
@@ -942,19 +946,23 @@ def properties(files):
         return seen
 
     rows, errors, covered = [], [], set()
+    modules = {"::".join(rf.module) for rf in files if rf.crate == "sd_unit_file" and rf.module}
     try:
-        with open(PROPERTIES, encoding="utf-8") as f:
-            text = f.read().split("\n")
+        names = sorted(n for n in os.listdir(PROPERTIES) if n.endswith(".md") and n != "README.md")
     except FileNotFoundError:
-        return rows, covered, ["docs/properties.md is missing"]
-    section = ""
-    for number, line in enumerate(text, 1):
-        if line.startswith("## "):
-            section = line[3:].strip()
+        return rows, covered, ["docs/properties/ is missing"]
+    text = []
+    for n in names:
+        if n[:-3] not in modules:
+            errors.append("docs/properties/%s: no module `%s` in the sd_unit_file crate" % (n, n[:-3]))
+        with open(os.path.join(PROPERTIES, n), encoding="utf-8") as f:
+            text += [(n, k, line) for k, line in enumerate(f.read().split("\n"), 1)]
+    for name, number, line in text:
+        section = name[:-3]
         cells = [c.strip() for c in re.split(r"(?<!\\)\|", line)[1:-1]] if line.startswith("|") else []
         if not cells or cells[-1] == "Status" or set(cells[-1]) <= set("-: "):
             continue
-        where = "docs/properties.md:%d" % number
+        where = "docs/properties/%s:%d" % (name, number)
         if len(cells) != 5:
             errors.append("%s: a row has five cells: property, source, proved by, covers, status" % where)
             continue
@@ -983,6 +991,15 @@ def properties(files):
         if status in ("wanted", "contradicted"):
             if provers:
                 errors.append("%s: a %s property has no proof" % (where, status))
+            continue
+        if status == "trusted":
+            if provers:
+                errors.append("%s: a trusted property has no proof" % where)
+            if not covers:
+                errors.append("%s: a trusted property names the function that is trusted" % where)
+            for f in covers:
+                if f.checked() or not f.has_ensures:
+                    errors.append("%s: `%s` is not a function with a contract that Verus takes on trust" % (where, f.name))
             continue
         if not provers or not covers:
             errors.append("%s: a %s property names what proves it and what it covers" % (where, status))
@@ -1013,6 +1030,30 @@ def properties(files):
         if ok:
             covered.update(f.item for f in covers)
     return rows, covered, errors
+
+
+def property_index(rows):
+    """The index table of docs/properties/README.md."""
+    out = ["| Module | proved | stated | wanted | contradicted | trusted |", "|---|---|---|---|---|---|"]
+    total = dict.fromkeys(STATUSES, 0)
+    for section in sorted({r["section"] for r in rows}):
+        n = {st: sum(1 for r in rows if r["section"] == section and r["status"] == st) for st in STATUSES}
+        for st in STATUSES:
+            total[st] += n[st]
+        out.append("| [%s](%s.md) | %s |" % (section, section, " | ".join(str(n[st]) for st in STATUSES)))
+    out.append("| all | %s |" % " | ".join(str(total[st]) for st in STATUSES))
+    return out
+
+
+def index_parts():
+    """docs/properties/README.md as (before, index lines, after), or None."""
+    try:
+        with open(os.path.join(PROPERTIES, "README.md"), encoding="utf-8") as f:
+            lines = f.read().split("\n")
+        a, b = lines.index(INDEX_BEGIN), lines.index(INDEX_END)
+    except (FileNotFoundError, ValueError):
+        return None
+    return lines[:a + 1], lines[a + 1:b], lines[b:]
 
 
 def verified(files, covered):
@@ -1210,22 +1251,17 @@ def unannotated(files):
 
 
 def run_verus(files):
-    """"unchecked" without $VERUS, else what tools/verus.sh said. The count
-    Verus reports is compared with what the scanner expects it to check:
-    every spec and proof function, every exec function without an escape,
-    and every assertion handed to a separate solver."""
+    """"unchecked" without $VERUS, else what tools/verus.sh said: "ok N
+    verified" or "failed". N is Verus's own count of what it checked
+    (functions with something to prove, constants, derived impls, separate
+    solver assertions); the script does not predict it."""
     if not os.environ.get("VERUS"):
         return "unchecked"
     run = subprocess.run([os.path.join(TOOLS, "verus.sh")], capture_output=True, text=True)
     m = re.search(r"verification results:: (\d+) verified, (\d+) errors", run.stdout + run.stderr)
     if not m or run.returncode != 0 or m.group(2) != "0":
         return "failed" + (" %s errors" % m.group(2) if m else "")
-    fns = [f for rf in files if rf.crate == "sd_unit_file" for f in rf.fns if f.in_verus and not f.test]
-    expected = sum(1 for f in fns if f.mode != "exec" or f.checked()) + sum(f.solver_asserts for f in fns)
-    status = "ok %s verified" % m.group(1)
-    if expected != int(m.group(1)):
-        status += " but the scanner expected %d" % expected
-    return status
+    return "ok %s verified" % m.group(1)
 
 
 def percent(part, whole):
@@ -1272,6 +1308,7 @@ def summary(as_json):
             ("properties_proved_documented", tally("proved", True)),
             ("properties_wanted", tally("wanted") + tally("stated")),
             ("properties_contradicted", tally("contradicted")),
+            ("properties_trusted", tally("trusted")),
             ("panic_free_percent", percent(count["panic_free"], count["exec"])),
             ("property_percent", percent(count["property"], count["exec"])),
             ("mirror_spec_percent", percent(count["mirror"], count["exec"])),
@@ -1298,8 +1335,8 @@ def summary(as_json):
         count["property"], fn["property"], percent(count["property"], count["exec"])))
     print("  (matches a mirror spec:    %6d lines in %d functions, %.2f%%: the ensures calls a spec fn)" % (
         count["mirror"], fn["mirror"], percent(count["mirror"], count["exec"])))
-    print("  properties: %d proved (%d from upstream's documentation), %d stated or wanted, %d documented but contradicted by the code" % (
-        tally("proved"), tally("proved", True), tally("wanted") + tally("stated"), tally("contradicted")))
+    print("  properties: %d proved (%d from upstream's documentation), %d stated or wanted, %d documented but contradicted by the code, %d trusted" % (
+        tally("proved"), tally("proved", True), tally("wanted") + tally("stated"), tally("contradicted"), tally("trusted")))
     print("  in verus!, not checked:    %6d lines" % count["in_verus_unchecked"])
     print("  outside verus!:            %6d lines" % count["outside_verus"])
     print("  not counted: %d lines of specification and proof (%d spec fns, %d proof fns), %d of declarations, %d of tests" % (
@@ -1316,7 +1353,13 @@ def check():
     files = rust_files()
     table, _ = upstream_functions()
     rows, errors = port_map(files, table)
-    errors += properties(files)[2]
+    prop_rows, _, prop_errors = properties(files)
+    errors += prop_errors
+    parts = index_parts()
+    if parts is None:
+        errors.append("docs/properties/README.md is missing, or has no index between its two marker lines")
+    elif parts[1] != property_index(prop_rows):
+        errors.append("the index of docs/properties/README.md is out of date: run tools/progress.py --write")
     try:
         with open(PORT_MAP) as f:
             current = f.read()
@@ -1339,6 +1382,13 @@ def write():
         return 1
     with open(PORT_MAP, "w") as f:
         f.write(render_map(rows))
+    parts = index_parts()
+    if parts is None:
+        print("error: docs/properties/README.md is missing, or has no index between its two marker lines",
+              file=sys.stderr)
+        return 1
+    with open(os.path.join(PROPERTIES, "README.md"), "w", encoding="utf-8") as f:
+        f.write("\n".join(parts[0] + property_index(properties(files)[0]) + parts[2]))
     return 0
 
 
