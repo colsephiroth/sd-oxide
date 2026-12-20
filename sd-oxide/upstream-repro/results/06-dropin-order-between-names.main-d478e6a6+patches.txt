@@ -1,0 +1,46 @@
+# 06-dropin-order-between-names.sh
+# build under test: /home/claude/upstream-main-patched/build
+# systemd-analyze --version: systemd 264 (264~devel-gd478e6a)
+# scratch directory: /tmp/claude-1000/repro/sd-repro.MjY4I4 (printed as $S below)
+# SYSTEMD_UNIT_PATH=$S/units:$S/run-units
+$ find $S/units $S/run-units -mindepth 1 -name \[abct\]\* \( -type l -printf %p\ -\>\ %l\\n -o -print \)
+$S/units/basic.target
+$S/units/a.service
+$S/units/b.service -> a.service
+$S/units/c.service -> a.service
+$S/units/b.service.d
+$S/units/c.service.d
+$S/units/t@.service
+$S/units/t@zz.service.d
+$S/run-units/t@.service.d
+[exit status 0]
+$ grep -r Description= $S/units/b.service.d $S/units/c.service.d $S/units/t@zz.service.d $S/run-units
+$S/units/b.service.d/10-x.conf:Description=drop-in of b.service
+$S/units/c.service.d/10-x.conf:Description=drop-in of c.service
+$S/units/t@zz.service.d/50-z.conf:Description=drop-in of the instance, first directory
+$S/run-units/t@.service.d/50-z.conf:Description=drop-in of the template, second directory
+[exit status 0]
+# one run, to show the output:
+$ $BUILD/systemctl --global cat b.service
+# $S/units/a.service
+[Service]
+ExecStart=/bin/true
+
+# $S/units/b.service.d/10-x.conf
+[Unit]
+Description=drop-in of b.service
+[exit status 0]
+# case 1, the manager: a.service, whose aliases b.service and c.service each have a 10-x.conf
+$ for i in $(seq 40); do $BUILD/systemd --user --test | sed -n '/→ Unit a.service:/,/Description:/p' | tail -n1; done | sort | uniq -c
+     40 		Description: drop-in of b.service
+# control, the manager: an instance and its template each have a 50-z.conf; the instance's wins every time
+$ for i in $(seq 40); do $BUILD/systemd --user --test | sed -n '/→ Unit t@zz.service:/,/Description:/p' | tail -n1; done | sort | uniq -c
+     40 		Description: drop-in of the instance, first directory
+# case 2, systemctl without a manager, the same instance: systemd.unit(5) has the instance's directory first
+$ for i in $(seq 40); do $BUILD/systemctl --global cat t@zz.service | grep '^Description='; done | sort | uniq -c
+     40 Description=drop-in of the instance, first directory
+# case 3, systemctl without a manager, the aliases of case 1
+$ for i in $(seq 40); do $BUILD/systemctl --global cat b.service | grep '^Description='; done | sort | uniq -c
+     40 Description=drop-in of b.service
+# absent: 40 runs of each command gave one answer
+RESULT: absent

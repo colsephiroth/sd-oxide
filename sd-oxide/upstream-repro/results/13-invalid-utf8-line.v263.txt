@@ -1,0 +1,44 @@
+# 13-invalid-utf8-line.sh
+# build under test: /home/claude/systemd-evidence/build-v263
+# systemd-analyze --version: systemd 263 (263-ga9cc41f)
+# scratch directory: /tmp/claude-1000/repro/sd-repro.J3kj5T (printed as $S below)
+--- units/latin1.service (cat -v)
+[Unit]
+Description=cafM-i
+[Service]
+ExecStart=/bin/true
+---
+--- units/control.service (cat -v)
+[Unit]
+Description cafM-CM-)
+nonsense
+[Service]
+ExecStart=/bin/true
+---
+# M-i is the byte 0xe9, e acute in ISO 8859-1; M-CM-) is the same letter in UTF-8.
+# control: lines that parse_line() cannot use are ignored one by one, the unit loads
+$ $BUILD/systemd-analyze --user verify control.service
+$S/units/control.service:2: Missing '=', ignoring line.
+$S/units/control.service:3: Missing '=', ignoring line.
+[exit status 0]
+# a line that is not valid UTF-8:
+$ $BUILD/systemd-analyze --user verify latin1.service
+$S/units/latin1.service:2: String is not UTF-8 clean, ignoring assignment: Description=caf�
+Unit latin1.service failed to load properly, please adjust/correct and reload service manager: Invalid argument
+[exit status 1]
+# load states:
+$ $BUILD/systemd --user --test   # log, then the dump cut down to the sections and lines shown
+$S/units/control.service:2: Missing '=', ignoring line.
+$S/units/control.service:3: Missing '=', ignoring line.
+$S/units/latin1.service:2: String is not UTF-8 clean, ignoring assignment: Description=caf�
+latin1.service: Cannot add dependency job, ignoring: Unit latin1.service failed to load properly, please adjust/correct and reload service manager: Invalid argument
+Queued start job for default target default.target.
+Loaded units and determined initial transaction in 6ms.
+[exit status 0]
+	→ Unit control.service:
+		Unit Load State: loaded
+			Command Line: /bin/true
+	→ Unit latin1.service:
+		Unit Load State: error
+# present: the message says the assignment is ignored, the unit's load state is error
+RESULT: present

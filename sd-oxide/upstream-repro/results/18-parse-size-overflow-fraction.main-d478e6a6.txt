@@ -1,0 +1,22 @@
+# 18-parse-size-overflow-fraction.sh
+# build under test: /home/claude/upstream-main/build
+# systemd-analyze --version: systemd 264 (264~devel-gd478e6a)
+# scratch directory: /tmp/claude-1000/repro/sd-repro.i1CETD (printed as $S below)
+--- units/size.service (cat -v)
+[Service]
+ExecStart=/bin/true
+MemoryHigh=18446744073709551615K
+MemorySwapMax=18446744073709551615.5K
+---
+# 18446744073709551615 * 1024 mod 2^64 = 18446744073709550592, plus 0.5 * 1024 = 18446744073709551104.
+$ $BUILD/systemd --user --test   # log, then the dump cut down to the sections and lines shown
+$S/units/size.service:3: Invalid memory limit '18446744073709551615K', ignoring: Numerical result out of range
+Queued start job for default target default.target.
+Loaded units and determined initial transaction in 6ms.
+[exit status 0]
+	→ Unit size.service:
+		Unit Load State: loaded
+		MemoryHigh: 18446744073709551615
+		MemorySwapMax: 18446744073709551104
+# control: MemoryHigh=18446744073709551615K is refused (logged above) and keeps its default, 18446744073709551615
+RESULT: present
