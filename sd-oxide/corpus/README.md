@@ -58,6 +58,11 @@ store path's name as package and its hash as version.
   build placeholders (`@bindir@`, `{{ROOTLIBEXECDIR}}`) and are not final units.
 - The fuzz corpus entries are fuzzer inputs with a leading type line, not
   plain unit files.
+- openSUSE Leap 15.6 keeps x86_64, aarch64, ppc64le and s390x packages in one
+  repository, and rows for all four are kept (about 1,700 each), so most of
+  its unit files appear four times in `provenance.jsonl`. Its
+  `python3-vdirsyncer` ships a gzip source tarball as
+  `/usr/lib/systemd/user/vdirsyncer.service`, which the lexer rightly rejects.
 - Not covered yet: RHEL-family rebuilds, openSUSE Leap before 15.6,
   non-amd64-only packages.
 
