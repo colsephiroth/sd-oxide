@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/sd-verified", "crates/sd-unit-file", "crates/sd-unit"]
+members = ["crates/sd-verified", "crates/sd-unit-file", "crates/sd-unit", "crates/sd-oxide-ffi"]
 
 [workspace.package]
 version = "0.0.0"
@@ -9,7 +9,10 @@ license = "LGPL-2.1-or-later"
 publish = false
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+# `unsafe` is forbidden crate by crate, with `#![forbid(unsafe_code)]` at the
+# top of every crate root but sd-oxide-ffi's, which denies it and allows it
+# in one module (crates/sd-oxide-ffi/src/cmem.rs). A workspace lint cannot
+# make that exception.
 # Set by Verus while it checks the proofs; guards imports of spec and proof
 # functions, which a plain build erases.
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(verus_keep_ghost)"] }
@@ -19,3 +22,11 @@ unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
 indexing_slicing = "warn"
+
+# No panic unwinds into C: the code linked into systemd (sd-oxide-ffi) ends
+# the process instead, as upstream's assert() does.
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"

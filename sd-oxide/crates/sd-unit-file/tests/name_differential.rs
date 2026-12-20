@@ -20,7 +20,7 @@
 //! `SD_ORACLE_SKIP=1`. And `SD_ORACLE_NAMES`: a file of unit names, one per
 //! line, for `matches_systemd_escape_on_names`; that test is skipped when
 //! it is unset.
-
+#![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
 mod common;

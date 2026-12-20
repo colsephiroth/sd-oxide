@@ -1920,6 +1920,12 @@ impl NameFlags {
     pub const INSTANCE: NameFlags = NameFlags { plain: false, template: false, instance: true };
     pub const ANY: NameFlags = NameFlags { plain: true, template: true, instance: true };
 
+    /// The flags, one by one: `UNIT_NAME_PLAIN`, `UNIT_NAME_TEMPLATE` and
+    /// `UNIT_NAME_INSTANCE`.
+    pub fn new(plain: bool, template: bool, instance: bool) -> NameFlags {
+        NameFlags { plain, template, instance }
+    }
+
     pub fn contains(self, other: NameFlags) -> bool {
         (self.plain || !other.plain) && (self.template || !other.template) && (self.instance || !other.instance)
     }

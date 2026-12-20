@@ -3,6 +3,7 @@
 //!
 //! Compatibility reference: systemd v263. Each module names the upstream
 //! source file it follows.
+#![forbid(unsafe_code)]
 
 pub mod command;
 pub mod env_file;

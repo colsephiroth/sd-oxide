@@ -38,7 +38,7 @@
 //! `planted_bugs_are_noticed` runs the comparison with our result changed
 //! in one way at a time (see `mutate()`), and fails unless every such bug
 //! shows up as a difference.
-
+#![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
 mod common;

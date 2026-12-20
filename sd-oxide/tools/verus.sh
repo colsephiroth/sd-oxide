@@ -41,12 +41,15 @@ library() {
 # What a crate that uses crates/NAME passes.
 using() {
     crate=$(echo "$1" | tr - _)
-    echo "--import $crate=$out/$crate.vir --extern $crate=$out/lib$crate.rlib"
+    echo "--import $crate=$out/$crate.vir --extern $crate=$out/lib$crate.rlib -L dependency=$out"
 }
 
 library sd-verified "$@"
 # shellcheck disable=SC2046
-run --crate-type=lib --crate-name sd_unit_file crates/sd-unit-file/src/lib.rs $(using sd-verified) "$@"
+library sd-unit-file $(using sd-verified) "$@"
+# shellcheck disable=SC2046
+run --crate-type=lib --crate-name sd_oxide_ffi crates/sd-oxide-ffi/src/lib.rs \
+    $(using sd-verified) $(using sd-unit-file) "$@"
 
 awk '/^verification results::/ { v += $3; e += $5; n++ }
      END { printf "verification results:: %d verified, %d errors (%d crates)\n", v, e, n }' "$log"

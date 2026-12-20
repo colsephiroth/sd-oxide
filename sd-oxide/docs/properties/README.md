@@ -7,8 +7,9 @@ code: a round trip, a bound, "sorted and nothing lost". The best ones are
 promises of upstream's documentation.
 
 There is one file per Rust module, named after it, each with one table:
-the modules of `sd_unit_file`, and those of `sd_verified`, the crate of
-shared primitives (`ascii`, `bytes`, `hex`, `num`, `utf8`). No two crates
+the modules of `sd_unit_file`, those of `sd_verified`, the crate of
+shared primitives (`ascii`, `bytes`, `hex`, `num`, `utf8`), and those of
+`sd_oxide_ffi`, the C interface (`cmem`, `extract_word`, `unit_name`). No two crates
 have a module of the same name. `tools/progress.py --check` reads the
 tables; names in them are paths in the crate that has the module, or start
 with a crate's name.
@@ -26,8 +27,8 @@ with a crate's name.
   - `contradicted`: documented, but v263's code does something else, and
     we follow the code (see `docs/upstream-issues.md`);
   - `trusted`: the contract of a function Verus does not look into
-    (`external_body`): floating point, and later the primitives of the C
-    interface. Nothing is proved; the row is there so that what the proofs
+    (`external_body`): floating point, and the primitives of the C
+    interface in `cmem`, each around one `unsafe` operation. Nothing is proved; the row is there so that what the proofs
     lean on is listed.
 
 A row counts as proved only if everything under "proved by" is checked by
@@ -47,9 +48,11 @@ when it no longer matches the tables.
 |---|---|---|---|---|---|
 | [ascii](ascii.md) | 4 | 0 | 1 | 0 | 0 |
 | [bytes](bytes.md) | 4 | 0 | 1 | 0 | 0 |
+| [cmem](cmem.md) | 3 | 0 | 1 | 0 | 7 |
 | [command](command.md) | 1 | 0 | 3 | 0 | 0 |
 | [env_file](env_file.md) | 0 | 0 | 2 | 0 | 0 |
 | [escape](escape.md) | 7 | 0 | 1 | 2 | 0 |
+| [extract_word](extract_word.md) | 1 | 0 | 1 | 0 | 0 |
 | [hex](hex.md) | 1 | 0 | 0 | 0 | 0 |
 | [lexer](lexer.md) | 3 | 0 | 2 | 1 | 0 |
 | [name](name.md) | 8 | 0 | 4 | 0 | 0 |
@@ -59,7 +62,8 @@ when it no longer matches the tables.
 | [resolve](resolve.md) | 6 | 0 | 3 | 0 | 0 |
 | [siphash](siphash.md) | 0 | 0 | 1 | 0 | 0 |
 | [specifier](specifier.md) | 2 | 0 | 3 | 0 | 0 |
+| [unit_name](unit_name.md) | 2 | 0 | 1 | 0 | 0 |
 | [utf8](utf8.md) | 2 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 3 | 0 | 5 | 1 | 0 |
-| all | 55 | 0 | 37 | 7 | 1 |
+| all | 61 | 0 | 40 | 7 | 8 |
 <!-- end of index -->

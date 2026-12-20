@@ -8,7 +8,7 @@
 //! - `SD_ORACLE_CASES`: cases per mode (default 2000, four modes).
 //! - `SD_ORACLE_SEED`: PRNG seed (default fixed, so runs are reproducible).
 //! - `SD_ORACLE_SKIP=1`: skip, for builds on machines without systemd.
-
+#![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
 use sd_unit_file::name;

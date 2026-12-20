@@ -587,6 +587,7 @@ class RustFn:
         self.solver_asserts = 0  # assert ... by (bit_vector) and the like
         self.signature = set()  # identifiers before the body
         self.has_ensures = False
+        self.has_contract = False
         self.assumes = False
         self.ghost = set()  # token indices that are specification or proof
         self.calls = set()
@@ -689,6 +690,14 @@ class RustFile:
             elif kw == "verus" and self.t(i + 1) == "!" and self.t(i + 2) == "{":
                 self.parse(i + 3, self.match[i + 2], True, item_test, mods, owner)
                 i = self.skip_group(i + 2)
+            elif kw == "{" and self.t(i - 1) == '""':
+                # extern "C" { ... }: declarations of C functions.
+                self.mark(first, self.skip_group(i), "decl")
+                i = self.skip_group(i)
+            elif kw == "shim" and self.t(i + 1) == "!" and self.t(i + 2) == "{":
+                # One exported C function: `shim! { fn name<'a>(...) -> T { ... } }`.
+                self.parse(i + 3, self.match[i + 2], in_verus, item_test, mods, owner)
+                i = self.skip_group(i + 2)
             elif kw in ("mod", "impl", "trait"):
                 j = i + 1
                 while self.t(j) not in ("{", ";"):
@@ -766,6 +775,7 @@ class RustFile:
                 break
             if tok in SIGNATURE_CLAUSES and self.t(j - 1) != ".":
                 clause = j if clause is None else clause
+                f.has_contract = f.has_contract or tok in ("requires", "ensures", "returns")
                 if ensures_from is not None:
                     ensures.append((ensures_from, j))
                     ensures_from = None
@@ -1012,7 +1022,7 @@ def properties(files):
             if not covers:
                 errors.append("%s: a trusted property names the function that is trusted" % where)
             for f in covers:
-                if f.checked() or not f.has_ensures:
+                if f.checked() or not f.has_contract:
                     errors.append("%s: `%s` is not a function with a contract that Verus takes on trust" % (where, f.name))
             continue
         if not provers or not covers:

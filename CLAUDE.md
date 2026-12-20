@@ -32,6 +32,15 @@ than this one.
 - Dependencies: keep them few. Every crate that ends up in PID 1 has to be
   audited and packaged by distros. `rustix` and `zbus` are acceptable; justify
   anything else.
+- `unsafe`: only in `crates/sd-oxide-ffi/src/cmem.rs`, the edge to C. Every
+  other crate and every test file starts with `#![forbid(unsafe_code)]`
+  (`sd-oxide-ffi` denies it, and `cmem.rs` alone allows it). There, each
+  unsafe operation sits in a safe function whose types and checks make a
+  wrong call impossible, each `unsafe` block has a `// SAFETY:` comment that
+  names the invariant, and there is no `pub unsafe fn`. An exported C
+  function is a `shim!` with a safe body; no pointer logic is written per
+  function. A new primitive with an `external_body` contract gets a
+  `trusted` row in `docs/properties/cmem.md`.
 - Manager code must not panic. Return errors, log, and carry on. The workspace
   lints deny `unwrap`, `expect` and `panic!` outside tests.
 
@@ -52,7 +61,11 @@ Run from `sd-oxide/`:
   (`escape.rs`, `path.rs`, `resolve.rs`, `specifier.rs`, `env_file.rs`,
   `name.rs`, `words.rs`, `lexer.rs`, `siphash.rs`, `parse.rs`,
   `command.rs`). Must pass when that code changes.
+  Then `sd-oxide-ffi` (`cmem.rs` and the verified ends of the shims).
   `VERUS` names the `verus` binary; see the README for the version.
+- `tools/miri.sh`: the tests of `sd-oxide-ffi` under Miri with its leak
+  checker. Must pass when `cmem.rs` or a shim changes. It needs a nightly
+  toolchain; the head of the script says where it looks.
 - `tools/oracle/build-unit-oracle.sh BUILD_DIR`: builds
   `sd-oxide-unit-oracle`, a 263 manager in test mode that expands specifiers,
   dumps units and serves `systemctl show` on request, for `SD_ORACLE_UNIT`.

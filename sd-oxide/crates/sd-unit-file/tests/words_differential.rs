@@ -13,7 +13,7 @@
 //! - `SD_ORACLE_CASES`: cases (default 20000).
 //! - `SD_ORACLE_SEED`: PRNG seed.
 //! - `SD_ORACLE_SKIP=1`: skip.
-
+#![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
 mod common;
