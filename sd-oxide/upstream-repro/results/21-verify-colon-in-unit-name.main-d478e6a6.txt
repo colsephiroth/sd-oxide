@@ -1,0 +1,26 @@
+# 21-verify-colon-in-unit-name.sh
+# build under test: /home/claude/upstream-main/build
+# systemd-analyze --version: systemd 264 (264~devel-gd478e6a)
+# scratch directory: /tmp/claude-1000/repro/sd-repro.lzpRsl (printed as $S below)
+--- units/a.service (cat -v)
+[Service]
+ExecStart=/bin/true
+NoSuchKey=1
+---
+--- units/t@.service (cat -v)
+[Service]
+ExecStart=/bin/echo %i
+---
+# control: an instance without a colon; a.service is looked at (its unknown key is reported)
+$ $BUILD/systemd-analyze --user verify a.service t@backlight-acpi_video0.service
+$S/units/a.service:3: Unknown key 'NoSuchKey' in section [Service], ignoring.
+[exit status 0]
+# an instance with a colon in its name, alone and next to a.service:
+$ $BUILD/systemd-analyze --user verify t@backlight:acpi_video0.service
+Couldn't process aliases: No such file or directory
+[exit status 1]
+$ $BUILD/systemd-analyze --user verify a.service t@backlight:acpi_video0.service
+Couldn't process aliases: No such file or directory
+[exit status 1]
+# present: neither unit was looked at, and the message does not say which argument it is about
+RESULT: present

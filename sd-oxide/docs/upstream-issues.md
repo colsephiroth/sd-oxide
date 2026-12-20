@@ -65,6 +65,11 @@ entries at the end.
 - **Status:** suspected (read in the source; sd-oxide's port keeps the same
   behavior on purpose). Not reachable through `systemd-escape`, so it needs a
   small C test against 263 to confirm.
+  **Demoted** (2026-12-20): the function has one caller,
+  `src/login/logind-user.c:77`, which passes `user.slice` and a decimal
+  UID, so no caller can make it build a name that is too long (the same on
+  main `d478e6a6fd` (2026-12-20)). A missing check without a way to reach it is
+  not worth a report; at most a line in somebody's cleanup patch.
 
 ## 2. Long unit names are hashed together with their terminating NUL
 
@@ -80,6 +85,7 @@ entries at the end.
 - **Status:** probably intentional; confirmed against 263 indirectly (sd-oxide
   matches upstream's test value only when the NUL is hashed). Not worth filing
   unless the hashed name format is documented somewhere as plain SipHash.
+  The code named above is unchanged on main `d478e6a6fd` (2026-12-20); not re-run there, no reproducer yet.
 
 ## 3. Mangling a path that is not a valid mount or device escapes the raw input
 
@@ -95,6 +101,7 @@ entries at the end.
   this an invalid device or mount name". Confirmed against 263 (part of the
   unit name differential test, whose path list includes this input; 0
   differences).
+  The code named above is unchanged on main `d478e6a6fd` (2026-12-20); not re-run there, no reproducer yet.
 
 ## 4. A path of `PATH_MAX - 1` bytes escapes to a name that does not unescape
 
@@ -113,6 +120,7 @@ entries at the end.
   final `path_is_normalized()` check.
 - **Status:** confirmed against 263. Harmless in practice: a unit name is at
   most 255 bytes. Probably not worth filing.
+  The code named above is unchanged on main `d478e6a6fd` (2026-12-20); not re-run there, no reproducer yet.
 
 ## 5. Unescaping accepts spellings that escaping never produces
 
@@ -128,6 +136,7 @@ entries at the end.
   `path_is_normalized()`, so `\x2f` cannot smuggle in `//` or `..`. Only
   `unescape(escape(x)) == x` can be specified, not the other direction.
 - **Status:** probably intentional. Confirmed against 263.
+  The code named above is unchanged on main `d478e6a6fd` (2026-12-20); not re-run there, no reproducer yet.
 
 ## 6. Which drop-in wins between a unit's names depends on hash order
 
@@ -204,6 +213,7 @@ entries at the end.
 - **Expected:** comment and code agree. If the comment is right, an instance
   reached through a template alias misses its own unit file.
 - **Status:** confirmed against 263.
+  The code named above is unchanged on main `d478e6a6fd` (2026-12-20); not re-run there, no reproducer yet.
 
 ## 8. `unit_file_build_name_map()` resolves the search directories outside the root
 
@@ -219,6 +229,10 @@ entries at the end.
 - **Expected:** symlinks stay below the root, as for the unit files.
 - **Status:** suspected. Read in the source; not run, since `systemctl cat`
   refuses `--root=` and `systemd-analyze unit-files` has no such option.
+  The line is unchanged on main `d478e6a6fd` (2026-12-20). Still suspected: no reproducer was
+  attempted, and the second loop of the function opens the same
+  directories without a root as well, so what `--root=` is meant to promise
+  here needs reading first.
 
 ## 9. `%f` fails for any unit whose name merely looks hashed
 
@@ -285,6 +299,13 @@ entries at the end.
 - **Status:** confirmed against 263 through `tools/oracle/unit-oracle.c`
   (`generic - 2f ...`). Whether a caller passes `/` unnormalized was not
   checked; unit files are not affected, their root is always `NULL`.
+  **Demoted** (2026-12-20): trivial. The table is used by
+  `systemd-tmpfiles`, `systemd-sysusers` and `systemd-repart`, which parse
+  `--root=` with `suppress_root=false` (`src/tmpfiles/tmpfiles.c:5049`), so
+  `--root=/` does reach it, but asking for a root explicitly and expecting
+  the caller's `$TMPDIR` is not a case anyone has, and "an explicit root
+  ignores `$TMPDIR`" is a defensible reading. Not run through a stock
+  binary; the code is unchanged on main `d478e6a6fd` (2026-12-20).
 
 ## 11. A backslash before a carriage return is kept inside double quotes in env files
 
@@ -301,6 +322,7 @@ entries at the end.
   states.
 - **Status:** confirmed against 263 with `$SYSTEMD_OS_RELEASE`. Probably an
   oversight, and harmless.
+  The code named above is unchanged on main `d478e6a6fd` (2026-12-20); not re-run there, no reproducer yet.
 
 ## 12. `%L` is simplified in the user manager, `%S`, `%C`, `%E`, `%D` and `%t` are not
 
@@ -316,6 +338,7 @@ entries at the end.
 - **Expected:** all of them simplified, or the docs saying the variables are
   used verbatim.
 - **Status:** confirmed against 263. Cosmetic.
+  The code named above is unchanged on main `d478e6a6fd` (2026-12-20); not re-run there, no reproducer yet.
 
 ## 13. A line that is not valid UTF-8 fails the whole file, with a message that says it is ignored
 
@@ -378,6 +401,7 @@ entries at the end.
   for the second one.
 - **Status:** confirmed against 263. Harmless; probably an oversight
   (`bom_seen = true` missing for a first line without a BOM).
+  The code named above is unchanged on main `d478e6a6fd` (2026-12-20); not re-run there, no reproducer yet.
 
 ## 15. `read_line_full()` refuses a line of exactly `limit` bytes, and "Line too long" names the line before
 
@@ -397,6 +421,7 @@ entries at the end.
   that is too long.
 - **Status:** the limit is confirmed against 263; the line number is read in
   the source (the message is only logged with `CONFIG_PARSE_WARN`).
+  The code named above is unchanged on main `d478e6a6fd` (2026-12-20); not re-run there, no reproducer yet.
 
 ## 16. `systemctl show` and `systemctl status` fail for a never-started unit with `StateDirectoryAccounting=yes`
 
@@ -629,18 +654,45 @@ entries at the end.
 
 ## 21. One argument with a colon makes `systemd-analyze verify` look at none of them
 
-- **Where:** `src/analyze/analyze-verify.c`, `process_aliases()`: every
-  argument with a `:` is taken as `FILE:ALIAS` and copied; when the copy
-  fails, `verify_units()` returns before any unit is loaded. v263.
-- **Input:** `systemd-analyze verify a.service 'systemd-backlight@backlight:acpi_video0.service'`
-  with both found on the unit path (the second is a name the backlight
-  rules really make).
-- **Upstream:** only `Couldn't process aliases: No such file or directory`;
-  nothing is said about `a.service`.
-- **Expected:** probably intentional for the `FILE:ALIAS` form, but a unit
-  whose name has a colon cannot be verified by name at all, and the message
-  does not say which argument it is about.
-- **Status:** confirmed against 263.
+- **Where:** `src/analyze/analyze-verify.c:16-60`, `process_aliases()` (the
+  same lines at v263 and at main `d478e6a6fd`): every argument is split at
+  the first `:` (`:29`), and what stands before it is copied as a file
+  (`:49-51`); when the copy fails, `verb_verify()` logs "Couldn't process
+  aliases: %m" (`:71-73`) and returns before any unit is loaded.
+- **Input:** `systemd-analyze verify a.service 't@backlight:acpi_video0.service'`
+  with both found on the unit path. Names of this shape are real:
+  `rules.d/99-systemd.rules.in:74` wants
+  `systemd-backlight@backlight:$name.service`, and device units of PCI
+  paths have colons too.
+- **Upstream:** only `Couldn't process aliases: No such file or directory`,
+  exit status 1; nothing is said about `a.service`, whose unknown key is
+  reported when the second argument has no colon.
+- **Why it is a bug:** systemd-analyze(1), "systemd-analyze verify FILE..."
+  (`man/systemd-analyze.xml:814-816`): "A unit's name on disk can be
+  overridden by specifying an alias after a colon". That documents
+  `FILE:ALIAS`; it does not say that a unit which is named with a colon can
+  no longer be verified by name, which worked before the alias syntax came
+  with `bb43d85319` (PR #20101, v250). And the message names neither the
+  argument nor the file it failed to copy.
+- **Impact:** an instance such as
+  `systemd-backlight@backlight:acpi_video0.service` cannot be checked with
+  `systemd-analyze verify` by name, and anyone who passes it among other
+  units gets one line that does not say which argument is at fault.
+- **Might be intended?** The split is intended and the ambiguity is
+  inherent in the syntax; upstream may well answer "by design" for the
+  first half. The message, and failing all arguments for one, are not
+  design. Reads as a small usability bug, not more.
+- **Known upstream:** none found. Searched for `systemd-analyze verify
+  colon`, `"Couldn't process aliases"`, `analyze verify alias colon unit
+  name` (only PR #20101, the feature itself).
+- **Reproducer:** `upstream-repro/21-verify-colon-in-unit-name.sh` (stock
+  binaries: `systemd-analyze --user verify`). Transcripts:
+  `results/21-verify-colon-in-unit-name.v263.txt`, `….main-d478e6a6.txt`.
+  On a booted system (not run by us): `systemd-analyze verify
+  systemd-backlight@backlight:acpi_video0.service`.
+- **Candidate fix:** none written.
+- **Status:** reproduced; still present on main `d478e6a6fd` (2026-12-20).
+  Low impact. Awaits Cole's review.
 
 ## 22. Booleans: `y`, `n`, `t` and `f` are accepted and not documented
 
@@ -657,6 +709,8 @@ entries at the end.
   complete.
 - **Status:** confirmed against 263. Documentation only; in `parse.rs` the
   set of words is proved (`parse_boolean_spec()`, `lemma_boolean_case()`).
+  The passage and the code are unchanged on main `d478e6a6fd` (2026-12-20).
+  Documentation only: to be batched into one man page patch, or dropped.
 
 ## 23. Sizes: `P`, `E`, `B`, fractions and sums are accepted where the pages name `K`, `M`, `G`, `T`
 
@@ -674,6 +728,8 @@ entries at the end.
 - **Expected:** the page describes the syntax `parse_size()` takes, as
   `systemd.time(7)` does for time spans.
 - **Status:** confirmed against 263. Documentation only.
+  The passage and the code are unchanged on main `d478e6a6fd` (2026-12-20).
+  Documentation only: to be batched into one man page patch, or dropped.
 
 ## 24. Time spans: fractions, `µs` (U+00B5) and the `INT64_MAX` limit are not in `systemd.time(7)`
 
@@ -691,6 +747,8 @@ entries at the end.
 - **Expected:** the page names fractions and `infinity`; the limit is
   probably fine as it is, a number that large having no use.
 - **Status:** confirmed against 263. Documentation only.
+  The passage and the code are unchanged on main `d478e6a6fd` (2026-12-20).
+  Documentation only: to be batched into one man page patch, or dropped.
 
 ## 25. systemd.syntax(7) says quotes only count at the edges of an item; `extract_first_word()` takes them anywhere
 
@@ -709,6 +767,8 @@ entries at the end.
   build, flags `EXTRACT_UNQUOTE`). The code is probably what is meant (shell
   behaviour); the man page is stricter than the code. `docs/properties/words.md`
   has it as contradicted.
+  The passage and the code are unchanged on main `d478e6a6fd` (2026-12-20).
+  Documentation only: to be batched into one man page patch, or dropped.
 
 ## 26. systemd.syntax(7) says a line ending in a backslash is continued; one ending in two is not
 
@@ -729,6 +789,8 @@ entries at the end.
 - **Status:** confirmed against 263. A gap in the documentation, not a bug
   in the code. `docs/properties/lexer.md` has it as contradicted;
   `lexer::lemma_escaped` proves the odd/even rule for our port.
+  The passage and the code are unchanged on main `d478e6a6fd` (2026-12-20).
+  Documentation only: to be batched into one man page patch, or dropped.
 
 ## 27. systemd.unit(5) calls unit name escaping "fully reversible" and its results "valid unit names"; the empty string and relative paths are neither
 
@@ -752,3 +814,5 @@ entries at the end.
   the tool knows. What does hold is proved: `escape::lemma_roundtrip`,
   `escape::lemma_path_roundtrip` and `name::lemma_escape_is_prefix` in
   `docs/properties/escape.md`.
+  The passage and the code are unchanged on main `d478e6a6fd` (2026-12-20).
+  Documentation only: to be batched into one man page patch, or dropped.

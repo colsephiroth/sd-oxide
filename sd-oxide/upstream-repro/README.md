@@ -79,11 +79,12 @@ Run on 2026-12-20 on x86-64 Arch Linux in an unprivileged container (uid
 | `18-parse-size-overflow-fraction` | 18 | stock | present | present | absent |
 | `19-pidfile-refused-path` | 19 | stock | present | present | absent |
 | `20-watchdog-usec-before-start` | 20 | harness | present | present | absent |
+| `21-verify-colon-in-unit-name` | 21 | stock | present | present | no patch |
 
 ## patches/
 
 Candidate fixes against main at `d478e6a6fd`, one per entry (17 and 18
-share one). They are there to show that the cause named in the entry is the
+share one; 21 has none). They are there to show that the cause named in the entry is the
 cause: with all of them applied the reproducers say `absent`
 (`results/*.main-d478e6a6+patches.txt`), and `test-parse-util` and
 `test-unit-name` pass with the cases the patches add. They are not applied to
