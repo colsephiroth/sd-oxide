@@ -67,6 +67,7 @@ fn join_under(root: &[u8], done: &[Vec<u8>], extra: Option<&[u8]>) -> Vec<u8> {
 /// component: `.` and `..` are taken out, `..` never leaves the root, and a
 /// symlink is followed inside the root. `path` may or may not start with
 /// the root; the result always does.
+// port: src/basic/chase.c chase partial
 pub fn chase(path: &[u8], root: Option<&[u8]>, flags: ChaseFlags) -> io::Result<Vec<u8>> {
     let root = root.unwrap_or(b"/");
     let rest = path::startswith(path, root)
@@ -114,6 +115,7 @@ pub fn chase(path: &[u8], root: Option<&[u8]>, flags: ChaseFlags) -> io::Result<
 
 /// `null_or_empty_path()`: whether the file is `/dev/null`, another
 /// character device, or an empty regular file. Symlinks are followed.
+// port: src/basic/stat-util.h null_or_empty_path tested=resolve_differential
 pub fn null_or_empty(file: &[u8]) -> io::Result<bool> {
     if path::startswith(file, b"/").is_some_and(|rest| path::simplify(rest) == b"dev/null") {
         return Ok(true);
@@ -161,6 +163,7 @@ fn env(name: &str) -> Option<Vec<u8>> {
 
 /// `get_home_dir()`: a valid, absolute `$HOME`, else `/root` for root, else
 /// the home directory `/etc/passwd` has for this user.
+// port: src/basic/user-util.c get_home_dir partial
 fn home_dir(home: Option<&[u8]>) -> Option<Vec<u8>> {
     if let Some(h) = home.filter(|h| h.first() == Some(&b'/') && path::is_valid(h)) {
         return Some(path::simplify(h));
@@ -282,6 +285,7 @@ fn list(dir: &[u8]) -> Vec<(Vec<u8>, fs::FileType)> {
 
 impl UnitFiles {
     /// `unit_file_build_name_map()`: read the search directories.
+    // port: src/shared/unit-file.c unit_file_build_name_map tested=resolve_differential
     pub fn load(lookup: &LookupPaths) -> UnitFiles {
         let root = lookup.root.as_deref();
         let follow = ChaseFlags { nofollow: false, nonexistent: false };
@@ -357,6 +361,7 @@ impl UnitFiles {
     /// `unit_file_find_fragment()` and `unit_file_find_dropin_paths()`, as
     /// `systemctl cat` uses them: the unit file, names and drop-ins of
     /// `name`.
+    // port: src/shared/dropin.c unit_file_find_dropin_paths tested=resolve_differential
     pub fn find(&self, name: &[u8]) -> Result<ResolvedUnit, LookupError> {
         let found = resolve::find_fragment(&self.ids, &self.names, name).map_err(|e| match e {
             Fragment::Loop => LookupError::Loop,

@@ -21,6 +21,8 @@ struct State {
     v3: u64,
 }
 
+// port: src/basic/siphash24.c sipround tested=name_differential
+// port: src/basic/siphash24.c rotate_left tested=name_differential
 fn round(s: State) -> State {
     let v0 = s.v0.wrapping_add(s.v1);
     let v1 = s.v1;
@@ -70,6 +72,9 @@ fn le64(b: &[u8], from: usize, n: usize) -> u64
 
 /// `siphash24()` of `input` followed by the bytes of `tail`, at most seven.
 /// The length that goes into the last block is that of both together.
+// port: src/basic/siphash24.c siphash24_init_inline tested=name_differential
+// port: src/basic/siphash24.c siphash24_compress_inline partial
+// port: src/basic/siphash24.c siphash24_finalize_inline partial
 fn siphash24_parts(input: &[u8], tail: &[u8], key: &[u8; 16]) -> u64
     requires
         tail.len() < 8,
@@ -134,12 +139,14 @@ fn siphash24_parts(input: &[u8], tail: &[u8], key: &[u8; 16]) -> u64
 
 /// `siphash24_string()`: note that upstream hashes the string together
 /// with its terminating NUL.
+// port: src/basic/siphash24.c siphash24_string tested=name_differential
 pub(crate) fn siphash24_string(s: &[u8], key: &[u8; 16]) -> u64 {
     let nul: [u8; 1] = [0];
     siphash24_parts(s, &nul, key)
 }
 
 /// `siphash24()` over the bytes of `s`.
+// port: src/basic/siphash24.c siphash24
 pub(crate) fn siphash24(s: &[u8], key: &[u8; 16]) -> u64 {
     let none: [u8; 0] = [];
     siphash24_parts(s, &none, key)
