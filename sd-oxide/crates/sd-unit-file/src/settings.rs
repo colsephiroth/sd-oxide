@@ -20,6 +20,21 @@
 //! and is not: it is plain Rust that is compared with v263 by
 //! `tests/settings_differential.rs`, property by property as `systemctl
 //! show` prints them ([`Unit::show`]).
+//!
+//! What the result takes for granted about the manager and the host, as
+//! the differential test's manager has it:
+//! - `tmp.mount` and `var.mount` are units the manager knows (this decides
+//!   `PrivateTmp=` in `unit_get_private_tmp()`), and PID and cgroup
+//!   namespaces are supported;
+//! - percentages of memory and of tasks are taken of `/proc/meminfo`,
+//!   `/sys/fs/cgroup/memory.max`, `kernel.pid_max` and `kernel.threads-max`
+//!   as this process reads them ([`physical_memory`], [`system_tasks_max`]);
+//! - no other unit claims the same `BusName=`;
+//! - `exec_needs_mount_namespace()` is followed only for the settings
+//!   ported here.
+//!
+//! `WatchdogSec=` is parsed but not shown, since `WatchdogUSec` reads as
+//! infinity before a service has started (docs/upstream-issues.md, 20).
 
 use crate::command::{self, ExecEnd};
 use crate::facts::{self, FactsError, Getenv, UnitInput};
@@ -202,6 +217,7 @@ const PORTED: &[&str] = &[
     "config_parse_emergency_action",
     "config_parse_environ",
     "config_parse_exec",
+    "config_parse_exec_directories",
     "config_parse_exec_input",
     "config_parse_exec_io_class",
     "config_parse_exec_io_priority",
@@ -219,7 +235,9 @@ const PORTED: &[&str] = &[
     "config_parse_job_timeout_sec",
     "config_parse_kill_mode",
     "config_parse_load_credential",
+    "config_parse_memory_limit",
     "config_parse_mode",
+    "config_parse_namespace_path_strv",
     "config_parse_notify_access",
     "config_parse_obsolete_unit_deps",
     "config_parse_oom_policy",
@@ -231,9 +249,11 @@ const PORTED: &[&str] = &[
     "config_parse_proc_subset",
     "config_parse_protect_control_groups",
     "config_parse_protect_home",
+    "config_parse_protect_hostname",
     "config_parse_protect_proc",
     "config_parse_protect_system",
     "config_parse_reboot_parameter",
+    "config_parse_rlimit",
     "config_parse_sec",
     "config_parse_sec_fix_0",
     "config_parse_service_exit_type",
@@ -245,6 +265,7 @@ const PORTED: &[&str] = &[
     "config_parse_service_timeout_failure_mode",
     "config_parse_service_type",
     "config_parse_signal",
+    "config_parse_tasks_max",
     "config_parse_tristate",
     "config_parse_unit_condition_path",
     "config_parse_unit_condition_string",
@@ -817,13 +838,21 @@ impl Loader<'_> {
     /// `path_simplify_and_warn()`: the simplified path, or `None` after
     /// logging why it will not do. `fatal` only changes the log level.
     fn simplify_path(&mut self, p: &[u8], key: &str, fatal: bool, non_api_vfs: bool) -> Option<Vec<u8>> {
+        self.simplify_path_as(p, key, fatal, non_api_vfs, false)
+    }
+
+    /// The same, with `PATH_CHECK_RELATIVE` in place of
+    /// `PATH_CHECK_ABSOLUTE` if `relative`.
+    fn simplify_path_as(&mut self, p: &[u8], key: &str, fatal: bool, non_api_vfs: bool, relative: bool) -> Option<Vec<u8>> {
         let severity = if fatal { Severity::Error } else { Severity::Warning };
         let complaint = if !lexer::utf8_valid(p) {
             // log_syntax_invalid_utf8() is always an error.
             self.log(Severity::Error, format!("{key}= path is not valid UTF-8"));
             return None;
-        } else if p.first() != Some(&b'/') {
+        } else if !relative && p.first() != Some(&b'/') {
             "is not absolute"
+        } else if relative && p.first() == Some(&b'/') {
+            "is not relative"
         } else {
             let s = path::simplify(p);
             if !path::is_valid(&s) {
@@ -1620,6 +1649,12 @@ impl Loader<'_> {
                 self.set("IOSchedulingPriority", Value::I32(self.ioprio.1))
             }
             "config_parse_delegate" => self.delegate(value),
+            "config_parse_memory_limit" => self.memory_limit(key, value),
+            "config_parse_tasks_max" => self.tasks_max(value),
+            "config_parse_rlimit" => self.rlimit(key, value),
+            "config_parse_protect_hostname" => self.protect_hostname(key, value),
+            "config_parse_namespace_path_strv" => self.namespace_paths(key, value),
+            "config_parse_exec_directories" => self.exec_directories(key, value),
             "config_parse_load_credential" | "config_parse_import_credential" => self.credential(key, value),
             "NULL" => self.install(key, value),
             parser => match ENUMS.iter().find(|(p, _, _)| *p == parser) {
@@ -1627,6 +1662,259 @@ impl Loader<'_> {
                 None => Flow::Continue,
             },
         }
+    }
+
+    /// `config_parse_memory_limit()`
+    fn memory_limit(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        let may_be_zero = matches!(
+            key,
+            "MemorySwapMax" | "StartupMemorySwapMax" | "MemoryZSwapMax" | "StartupMemoryZSwapMax" | "MemoryLow" | "StartupMemoryLow" | "MemoryMin"
+        );
+        let bytes = if value.is_empty() && matches!(key, "MemoryLow" | "StartupMemoryLow" | "MemoryMin") {
+            0
+        } else if value.is_empty() || value == b"infinity" {
+            u64::MAX
+        } else {
+            let bytes = match parse_permyriad(value) {
+                Ok(r) => scale(physical_memory() / PAGE_SIZE, r).map_or(u64::MAX, |m| m.saturating_mul(PAGE_SIZE)),
+                Err(_) => match parse::parse_size(value, true) {
+                    Ok(b) => b,
+                    Err(_) => {
+                        return self.warn(format!("Invalid memory limit '{}', ignoring", String::from_utf8_lossy(value)))
+                    }
+                },
+            };
+            if bytes == u64::MAX || (bytes == 0 && !may_be_zero) {
+                return self.warn(format!("Memory limit '{}' out of range, ignoring.", String::from_utf8_lossy(value)));
+            }
+            bytes
+        };
+        self.set(key, Value::U64(bytes))
+    }
+
+    /// `config_parse_tasks_max()`, with `cgroup_tasks_max_resolve()`.
+    fn tasks_max(&mut self, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            // Back to the manager's default.
+            self.unit.values.remove("TasksMax");
+            return Flow::Continue;
+        }
+        if value == b"infinity" {
+            return self.set("TasksMax", Value::U64(u64::MAX));
+        }
+        if let Ok(r) = parse_permyriad(value) {
+            return self.set("TasksMax", Value::U64(scale(system_tasks_max(), r).unwrap_or(u64::MAX)));
+        }
+        match atou(value, u64::MAX) {
+            Ok(v) if v == 0 || v == u64::MAX => {
+                self.warn(format!("Maximum tasks value '{}' out of range, ignoring.", String::from_utf8_lossy(value)))
+            }
+            Ok(v) => self.set("TasksMax", Value::U64(v)),
+            Err(_) => self.warn(format!("Invalid maximum tasks value '{}', ignoring", String::from_utf8_lossy(value))),
+        }
+    }
+
+    /// `config_parse_rlimit()` with `rlimit_parse()`.
+    fn rlimit(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        let Some(&(_, soft_name, kind)) = RLIMITS.iter().find(|(k, _, _)| *k == key) else {
+            return Flow::Continue;
+        };
+        let mut p = Some(value);
+        let flags = ExtractFlags::DONT_COALESCE_SEPARATORS;
+        let limits = (|| {
+            let soft = extract_first_word(&mut p, Some(b":"), flags).map_err(|_| EINVAL)?.ok_or(EINVAL)?;
+            let soft = rlimit_parse_one(kind, &soft)?;
+            let hard = extract_first_word(&mut p, Some(b":"), flags).map_err(|_| EINVAL)?;
+            if p.is_some_and(|rest| !rest.is_empty()) {
+                return Err(EINVAL);
+            }
+            match hard {
+                None => Ok((soft, soft)),
+                Some(hard) => {
+                    let hard = rlimit_parse_one(kind, &hard)?;
+                    if soft > hard {
+                        return Err(EILSEQ);
+                    }
+                    Ok((soft, hard))
+                }
+            }
+        })();
+        match limits {
+            Ok((soft, hard)) => {
+                self.unit.values.insert(soft_name, Value::U64(soft));
+                self.set(key, Value::U64(hard))
+            }
+            Err(EILSEQ) => self.warn(format!(
+                "Soft resource limit chosen higher than hard limit, ignoring: {}",
+                String::from_utf8_lossy(value)
+            )),
+            Err(_) => self.parse_error(key, value),
+        }
+    }
+
+    /// `config_parse_protect_hostname()`
+    fn protect_hostname(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            return self.set("ProtectHostname", Value::Bool(false));
+        }
+        let colon = value.iter().position(|&c| c == b':');
+        let mut hostname = false;
+        if let Some(at) = colon {
+            let rest = value.get(at + 1..).unwrap_or_default();
+            let h = match self.printf(rest, HOST_NAME_MAX, Table::UnitFull) {
+                Ok(h) => h,
+                Err(e) => return self.unresolved(rest, e),
+            };
+            if !hostname_is_valid(&h) {
+                return self.warn(format!("Invalid hostname is specified to {key}=, ignoring"));
+            }
+            hostname = true;
+        }
+        let word = value.get(..colon.unwrap_or(value.len())).unwrap_or_default();
+        let mode = match parse::parse_boolean(word) {
+            Some(b) => Some(b),
+            None if word == b"no" => Some(false),
+            None if word == b"yes" || word == b"private" => Some(true),
+            None => None,
+        };
+        match mode {
+            Some(on) if on || !hostname => self.set("ProtectHostname", Value::Bool(on)),
+            _ => self.parse_error(key, value),
+        }
+    }
+
+    /// `config_parse_namespace_path_strv()`
+    fn namespace_paths(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        let prop = match key {
+            "ReadWriteDirectories" => "ReadWritePaths",
+            "ReadOnlyDirectories" => "ReadOnlyPaths",
+            "InaccessibleDirectories" => "InaccessiblePaths",
+            k => k,
+        };
+        if value.is_empty() {
+            return self.set(prop, Value::Strv(Vec::new()));
+        }
+        let mut list = match self.unit.values.remove(prop) {
+            Some(Value::Strv(l)) => l,
+            _ => Vec::new(),
+        };
+        let mut p = Some(value);
+        loop {
+            let word = match extract_first_word(&mut p, None, ExtractFlags::UNQUOTE) {
+                Ok(Some(w)) => w,
+                Ok(None) => break,
+                Err(_) => {
+                    self.warn(format!("Failed to extract first word, ignoring: {}", String::from_utf8_lossy(value)));
+                    break;
+                }
+            };
+            let mut w = word.as_slice();
+            let ignore_enoent = w.first() == Some(&b'-');
+            if ignore_enoent {
+                w = w.get(1..).unwrap_or_default();
+            }
+            let shall_prefix = w.first() == Some(&b'+');
+            if shall_prefix {
+                w = w.get(1..).unwrap_or_default();
+            }
+            let resolved = match self.path(w) {
+                Ok(r) => r,
+                Err(e) => {
+                    self.unresolved(w, e);
+                    continue;
+                }
+            };
+            let Some(simple) = self.simplify_path(&resolved, key, false, false) else {
+                continue;
+            };
+            let mut joined = Vec::new();
+            if ignore_enoent {
+                joined.push(b'-');
+            }
+            if shall_prefix {
+                joined.push(b'+');
+            }
+            joined.extend_from_slice(&simple);
+            list.push(joined);
+        }
+        self.set(prop, Value::Strv(list))
+    }
+
+    /// `config_parse_exec_directories()`: the directories, without the
+    /// symlinks and flags that may come with them.
+    fn exec_directories(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            return self.set(key, Value::Strv(Vec::new()));
+        }
+        let mut list = match self.unit.values.remove(key) {
+            Some(Value::Strv(l)) => l,
+            _ => Vec::new(),
+        };
+        let mut p = Some(value);
+        loop {
+            let tuple = match extract_first_word(&mut p, None, ExtractFlags::UNQUOTE | ExtractFlags::RETAIN_ESCAPE) {
+                Ok(Some(t)) => t,
+                Ok(None) => break,
+                Err(_) => {
+                    self.warn(format!("Invalid syntax {key}={}, ignoring", String::from_utf8_lossy(value)));
+                    break;
+                }
+            };
+            let mut q = Some(tuple.as_slice());
+            let flags = ExtractFlags::CUNESCAPE | ExtractFlags::UNESCAPE_SEPARATORS | ExtractFlags::DONT_COALESCE_SEPARATORS;
+            let fields = match crate::words::extract_many_words(&mut q, Some(b":"), flags, 3) {
+                Ok(f) if !f.is_empty() => f,
+                _ => {
+                    self.warn(format!("Invalid syntax in {key}=, ignoring: {}", String::from_utf8_lossy(&tuple)));
+                    break;
+                }
+            };
+            let field = |n: usize| fields.get(n).map(Vec::as_slice).unwrap_or_default();
+            let (src, dest, dir_flags) = (field(0), field(1), field(2));
+            let resolved = match self.path(src) {
+                Ok(r) => r,
+                Err(e) => {
+                    self.unresolved(src, e);
+                    continue;
+                }
+            };
+            let Some(source) = self.simplify_path_as(&resolved, key, false, false, true) else {
+                continue;
+            };
+            if path::startswith(&source, b"private").is_some() {
+                self.warn(format!("{key}= path can't be 'private', ignoring assignment"));
+                continue;
+            }
+            if !dest.is_empty() && key == "ConfigurationDirectory" {
+                self.warn("Additional parameter is not supported for ConfigurationDirectory, ignoring".to_owned());
+                continue;
+            }
+            if !dest.is_empty() {
+                let resolved = match self.path(dest) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        self.unresolved(dest, e);
+                        continue;
+                    }
+                };
+                let Some(link) = self.simplify_path_as(&resolved, key, false, false, true) else {
+                    continue;
+                };
+                if path::startswith(&link, b"private").is_some() {
+                    self.warn(format!("{key}= symlink can't be 'private', ignoring assignment"));
+                    continue;
+                }
+            }
+            if !dir_flags.is_empty() && dir_flags != b"ro" {
+                self.warn(format!("Invalid flags for {key}=, ignoring"));
+                continue;
+            }
+            // exec_directory_add()
+            if !list.contains(&source) {
+                list.push(source);
+            }
+        }
+        self.set(key, Value::Strv(list))
     }
 
     /// `config_parse_delegate()`, in a unit type that can delegate.
@@ -1943,6 +2231,13 @@ impl Loader<'_> {
             self.unit.values.insert("PrivateTmp", str_value("disconnected"));
         }
 
+        // exec_directory_sort()
+        for key in DIRECTORIES {
+            if let Some(Value::Strv(l)) = self.unit.values.get_mut(key) {
+                l.sort_by(|a, b| path_compare(a, b));
+            }
+        }
+
         if self.flag("PrivateDevices") && self.text("DevicePolicy", "auto") == "auto" {
             self.unit.values.insert("DevicePolicy", str_value("closed"));
         }
@@ -1979,7 +2274,13 @@ impl Loader<'_> {
     fn needs_mount_namespace(&self) -> bool {
         let has = |p: &str| !self.get_str(p).is_empty();
         let private_network = self.flag("PrivateNetwork") || has("NetworkNamespacePath");
+        let listed = |p: &str| matches!(self.unit.values.get(p), Some(Value::Strv(l)) if !l.is_empty());
         has("RootImage")
+            || ["ReadWritePaths", "ReadOnlyPaths", "InaccessiblePaths", "ExecPaths", "NoExecPaths", "ExtensionDirectories"]
+                .iter()
+                .any(|p| listed(p))
+            || (has("RootDirectory") && DIRECTORIES.iter().any(|p| listed(p)))
+            || (self.flag("DynamicUser") && ["StateDirectory", "CacheDirectory", "LogsDirectory"].iter().any(|p| listed(p)))
             || has("RootMStack")
             || self.flag("PrivateDevices")
             || self.text("PrivateTmp", "no") != "no"
@@ -2042,6 +2343,201 @@ fn sec_property(key: &'static str) -> &'static str {
         "IOPressureThresholdSec" => "IOPressureThresholdUSec",
         k => k,
     }
+}
+
+/// `LINUX_HOST_NAME_MAX`
+const HOST_NAME_MAX: usize = 64;
+const EILSEQ: i32 = 84;
+const PAGE_SIZE: u64 = 4096;
+
+/// `hostname_is_valid()` without flags.
+fn hostname_is_valid(s: &[u8]) -> bool {
+    if s.is_empty() || s.len() > HOST_NAME_MAX {
+        return false;
+    }
+    let (mut dot, mut hyphen) = (true, true);
+    for &c in s {
+        if c == b'.' {
+            if dot || hyphen {
+                return false;
+            }
+            (dot, hyphen) = (true, false);
+        } else if c == b'-' {
+            if dot {
+                return false;
+            }
+            (dot, hyphen) = (false, true);
+        } else {
+            // valid_ldh_char() without the hyphen.
+            if !c.is_ascii_alphanumeric() {
+                return false;
+            }
+            (dot, hyphen) = (false, false);
+        }
+    }
+    !dot && !hyphen
+}
+
+/// `parse_permyriad()`: `50%`, `5.5%`, `12.34%`, `5‰`, `5.5‰`, `5‱`, as
+/// parts of ten thousand.
+fn parse_permyriad(p: &[u8]) -> Result<u64, i32> {
+    // parse_parts_integer()
+    let integer = |n: &[u8]| -> Result<u64, i32> {
+        let flags = AtoFlags { refuse_plus_minus: true, refuse_leading_zero: true, refuse_leading_whitespace: false };
+        parse::safe_atou(n, 10, &flags, u64::from(u32::MAX)).and_then(|v| if v > 0x7FFF_FFFF { Err(ERANGE) } else { Ok(v) })
+    };
+    let digit = |c: Option<&u8>| -> Result<u64, i32> {
+        match c {
+            Some(c) if c.is_ascii_digit() => Ok(u64::from(c - b'0')),
+            _ => Err(EINVAL),
+        }
+    };
+    // The number before `symbol`, with up to `places` digits after a dot.
+    let with_places = |body: &[u8], places: usize| -> Result<u64, i32> {
+        let factor: u64 = if places == 2 { 100 } else { 10 };
+        let (whole, q) = match body.iter().position(|&c| c == b'.') {
+            Some(dot) => {
+                let frac = body.get(dot + 1..).unwrap_or_default();
+                let q = match (frac.len(), places) {
+                    (2, 2) => digit(frac.first())? * 10 + digit(frac.get(1))?,
+                    (1, 2) => digit(frac.first())? * 10,
+                    (1, 1) => digit(frac.first())?,
+                    _ => return Err(EINVAL),
+                };
+                (body.get(..dot).unwrap_or_default(), q)
+            }
+            None => (body, 0),
+        };
+        let v = integer(whole)?;
+        if v > (0x7FFF_FFFF - q) / factor {
+            return Err(ERANGE);
+        }
+        Ok(v * factor + q)
+    };
+    let v = if let Some(body) = p.strip_suffix("\u{2031}".as_bytes()) {
+        integer(body)?
+    } else if let Some(body) = p.strip_suffix("\u{2030}".as_bytes()) {
+        with_places(body, 1)?
+    } else if let Some(body) = p.strip_suffix(b"%") {
+        with_places(body, 2)?
+    } else {
+        return Err(EINVAL);
+    };
+    if v > 10000 {
+        return Err(ERANGE);
+    }
+    Ok(v)
+}
+
+/// `physical_memory_scale()` and `system_tasks_max_scale()` for parts of
+/// ten thousand: `None` on overflow.
+fn scale(total: u64, v: u64) -> Option<u64> {
+    if v == 0 {
+        return Some(0);
+    }
+    if v == 10000 {
+        return Some(total);
+    }
+    total.checked_mul(v).map(|m| m / 10000)
+}
+
+fn read_number(path: &str) -> Option<u64> {
+    std::fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+/// `physical_memory()`: the memory of the machine, or the limit of the
+/// root control group if that is less. Read from `/proc` and
+/// `/sys/fs/cgroup`, with the manager's root group taken to be the top
+/// of that tree.
+fn physical_memory() -> u64 {
+    let total = std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|m| {
+            let line = m.lines().find(|l| l.starts_with("MemTotal:"))?;
+            line.split_whitespace().nth(1)?.parse::<u64>().ok()
+        })
+        .map_or(u64::MAX, |kb| kb.saturating_mul(1024));
+    match read_number("/sys/fs/cgroup/memory.max") {
+        Some(limit) => total.min(limit),
+        None => total,
+    }
+}
+
+/// `system_tasks_max()`, read the same way.
+fn system_tasks_max() -> u64 {
+    let threads = read_number("/proc/sys/kernel/threads-max").unwrap_or(u64::MAX);
+    let pids = read_number("/proc/sys/kernel/pid_max").map_or(u64::MAX, |p| p.saturating_sub(1));
+    let group = read_number("/sys/fs/cgroup/pids.max").unwrap_or(u64::MAX);
+    threads.min(pids).min(group)
+}
+
+/// How the value of a resource limit is written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LimitKind {
+    Number,
+    Size,
+    Seconds,
+    Microseconds,
+    Nice,
+}
+
+/// `rlimit_parse_table`: the setting, its property for the soft limit,
+/// and how the values are written.
+const RLIMITS: &[(&str, &str, LimitKind)] = &[
+    ("LimitCPU", "LimitCPUSoft", LimitKind::Seconds),
+    ("LimitFSIZE", "LimitFSIZESoft", LimitKind::Size),
+    ("LimitDATA", "LimitDATASoft", LimitKind::Size),
+    ("LimitSTACK", "LimitSTACKSoft", LimitKind::Size),
+    ("LimitCORE", "LimitCORESoft", LimitKind::Size),
+    ("LimitRSS", "LimitRSSSoft", LimitKind::Size),
+    ("LimitNOFILE", "LimitNOFILESoft", LimitKind::Number),
+    ("LimitAS", "LimitASSoft", LimitKind::Size),
+    ("LimitNPROC", "LimitNPROCSoft", LimitKind::Number),
+    ("LimitMEMLOCK", "LimitMEMLOCKSoft", LimitKind::Size),
+    ("LimitLOCKS", "LimitLOCKSSoft", LimitKind::Number),
+    ("LimitSIGPENDING", "LimitSIGPENDINGSoft", LimitKind::Number),
+    ("LimitMSGQUEUE", "LimitMSGQUEUESoft", LimitKind::Size),
+    ("LimitNICE", "LimitNICESoft", LimitKind::Nice),
+    ("LimitRTPRIO", "LimitRTPRIOSoft", LimitKind::Number),
+    ("LimitRTTIME", "LimitRTTIMESoft", LimitKind::Microseconds),
+];
+
+/// `rlimit_parse_one()`: `u64::MAX` is `RLIM_INFINITY`.
+fn rlimit_parse_one(kind: LimitKind, val: &[u8]) -> Result<u64, i32> {
+    let finite = |u: u64| if u == u64::MAX { Err(ERANGE) } else { Ok(u) };
+    match kind {
+        LimitKind::Number if val == b"infinity" => Ok(u64::MAX),
+        LimitKind::Number => finite(atou(val, u64::MAX)?),
+        LimitKind::Size if val == b"infinity" => Ok(u64::MAX),
+        LimitKind::Size => finite(parse::parse_size(val, true)?),
+        LimitKind::Seconds => match parse::parse_sec(val)? {
+            USEC_INFINITY => Ok(u64::MAX),
+            t => Ok(t.div_ceil(USEC_PER_SEC)),
+        },
+        LimitKind::Microseconds => parse::parse_time(val, 1),
+        LimitKind::Nice => match val.first() {
+            Some(b'+') => match atou(val.get(1..).unwrap_or_default(), u64::MAX)? {
+                rl if rl >= 20 => Err(ERANGE),
+                rl => Ok(20 - rl),
+            },
+            Some(b'-') => match atou(val.get(1..).unwrap_or_default(), u64::MAX)? {
+                rl if rl > 20 => Err(ERANGE),
+                rl => Ok(20 + rl),
+            },
+            _ => match atou(val, u64::MAX)? {
+                rl if rl > 40 => Err(ERANGE),
+                rl => Ok(rl),
+            },
+        },
+    }
+}
+
+const DIRECTORIES: [&str; 5] =
+    ["RuntimeDirectory", "StateDirectory", "CacheDirectory", "LogsDirectory", "ConfigurationDirectory"];
+
+/// `path_compare()` for simplified paths.
+fn path_compare(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
+    a.split(|&c| c == b'/').cmp(b.split(|&c| c == b'/'))
 }
 
 /// `contains_instance_specifier_superset()`
@@ -2285,6 +2781,29 @@ fn service_defaults() -> Vec<(&'static str, Value)> {
         b("RootEphemeral", false),
         b("MemoryKSM", false),
         b("Delegate", false),
+        b("ProtectHostname", false),
+        ("MemoryMin", Value::U64(0)),
+        ("MemoryLow", Value::U64(0)),
+        ("StartupMemoryLow", Value::U64(0)),
+        ("MemoryHigh", Value::U64(u64::MAX)),
+        ("StartupMemoryHigh", Value::U64(u64::MAX)),
+        ("MemoryMax", Value::U64(u64::MAX)),
+        ("StartupMemoryMax", Value::U64(u64::MAX)),
+        ("MemorySwapMax", Value::U64(u64::MAX)),
+        ("StartupMemorySwapMax", Value::U64(u64::MAX)),
+        ("MemoryZSwapMax", Value::U64(u64::MAX)),
+        ("StartupMemoryZSwapMax", Value::U64(u64::MAX)),
+        ("ReadWritePaths", Value::Strv(Vec::new())),
+        ("ReadOnlyPaths", Value::Strv(Vec::new())),
+        ("InaccessiblePaths", Value::Strv(Vec::new())),
+        ("ExecPaths", Value::Strv(Vec::new())),
+        ("NoExecPaths", Value::Strv(Vec::new())),
+        ("ExtensionDirectories", Value::Strv(Vec::new())),
+        ("RuntimeDirectory", Value::Strv(Vec::new())),
+        ("StateDirectory", Value::Strv(Vec::new())),
+        ("CacheDirectory", Value::Strv(Vec::new())),
+        ("LogsDirectory", Value::Strv(Vec::new())),
+        ("ConfigurationDirectory", Value::Strv(Vec::new())),
         b("PrivateMounts", false),
         s("RootImage", ""),
         s("RootMStack", ""),
@@ -2381,7 +2900,11 @@ impl Unit {
             line(name, if v == b"no" { b"no".to_vec() } else { b"yes".to_vec() });
             line(&format!("{name}Ex"), v);
         }
-        for name in ["Nice", "OOMScoreAdjust", "IOSchedulingClass", "IOSchedulingPriority", "FailureActionExitStatus", "SuccessActionExitStatus"] {
+        // What the manager's own limits and defaults decide unless set.
+        for name in ["Nice", "OOMScoreAdjust", "IOSchedulingClass", "IOSchedulingPriority", "FailureActionExitStatus", "SuccessActionExitStatus", "TasksMax"]
+            .into_iter()
+            .chain(RLIMITS.iter().flat_map(|(hard, soft, _)| [*hard, *soft]))
+        {
             if let Some(text) = self.values.get(name).and_then(|v| format_value(name, v)) {
                 line(name, text);
             }
@@ -2450,9 +2973,13 @@ impl Unit {
                 "StandardInputFileDescriptorName", "StandardOutputFileDescriptorName", "StandardErrorFileDescriptorName",
                 "Type", "OOMPolicy", "RestartKillSignal", "PrivateTmp", "PrivateTmpEx", "PrivateUsers", "PrivateUsersEx",
                 "ProtectControlGroups", "ProtectControlGroupsEx", "Nice", "OOMScoreAdjust", "IOSchedulingClass",
-                "IOSchedulingPriority", "FailureActionExitStatus", "SuccessActionExitStatus",
+                "IOSchedulingPriority", "FailureActionExitStatus", "SuccessActionExitStatus", "TasksMax",
             ] {
                 names.push(n.to_owned());
+            }
+            for (hard, soft, _) in RLIMITS {
+                names.push((*hard).to_owned());
+                names.push((*soft).to_owned());
             }
         }
         names

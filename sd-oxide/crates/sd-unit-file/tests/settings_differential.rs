@@ -30,6 +30,7 @@
 //! - `SD_ORACLE_CASES`: generated units (default 3000).
 //! - `SD_ORACLE_SEED`: PRNG seed.
 //! - `SD_ORACLE_SKIP=1`: skip.
+//! - `SD_SETTINGS_ONLY`: load only the corpus units with this in their name.
 //! - `SD_SETTINGS_FAILURES`: a file to write every difference to (the test
 //!   itself prints the first 40). `SD_SETTINGS_KEEP=1` keeps the scratch
 //!   directories.
@@ -241,7 +242,14 @@ impl Session {
             .args(names.iter().map(|n| OsStr::from_bytes(n)))
             .output()
             .unwrap_or_else(|e| panic!("cannot run {}: {e}", tools.systemctl.to_string_lossy()));
-        assert!(out.status.success(), "systemctl show failed: {}", lossy(&out.stderr));
+        if !out.status.success() {
+            // One property that cannot be read fails the whole call: ask
+            // unit by unit, and mark the one it fails for.
+            if names.len() > 1 {
+                return names.iter().flat_map(|n| self.show(tools, std::slice::from_ref(n))).collect();
+            }
+            return vec![vec![(UNSHOWABLE.to_owned(), out.stderr)]];
+        }
         let mut units = vec![Vec::new()];
         for l in out.stdout.split(|&c| c == b'\n') {
             if l.is_empty() {
@@ -282,8 +290,25 @@ fn analyze(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>]) -> BTr
         if scope != Scope::System {
             cmd.arg("--user");
         }
+        // It takes its arguments for files and looks for units next to
+        // them, here in a directory without any.
+        cmd.current_dir(world.units.parent().unwrap());
         cmd.arg("--").args(batch.iter().map(|n| OsStr::from_bytes(n)));
         let out = cmd.output().unwrap_or_else(|e| panic!("cannot run {}: {e}", tools.analyze.to_string_lossy()));
+        // It exits with 1 when a unit is not right, which is the point.
+        assert!(
+            out.status.code().is_some(),
+            "systemd-analyze verify died ({:?}) on {:?} in {}\n{}",
+            out.status,
+            batch.iter().map(|n| lossy(n)).collect::<Vec<_>>(),
+            world.units.display(),
+            lossy(&out.stderr).lines().rev().take(5).collect::<Vec<_>>().join("\n")
+        );
+        assert!(
+            !lossy(&out.stderr).contains("Couldn't process aliases"),
+            "systemd-analyze verify did not look at {:?}",
+            batch.iter().map(|n| lossy(n)).collect::<Vec<_>>()
+        );
         for l in out.stderr.split(|&c| c == b'\n') {
             // "/path/to/file:LINE: message"
             if l.first() != Some(&b'/') {
@@ -370,6 +395,8 @@ struct Tally {
     dependencies: usize,
     conditions: usize,
     diagnostics: usize,
+    /// Units that systemd-analyze verify cannot be asked about.
+    unverified: usize,
     /// How upstream left the units: `loaded`, `bad-setting`, ...
     states: BTreeMap<String, usize>,
     /// Assignments of covered settings in the compared units, per key.
@@ -384,6 +411,7 @@ impl Tally {
         self.dependencies += other.dependencies;
         self.conditions += other.conditions;
         self.diagnostics += other.diagnostics;
+        self.unverified += other.unverified;
         for (k, v) in other.states {
             *self.states.entry(k).or_default() += v;
         }
@@ -446,6 +474,9 @@ fn mutate(unit: &mut Unit, what: &str) {
 }
 
 /// Compares what both sides make of `names` in `world`.
+/// Stands in for the properties of a unit `systemctl show` fails for.
+const UNSHOWABLE: &str = "(systemctl show failed)";
+
 fn compare(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>], mutation: Option<&str>) -> Tally {
     let mut tally = Tally::default();
     let scope_name = if scope == Scope::System { "system" } else { "user" };
@@ -469,7 +500,10 @@ fn compare(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>], mutati
     }
     session.finish();
     let mut shown = shown.into_iter();
-    let complaints = analyze(tools, world, scope, &loadable);
+    // "a:b" tells systemd-analyze verify to look at file a under the name
+    // b, so a unit with a colon in its name cannot be named to it.
+    let verifiable: Vec<Vec<u8>> = loadable.iter().filter(|n| !n.contains(&b':')).cloned().collect();
+    let complaints = analyze(tools, world, scope, &verifiable);
 
     for (name, (refused, deps, conditions)) in names.iter().zip(theirs) {
         tally.units += 1;
@@ -512,6 +546,21 @@ fn compare(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>], mutati
 
         // Properties.
         let theirs: Vec<(String, Vec<u8>)> = shown.next().unwrap();
+        if let Some((_, error)) = theirs.iter().find(|(n, _)| n == UNSHOWABLE) {
+            // Reading {State,Cache,Logs}DirectoryQuotaUsage opens the
+            // directory, which is not there before the unit ran
+            // (docs/upstream-issues.md, entry 16).
+            let accounted = ["State", "Cache", "Logs"].iter().any(|d| {
+                let has = |k: String| ours.show().iter().any(|(n, v)| *n == k && !v.is_empty() && v != b"no");
+                has(format!("{d}Directory")) && has(format!("{d}DirectoryAccounting"))
+            });
+            if accounted && lossy(error).contains("No such file or directory") {
+                *tally.states.entry("not shown by systemctl, not compared".to_owned()).or_default() += 1;
+            } else {
+                fail("systemctl show", &lossy(error), &"a unit that can be shown");
+            }
+            continue;
+        }
         let state = state_of(&theirs);
         *tally.states.entry(state).or_default() += 1;
         // The units the manager makes itself (-.slice, -.mount, init.scope)
@@ -540,7 +589,10 @@ fn compare(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>], mutati
             };
             let (t, o) = (pick(&theirs), pick(&our_lines));
             // Without a setting, these are what the manager itself runs with.
-            if o.is_empty() && matches!(prop.as_str(), "Nice" | "OOMScoreAdjust" | "IOSchedulingClass" | "IOSchedulingPriority") {
+            if o.is_empty()
+                && (matches!(prop.as_str(), "Nice" | "OOMScoreAdjust" | "IOSchedulingClass" | "IOSchedulingPriority" | "TasksMax")
+                    || prop.starts_with("Limit"))
+            {
                 continue;
             }
             tally.properties += 1;
@@ -596,6 +648,10 @@ fn compare(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>], mutati
         }
 
         // Diagnostics, for the files of this unit.
+        if name.contains(&b':') {
+            tally.unverified += 1;
+            continue;
+        }
         let mut unit_files: Vec<PathBuf> = ours.fragment.iter().cloned().collect();
         unit_files.extend(ours.dropins.iter().cloned());
         let mut t: BTreeSet<(PathBuf, u32)> = BTreeSet::new();
@@ -744,6 +800,31 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
             pick(rng, &["0", "-20", "19", "20", "-21", "5", "-1000", "1000", "1001", "x", "", "+3", "99999999999", " 4", "0x5"]).to_owned()
         }
         "config_parse_mode" => pick(rng, MODES).to_owned(),
+        "config_parse_memory_limit" | "config_parse_tasks_max" => pick(
+            rng,
+            &["1G", "512M", "infinity", "0", "50%", "5.5%", "12.34%", "100%", "101%", "5\u{2030}", "5.5\u{2030}", "77\u{2031}", "1.5G", "4096", "1K 5", "x",
+              "18446744073709551615", "16E", "1.5%%", "05%", "+5%", "-1", "100", "3T", ".5G", "1k", "1.000001M", "0.5%", "8388608B", "1.2.3%", " 5", "%"],
+        )
+        .to_owned(),
+        "config_parse_rlimit" => pick(
+            rng,
+            &["1024", "1024:4096", "4096:1024", "infinity", "infinity:infinity", "5:infinity", "infinity:5", "1G", "1M:2M", "10s", "1min:1h", "5:", ":5",
+              "1:2:3", "", "+5", "-5", "+20", "-21", "40", "41", "x", "0", "18446744073709551615", "18446744073709551614", "1.5K", "500ms", "1us",
+              "2500ms", "5 6", "0x10", "1h:infinity"],
+        )
+        .to_owned(),
+        "config_parse_protect_hostname" => pick(
+            rng,
+            &["yes", "no", "private", "private:host", "yes:host", "no:host", "private:", "private:bad_host", "private:%H", "private:-x", "bogus",
+              "true", "0", "private:a.b", "private:a..b", "private:%z", ":host", "private:x-"],
+        )
+        .to_owned(),
+        "config_parse_namespace_path_strv" => several(rng, &["/a", "-/b", "+/c", "-+/d", "+-/e", "rel", "/a/../b", "%t/x", "\"/q q\"", "/x//y/", "-", "+", "%z", "/"]),
+        "config_parse_exec_directories" => several(
+            rng,
+            &["foo", "foo/bar", "foo:link", "foo:link:ro", "foo::ro", "foo:link:rw", "/abs", "private", "private/x", "a/../b", "%p", "foo:/abs", "bar baz",
+              "\"q q\"", "foo:private", "a\\:b", ":x", "%z", "foo/bar/baz", "z", "a-b", "a/b", "./x", "x:y:z:w"],
+        ),
         "config_parse_signal" => pick(rng, SIGNALS).to_owned(),
         "config_parse_unit_description" | "config_parse_unit_string_printf" | "config_parse_reboot_parameter" | "config_parse_warn_compat" => {
             pick(rng, TEXTS).to_owned()
@@ -907,8 +988,8 @@ fn summary(what: &str, tally: &Tally) {
         std::fs::write(path, tally.failures.join("\n")).unwrap();
     }
     eprintln!(
-        "{what}: {} units, {} properties, {} dependencies, {} conditions, {} complaints of systemd-analyze verify",
-        tally.units, tally.properties, tally.dependencies, tally.conditions, tally.diagnostics
+        "{what}: {} units, {} properties, {} dependencies, {} conditions, {} complaints of systemd-analyze verify ({} units with a colon in their name not verified)",
+        tally.units, tally.properties, tally.dependencies, tally.conditions, tally.diagnostics, tally.unverified
     );
     eprintln!("{what}: upstream load states: {:?}", tally.states);
     let mut keys: Vec<(&String, &usize)> = tally.keys.iter().collect();
@@ -1125,6 +1206,9 @@ fn matches_upstream_on_corpus_units() {
                 duplicates += 1;
             }
         }
+        if let Ok(only) = std::env::var("SD_SETTINGS_ONLY") {
+            names.retain(|n| lossy(n).contains(&only));
+        }
         // A manager for every few hundred units, so that they spread over the threads.
         for chunk in names.chunks(250) {
             jobs.push(Job { world: World { units: world.units.clone(), env: world.env.clone() }, names: chunk.to_vec() });
@@ -1165,7 +1249,9 @@ fn matches_upstream_on_corpus_units() {
     let mut all = system;
     all.add(user);
     summary("corpus", &all);
-    assert!(all.keys.len() > 100, "too few covered settings in the corpus");
-    assert!(all.properties > 100 * all.units, "too few properties compared");
+    if std::env::var_os("SD_SETTINGS_ONLY").is_none() {
+        assert!(all.keys.len() > 100, "too few covered settings in the corpus");
+        assert!(all.properties > 100 * all.units, "too few properties compared");
+    }
     report("cases", all.units, &all.failures, "systemd 263");
 }
