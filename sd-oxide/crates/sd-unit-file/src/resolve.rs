@@ -370,7 +370,7 @@ fn may_alias(t: Ty) -> bool {
 }
 
 /// `unit_type_may_template()`.
-fn may_template(t: Ty) -> bool {
+pub fn may_template(t: Ty) -> bool {
     match t {
         Ty::Service | Ty::Socket | Ty::Target | Ty::Timer | Ty::Path => true,
         _ => false,
