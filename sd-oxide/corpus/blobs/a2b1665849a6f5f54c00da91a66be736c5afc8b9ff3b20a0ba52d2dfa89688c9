@@ -1,0 +1,15 @@
+[Unit]
+
+Description = Database driven EPG Data collector
+After = mariadb.service
+
+[Service]
+
+Type = forking
+ExecStart = /usr/bin/epgd -c /etc/epgd -p /usr/lib64/epgd
+Restart = always
+RestartSec = 10
+
+[Install]
+
+WantedBy = multi-user.target

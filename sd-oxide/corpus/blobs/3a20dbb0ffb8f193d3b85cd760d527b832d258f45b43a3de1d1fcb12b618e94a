@@ -1,0 +1,11 @@
+[Unit]
+Description=manage the camo image proxy service
+
+[Service]
+EnvironmentFile=/etc/default/camo
+ExecStart=/usr/bin/nodejs /usr/share/camo/server.js
+StandardOutput=append:/var/log/camo/camo.log
+StandardError=inherit
+
+[Install]
+WantedBy=multi-user.target

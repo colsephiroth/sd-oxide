@@ -1,0 +1,13 @@
+[Unit]
+After=local-fs.target
+ConditionPathExists=/etc/trustee.json
+Description=Confidential Containers Key Broker Service
+[Service]
+Environment=RVPS_OPTIONS="--config /etc/trustee.json"
+Environment=OPENSSL_CONF=/etc/ssl/openssl.cnf
+ExecStart=/usr/libexec/trustee 
+RemainAfterExit=true
+User=coco_trustee
+WorkingDirectory=~
+[Install]
+WantedBy=multi-user.target

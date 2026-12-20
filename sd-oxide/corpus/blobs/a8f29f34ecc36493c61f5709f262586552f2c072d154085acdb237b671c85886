@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily run of storeBackup
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+AccuracySec=1h
+RandomizedDelaySec=1h
+
+[Install]
+WantedBy=timers.target

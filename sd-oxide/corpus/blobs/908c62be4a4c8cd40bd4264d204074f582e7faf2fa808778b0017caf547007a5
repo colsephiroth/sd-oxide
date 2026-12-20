@@ -1,0 +1,13 @@
+[Unit]
+Description=HylaFAX server socket
+Documentation=man:hfaxd(8)
+
+[Socket]
+Accept=true
+FreeBind=true
+
+ListenStream=127.0.0.1:4559
+
+
+[Install]
+WantedBy=multi-user.target

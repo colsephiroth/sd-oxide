@@ -1,0 +1,57 @@
+[Unit]
+After=network.target
+Description=Apache NiFi
+
+[Service]
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="NIFI_HOME=/var/lib/nifi"
+Environment="NIFI_LOG_DIR=/var/log/nifi"
+Environment="NIFI_OVERRIDE_NIFIENV=true"
+Environment="NIFI_PID_DIR=/run/nifi"
+Environment="PATH=/nix/store/v2f9mrs8baibvg1fq799gp77balrn8hi-gawk-5.4.1/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/v2f9mrs8baibvg1fq799gp77balrn8hi-gawk-5.4.1/sbin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+CapabilityBoundingSet=
+ExecStart=/nix/store/pif9y91bq0nx8jm12c6wh1qmqax0k4h5-nifi-1.28.1/bin/nifi.sh start
+ExecStartPre=/nix/store/n8449pms7kbvynxq3rxgh4a10cd4aqfm-nifi-pre-start.sh
+ExecStop=/nix/store/pif9y91bq0nx8jm12c6wh1qmqax0k4h5-nifi-1.28.1/bin/nifi.sh stop
+Group=nifi
+LockPersonality=true
+LogsDirectory=nifi
+LogsDirectoryMode=0750
+MemoryDenyWriteExecute=false
+NoNewPrivileges=true
+PIDFile=/run/nifi/nifi.pid
+PrivateDevices=true
+PrivateIPC=true
+PrivateMounts=true
+PrivateTmp=true
+PrivateUsers=true
+ProcSubset=pid
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHome=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectProc=invisible
+ProtectSystem=strict
+ReadWritePaths=
+RemoveIPC=true
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RuntimeDirectory=nifi
+RuntimeDirectoryMode=0750
+StateDirectory=nifi
+StateDirectoryMode=0750
+SystemCallArchitectures=native
+SystemCallFilter=~@cpu-emulation @debug @keyring @memlock @mount @obsolete @resources @privileged @setuid
+SystemCallFilter=@chown
+Type=forking
+UMask=0027
+User=nifi
+
+[Install]
+WantedBy=multi-user.target

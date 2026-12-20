@@ -1,0 +1,20 @@
+[Unit]
+Description = Ganeti config writer daemon (wconfd)
+Documentation = man:ganeti-wconfd(8)
+Requires = ganeti-common.service
+After = ganeti-common.service
+PartOf = ganeti-master.target
+ConditionPathExists = /var/lib/ganeti/config.data
+
+[Service]
+Type = simple
+User = gnt-masterd
+Group = gnt-confd
+EnvironmentFile = -/etc/default/ganeti
+EnvironmentFile = -/var/lib/ganeti/ganeti-wconfd.onetime.conf
+ExecStart = /usr/sbin/ganeti-wconfd -f $WCONFD_ARGS $ONETIME_ARGS
+Restart = on-failure
+SuccessExitStatus = 0 11
+
+[Install]
+WantedBy = ganeti-master.target ganeti.target

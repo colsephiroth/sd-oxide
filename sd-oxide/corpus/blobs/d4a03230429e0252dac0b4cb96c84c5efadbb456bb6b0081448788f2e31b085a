@@ -1,0 +1,12 @@
+[Unit]
+Description=NewsCache caching news server
+After=syslog.target network.target remote-fs.target
+
+[Service]
+Type=forking
+ExecStart=/usr/sbin/newscache
+PIDFile=/var/run/newscache.pid
+ExecReload=/bin/kill -HUP $MAINPID
+
+[Install]
+WantedBy=multi-user.target

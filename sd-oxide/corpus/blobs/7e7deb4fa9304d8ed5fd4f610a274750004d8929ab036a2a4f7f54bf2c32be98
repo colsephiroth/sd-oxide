@@ -1,0 +1,11 @@
+[Unit]
+Description=Allowing already installed printers for foomatic-rip
+ConditionPathIsDirectory=/etc/foomatic/hashes.d
+ConditionPathExists=!/etc/foomatic/hashes.d/hashes.foomatic-opt-update
+
+[Service]
+Type=oneshot
+ExecStart=bash -c /usr/libexec/cups-filters/posttrans.sh
+
+[Install]
+WantedBy=multi-user.target

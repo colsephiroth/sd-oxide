@@ -1,0 +1,14 @@
+[Unit]
+Description=Diaspora social network
+Documentation=https://wiki.debian.org/Diaspora
+Requires=diaspora-puma.service diaspora-sidekiq.service
+After=diaspora-puma.service diaspora-sidekiq.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/true
+ExecReload=/usr/bin/true
+
+[Install]
+WantedBy=multi-user.target

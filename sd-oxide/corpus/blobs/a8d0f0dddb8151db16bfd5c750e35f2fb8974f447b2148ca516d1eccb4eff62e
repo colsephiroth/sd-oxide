@@ -1,0 +1,21 @@
+[Unit]
+Description=Aodh API
+After=rabbitmq-server.service
+
+[Service]
+User=aodh
+Group=aodh
+Type=simple
+WorkingDirectory=/var/lib/aodh
+PermissionsStartOnly=true
+Environment=PORT=8042
+ExecStartPre=/bin/mkdir -p /var/lock/aodh /var/log/aodh /var/lib/aodh
+ExecStartPre=/bin/chown aodh:aodh /var/lock/aodh /var/lib/aodh
+ExecStartPre=/bin/chown aodh:adm /var/log/aodh
+ExecStart=/usr/bin/aodh-api --port ${PORT} -- --config-file=/etc/aodh/aodh.conf --log-file=/var/log/aodh/aodh-api.log
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

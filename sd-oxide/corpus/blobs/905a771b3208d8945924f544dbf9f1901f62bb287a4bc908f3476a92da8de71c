@@ -1,0 +1,15 @@
+[Unit]
+
+[Service]
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/nix/store/sm82ssx3w7fa0kqm61bgsvfc0m18l8xz-man-db-2.13.1/bin:/nix/store/3rb12n050gnlw1z0karc34r3h7xh5zbm-rsync-3.5.2/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/sm82ssx3w7fa0kqm61bgsvfc0m18l8xz-man-db-2.13.1/sbin:/nix/store/3rb12n050gnlw1z0karc34r3h7xh5zbm-rsync-3.5.2/sbin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+BindReadOnlyPaths=/dev/null:/etc/man_db.conf
+CacheDirectory=man
+ExecStart=/nix/store/ipsgciqz5v8zx5d5j8hf562shqv534ix-unit-script-mandb-start/bin/mandb-start 
+ProtectSystem=strict
+RuntimeDirectory=mandb
+User=mandb
+
+[Install]
+WantedBy=multi-user.target

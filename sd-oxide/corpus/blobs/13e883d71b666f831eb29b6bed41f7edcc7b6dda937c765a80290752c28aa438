@@ -1,0 +1,10 @@
+[Unit]
+Description=HylaFAX queue manager sendq watch
+Documentation=man:faxq(8) man:sendq(5)
+
+[Path]
+PathExistsGlob=/var/spool/fax/sendq/q*
+
+
+[Install]
+WantedBy=multi-user.target

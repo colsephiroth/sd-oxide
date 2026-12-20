@@ -1,0 +1,44 @@
+[Unit]
+Description=Shairport Sync - AirPlay Audio Receiver
+Documentation=man:shairport-sync(1)
+Documentation=file:/usr/share/doc/shairport-sync/README.md.gz
+Documentation=https://github.com/mikebrady/shairport-sync
+After=sound.target
+Wants=network-online.target
+After=network.target network-online.target
+After=avahi-daemon.service nqptp.service
+Wants=nqptp.service
+Requires=avahi-daemon.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/shairport-sync
+ExecStart=/usr/bin/shairport-sync $DAEMON_ARGS
+User=shairport-sync
+Group=shairport-sync
+LimitRTPRIO=5
+Restart=on-failure
+RestartSec=5s
+
+# Sandboxing. The run_this_* hook commands from /etc/shairport-sync.conf run
+# inside this sandbox too, so it is limited to restrictions that should not
+# affect typical hooks; in particular they may still use sudo, write to /tmp,
+# /home and /sys, and access devices. See NEWS.Debian for how to relax it.
+ProtectSystem=full
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

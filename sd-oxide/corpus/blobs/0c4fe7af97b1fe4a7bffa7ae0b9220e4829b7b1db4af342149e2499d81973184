@@ -1,0 +1,15 @@
+[Unit]
+Description=Watchdog Multiplexing Daemon
+Documentation=man:wdmd(8)
+After=syslog.socket
+
+[Service]
+Type=forking
+ExecStartPre=/lib/systemd/systemd-wdmd watchdog-check
+EnvironmentFile=-/etc/sysconfig/wdmd
+ExecStart=/usr/sbin/wdmd $WDMDOPTS
+SendSIGKILL=no
+
+[Install]
+WantedBy=multi-user.target
+

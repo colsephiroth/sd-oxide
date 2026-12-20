@@ -1,0 +1,13 @@
+[Unit]
+Description=Cockpit Web Service Socket
+Documentation=man:cockpit-ws(8)
+Wants=cockpit-issue.service
+
+[Socket]
+ListenStream=9090
+ExecStartPost=-/nix/store/zvvjrxai3pff2ad6drvn6ax3hbh09ilm-cockpit-372/share/cockpit/issue/update-issue '' localhost
+ExecStartPost=-/run/current-system/sw/bin/ln -snf active.issue /run/cockpit/issue
+ExecStopPost=-/run/current-system/sw/bin/ln -snf inactive.issue /run/cockpit/issue
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=systemd-cron hourly script service
+Documentation=man:systemd.cron(7)
+PartOf=cron-hourly.target
+RefuseManualStart=yes
+RefuseManualStop=yes
+ConditionDirectoryNotEmpty=/etc/cron.hourly
+
+[Service]
+Type=oneshot
+ExecStart=/bin/run-parts --report /etc/cron.hourly
+

@@ -1,0 +1,8 @@
+Description=simple event correlator
+Documentation=man:sec(1p) http://http://simple-evcorr.sourceforge.net/
+
+[Service]
+ExecStart=/usr/bin/sec 
+
+[Install]
+WantedBy=default.target

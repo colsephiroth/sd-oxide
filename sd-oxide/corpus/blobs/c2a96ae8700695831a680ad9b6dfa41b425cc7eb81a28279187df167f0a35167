@@ -1,0 +1,13 @@
+[Unit]
+Description=Mount next snapshot for soft-reboot
+DefaultDependencies=no
+Before=systemd-soft-reboot.service
+Before=basic.target
+
+[Service]
+ExecStart=/usr/libexec/prepare-nextroot-for-softreboot
+Type=oneshot
+RemainAfterExit=yes
+
+[Install]
+RequiredBy=soft-reboot.target

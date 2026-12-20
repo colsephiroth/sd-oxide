@@ -1,0 +1,9 @@
+[Unit]
+Description=Backup and Recovery Manager for PostgreSQL - cron tasks
+Documentation=man:barman(1)
+After=network.target
+
+[Service]
+Type=oneshot
+User=barman
+ExecStart=/usr/bin/barman -q cron

@@ -1,0 +1,12 @@
+[Unit]
+Description=Process PMIE logs
+Documentation=man:pmie_daily(1)
+ConditionPathExists=!/etc/cron.d/pcp-pmie
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/pcp/bin/pmie_daily -X xz -x 3
+User=pcp
+
+[Install]
+RequiredBy=pmie.service

@@ -1,0 +1,10 @@
+[Unit]
+Description=Execute IPA Expiring Password Notification (EPN)
+
+[Service]
+Type=simple
+Environment=LC_ALL=C.UTF-8
+ExecStart=/usr/bin/ipa-epn
+
+[Install]
+WantedBy=multi-user.target

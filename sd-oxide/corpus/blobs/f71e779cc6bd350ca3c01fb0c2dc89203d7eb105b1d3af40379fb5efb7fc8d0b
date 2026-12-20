@@ -1,0 +1,14 @@
+[Unit]
+Description=Tell blogd to close log file
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=systemd-tmpfiles-setup.service
+RequiresMountsFor=/var/log/boot.old
+ConditionPathIsReadWrite=/var/log
+
+[Service]
+Type=oneshot
+TimeoutSec=0
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/sbin/blogctl close

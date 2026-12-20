@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily sXid check
+Documentation=man:sxid(8)
+
+[Timer]
+OnCalendar=daily
+AccuracySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

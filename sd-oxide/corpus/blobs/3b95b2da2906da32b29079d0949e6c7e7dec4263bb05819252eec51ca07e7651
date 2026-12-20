@@ -1,0 +1,22 @@
+[Unit]
+Description=MooseFS Metalogger server
+Documentation=man:mfsmetalogger
+After=local-fs.target
+Wants=local-fs.target
+After=network.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/mfsmetalogger -d start
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-abnormal
+
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectKernelTunables=true
+
+[Install]
+WantedBy=multi-user.target

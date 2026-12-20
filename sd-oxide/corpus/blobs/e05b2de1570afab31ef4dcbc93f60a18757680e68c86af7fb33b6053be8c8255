@@ -1,0 +1,37 @@
+[Unit]
+After=nginx.service
+Description=Video surveillance software system
+Documentation=https://zoneminder.readthedocs.org/en/latest/
+X-Restart-Triggers=/nix/store/nw28a5mzn9jsnapqj725svv3qvsrkkhs-X-Restart-Triggers-zoneminder
+
+[Service]
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/ikqnks20bv9c28z43mzzph42idx2rydb-procps-4.0.7/bin:/nix/store/q3a91dr48abs24pgxl6vjfzb9b4lqlqn-psmisc-23.7/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/ikqnks20bv9c28z43mzzph42idx2rydb-procps-4.0.7/sbin:/nix/store/q3a91dr48abs24pgxl6vjfzb9b4lqlqn-psmisc-23.7/sbin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+CacheDirectory=zoneminder
+CacheDirectory=zoneminder/swap
+ExecReload=/nix/store/8p051v9jwhmahd9c0c9ffqmiapwahc0j-zoneminder-1.38.6/bin/zmpkg.pl restart
+ExecStart=/nix/store/8p051v9jwhmahd9c0c9ffqmiapwahc0j-zoneminder-1.38.6/bin/zmpkg.pl start
+ExecStop=/nix/store/8p051v9jwhmahd9c0c9ffqmiapwahc0j-zoneminder-1.38.6/bin/zmpkg.pl stop
+Group=nginx
+LogsDirectory=zoneminder
+NoNewPrivileges=true
+PIDFile=/run/zoneminder/zm.pid
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectSystem=strict
+Restart=on-failure
+RestartSec=10s
+RuntimeDirectory=zoneminder
+StateDirectory=zoneminder
+StateDirectory=zoneminder/events
+StateDirectory=zoneminder/exports
+StateDirectory=zoneminder/images
+StateDirectory=zoneminder/sounds
+SupplementaryGroups=video
+SystemCallArchitectures=native
+Type=forking
+User=zoneminder
+
+[Install]
+WantedBy=multi-user.target

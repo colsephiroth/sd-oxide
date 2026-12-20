@@ -1,0 +1,8 @@
+[Unit]
+Description=mxallowd (Anti-Spam-Daemon using nolisting/iptables)
+
+[Service]
+ExecStart=/usr/sbin/mxallowd --foreground
+
+[Install]
+WantedBy=multi-user.target

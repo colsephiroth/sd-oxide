@@ -1,0 +1,9 @@
+[Unit]
+Description=Automatic Location Database Updater
+Documentation=man:location(1) https://man-pages.ipfire.org/libloc/location.html
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/location update

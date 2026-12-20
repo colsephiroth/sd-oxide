@@ -1,0 +1,17 @@
+[Unit]
+Description=Laniakea Matrix Bot
+After=network.target
+ConditionPathExists=/etc/laniakea/mirk.toml
+
+[Service]
+Restart=on-failure
+RestartSec=15
+
+#ProtectSystem=full
+#ProtectHome=true
+
+User=lkweb
+ExecStart=/usr/lib/laniakea/mirk/mirk
+
+[Install]
+WantedBy=multi-user.target

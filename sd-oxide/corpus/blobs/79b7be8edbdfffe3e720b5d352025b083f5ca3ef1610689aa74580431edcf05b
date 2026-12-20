@@ -1,0 +1,14 @@
+[Unit]
+Description=Laniakea Spark
+After=syslog.target network.target
+ConditionPathExists=/etc/laniakea/spark.toml
+
+[Service]
+Type=simple
+Restart=on-failure
+User=_lkspark
+Group=_lkspark
+ExecStart=/usr/bin/lk-spark
+
+[Install]
+WantedBy=multi-user.target

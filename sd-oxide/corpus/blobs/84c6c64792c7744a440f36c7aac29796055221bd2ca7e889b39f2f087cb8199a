@@ -1,0 +1,11 @@
+[Unit]
+After=network-online.target
+Description=Lifecycle Daemon Queue Cleaner Timer
+
+[Timer]
+OnCalendar=hourly
+Unit=lifecycled-queue-cleaner.service
+
+
+[Install]
+WantedBy=timers.target

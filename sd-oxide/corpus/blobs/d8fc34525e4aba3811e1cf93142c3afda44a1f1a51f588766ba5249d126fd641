@@ -1,0 +1,9 @@
+[Unit]
+X-Restart-Triggers=/nix/store/qc91f2gb5xfbpc5bi1f9w1skmqpwsf3q-X-Restart-Triggers-gamemoded
+
+[Service]
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/nix/store/aank1cc718d6p6iwjk3hnw05sa5k9v5j-pkexec"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+ExecStart=
+ExecStart=/run/wrappers/bin/gamemoded

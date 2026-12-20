@@ -1,0 +1,20 @@
+[Unit]
+Description=CTDB
+Documentation=man:ctdbd(1) man:ctdb(7)
+After=network-online.target time-sync.target
+ConditionFileNotEmpty=/etc/ctdb/nodes
+
+[Service]
+Type=forking
+LimitCORE=infinity
+LimitNOFILE=1048576
+TasksMax=4096
+PIDFile=/run/samba/ctdb/ctdbd.pid
+RuntimeDirectory=samba/ctdb
+ExecStart=/usr/sbin/ctdbd
+ExecStop=/usr/bin/ctdb shutdown
+KillMode=control-group
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

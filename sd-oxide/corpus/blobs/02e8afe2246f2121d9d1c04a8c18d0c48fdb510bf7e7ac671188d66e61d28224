@@ -1,0 +1,9 @@
+[Unit]
+Description=RADOS Gateway Sync Agent
+
+[Service]
+ExecStart=/usr/bin/radosgw-agent -c /etc/ceph/radosgw-sync.conf --log-file /var/log/radosgw/radosgw-agent.log
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

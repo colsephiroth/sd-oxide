@@ -1,0 +1,11 @@
+[Unit]
+Description=A server for streaming Motion-JPEG from a video capture device
+After=network.target
+
+[Service]
+User=mjpg_streamer
+Group=video
+ExecStart=/usr/bin/mjpg_streamer -i 'input_uvc.so -d /dev/video%I' -o 'output_http.so -w /usr/share/mjpg-streamer/www -p 808%I'
+
+[Install]
+WantedBy=multi-user.target

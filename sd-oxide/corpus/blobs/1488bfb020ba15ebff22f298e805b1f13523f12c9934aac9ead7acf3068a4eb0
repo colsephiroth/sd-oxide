@@ -1,0 +1,16 @@
+[Unit]
+Description=ofono with phonesim simulator
+After=ofono.service
+
+[Service]
+ExecStart=/usr/bin/with-ofono-phonesim
+ExecStartPost=/bin/sh -ec '			\
+    echo "Waiting for modem to get powered...";	\
+    for timeout in `seq 10`; do			\
+        if /usr/share/ofono/scripts/list-modems | grep -q "EmergencyNumbers"; then break; fi; \
+        sleep 1;				\
+    done;					\
+    if [ "$timeout" -le 1 ]; then echo "phonesim failed to start!" >&2; exit 1; fi'
+
+[Install]
+WantedBy=multi-user.target

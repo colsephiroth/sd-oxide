@@ -1,0 +1,10 @@
+[Unit]
+Description=Rollerd DNSSEC rolling daemon
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/vendor_perl/rollerd -foreground
+Type=simple
+
+[Install]
+WantedBy=multi-user.target

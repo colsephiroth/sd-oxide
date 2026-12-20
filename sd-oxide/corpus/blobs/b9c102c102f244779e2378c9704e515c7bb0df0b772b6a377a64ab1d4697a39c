@@ -1,0 +1,22 @@
+[Unit]
+Description=Metaserver for Pioneers
+Documentation=man:pioneers-metaserver(6)
+After=network.target remote-fs.target nss-lookup.target
+Wants=network.target
+
+[Service]
+Type=forking
+User=nobody
+Group=nogroup
+RuntimeDirectory=pioneers-metaserver
+PIDFile=/run/pioneers-metaserver/pioneers-metaserver.pid
+ExecStart=/usr/games/pioneers-metaserver --pidfile /run/pioneers-metaserver/pioneers-metaserver.pid $PORT_RANGE $METASERVER_ARGS $METASERVER_NAME
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+
+# Read environment variables from configuration file
+EnvironmentFile=-/etc/default/pioneers-metaserver
+
+[Install]
+WantedBy=multi-user.target
+

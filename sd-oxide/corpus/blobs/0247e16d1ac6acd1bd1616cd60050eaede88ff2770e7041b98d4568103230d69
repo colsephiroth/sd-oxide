@@ -1,0 +1,29 @@
+[Unit]
+Description=GitLab Sidekiq Worker
+Requires=valkey.service gitlab-puma.service
+Wants=postgresql.service
+After=valkey.service postgresql.service network.target gitlab-puma.service
+JoinsNamespaceOf=gitlab-puma.service
+StartLimitIntervalSec=100s
+
+[Service]
+User=gitlab
+Group=gitlab
+WorkingDirectory=/usr/share/webapps/gitlab
+EnvironmentFile=/usr/share/webapps/gitlab/environment
+SyslogIdentifier=gitlab-sidekiq
+PIDFile=/run/gitlab/sidekiq.pid
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+# These options break Gitlab's email delivery if you
+# use postfix' sendmail wrapper. If you use an SMTP server
+# instead you can safely enable these security features.
+#NoNewPrivileges=true
+#CapabilityBoundingSet=
+ExecStart=/usr/bin/bundle exec sidekiq -C /usr/share/webapps/gitlab/config/sidekiq_queues.yml -e production
+Restart=on-failure
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Planet Filter feed updates hourly
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=600
+Persistent=true
+
+[Install]
+WantedBy=timers.target

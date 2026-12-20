@@ -1,0 +1,8 @@
+[Unit]
+Description=Purge expired SqWebMail authentication cache
+
+[Service]
+Type=oneshot
+User=courier
+Group=courier
+ExecStart=/usr/lib/courier/sqwebmail/cleancache.pl

@@ -1,0 +1,17 @@
+[Unit]
+Description=Buildbot worker %I
+Documentation=man:buildbot-worker(1) https://docs.buildbot.net/
+
+[Service]
+PIDFile=/var/lib/buildbot/workers/%i/twistd.pid
+Type=forking
+WorkingDirectory=/var/lib/buildbot/workers/%i
+User=buildbot
+Group=buildbot
+TimeoutStartSec=5
+ExecStart=/usr/bin/buildbot-worker start
+ExecStop=/usr/bin/buildbot-worker stop
+
+[Install]
+WantedBy=multi-user.target
+Alias=buildbot-worker.service

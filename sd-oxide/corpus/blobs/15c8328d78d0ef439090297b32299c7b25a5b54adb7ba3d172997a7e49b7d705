@@ -1,0 +1,8 @@
+[Unit]
+
+[Timer]
+OnCalendar=12h
+
+
+[Install]
+WantedBy=timers.target

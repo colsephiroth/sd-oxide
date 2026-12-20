@@ -1,0 +1,13 @@
+[Unit]
+Description=Tang server
+
+[Socket]
+Accept=yes
+IPAddressDeny=any
+ListenStream=7654
+
+
+
+
+[Install]
+WantedBy=sockets.target

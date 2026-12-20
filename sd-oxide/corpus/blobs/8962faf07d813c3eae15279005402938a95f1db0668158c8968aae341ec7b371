@@ -1,0 +1,17 @@
+[Unit]
+Description=SKS database service
+Wants=sks-recon.service
+Before=sks-recon.service
+After=local-fs.target network.target 
+Documentation=man:sks(8)
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/sks -stdoutlog db
+User=debian-sks
+RuntimeDirectory=sks
+RuntimeDirectoryMode=700
+WorkingDirectory=/var/lib/sks
+
+[Install]
+WantedBy=multi-user.target

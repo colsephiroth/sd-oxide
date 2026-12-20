@@ -1,0 +1,22 @@
+[Unit]
+Description=OpenStack Aodh Notifier
+After=mongodb.service rabbitmq-server.service 
+
+
+
+[Service]
+User=aodh
+Group=aodh
+Type=simple
+WorkingDirectory=~
+RuntimeDirectory=aodh lock/aodh
+CacheDirectory=aodh
+ExecStart=/etc/init.d/aodh-notifier systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+
+[Install]
+WantedBy=multi-user.target
+

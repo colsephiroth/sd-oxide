@@ -1,0 +1,16 @@
+[Unit]
+Description=Network and IP tables for system
+Before=network.target
+Wants=network.target
+# If you want to run openvswitch for software switching underneath 
+# primary networking
+#After=openvswitch-switch.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/sbin/netscript start
+ExecStop=/sbin/netscript stop
+
+[Install]
+WantedBy=multi-user.target

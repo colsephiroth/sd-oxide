@@ -1,0 +1,24 @@
+[Unit]
+Description=Network Monitor Nagios
+After=syslog.target network.target
+
+[Service]
+# for details of the additional system hardening configuration please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+ProtectSystem=full
+ProtectHome=true
+ProtectHostname=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictRealtime=true
+# end of system hardening
+ExecStartPre=/usr/sbin/nagios -v /etc/nagios/nagios.cfg
+ExecStart=/usr/sbin/nagios /etc/nagios/nagios.cfg
+ExecStopPost=/usr/bin/rm -f /var/spool/nagios/nagios.cmd
+ExecReload=/usr/sbin/nagios -v /etc/nagios/nagios.cfg
+ExecReload=kill -HUP $MAINPID
+
+[Install]
+WantedBy=multi-user.target
+Alias=monitoring_daemon.service

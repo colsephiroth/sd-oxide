@@ -1,0 +1,17 @@
+[Unit]
+Description=SCSCP server for the GAP Computer Algebraic System
+After=network.target
+
+[Service]
+User=_gapd
+Group=_gapd
+RuntimeDirectory=gapd
+LogsDirectory=gapd
+Type=simple
+Restart=always
+EnvironmentFile=-/etc/default/gapd
+ExecStart=/bin/sh -c '/usr/sbin/gapd --foreground -t log $DAEMONARGS'
+ExecCondition=/bin/sh -c 'test "$START_" != "NO" && test "$START_" != "no"'
+
+[Install]
+WantedBy=multi-user.target

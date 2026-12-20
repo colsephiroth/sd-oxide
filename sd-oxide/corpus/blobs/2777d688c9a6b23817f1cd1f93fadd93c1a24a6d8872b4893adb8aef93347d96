@@ -1,0 +1,13 @@
+[Unit]
+Description=NCID client using the InitModem Module
+Documentation=man:ncid-initmodem(1)
+Wants=network-online.target
+After=network.target network-online.target ncidd.service
+
+[Service]
+Type=simple
+PIDFile=/run/ncid-initmodem.pid
+ExecStart=/usr/bin/ncid --no-gui --pidfile /run/ncid-initmodem.pid -m ncid-initmodem
+
+[Install]
+WantedBy=multi-user.target

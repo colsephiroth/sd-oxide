@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for Proper Audio Config on First Run
+PartOf=graphical-sesssion.target
+
+[Service]
+Type=oneshot
+ExecStart=sh -c 'if ! [ -e ${HOME}/.config/ubuntustudio-audio-firstrun ] && ! [ "$(id -nu)" = "ubuntu-studio" ]; then /usr/bin/ubuntustudio-audio-config; fi'
+
+[Install]
+WantedBy=graphical-session.target

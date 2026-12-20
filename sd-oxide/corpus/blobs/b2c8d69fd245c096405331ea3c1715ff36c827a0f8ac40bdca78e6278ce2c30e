@@ -1,0 +1,11 @@
+[Unit]
+
+[Timer]
+FixedRandomDelay=false
+OnCalendar=04:40
+Persistent=true
+RandomizedDelaySec=0
+
+
+[Install]
+WantedBy=timers.target

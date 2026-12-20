@@ -1,0 +1,7 @@
+[Unit]
+Description=Cryptobone database initialisation
+
+[Service]
+TimeoutStartSec=10
+Type=simple
+ExecStart=/usr/lib/cryptobone/initdatabase

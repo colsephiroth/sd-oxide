@@ -1,0 +1,19 @@
+[Unit]
+Description=yrmcds memcached compatible KVS
+Documentation=man:yrmcdsd(8)
+ConditionPathExists=/etc/yrmcds.conf
+After=network.target
+
+[Service]
+Type=simple
+User=yrmcds
+Group=yrmcds
+ExecStart=/usr/sbin/yrmcdsd
+ExecReload=/bin/kill -HUP $MAINPID
+PermissionsStartOnly=true
+ExecStartPre=/usr/bin/install -o yrmcds -g yrmcds -m 0700 -d /var/tmp/yrmcds
+ExecStartPre=/bin/rm -f /var/tmp/yrmcds/*
+
+[Install]
+WantedBy=multi-user.target
+

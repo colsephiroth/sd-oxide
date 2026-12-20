@@ -1,0 +1,20 @@
+[Unit]
+Description=Dqcache
+Documentation=man:dqcache
+After=network.target auditd.service
+ConditionPathExists=!/etc/dqcache/disable_dqcache
+
+[Service]
+EnvironmentFile=-/etc/default/dqcache
+ExecStartPre=/bin/sh -ec "( cd $ROOT/servers; test -f \@ || cp -pr \.@ \@ )"
+ExecStart=/usr/sbin/dqcache-start $ROOT dqcache /usr/sbin/dqcache
+KillMode=process
+Restart=always
+StandardError=journal
+
+#disable log
+#StandardOutput=null
+#StandardError=null
+
+[Install]
+WantedBy=multi-user.target

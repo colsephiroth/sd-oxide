@@ -1,0 +1,8 @@
+[Unit]
+Description=Guest Compute Service
+
+[Service]
+ExecStart=/bin/gcs -loglevel=debug -logfile=/run/gcslog.txt
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+[Unit]
+
+[Socket]
+ExecStartPost=
+ExecStartPost=/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/lib/systemd/systemd-ssh-issue --make-vsock
+ExecStopPre=
+ExecStopPre=/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/lib/systemd/systemd-ssh-issue --rm-vsock
+
+
+

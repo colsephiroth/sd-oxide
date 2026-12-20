@@ -1,0 +1,36 @@
+[Unit]
+Description=Kanboard daily maintenance
+Documentation=https://docs.kanboard.org/en/latest/admin_guide/cronjob.html
+RequiresMountsFor=/var/lib
+ConditionACPower=true
+
+[Service]
+Type=oneshot
+ExecStart=/usr/share/kanboard/cli cronjob
+User=www-data
+Group=www-data
+
+# performance options
+Nice=19
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+
+# hardening options
+#  details: https://www.freedesktop.org/software/systemd/man/systemd.exec.html
+#  no PrivateNetwork for mail deliviery
+LockPersonality=true
+MemoryDenyWriteExecute=true
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHome=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectSystem=full
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true

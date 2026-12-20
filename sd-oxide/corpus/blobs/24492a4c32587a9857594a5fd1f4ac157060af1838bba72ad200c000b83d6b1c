@@ -1,0 +1,11 @@
+[Unit]
+Description=Prometheus exporter for MySQL Router
+Documentation=https://github.com/rluisr/mysqlrouter-exporter
+After=network.target
+
+[Service]
+EnvironmentFile=/etc/default/prometheus-mysqlrouter-exporter
+ExecStart=/usr/bin/prometheus-mysqlrouter-exporter $ARGS
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+[Unit]
+Description=Whozz Calling Ethernet Link Device to NCID Gateway
+Documentation=man:wc2ncid(1)
+Wants=network-online.target
+After=network.target network-online.target ncidd.service
+
+[Service]
+Type=simple
+PIDFile=/run/wc2ncid.pid
+ExecStart=/usr/bin/wc2ncid --pidfile /run/wc2ncid.pid
+
+[Install]
+WantedBy=multi-user.target

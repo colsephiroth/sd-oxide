@@ -1,0 +1,11 @@
+[Unit]
+Description=IRC server
+Documentation=man:inspircd(1)
+
+[Service]
+User=irc
+ExecStart=/usr/sbin/inspircd --logfile /var/log/inspircd.log --config /etc/inspircd/inspircd.conf --nofork
+SuccessExitStatus=15
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=RAS daemon to log the RAS events
+# only needed when not running in foreground (--foreground | -f)
+#After=syslog.target
+
+[Service]
+EnvironmentFile=/etc/sysconfig/rasdaemon
+ExecStart=/usr/bin/rasdaemon -f -r
+ExecStartPost=/usr/bin/rasdaemon --enable
+ExecStop=/usr/bin/rasdaemon --disable
+Restart=on-abort
+
+[Install]
+WantedBy=multi-user.target

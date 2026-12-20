@@ -1,0 +1,7 @@
+[Unit]
+Description=marionnet daemon
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/marionnet-daemon
+ExecStartPre=/usr/share/marionnet/marionnet-prestart-checks

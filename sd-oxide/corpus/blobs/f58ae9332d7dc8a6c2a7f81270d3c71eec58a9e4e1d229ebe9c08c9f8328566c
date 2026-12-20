@@ -1,0 +1,7 @@
+[Unit]
+Description=Daily maintenance script for koji db
+Documentation=https://koji.readthedocs.io/en/latest/index.html
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/koji-sweep-db

@@ -1,0 +1,11 @@
+[Unit]
+Description=bitz ICAP server
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/bitz-server /etc/bitz/bitz-server.conf
+ExecReload=/bin/kill -HUP $MAINPID
+
+[Install]
+WantedBy=multi-user.target

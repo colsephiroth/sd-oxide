@@ -1,0 +1,41 @@
+[Unit]
+Description=Nostr relay server (nostr-rs-relay)
+Documentation=man:nostr-rs-relay(1)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nostr-rs-relay
+WorkingDirectory=/var/lib/nostr-rs-relay
+StateDirectory=nostr-rs-relay
+StateDirectoryMode=0750
+ExecStart=/usr/bin/nostr-rs-relay --config /etc/nostr-rs-relay/config.toml
+Environment=RUST_LOG=warn,nostr_rs_relay=info
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+
+# Sandboxing.  This is deliberately a conservative set: nothing here should
+# get in the way of a websocket relay that talks SQLite and TCP.  In
+# particular SystemCallFilter=, RestrictNamespaces= and
+# MemoryDenyWriteExecute= are *not* used, and CapabilityBoundingSet= is left
+# untouched so that the relay can still be moved to a privileged port.
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

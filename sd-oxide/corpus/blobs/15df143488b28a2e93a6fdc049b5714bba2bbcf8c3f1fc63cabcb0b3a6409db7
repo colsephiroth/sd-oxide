@@ -1,0 +1,13 @@
+[Unit]
+Description=Libvirt DBus Service
+
+[Service]
+BusName=org.libvirt
+DynamicUser=yes
+User=libvirtdbus
+Group=libvirtdbus
+SupplementaryGroups=libvirt
+ExecStart=/usr/sbin/libvirt-dbus --system
+
+[Install]
+Alias=org.libvirt.service

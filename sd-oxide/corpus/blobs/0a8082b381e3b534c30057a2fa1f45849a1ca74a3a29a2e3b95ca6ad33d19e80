@@ -1,0 +1,12 @@
+[Unit]
+Description=Checks for notifications from external accounts and passes them as push notifications
+Before=lomiri.target
+PartOf=lomiri.target
+
+[Service]
+Type=dbus
+ExecStart=/usr/bin/lomiri-account-polld
+BusName=com.lomiri.AccountPolld
+
+[Install]
+WantedBy=lomiri.target

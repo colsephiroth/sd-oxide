@@ -1,0 +1,20 @@
+#
+# SPDX-FileCopyrightText: 2020-2026 EasyCoding Team and contributors
+#
+# SPDX-License-Identifier: MIT
+#
+
+[Unit]
+Description=Command-line tool to control the zswap kernel module options
+Documentation=man:zswap-cli(1) https://github.com/xvitaly/zswap-cli
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/zswap-cli --system
+ExecStop=/usr/bin/zswap-cli --enable N
+RemainAfterExit=yes
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

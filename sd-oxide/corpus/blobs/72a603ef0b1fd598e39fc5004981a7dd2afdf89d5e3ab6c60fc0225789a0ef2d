@@ -1,0 +1,15 @@
+[Unit]
+Description=Miniflux
+Documentation=man:miniflux(1) https://miniflux.app/docs/index.html
+Wants=network.target postgresql.service
+After=network.target postgresql.service
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/miniflux -c /etc/miniflux/miniflux.conf
+Restart=on-failure
+WatchdogSec=60s
+WatchdogSignal=SIGKILL
+
+[Install]
+WantedBy=multi-user.target

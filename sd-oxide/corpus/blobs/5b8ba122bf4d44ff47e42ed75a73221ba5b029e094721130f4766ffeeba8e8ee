@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly GeoIP update
+Documentation=man:geoipupdate(1)
+
+[Timer]
+OnCalendar=Wed UTC
+AccuracySec=12h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

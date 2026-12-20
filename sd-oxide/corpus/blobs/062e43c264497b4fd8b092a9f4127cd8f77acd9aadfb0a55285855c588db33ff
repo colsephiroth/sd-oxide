@@ -1,0 +1,14 @@
+[Unit]
+Description=Network Caller ID CIDEasy to NCID Gateway
+Documentation=man:ccid2ncidsy(1)
+Wants=network-online.target
+After=network.target network-online.target ncidd.service
+PartOf=ncidd.service
+
+[Service]
+Type=simple
+PIDFile=/run/cideasy2ncid.pid
+ExecStart=/usr/sbin/cideasy2ncid --pidfile /run/cideasy2ncid.pid
+
+[Install]
+WantedBy=multi-user.target

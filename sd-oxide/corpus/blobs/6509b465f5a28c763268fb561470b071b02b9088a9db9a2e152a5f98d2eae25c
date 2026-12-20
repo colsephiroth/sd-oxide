@@ -1,0 +1,23 @@
+[Unit]
+Description=Deye solar inverter to MQTT bridge
+Documentation=man:deye-inverter-mqtt(1)
+Documentation=https://github.com/kbialek/deye-inverter-mqtt
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+# Runs as a transient unprivileged user, which also implies NoNewPrivileges,
+# PrivateTmp, ProtectSystem=strict and ProtectHome=read-only.
+DynamicUser=yes
+# Plugins are looked up relative to the working directory (PLUGINS_DIR,
+# "plugins" by default); the configuration is found via /etc regardless.
+WorkingDirectory=/etc/deye-inverter-mqtt
+ExecStart=/usr/bin/deye-inverter-mqtt
+Restart=on-failure
+RestartSec=10
+# The daemon only needs to reach the inverter and the MQTT broker.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,25 @@
+[Unit]
+After=network.target
+Description=Graphite Web Interface
+
+[Service]
+Environment="DJANGO_SETTINGS_MODULE=graphite.settings"
+Environment="GRAPHITE_CONF_DIR=/nix/store/lj3zsp0mnjwdbipps8xl3x9blzpbs87c-graphite-config"
+Environment="GRAPHITE_SETTINGS_MODULE=graphite_local_settings"
+Environment="GRAPHITE_STORAGE_DIR=/var/db/graphite"
+Environment="LD_LIBRARY_PATH=/nix/store/rjfslmidx97pfqgnm1lkljqs8z9qbx9c-cairo-1.18.6/lib"
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/nix/store/2l3v5hxlckyisq7q10mjyn8sm1wyn5aj-perl-5.42.3/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/2l3v5hxlckyisq7q10mjyn8sm1wyn5aj-perl-5.42.3/sbin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="PYTHONPATH=/nix/store/c8p8l9sv5fkc23x5r5j4yc5w7p99b9d8-graphite_local_settings:/nix/store/ha8ab1kcdhxljyl2mg1zngy97nrqqlbm-python3-3.14.10-env/lib/python3.14/site-packages:/nix/store/qmcn4lyfrh4k2gla5v3dallfi535797z-python3.14-pycairo-1.29.0/lib/python3.14/site-packages"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+ExecStart=/nix/store/jyplm4hixmncj1d8qxc2wha318wpj3c7-python3.14-waitress-django-1.0.0/bin/waitress-serve-django \
+  --host=127.0.0.1 --port=8080
+
+ExecStartPre=/nix/store/gzgbhqwjlrdkbqmwgcna5lvc6yqfkd3m-unit-script-graphiteWeb-pre-start/bin/graphiteWeb-pre-start
+Group=graphite
+PermissionsStartOnly=true
+Slice=system-graphite.slice
+User=graphite
+
+[Install]
+WantedBy=multi-user.target

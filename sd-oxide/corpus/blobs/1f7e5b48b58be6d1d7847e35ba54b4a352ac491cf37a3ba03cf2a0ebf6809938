@@ -1,0 +1,7 @@
+[Unit]
+Description=Xfce configuration service
+
+[Service]
+Type=dbus
+BusName=org.xfce.Xfconf
+ExecStart=/usr/libexec/xfce4/xfconf/xfconfd

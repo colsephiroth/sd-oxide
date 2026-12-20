@@ -1,0 +1,13 @@
+[Unit]
+Description=MozillaVPN SOCKS Proxy service
+
+[Service]
+Type=simple
+Restart=on-failure
+ExecStart=/nix/store/x9qi1mjivw1fqf8qky98d43h73hy3xdf-mozillavpn-2.41.0/bin/socksproxy --unix /var/run/mozillavpn.proxy
+ExecStopPost=rm -f /var/run/mozillavpn.proxy
+CapabilityBoundingSet=CAP_NET_RAW
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

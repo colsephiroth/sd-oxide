@@ -1,0 +1,11 @@
+[Unit]
+Description=Internet Services Simulation Suite
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/default/inetsim
+ExecStart=/usr/bin/inetsim $DAEMON_ARGS
+PIDFile=/run/inetsim.pid
+
+[Install]
+WantedBy=multi-user.target

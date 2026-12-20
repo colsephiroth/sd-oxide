@@ -1,0 +1,15 @@
+[Unit]
+Description=Squid log monitoring daemon (squidtaild)
+Documentation=man:squidtaild(8)
+
+[Service]
+Type=forking
+ExecStart=/usr/sbin/squidtaild
+PIDFile=/run/squidtaild.pid
+Restart=on-failure
+
+# Uncomment if dedicated unprivileged user exists
+# User=squid
+
+[Install]
+WantedBy=multi-user.target

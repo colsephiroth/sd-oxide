@@ -1,0 +1,7 @@
+[Unit]
+Description=A simple File Browser
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.FileManager1
+ExecStart=/usr/bin/pfs-open --gapplication-service

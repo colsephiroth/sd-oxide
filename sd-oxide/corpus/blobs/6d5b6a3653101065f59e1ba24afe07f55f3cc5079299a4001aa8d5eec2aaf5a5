@@ -1,0 +1,10 @@
+[Unit]
+Description=Get new newsgroups articles
+Documentation=man:slrnpull(1)
+After=network.target network-online.target systemd-networkd.service NetworkManager.service connman.service
+
+[Service]
+Type=oneshot
+User=news
+ExecStart=/usr/bin/slrnpull --expire
+ExecStart=/usr/bin/slrnpull

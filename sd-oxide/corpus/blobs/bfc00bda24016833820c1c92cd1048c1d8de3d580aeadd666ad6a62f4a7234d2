@@ -1,0 +1,20 @@
+[Unit]
+Description=Labgrid Exporter
+After=network.target
+StartLimitIntervalSec=0
+ConditionPathExists=/etc/labgrid/exporter.yaml
+
+[Service]
+Environment="PYTHONUNBUFFERED=1"
+# Should contain LG_COORDINATOR configuration
+EnvironmentFile=-/etc/default/labgrid-exporter
+ExecStart=/usr/bin/labgrid-exporter /etc/labgrid/exporter.yaml -i
+Restart=on-failure
+RestartSec=30
+CacheDirectory=labgrid
+CacheDirectoryMode=1775
+DynamicUser=yes
+SupplementaryGroups=dialout plugdev input
+
+[Install]
+WantedBy=multi-user.target

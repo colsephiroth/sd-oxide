@@ -1,0 +1,12 @@
+[Unit]
+Description=Userland out-of-memory killer daemon
+After=system.slice
+
+[Service]
+ExecStart=/usr/bin/oomd --interval 1 --config /etc/oomd/oomd.json
+Restart=always
+SyslogIdentifier=oomd
+MemoryLow=64M
+
+[Install]
+WantedBy=multi-user.target

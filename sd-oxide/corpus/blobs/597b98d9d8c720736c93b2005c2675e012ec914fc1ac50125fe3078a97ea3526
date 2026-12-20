@@ -1,0 +1,17 @@
+[Unit]
+Description=User services (security boundary) daemon
+Documentation=man:uservd(8)
+Documentation=file:/usr/share/doc/userv/spec.html/index.html
+After=syslog.target
+
+[Service]
+Type=forking
+RuntimeDirectory=userv
+RuntimeDirectoryMode=0700
+ExecStart=/usr/sbin/uservd -daemon
+KillMode=process
+# uservd exits with 1 when killed with SIGTERM.
+SuccessExitStatus=1
+
+[Install]
+WantedBy=multi-user.target

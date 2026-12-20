@@ -1,0 +1,20 @@
+[Unit]
+Description=Run parkverbot daemon on %I
+BindTo=%i.device
+
+[Service]
+ProtectSystem=full
+ProtectHome=true
+ProtectHostname=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+ExecStart=/usr/sbin/parkverbot %f
+Restart=on-abort
+RestartSec=3
+Nice=-5
+
+[Install]
+WantedBy=basic.target

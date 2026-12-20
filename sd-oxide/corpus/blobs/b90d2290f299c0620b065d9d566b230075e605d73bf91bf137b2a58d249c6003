@@ -1,0 +1,10 @@
+[Unit]
+Description=Wall Broadcast Gateway
+After=graphical-session.target dbus.socket
+
+[Service]
+ExecStart=/usr/bin/wall-bcst-gateway
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

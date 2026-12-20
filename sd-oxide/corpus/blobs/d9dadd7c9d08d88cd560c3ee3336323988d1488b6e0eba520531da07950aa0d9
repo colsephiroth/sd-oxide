@@ -1,0 +1,23 @@
+[Unit]
+Description=OpenStack Artifact Repository API
+After=postgresql.service mysql.service keystone.service ntp.service rabbitmq-server.service 
+
+
+
+[Service]
+User=glare
+Group=glare
+Type=simple
+WorkingDirectory=/var/lib/glare
+PermissionsStartOnly=true
+ExecStartPre=/bin/mkdir -p /var/lock/glare /var/log/glare /var/lib/glare
+ExecStartPre=/bin/chown glare:glare /var/lock/glare /var/lib/glare
+ExecStartPre=/bin/chown glare:adm /var/log/glare
+ExecStart=/etc/init.d/glare-api systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
+

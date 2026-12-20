@@ -1,0 +1,8 @@
+[Unit]
+Description=Lomiri URL dispatcher
+After=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=com.lomiri.URLDispatcher
+ExecStart=/usr/libexec/lomiri-url-dispatcher/lomiri-url-dispatcher

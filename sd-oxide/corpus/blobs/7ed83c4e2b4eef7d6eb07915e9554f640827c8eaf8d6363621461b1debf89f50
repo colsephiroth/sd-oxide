@@ -1,0 +1,12 @@
+[Unit]
+Description=HFD system service
+Documentation=https://gitlab.com/ubports/core/hfd-service/
+
+[Service]
+Type=dbus
+BusName=com.lomiri.hfd
+ExecStart=/nix/store/zq3pjr57021lpb059gfr6p967g5ahd7j-hfd-service-0.2.4/libexec/hfd-service
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

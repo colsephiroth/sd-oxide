@@ -1,0 +1,10 @@
+[Unit]
+Description=Switcheroo Control Proxy service
+
+[Service]
+Type=dbus
+BusName=net.hadess.SwitcherooControl
+ExecStart=/usr/sbin/switcheroo-control
+
+[Install]
+WantedBy=graphical.target

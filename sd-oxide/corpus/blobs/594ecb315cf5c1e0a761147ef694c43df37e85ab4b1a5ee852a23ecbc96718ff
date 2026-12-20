@@ -1,0 +1,10 @@
+[Unit]
+Description=Shutdown PC at Night if unused
+
+[Timer]
+Unit=shutdown-at-night.service
+OnCalendar=*-*-* 16,17,18,19,20,21,22,23,00,01,02,03,04,05,06:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=Additional protections for Tor onion services
+After=network.target tor.service
+Documentation=man:vanguards(1)
+
+[Service]
+User=debian-tor
+Group=debian-tor
+Environment=VANGUARDS_CONFIG=/etc/tor/vanguards.conf
+ExecStart=/usr/bin/vanguards
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,16 @@
+[Unit]
+Description=NQPTP -- Not Quite PTP
+Wants=network-online.target
+After=network.target network-online.target
+Before=shairport-sync.service
+Documentation=man:nqptp(8)
+Documentation=file:/usr/share/doc/nqptp/README.md.gz
+
+[Service]
+ExecStart=/usr/bin/nqptp
+DynamicUser=yes
+LimitRTPRIO=6
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+
+[Install]
+WantedBy=multi-user.target

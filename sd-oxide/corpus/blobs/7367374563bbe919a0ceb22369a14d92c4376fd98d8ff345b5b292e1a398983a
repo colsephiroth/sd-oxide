@@ -1,0 +1,23 @@
+[Unit]
+After=network.target
+After=nss-lookup.target
+After=iptables.service
+After=ip6tables.service
+Description=v2rayA service
+Documentation=https://github.com/v2rayA/v2rayA/wiki
+Wants=network.target
+
+[Service]
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/nix/store/hsliqzq1lb3q2m1c9gshnk6nnggcsby5-iptables-1.8.13/bin:/nix/store/wjs5vnkw1kxr0c76ncrmsr5sjsgz1iwi-bash-interactive-5.3p20/bin:/nix/store/lxhhdj5dfxrmh9p0qpx3299fvnxrwrzi-iproute2-7.3.0/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/hsliqzq1lb3q2m1c9gshnk6nnggcsby5-iptables-1.8.13/sbin:/nix/store/wjs5vnkw1kxr0c76ncrmsr5sjsgz1iwi-bash-interactive-5.3p20/sbin:/nix/store/lxhhdj5dfxrmh9p0qpx3299fvnxrwrzi-iproute2-7.3.0/sbin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+Environment=V2RAYA_LOG_FILE=/var/log/v2raya/v2raya.log
+ExecStart=/nix/store/n46vzq4bn53n3hjn45gh0f5bmx4rl07i-v2raya-2.2.7.5/bin/v2rayA --log-disable-timestamp
+LimitNOFILE=1000000
+LimitNPROC=500
+Restart=on-failure
+Type=simple
+User=root
+
+[Install]
+WantedBy=multi-user.target

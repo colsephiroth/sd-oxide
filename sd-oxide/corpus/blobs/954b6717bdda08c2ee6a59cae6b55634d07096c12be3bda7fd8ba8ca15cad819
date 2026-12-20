@@ -1,0 +1,13 @@
+[Unit]
+Description=qpsmtpd SMTP daemon
+Documentation=man:qpsmtpd-forkserver(8) man:qpsmtpd-prefork(8)
+Wants=network.target
+After=network.target nss-lookup.target clamav-daemon.service spamassassin.service
+
+[Service]
+Type=exec
+ExecStart=/usr/libexec/qpsmtpd/qpsmtpd-start
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

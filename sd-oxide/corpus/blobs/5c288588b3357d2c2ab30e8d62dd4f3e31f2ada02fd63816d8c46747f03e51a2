@@ -1,0 +1,11 @@
+[Unit]
+Description=Lomiri online account sync monitor plugin
+PartOf=graphical-session.target
+
+[Service]
+BusName=com.lomiri.SyncMonitor
+ExecStart=/usr/libexec/lomiri-sync-monitor/lomiri-sync-monitor
+
+[Install]
+Alias=dbus-com.lomiri.SyncMonitor.service
+WantedBy=graphical-session.target

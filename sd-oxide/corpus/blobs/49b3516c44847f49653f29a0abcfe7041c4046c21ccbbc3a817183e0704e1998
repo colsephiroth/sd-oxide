@@ -1,0 +1,32 @@
+[Unit]
+Description=Spamassassin Milter Service
+Documentation=man:spamass-milter
+Wants=spamassassin.service
+
+[Service]
+Type=exec
+# This needs full privileges to create appropriate directories
+ExecStartPre=+/usr/lib/spamass-milter/spamass-milter_execpre.sh
+ExecStart=/usr/lib/spamass-milter/spamass-milter_wrapper
+Restart=on-abnormal
+User=spamass-milter
+RuntimeDirectory=spamass-milter
+ReadWritePaths=-/var/spool/postfix/ -/var/run/spamass
+
+ProtectSystem=full
+ProtectProc=invisible
+PrivateTmp=true
+PrivateDevices=true
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

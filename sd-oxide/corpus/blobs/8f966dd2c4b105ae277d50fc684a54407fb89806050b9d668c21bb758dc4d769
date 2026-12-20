@@ -1,0 +1,11 @@
+[Unit]
+Description=Socket for the Spacecookie Gopher Server
+
+[Socket]
+BindIPv6Only=both
+
+ListenStream=[::]:70
+
+
+[Install]
+WantedBy=sockets.target

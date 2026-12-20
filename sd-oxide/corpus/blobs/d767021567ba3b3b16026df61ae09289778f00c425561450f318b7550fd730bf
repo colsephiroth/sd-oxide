@@ -1,0 +1,7 @@
+[Unit]
+Description=rclone storage provider
+
+[Service]
+Type=dbus
+BusName=com.lomiri.StorageFramework.Provider.Rclone
+ExecStart=/usr/lib/x86_64-linux-gnu/lomiri-storage-provider-rclone/lomiri-storage-provider-rclone

@@ -1,0 +1,9 @@
+[Unit]
+Description=Generate summary of yesterday's process accounting
+
+[Timer]
+OnCalendar=00:07:00
+
+
+[Install]
+WantedBy=timers.target

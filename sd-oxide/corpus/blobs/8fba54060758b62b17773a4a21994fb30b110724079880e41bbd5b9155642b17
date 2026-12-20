@@ -1,0 +1,11 @@
+[Unit]
+After=phpfpm-cloudlog.service
+PartOf=cloudlog-update-lotw-users.service
+
+[Timer]
+OnCalendar=weekly
+Persistent=true
+
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=Tftp Server Activation Socket
+PartOf=tftp.service
+
+[Socket]
+FreeBind=yes
+ListenDatagram=69
+
+[Install]
+WantedBy=sockets.target

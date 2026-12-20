@@ -1,0 +1,15 @@
+# To customize, copy this file to /etc/systemd/system/
+# and edit there or use systemctl edit rrdcached.
+
+[Unit]
+Description=Data caching daemon for rrdtool
+Documentation=man:rrdcached(1)
+
+[Service]
+EnvironmentFile=-/etc/default/rrdcached
+# If you enable socket-activable rrdcached.socket,
+# command line socket declarations will be ignored
+ExecStart=/usr/bin/rrdcached -g -B -b $BASE_PATH -j $JOURNAL_PATH
+
+[Install]
+WantedBy=multi-user.target

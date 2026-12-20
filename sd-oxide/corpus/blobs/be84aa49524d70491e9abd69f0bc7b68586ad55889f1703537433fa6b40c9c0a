@@ -1,0 +1,35 @@
+[Unit]
+After=network.target network-online.target
+Description=Mycelium network
+Documentation=https://github.com/threefoldtech/mycelium
+Wants=network-online.target
+X-Restart-Triggers=/nix/store/qyqiw79f6334c3z6miqy19fwsrqj65yz-X-Restart-Triggers-mycelium
+
+[Service]
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+AmbientCapabilities=CAP_NET_ADMIN
+DynamicUser=true
+ExecStart=/nix/store/wmfqdsndyw7gz65rq7ysdxiis95n8i91-mycelium-0.7.10/bin/mycelium --key-file %S/mycelium/key.bin --tun-name mycelium  --peers tcp://188.40.132.242:9651 tcp://[2a01:4f8:221:1e0b::2]:9651 quic://188.40.132.242:9651 quic://[2a01:4f8:221:1e0b::2]:9651 tcp://136.243.47.186:9651 tcp://[2a01:4f8:212:fa6::2]:9651 quic://136.243.47.186:9651 quic://[2a01:4f8:212:fa6::2]:9651 tcp://185.69.166.7:9651 tcp://[2a02:1802:5e:0:8478:51ff:fee2:3331]:9651 quic://185.69.166.7:9651 quic://[2a02:1802:5e:0:8478:51ff:fee2:3331]:9651 tcp://185.69.166.8:9651 tcp://[2a02:1802:5e:0:8c9e:7dff:fec9:f0d2]:9651 quic://185.69.166.8:9651 quic://[2a02:1802:5e:0:8c9e:7dff:fec9:f0d2]:9651 tcp://65.21.231.58:9651 tcp://[2a01:4f9:6a:1dc5::2]:9651 quic://65.21.231.58:9651 quic://[2a01:4f9:6a:1dc5::2]:9651 tcp://65.109.18.113:9651 tcp://[2a01:4f9:5a:1042::2]:9651 quic://65.109.18.113:9651 quic://[2a01:4f9:5a:1042::2]:9651
+MemoryDenyWriteExecute=true
+ProtectControlGroups=true
+ProtectHome=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectSystem=true
+Restart=always
+RestartSec=5
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=true
+RestrictRealtime=true
+StateDirectory=mycelium
+SyslogIdentifier=mycelium
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @keyring
+TimeoutStopSec=5
+User=mycelium
+
+[Install]
+WantedBy=multi-user.target

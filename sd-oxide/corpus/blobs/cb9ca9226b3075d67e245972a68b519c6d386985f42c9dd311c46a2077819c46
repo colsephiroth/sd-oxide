@@ -1,0 +1,12 @@
+[Unit]
+Description=Prometheus exporter for Nginx VTS
+Documentation=https://github.com/hnlq715/nginx-vts-exporter
+
+[Service]
+Restart=always
+User=prometheus
+EnvironmentFile=/etc/default/prometheus-nginx-vts-exporter
+ExecStart=/usr/bin/prometheus-nginx-vts-exporter $ARGS
+
+[Install]
+WantedBy=multi-user.target

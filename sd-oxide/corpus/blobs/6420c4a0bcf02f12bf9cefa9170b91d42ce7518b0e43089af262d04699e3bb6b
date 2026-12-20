@@ -1,0 +1,13 @@
+[Unit]
+Description=Linux Voice Assistant
+Documentation=file:/usr/share/doc/linux-voice-assistant/README.md.gz
+After=pipewire.service pipewire-pulse.service pulseaudio.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/linux-voice-assistant
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=default.target

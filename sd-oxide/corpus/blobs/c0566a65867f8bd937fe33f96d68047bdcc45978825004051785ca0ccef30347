@@ -1,0 +1,10 @@
+[Unit]
+Description=Heimdal Kerberos credentials manager (KCM)
+Documentation=man:kcm(8)
+After=network.target
+
+[Service]
+ExecStart=/usr/sbin/kcm
+
+[Install]
+WantedBy=multi-user.target

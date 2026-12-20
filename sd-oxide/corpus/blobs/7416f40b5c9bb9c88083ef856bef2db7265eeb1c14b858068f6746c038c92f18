@@ -1,0 +1,23 @@
+[Unit]
+Description=Openstack Trove Conductor
+After=postgresql.service mysql.service keystone.service rabbitmq-server.service ntp.service 
+
+
+
+[Service]
+User=trove
+Group=trove
+Type=simple
+WorkingDirectory=/var/lib/trove
+PermissionsStartOnly=true
+ExecStartPre=/bin/mkdir -p /var/lock/trove /var/log/trove /var/lib/trove
+ExecStartPre=/bin/chown trove:trove /var/lock/trove /var/lib/trove
+ExecStartPre=/bin/chown trove:adm /var/log/trove
+ExecStart=/etc/init.d/trove-conductor systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
+

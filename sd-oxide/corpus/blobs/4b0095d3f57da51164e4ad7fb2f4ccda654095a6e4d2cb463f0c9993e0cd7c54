@@ -1,0 +1,6 @@
+[Unit]
+Description=linkding bookmark manager System Slice
+Documentation=https://linkding.link/
+
+[Slice]
+

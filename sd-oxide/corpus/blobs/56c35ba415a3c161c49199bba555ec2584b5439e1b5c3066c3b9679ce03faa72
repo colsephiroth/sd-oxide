@@ -1,0 +1,17 @@
+[Unit]
+Description=Lomiri Push Service
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=dbus
+Environment="GODEBUG=cgocheck=0"
+Environment="PULSE_PROP='media.role=alert'"
+ExecStart=/usr/lib/lomiri-push-service/lomiri-push-service
+BusName=com.lomiri.PushNotifications
+Restart=on-failure
+
+[Install]
+Alias=dbus-com.lomiri.PushNotifications.service
+Alias=dbus-com.lomiri.Postal.service
+WantedBy=graphical-session.target

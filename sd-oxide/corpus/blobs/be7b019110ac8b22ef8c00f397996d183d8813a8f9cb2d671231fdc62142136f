@@ -1,0 +1,13 @@
+[Unit]
+Description=libvirt proxy daemon non-TLS IP socket
+BindsTo=virtproxyd.socket
+After=virtproxyd.socket
+Conflicts=libvirtd-tcp.socket
+After=libvirtd-tcp.socket
+
+[Socket]
+ListenStream=16509
+Service=virtproxyd.service
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,13 @@
+[Unit]
+Description=Nix Daemon Socket
+Before=multi-user.target
+RequiresMountsFor=/nix/store
+ConditionPathIsReadWrite=/var/lib/nix/nix/daemon-socket
+
+[Socket]
+ListenStream=/var/lib/nix/nix/daemon-socket/socket
+SocketMode=0660
+SocketGroup=nix-users
+
+[Install]
+WantedBy=sockets.target

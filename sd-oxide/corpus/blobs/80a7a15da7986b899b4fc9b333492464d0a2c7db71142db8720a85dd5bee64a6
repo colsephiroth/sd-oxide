@@ -1,0 +1,8 @@
+[Unit]
+Description=Nextcloud CronJob
+
+[Service]
+User=wwwrun
+ExecCondition=/usr/bin/php -f /srv/www/htdocs/nextcloud/occ status -e
+ExecStart=/usr/bin/php -f /srv/www/htdocs/nextcloud/cron.php
+KillMode=process

@@ -1,0 +1,32 @@
+[Unit]
+Description=Multicast routing daemon, mrouted
+Documentation=man:mrouted
+Documentation=man:mrouted.conf
+Documentation=man:mroutectl
+Documentation=file:/usr/share/doc/mrouted/README.md
+Documentation=https://github.com/troglobit/mrouted
+# ConditionPathExists=/etc/mrouted.conf
+After=network-online.target
+Requires=network-online.target
+
+[Service]
+# added automatically, for details please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+ProtectSystem=full
+ProtectHome=true
+PrivateDevices=true
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+# end of automatic additions 
+Type=simple
+ExecStartPre=-/sbin/modprobe ipip
+EnvironmentFile=-/etc/default/mrouted
+ExecStart=/usr/sbin/mrouted --foreground --syslog $MROUTED_OPTS $MROUTED_ARGS
+
+[Install]
+WantedBy=multi-user.target

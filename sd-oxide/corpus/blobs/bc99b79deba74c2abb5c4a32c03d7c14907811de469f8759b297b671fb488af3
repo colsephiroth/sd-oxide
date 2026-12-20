@@ -1,0 +1,11 @@
+[Unit]
+Description=LibVirt VM snapshot timer
+
+[Timer]
+AccuracySec=5m
+OnCalendar=04:15:00
+Unit=libvirtd-autosnapshot.service
+
+
+[Install]
+WantedBy=timers.target

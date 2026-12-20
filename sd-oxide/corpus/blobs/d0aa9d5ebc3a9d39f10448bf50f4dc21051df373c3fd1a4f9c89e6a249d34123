@@ -1,0 +1,5 @@
+[Unit]
+Conflicts=nmtrust-trusted.target
+Conflicts=nmtrust-untrusted.target
+Description=Network Trust State: Offline
+

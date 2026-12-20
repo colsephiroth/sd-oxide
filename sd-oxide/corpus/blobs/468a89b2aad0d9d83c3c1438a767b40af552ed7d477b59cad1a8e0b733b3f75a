@@ -1,0 +1,18 @@
+[Unit]
+Description=Buildbot master %I
+Documentation=man:buildbot(1) https://docs.buildbot.net/
+
+[Service]
+PIDFile=/var/lib/buildbot/masters/%i/twistd.pid
+Type=forking
+WorkingDirectory=/var/lib/buildbot/masters/%i
+User=buildbot
+Group=buildbot
+TimeoutStartSec=5
+ExecStart=/usr/bin/buildbot start
+ExecStop=/usr/bin/buildbot stop
+ExecReload=/usr/bin/buildbot reconfig
+
+[Install]
+WantedBy=multi-user.target
+Alias=buildmaster.service

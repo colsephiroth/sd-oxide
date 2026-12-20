@@ -1,0 +1,9 @@
+[Unit]
+Description=Purge expired SqWebMail authentication cache sixteen minutes hour.
+
+[Timer]
+OnStartupSec=30m
+Persistent=false
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,15 @@
+[Unit]
+Description=tcpspy, a TCP/IP connection monitor
+Documentation=man:tcpspy(8)
+
+[Service]
+Environment=RULESFILE=/etc/tcpspy.rules
+Environment=DAEMON=/usr/sbin/tcpspy
+Type=oneshot
+ExecStart=-/bin/sh -c 'if [ -f $RULESFILE ]; then $DAEMON -f $RULESFILE; else echo "To run tcpspy, you need a $RULESFILE file. Please, see tcpspy.rules(5) manpage."; exit 0; fi'
+Restart=on-failure
+SyslogFacility=tcpspy
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

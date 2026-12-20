@@ -1,0 +1,6 @@
+[Unit]
+Description=Immich (self-hosted photo and video backup solution) slice
+Documentation=https://immich.app/docs
+
+[Slice]
+

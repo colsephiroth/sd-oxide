@@ -1,0 +1,10 @@
+[Unit]
+
+[Timer]
+OnBootSec=10m
+OnUnitActiveSec=10m
+Unit=rspamd-trainer.service
+
+
+[Install]
+WantedBy=timers.target

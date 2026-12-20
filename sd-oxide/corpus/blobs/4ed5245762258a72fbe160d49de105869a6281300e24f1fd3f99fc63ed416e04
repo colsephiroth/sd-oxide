@@ -1,0 +1,20 @@
+[Unit]
+Description=Robinhood server for %I
+
+[Service]
+# added automatically, for details please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+ProtectHostname=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+# end of automatic additions 
+Type=simple
+KillMode=mixed
+EnvironmentFile=-/etc/sysconfig/robinhood
+EnvironmentFile=-/etc/sysconfig/robinhood.%I
+LimitNOFILE=8096
+ExecStart=/usr/sbin/robinhood $RBH_OPT -f /etc/robinhood.d/%I.conf
+ExecReload=/bin/kill -HUP $MAINPID

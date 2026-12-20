@@ -1,0 +1,16 @@
+[Unit]
+Description=Shell In A Box Daemon
+Documentation=man:shellinaboxd(1)
+After=network.target
+
+[Service]
+Environment=CERTDIR=/var/lib/shellinabox
+Environment=PORT=4200
+Environment=OPTS=
+EnvironmentFile=-/etc/default/shellinabox
+ExecStart=/usr/bin/shellinaboxd -u shellinabox -g shellinabox -c $CERTDIR -p $PORT --user-css-dir /etc/shellinabox/options-enabled $OPTS
+Restart=on-failure
+Type=exec
+
+[Install]
+WantedBy=multi-user.target

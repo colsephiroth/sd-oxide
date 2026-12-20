@@ -1,0 +1,13 @@
+[Unit]
+Description=Daily processing of remote PCP archives from pmproxy
+Documentation=man:pmlogger_daily(1)
+ConditionPathExists=!/etc/cron.d/pcp-pmproxy
+
+[Service]
+Environment="PMLOGGER_DAILY_PARAMS=-E"
+EnvironmentFile=-/etc/default/pmproxy_timers
+# proxy-managed archives only (-Q)
+ExecStart=/usr/lib/pcp/bin/pmlogger_daily --noerror -Q $PMLOGGER_DAILY_PARAMS
+WorkingDirectory=/var/lib/pcp
+Group=pcp
+User=pcp

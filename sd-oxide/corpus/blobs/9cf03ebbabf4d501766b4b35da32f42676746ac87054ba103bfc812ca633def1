@@ -1,0 +1,55 @@
+# This file is part of Pinto
+#
+# DO NOT CUSTOMIZE THIS FILE, INSTEAD
+# create the file:
+#	`/etc/systemd/system/pinto.service.d/service.conf'.
+# or copy this as
+#	`/etc/systemd/system/pinto.service` and edit then
+# and put your changes there
+
+[Unit]
+Description=pinto perl module repository
+Documentation=man:pintod(1)
+After=network.target remote-fs.target
+
+[Service]
+# Use simple type - let systemd manage the process directly
+Type=simple
+User=pinto
+Group=pinto
+UMask=0037
+
+# Ensure runtime directory exists
+RuntimeDirectory=pinto
+RuntimeDirectoryMode=0750
+
+# Run pintod in foreground (without --daemonize)
+# This is the recommended approach for systemd
+ExecStart=/usr/bin/pintod \
+    --root=/var/lib/pinto/repository/default/ \
+    --auth backend=Passwd \
+    --auth path=/etc/pinto/htpasswd.users \
+    --access-log=/var/log/pinto/access.log \
+    --error-log=/var/log/pinto/error.log
+
+# Signal handling for Starman
+# SIGQUIT - Graceful shutdown (finish current requests, then stop)
+# SIGHUP - Graceful worker restart (reload without downtime)
+KillSignal=SIGQUIT
+ExecReload=/bin/kill -HUP $MAINPID
+
+# Restart policy
+Restart=on-failure
+RestartSec=5s
+
+# Timeout configuration
+# Allow time for graceful shutdown to complete current requests
+TimeoutStartSec=30s
+TimeoutStopSec=60s
+
+# Ensure required directories exist with correct permissions
+ExecStartPre=/bin/mkdir -p /var/log/pinto
+ExecStartPre=/bin/chown pinto:pinto /var/log/pinto
+
+[Install]
+WantedBy=multi-user.target

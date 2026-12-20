@@ -1,0 +1,22 @@
+[Unit]
+Description=GNU Zebra routing manager
+Wants=network.target
+Before=network.target
+After=network-pre.target
+ConditionPathExists=/etc/quagga/zebra.conf
+Documentation=man:zebra
+
+[Service]
+Type=forking
+ExecStartPre=/sbin/ip route flush proto zebra
+ExecStartPre=-/bin/chmod -f 640 /etc/quagga/vtysh.conf /etc/quagga/zebra.conf
+ExecStartPre=-/bin/chown -f quagga:quagga /etc/quagga/zebra.conf
+ExecStartPre=-/bin/chown -f quagga:quaggavty /etc/quagga/vtysh.conf
+ExecStart=/usr/sbin/zebra -d -A 127.0.0.1 -f /etc/quagga/zebra.conf
+Restart=on-abort
+RuntimeDirectory=quagga
+RuntimeDirectoryMode=775
+Group=quagga
+
+[Install]
+WantedBy=multi-user.target

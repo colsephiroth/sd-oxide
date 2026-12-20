@@ -1,0 +1,12 @@
+[Unit]
+Description=Kylin triton inference server
+Documentation=man:kytensor(1)
+
+[Service]
+StateDirectory=kytensor/models
+ExecStart=/usr/bin/kytensor --model-repository=/var/lib/kytensor/models --model-control-mode=explicit --http-address=127.0.0.1 --grpc-address=127.0.0.1
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

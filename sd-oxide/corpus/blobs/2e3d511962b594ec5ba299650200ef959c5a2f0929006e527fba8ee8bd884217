@@ -1,0 +1,36 @@
+[Unit]
+Description=🧠 Webhook Scrobbler
+Documentation=https://codeberg.org/gbcox/beetbrainz/
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/beetbrainz
+Restart=always
+RestartSec=5s
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=beetbrainz
+
+Environment="BEETBRAINZ_IP=0.0.0.0"
+Environment="BEETBRAINZ_PORT=5000"
+Environment="BEETS_IP=127.0.0.1"
+Environment="BEETS_PORT=8337"
+
+Environment="USER_TOKENS=your_username:your_listenbrainz_token"
+Environment="BEETBRAINZ_LOG_LEVEL=info"
+Environment="BEETBRAINZ_PLAYINFO=false"
+Environment="BEETBRAINZ_SPOOL_DIR=%h/.local/state/beetbrainz/spool"
+Environment="BEETBRAINZ_LB_MAX_ATTEMPS=2"
+Environment="BEETBRAINZ_LB_TIMEOUT_SECONDS=3"
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=beetbrainz
+
+# Optional directory for durable Beetstream webhook receipts.
+# Environment="BEETBRAINZ_BEETSTREAM_RECEIPTS=%h/.local/state/beetbrainz/beetstream-receipts"
+
+[Install]
+WantedBy=default.target

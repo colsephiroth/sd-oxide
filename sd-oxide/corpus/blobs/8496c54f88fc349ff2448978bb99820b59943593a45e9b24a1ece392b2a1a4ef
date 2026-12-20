@@ -1,0 +1,11 @@
+[Unit]
+Description=Disable Update Notifier
+PartOf=graphical-session.target
+Before=graphical-session.target
+
+
+[Service]
+Type=oneshot
+ExecStart=rm -fv /root/etc/xdg/autostart/org.kde.discover.notifier.desktop
+ExecStop=true
+Restart=no

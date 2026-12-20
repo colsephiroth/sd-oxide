@@ -1,0 +1,15 @@
+[Unit]
+Description=libvirt Cloud Hypervisor daemon socket
+Conflicts=libvirtd.socket
+After=libvirtd.socket
+
+[Socket]
+ListenStream=/run/libvirt/virtchd-sock
+Service=virtchd.service
+SocketMode=0666
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+Also=virtchd-ro.socket
+Also=virtchd-admin.socket

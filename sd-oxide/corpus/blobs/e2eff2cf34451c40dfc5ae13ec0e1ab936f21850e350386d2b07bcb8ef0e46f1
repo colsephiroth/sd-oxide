@@ -1,0 +1,25 @@
+[Unit]
+Description=APT package caching proxy
+Documentation=man:apt-cacher(8)
+After=network.target
+
+[Service]
+Type=forking
+RuntimeDirectory=apt-cacher
+PIDFile=/run/apt-cacher/apt-cacher.pid
+
+User=www-data
+Group=www-data
+
+Environment=EXTRAOPT=
+EnvironmentFile=-/etc/default/apt-cacher
+
+ExecStart=/usr/sbin/apt-cacher -R 3 -d -p /run/apt-cacher/apt-cacher.pid $EXTRAOPT
+ExecReload=/bin/kill -HUP $MAINPID
+ExecStop=/usr/bin/kill $MAINPID
+ExecStopPost=-/usr/share/apt-cacher/libcurl.pl EXIT
+
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

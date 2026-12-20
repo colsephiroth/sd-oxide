@@ -1,0 +1,7 @@
+[Unit]
+Description=Cockpit Web Service https instance factory
+Documentation=man:cockpit-ws(8)
+
+[Service]
+ExecStart=/nix/store/zvvjrxai3pff2ad6drvn6ax3hbh09ilm-cockpit-372/libexec/cockpit-wsinstance-factory
+User=root

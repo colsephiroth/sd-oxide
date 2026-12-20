@@ -1,0 +1,35 @@
+[Unit]
+Description=Firehol stateful packet filtering firewall for humans
+Documentation=man:firehol(1) man:firehol.conf(5)
+
+DefaultDependencies=no
+
+Before=network-pre.target
+Wants=network-pre.target
+
+Wants=systemd-modules-load.service local-fs.target
+After=systemd-modules-load.service local-fs.target
+
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+# added automatically, for details please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+ProtectSystem=full
+ProtectHome=true
+PrivateDevices=true
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+# end of automatic additions 
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/firehol start
+ExecStop=/usr/sbin/firehol stop
+ExecReload=/usr/sbin/firehol start
+
+[Install]
+WantedBy=multi-user.target

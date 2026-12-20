@@ -1,0 +1,10 @@
+[Unit]
+Description=Fix Xorg configuration for Raspberry Pi displays
+ConditionPathExists=/proc/cpuinfo
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/update-v3d-config
+
+[Install]
+WantedBy=multi-user.target

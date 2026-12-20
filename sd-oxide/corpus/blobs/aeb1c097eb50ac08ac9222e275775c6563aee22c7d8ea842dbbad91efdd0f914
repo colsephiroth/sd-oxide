@@ -1,0 +1,15 @@
+[Unit]
+Description=F*EX file exchange server
+Requires=fex.socket
+Documentation=https://fex.belwue.de/FAQ/meta.html
+
+[Service]
+Type=oneshot
+ExecStart=/usr/share/fex/bin/fexsrv
+ # the binary to start with arguments
+User=fex
+# the user
+Group=fex
+# the default group
+StandardInput=socket
+StandardOutput=socket

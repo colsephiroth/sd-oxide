@@ -1,0 +1,40 @@
+[Unit]
+Description=Firewall configuration with ferm
+Documentation=man:ferm(1)
+After=network-online.target nss-lookup.target
+Wants=network-online.target
+ConditionFileIsExecutable=/usr/sbin/ferm
+ConditionPathExists=/etc/ferm/ferm.conf
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+
+EnvironmentFile=-/etc/default/ferm
+
+# Set defaults for variables not in environment file
+# (EnvironmentFile takes precedence, see systemd.exec(5)
+Environment="CACHE=no"
+Environment="OPTIONS="
+
+# Execute wrapper
+ExecStartPre=/usr/bin/touch /run/ferm/inhibit-early
+ExecStart=/usr/libexec/ferm/ferm-systemd activate
+ExecReload=/usr/libexec/ferm/ferm-systemd activate
+ExecStop=/usr/libexec/ferm/ferm-systemd deactivate
+
+UMask=0077
+
+# Security hardening
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/cache/ferm /run
+NoNewPrivileges=no
+
+# Required capabilities for firewall management
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_SYS_MODULE
+
+[Install]
+WantedBy=multi-user.target

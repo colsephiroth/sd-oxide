@@ -1,0 +1,15 @@
+[Unit]
+Description=Mark boot as successful in ukibootctl partition
+Requires=boot-complete.target
+After=boot-complete.target
+ConditionVirtualization=!container
+ConditionKernelCommandLine=androidboot.slot_suffix
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=UKIBOOTCTL="/dev/disk/by-partlabel/ukibootctl"
+ExecStart=ukibootctl --partition=${UKIBOOTCTL} mark-successful
+
+[Install]
+WantedBy=multi-user.target

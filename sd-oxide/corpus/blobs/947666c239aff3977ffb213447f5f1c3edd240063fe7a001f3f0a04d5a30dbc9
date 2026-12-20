@@ -1,0 +1,11 @@
+[Unit]
+Description=Target to start indicators for the xfce4-indicator-plugin
+Wants=indicator-application.service
+Wants=indicator-bluetooth.service
+Wants=indicator-datetime.service
+Wants=indicator-keyboard.service
+Wants=indicator-messages.service
+Wants=indicator-power.service
+Wants=indicator-printers.service
+Wants=indicator-session.service
+Wants=indicator-sound.service

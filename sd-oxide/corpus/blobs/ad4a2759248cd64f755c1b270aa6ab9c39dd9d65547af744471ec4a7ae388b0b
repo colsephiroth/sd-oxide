@@ -1,0 +1,13 @@
+[Unit]
+After=local-fs.target
+ConditionPathExists=/etc/rvps.json
+Description=Confidential Containers Key Broker Service
+[Service]
+Environment=RVPS_OPTIONS="--config /etc/rvps.json"
+Environment=OPENSSL_CONF=/etc/ssl/openssl.cnf
+ExecStart=/usr/libexec/rvps 
+RemainAfterExit=true
+User=coco_rvps
+WorkingDirectory=~
+[Install]
+WantedBy=multi-user.target

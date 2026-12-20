@@ -1,0 +1,26 @@
+[Unit]
+Description=Simple Service Discovery Protocol daemon (UPnP)
+Documentation=man:ssdpd
+Documentation=https://github.com/troglobit/ssdpd
+After=network-online.target
+Requires=network-online.target
+
+[Service]
+# added automatically, for details please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+ProtectSystem=full
+ProtectHome=true
+PrivateDevices=true
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+# end of automatic additions 
+Type=simple
+ExecStart=/usr/sbin/ssdpd -sn
+
+[Install]
+WantedBy=multi-user.target

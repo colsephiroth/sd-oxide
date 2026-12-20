@@ -1,0 +1,10 @@
+[Unit]
+Description=CUPS LPD server
+Documentation=man:cups-lpd(8)
+
+[Service]
+ExecStart=-/nix/store/qyr490md037kr0r7hgi3jmk8l8v898dh-cups-2.4.20/lib/cups/daemon/cups-lpd
+StandardInput=socket
+User=nobody
+Slice=system-cups.slice
+

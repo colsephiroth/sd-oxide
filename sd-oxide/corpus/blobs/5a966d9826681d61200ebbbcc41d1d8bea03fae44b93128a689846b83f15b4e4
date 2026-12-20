@@ -1,0 +1,25 @@
+[Unit]
+Description=Metalog syslogd/klogd logging daemon
+Documentation=man:metalog(8)
+
+[Service]
+Type=exec
+ExecStart=/usr/sbin/metalog --group=adm
+Restart=always
+StandardInput=null
+StandardOutput=null
+StandardError=null
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_SYSLOG CAP_SETGID
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectClock=yes
+ProtectSystem=full
+ProtectHostname=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+
+[Install]
+WantedBy=multi-user.target
+Alias=syslog.service

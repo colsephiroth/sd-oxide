@@ -1,0 +1,21 @@
+[Unit]
+Description=OpenStack Compute Scheduler
+After=postgresql.service mysql.service keystone.service network-online.target local-fs.target remote-fs.target 
+Wants=network-online.target 
+
+Documentation=man:nova-scheduler(1)
+
+[Service]
+User=nova
+Group=nova
+Type=simple
+WorkingDirectory=~
+RuntimeDirectory=nova lock/nova
+CacheDirectory=nova
+ExecStart=/etc/init.d/nova-scheduler systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

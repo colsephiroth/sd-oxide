@@ -1,0 +1,10 @@
+[Unit]
+Description=LTSP cluster account manager
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/ltsp-cluster-accountmanager /etc/ltsp/accountmanager.conf
+
+[Install]
+WantedBy=multi-user.target

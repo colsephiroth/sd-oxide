@@ -1,0 +1,17 @@
+[Unit]
+Description=NVIDIA IMEX service
+After=network-online.target
+Requires=network-online.target
+
+[Service]
+User=root
+PrivateTmp=false
+Type=forking
+TimeoutStartSec=infinity
+
+ExecStart=/usr/bin/nvidia-imex -c /etc/nvidia-imex/config.cfg
+
+LimitCORE=infinity
+
+[Install]
+WantedBy=multi-user.target

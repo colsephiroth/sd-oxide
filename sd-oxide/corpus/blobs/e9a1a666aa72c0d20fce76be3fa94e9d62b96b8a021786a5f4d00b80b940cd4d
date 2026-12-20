@@ -1,0 +1,9 @@
+[Unit]
+Description=Socket support for sslh
+Before=sslh.service
+
+[Socket]
+FreeBind=true
+
+[Install]
+WantedBy=sockets.target

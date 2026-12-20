@@ -1,0 +1,47 @@
+[Unit]
+Description=Update Planet Filter feeds
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=planetfilter
+Group=root
+ExecStart=/usr/share/planetfilter/update-feeds
+EnvironmentFile=-/etc/default/planetfilter
+
+# Security hardening
+LockPersonality=true
+MemoryDenyWriteExecute=true
+NoNewPrivileges=true
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProcSubset=pid
+RemoveIPC=true
+RestrictNamespaces=true
+RestrictRealtime=true
+
+# Minimal list of syscalls
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+# Restrict filesystem access
+PrivateDevices=true
+PrivateTmp=true
+PrivateUsers=true
+ProtectHome=true
+ProtectProc=invisible
+ProtectSystem=strict
+ReadWritePaths=/etc/planetfilter.d /var/cache/planetfilter
+RestrictSUIDSGID=true
+
+# Network restrictions
+RestrictAddressFamilies=AF_INET AF_INET6
+
+# No special capabilities needed
+AmbientCapabilities=
+CapabilityBoundingSet=

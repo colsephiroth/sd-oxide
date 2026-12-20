@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily maintenance of news spool
+After=network.target
+
+[Service]
+User=news
+ExecStart=/usr/sbin/texpire
+
+[Install]
+WantedBy=multi-user.target

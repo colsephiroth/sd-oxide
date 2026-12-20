@@ -1,0 +1,8 @@
+[Unit]
+Description=DMAP Service
+
+[Service]
+ExecStart=/usr/sbin/dmapd -f
+
+[Install]
+WantedBy=multi-user.target

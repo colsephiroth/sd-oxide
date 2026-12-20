@@ -1,0 +1,14 @@
+[Unit]
+Description=yaku-ns daemon
+Documentation=man:yaku-ns(1)
+After=remote-fs.target nss-user-lookup.target
+
+[Service]
+EnvironmentFile=-/etc/yaku-ns/yaku-ns.conf
+ExecStart=/usr/sbin/yaku-ns
+IgnoreSIGPIPE=false
+KillMode=process
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+[Unit]
+Before=multi-user.target
+Description=Guix daemon socket
+RequiresMountsFor=/gnu/store
+RequiresMountsFor=/var
+
+[Socket]
+
+ListenStream=/var/guix/daemon-socket/socket
+
+
+[Install]
+WantedBy=sockets.target

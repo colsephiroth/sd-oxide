@@ -1,0 +1,22 @@
+[Unit]
+Description=OpenStack Neutron OVN maintenance worker
+After=mysql.service postgresql.service rabbitmq-server.service keystone.service remote-fs.target 
+Wants=mysql.service postgresql.service rabbitmq-server.service keystone.service 
+
+Documentation=man:neutron-ovn-maintenance-worker(1)
+
+[Service]
+User=neutron
+Group=neutron
+Type=simple
+WorkingDirectory=~
+RuntimeDirectory=neutron lock/neutron
+CacheDirectory=neutron
+ExecStart=/etc/init.d/neutron-ovn-maintenance-worker systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=
+TimeoutStartSec=
+
+[Install]
+WantedBy=multi-user.target

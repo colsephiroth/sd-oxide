@@ -1,0 +1,10 @@
+[Unit]
+ConditionPathExists=/proc/xen
+Description=Mount /proc/xen files
+RefuseManualStop=true
+
+[Mount]
+Type=xenfs
+What=xenfs
+Where=/proc/xen
+

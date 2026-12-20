@@ -1,0 +1,55 @@
+# You should not need to edit this file. Instead, use a drop-in file as described in:
+#   /usr/lib/systemd/system/dirsrv@.service.d/custom.conf
+
+[Unit]
+Description=389 Directory Server %i.
+PartOf=dirsrv.target
+After=chronyd.service ntpd.service network-online.target systemd-tmpfiles-setup.service
+Before=radiusd.service
+Wants=systemd-tmpfiles-setup.service
+StartLimitBurst=100
+
+[Service]
+Type=notify
+NotifyAccess=all
+EnvironmentFile=-/etc/default/dirsrv
+EnvironmentFile=-/etc/default/dirsrv-%i
+PIDFile=/run/dirsrv/slapd-%i.pid
+
+# The =+ denotes that ExecStartPre tasks will be run with privileges in the case the instance
+# is configured with a non root User/Group via an override.
+# See https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html#Command%20lines
+ExecStartPre=+/usr/libexec/dirsrv/ds_systemd_ask_password_acl /etc/dirsrv/slapd-%i/dse.ldif
+ExecStartPre=+/usr/libexec/dirsrv/ds_selinux_restorecon.sh /etc/dirsrv/slapd-%i/dse.ldif
+ExecStart=/usr/sbin/ns-slapd -D /etc/dirsrv/slapd-%i -i /run/dirsrv/slapd-%i.pid
+
+# Not all distributions enable the memory accounting cgroup hierachy by default. Ensure that it
+# is present so that automatic database tuning works as expected
+MemoryAccounting=yes
+
+# Allow non-root instances to bind to low ports.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_SETUID CAP_SETGID CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER
+
+PrivateTmp=on
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+ProtectSystem=full
+# Protectsystem full mounts /etc ro, so we need to allow /etc/dirsrv to be writeable here.
+ReadWritePaths=/etc/dirsrv
+ProtectHome=true
+PrivateDevices=true
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+NoNewPrivileges=yes
+MemoryDenyWriteExecute=yes
+# InaccessiblePaths=/dev/shm  (not possible because semaphore are used)
+NoExecPaths=/dev/shm
+SystemCallFilter=~memfd_create:EPERM
+
+[Install]
+WantedBy=multi-user.target

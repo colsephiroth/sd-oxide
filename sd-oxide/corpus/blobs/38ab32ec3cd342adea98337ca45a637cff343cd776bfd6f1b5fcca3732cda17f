@@ -1,0 +1,5 @@
+# fwupd uses this socket.  Upstream starts it only on UKI boots, but the
+# pcrlock policy covers type #1 entries too
+[Unit]
+ConditionSecurity=
+ConditionSecurity=tpm2

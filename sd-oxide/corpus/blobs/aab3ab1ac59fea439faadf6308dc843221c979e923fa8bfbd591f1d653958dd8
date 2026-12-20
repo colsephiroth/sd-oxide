@@ -1,0 +1,14 @@
+[Unit]
+Description=Ensure all LTFS volumes are unmounted cleanly
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=-/usr/bin/killall --wait --quiet ltfs ltfs-singledrive ltfs-library
+# Tape readers might need 10 minutes (Taken from upstream's init.d script)
+TimeoutStopSec=600
+
+[Install]
+WantedBy=multi-user.target

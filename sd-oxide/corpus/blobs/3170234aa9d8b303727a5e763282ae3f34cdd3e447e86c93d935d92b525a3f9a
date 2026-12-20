@@ -1,0 +1,14 @@
+[Unit]
+Description=snowflake-proxy
+Documentation=man:snowflake-proxy
+Documentation=https://snowflake.torproject.org/
+After=network-online.target docker.socket firewalld.service
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=-/etc/default/snowflake-proxy
+ExecStart=/usr/bin/snowflake-proxy $ARGS
+DynamicUser=yes
+
+[Install]
+WantedBy=multi-user.target

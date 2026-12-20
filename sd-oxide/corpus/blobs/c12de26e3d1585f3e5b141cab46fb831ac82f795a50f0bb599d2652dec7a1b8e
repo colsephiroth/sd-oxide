@@ -1,0 +1,36 @@
+[Unit]
+Description=dde-shell for DDE service
+RefuseManualStart=no
+RefuseManualStop=no
+StartLimitBurst=3
+CollectMode=inactive-or-failed
+
+Requisite=dde-session-pre.target
+After=dde-session-pre.target
+
+# Start alongside the desktop; neither service waits for the other
+# during startup or shutdown.
+
+PartOf=dde-session-core.target
+Before=dde-session-core.target
+
+Requires=dbus.socket
+After=dbus.socket
+
+# AM
+Wants=org.desktopspec.ApplicationManager1.service
+
+# The tray target orders itself after this Type=dbus service, which becomes
+# active once the dock's internal compositor is ready.
+Wants=dde-tray-loader.target
+
+[Service]
+Type=dbus
+BusName=org.deepin.dde.Dock1
+# A new dock lifetime gets a fresh retry budget for its tray plugin groups.
+ExecStartPre=-/usr/bin/systemctl --user reset-failed dde-tray-loader@*.service
+ExecStart=/usr/bin/dde-shell -C %I --serviceName=org.deepin.dde.shell -d org.deepin.ds.desktop
+TimeoutStartSec=30s
+Slice=session.slice
+Restart=always
+RestartSec=1s

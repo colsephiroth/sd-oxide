@@ -1,0 +1,7 @@
+# https://github.com/Yubico/pam-u2f/issues/389
+# https://bugs.debian.org/1155790
+[Service]
+ProtectHome=read-only
+PrivateDevices=no
+DeviceAllow=/dev/urandom r
+DeviceAllow=char-hidraw rw

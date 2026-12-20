@@ -1,0 +1,19 @@
+[Unit]
+Description = daemon to scrobble tracks loaded from the MPRIS DBus interface to compatible services
+Documentation=man:mpris-scrobbler
+Requires = dbus.socket
+StartLimitIntervalSec = 60
+StartLimitBurst = 5
+
+[Service]
+Type = simple
+Environment="XDG_DATA_HOME=%h/.local/share"
+ExecStart = /usr/bin/mpris-scrobbler -vv
+ExecReload = /bin/kill -HUP $MAINPID
+CPUQuota = 1%
+Restart = on-failure
+RestartSec = 2
+PassEnvironment = PROXY
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,23 @@
+[Unit]
+Description=Load dom0 backend drivers
+ConditionPathExists=/proc/xen
+Before=xenstored.service xen-watchdog.service
+
+[Install]
+WantedBy=multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+Environment=PATH=/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin
+# dummy to have always one valid line
+ExecStart=-/usr/bin/env uname -a
+# modules listed in /usr/lib/modules.d/xen.conf
+# load them manually to avoid usage of system-modules-load.service
+ExecStart=-/bin/sh -c 'modprobe xen-acpi-processor || :'
+ExecStart=-/bin/sh -c 'modprobe xen-backend:pci || :'
+ExecStart=-/bin/sh -c 'modprobe xen-backend:vbd || :'
+ExecStart=-/bin/sh -c 'modprobe xen-backend:vif || :'
+ExecStart=-/bin/sh -c 'modprobe xen-evtchn || :'
+ExecStart=-/bin/sh -c 'modprobe xen-gntalloc || :'
+ExecStart=-/bin/sh -c 'modprobe xen-gntdev || :'

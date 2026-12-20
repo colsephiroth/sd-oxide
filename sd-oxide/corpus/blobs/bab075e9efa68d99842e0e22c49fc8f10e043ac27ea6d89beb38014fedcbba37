@@ -1,0 +1,23 @@
+[Unit]
+Description=OpenStack Mistral API Server
+After=postgresql.service mysql.service keystone.service rabbitmq-server.service ntp.service 
+
+
+
+[Service]
+User=mistral
+Group=mistral
+Type=simple
+WorkingDirectory=/var/lib/mistral
+PermissionsStartOnly=true
+ExecStartPre=/bin/mkdir -p /var/lock/mistral /var/log/mistral /var/lib/mistral
+ExecStartPre=/bin/chown mistral:mistral /var/lock/mistral /var/lib/mistral
+ExecStartPre=/bin/chown mistral:adm /var/log/mistral
+ExecStart=/etc/init.d/mistral-api systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
+

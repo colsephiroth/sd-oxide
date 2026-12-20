@@ -1,0 +1,18 @@
+[Unit]
+Description=sound server for audio mixing
+Documentation=man:roard(1)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/roard --unix --bind /tmp/roar
+User=roard
+Group=audio
+PrivateTmp=false
+NonBlocking=yes
+ProtectSystem=full
+ProtectHome=no
+PrivateDevices=true
+LimitNOFILE=1024
+
+[Install]
+WantedBy=multi-user.target

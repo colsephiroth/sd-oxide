@@ -1,0 +1,23 @@
+[Unit]
+Description=Heat API
+
+
+
+
+[Service]
+User=heat
+Group=heat
+Type=simple
+WorkingDirectory=/var/lib/heat
+PermissionsStartOnly=true
+ExecStartPre=/bin/mkdir -p /var/lock/heat /var/log/heat /var/lib/heat
+ExecStartPre=/bin/chown heat:heat /var/lock/heat /var/lib/heat
+ExecStartPre=/bin/chown heat:adm /var/log/heat
+ExecStart=/etc/init.d/heat-api systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
+

@@ -1,0 +1,23 @@
+[Unit]
+Description=OpenStack Ironic Inspector
+After=postgresql.service mysql.service keystone.service rabbitmq-server.service ntp.service 
+
+
+
+[Service]
+User=ironic-inspector
+Group=ironic-inspector
+Type=simple
+WorkingDirectory=/var/lib/ironic-inspector
+PermissionsStartOnly=true
+ExecStartPre=/bin/mkdir -p /var/lock/ironic-inspector /var/log/ironic-inspector /var/lib/ironic-inspector
+ExecStartPre=/bin/chown ironic-inspector:ironic-inspector /var/lock/ironic-inspector /var/lib/ironic-inspector
+ExecStartPre=/bin/chown ironic-inspector:adm /var/log/ironic-inspector
+ExecStart=/etc/init.d/ironic-inspector systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
+

@@ -1,0 +1,38 @@
+[Unit]
+Description=Connect NVMe-oF subsystems automatically during boot
+ConditionPathExists=|/etc/nvme/config.json
+ConditionPathExists=|/etc/nvme/discovery.conf
+ConditionPathExists=|/etc/nvme/nvme-fabrics.conf
+ConditionDirectoryNotEmpty=|/etc/nvme/nvme-fabrics.conf.d
+Wants=modprobe@nvme_fabrics.service
+After=modprobe@nvme_fabrics.service
+Wants=network-online.target
+After=network-online.target
+After=nvme-discoverd.service
+# A TLS connection fails at once if tlshd is not running.
+After=tlshd.service
+Wants=remote-fs-pre.target
+Before=remote-fs-pre.target
+
+[Service]
+ProtectSystem=full
+ProtectHome=true
+ProtectHostname=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectProc=invisible
+RestrictRealtime=true
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+Type=oneshot
+# '+' runs systemctl outside RestrictAddressFamilies, which blocks AF_UNIX.
+ExecCondition=+/bin/sh -c "! /usr/bin/systemctl -q is-active nvme-discoverd.service"
+ExecStart=/usr/bin/nvme connect-all --owner=autoconnect
+RemainAfterExit=yes
+ExecStop=/usr/bin/nvme disconnect-all --owner=autoconnect
+
+[Install]
+WantedBy=default.target

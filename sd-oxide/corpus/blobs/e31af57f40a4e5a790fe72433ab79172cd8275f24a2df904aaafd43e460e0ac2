@@ -1,0 +1,12 @@
+[Unit]
+Description=Ensure there's nothing to restore for alsa-restore on qcom,sdm845
+ConditionFirmware=device-tree-compatible(qcom,sdm845)
+Before=alsa-restore.service
+
+[Service]
+Type=simple
+ExecStart=rm -f /var/lib/alsa/asound.state
+
+[Install]
+WantedBy=multi-user.target
+

@@ -1,0 +1,15 @@
+[Unit]
+Description=MozillaVPN D-Bus service
+Wants=modprobe@xt_cgroup.service
+After=modprobe@xt_cgroup.service
+
+[Service]
+Type=dbus
+BusName=org.mozilla.vpn.dbus
+Restart=on-failure
+ExecStart=/nix/store/x9qi1mjivw1fqf8qky98d43h73hy3xdf-mozillavpn-2.41.0/bin/mozillavpn linuxdaemon
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_SETUID
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

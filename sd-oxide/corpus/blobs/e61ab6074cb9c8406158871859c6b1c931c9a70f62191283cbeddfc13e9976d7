@@ -1,0 +1,19 @@
+[Unit]
+Description=Cairo-Dock
+PartOf=graphical-session.target
+After=graphical-session.target
+Requisite=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/cairo-dock
+Type=exec
+BusName=org.cairodock.CairoDock
+# We want to restart on OOM or if killed by a signal not caught by our crash
+# manager, but not on nonzero exit code which happens if we already tried
+# restarting ourselves several times, if wrong command line options were given
+# (which should not happen as there are no options above) or if an instance is
+# already running.
+Restart=on-abnormal
+
+[Install]
+WantedBy=graphical-session.target

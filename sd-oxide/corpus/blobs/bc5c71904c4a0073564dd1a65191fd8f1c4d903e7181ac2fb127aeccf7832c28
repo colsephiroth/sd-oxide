@@ -1,0 +1,10 @@
+[Unit]
+Description=Matrix-Federation-Tester in Rust socket
+
+[Socket]
+
+ListenStream=[::]:8080
+
+
+[Install]
+WantedBy=sockets.target

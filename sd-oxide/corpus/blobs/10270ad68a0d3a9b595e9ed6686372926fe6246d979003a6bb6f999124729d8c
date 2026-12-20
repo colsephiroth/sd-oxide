@@ -1,0 +1,4 @@
+# Postfix override config
+# Otherwise, Schleuder fails due to "Technical Error", see #1112102 for details
+[Service]
+MemoryDenyWriteExecute=no

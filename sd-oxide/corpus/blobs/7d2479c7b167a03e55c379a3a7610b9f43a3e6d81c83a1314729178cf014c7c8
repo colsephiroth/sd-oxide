@@ -1,0 +1,23 @@
+[Unit]
+Description=OpenStack Magnum Api
+After=postgresql.service mysql.service keystone.service rabbitmq-server.service ntp.service 
+
+
+
+[Service]
+User=magnum
+Group=magnum
+Type=simple
+WorkingDirectory=/var/lib/magnum
+PermissionsStartOnly=true
+ExecStartPre=/bin/mkdir -p /var/lock/magnum /var/log/magnum /var/lib/magnum
+ExecStartPre=/bin/chown magnum:magnum /var/lock/magnum /var/lib/magnum
+ExecStartPre=/bin/chown magnum:adm /var/log/magnum
+ExecStart=/etc/init.d/magnum-api systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
+

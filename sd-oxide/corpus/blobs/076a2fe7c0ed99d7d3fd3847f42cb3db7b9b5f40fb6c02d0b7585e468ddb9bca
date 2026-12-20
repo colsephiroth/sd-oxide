@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2022, Dell Inc. or its subsidiaries.  All rights reserved.
+# See the LICENSE file for details.
+#
+# This file is part of NVMe STorage Appliance Services (nvme-stas).
+#
+[Unit]
+Description=nvme-stas /etc/nvme/%i auto-generation
+Documentation=man:stas-config@.service(8)
+ConditionFileNotEmpty=|!/etc/nvme/%i
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'case %i in hostnqn) nvme gen-hostnqn ;; hostid) uuidgen ;; *) echo "unknown host identity: %i" >&2; exit 1 ;; esac > /etc/nvme/%i'
+
+[Install]
+WantedBy=stas-config.target

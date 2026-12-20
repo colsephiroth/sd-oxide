@@ -1,0 +1,9 @@
+[Unit]
+Description=Add entropy to /dev/random 's pool a hardware RNG
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/rngd -r /dev/hwrng -f
+
+[Install]
+WantedBy=dev-hwrng.device

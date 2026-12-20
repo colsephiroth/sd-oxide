@@ -1,0 +1,10 @@
+[Unit]
+Description=Forward syslog from network (udp/514) to journal
+
+[Socket]
+
+
+ListenDatagram=514
+
+[Install]
+WantedBy=sockets.target

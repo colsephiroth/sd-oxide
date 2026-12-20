@@ -1,0 +1,18 @@
+[Unit]
+Description=Update the Tiny Tiny RSS subscribed syndication feeds
+After=network.target postgresql.service mysql.service
+Wants=postgresql.service mysql.service
+Documentation=https://tt-rss.org/wiki/UpdatingFeeds
+
+[Service]
+User=www-data
+Group=www-data
+WorkingDirectory=/usr/share/tt-rss/www
+Type=simple
+StandardOutput=null
+StandardError=journal
+PIDFile=/var/lib/tt-rss/update_daemon.lock
+ExecStart=/usr/share/tt-rss/www/update.php --daemon
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+[Unit]
+Description=X2Go Session Broker Authentication Service
+Documentation=man:x2gobroker-authservice(8)
+
+[Service]
+User=root
+Group=root
+Type=forking
+ExecStart=/usr/sbin/x2gobroker-authservice --socket-file=/run/x2gobroker/x2gobroker-authservice.socket --daemonize -o root -g x2gobroker -p 0660 --pidfile=/run/x2gobroker/x2gobroker-authservice.pid
+PIDFile=/run/x2gobroker/x2gobroker-authservice.pid
+
+[Install]
+WantedBy=multi-user.target

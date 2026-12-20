@@ -1,0 +1,26 @@
+# Most of this is borrowed from the squid(8) service file.
+
+[Unit]
+Description=Squid Deb HTTP Proxy
+Documentation=file:/usr/share/doc/squid-deb-proxy/README.md
+After=local-fs.target network.target network-online.target nss-lookup.target
+
+[Service]
+Type=notify
+User=proxy
+Group=proxy
+PIDFile=/run/squid-deb-proxy/squid-deb-proxy.pid
+RuntimeDirectory=squid-deb-proxy
+LogsDirectory=squid-deb-proxy
+CacheDirectory=squid-deb-proxy
+ExecStartPre=sh -ec ". /usr/share/squid-deb-proxy/init-common.sh && pre_start"
+ExecStart=/usr/sbin/squid --foreground -YC -f /etc/squid-deb-proxy/squid-deb-proxy.conf
+ExecStartPost=sh -ec ". /usr/share/squid-deb-proxy/init-common.sh && post_start"
+ExecStopPost=sh -ec ". /usr/share/squid-deb-proxy/init-common.sh && post_stop"
+ExecReload=sh -ec ". /usr/share/squid-deb-proxy/init-common.sh && pre_start"
+ExecReload=/bin/kill -HUP $MAINPID
+KillMode=mixed
+NotifyAccess=all
+
+[Install]
+WantedBy=multi-user.target

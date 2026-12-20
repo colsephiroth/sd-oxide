@@ -1,0 +1,9 @@
+[Unit]
+Description=Enable queuing for multipath maps
+After=local-fs.target remote-fs.target multipathd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/nix/store/phkgj2c3b1zv2fszbjm4mc8ra1jc2vqv-multipath-tools-0.14.3/sbin/multipathd disablequeueing maps

@@ -11,8 +11,8 @@
 # Environment:
 #   SD_ORACLE_ESCAPE  systemd-escape to compare against (default: from $PATH)
 #   SD_ORACLE_CASES   cases per escape mode (default 5000)
-#   SD_CORPUS         unpacked unit file corpus (the directory holding
-#                     provenance.jsonl and blobs/); skipped if unset
+#   SD_CORPUS         unit file corpus (the directory holding
+#                     provenance.jsonl and blobs/); default: corpus/
 #   SD_REF            checkout of upstream systemd, for its unit corpora
 #                     (default: the repository root, which is upstream at v263)
 set -u
@@ -28,6 +28,7 @@ fi
 export SD_ORACLE_ESCAPE="${SD_ORACLE_ESCAPE:-systemd-escape}"
 export SD_ORACLE_CASES="${SD_ORACLE_CASES:-5000}"
 ref="${SD_REF:-..}"
+corpus="${SD_CORPUS:-corpus}"
 
 commit=$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 [ -n "$(git status --porcelain 2>/dev/null)" ] && commit="$commit-dirty"
@@ -78,12 +79,12 @@ fi
 # 3. Lexer over the collected distro corpus, one row per source and release.
 #    The corpus stores contents by hash, so lay each source out as a tree of
 #    symlinks first: the lexer takes the unit type from the file name.
-if [ -n "${SD_CORPUS:-}" ] && [ -f "$SD_CORPUS/provenance.jsonl" ]; then
+if [ -f "$corpus/provenance.jsonl" ]; then
     tree=$(mktemp -d)
     trap 'rm -rf "$tree"' EXIT
-    corpus_id=$(basename "$(cd "$SD_CORPUS" && pwd -P)")
-    [ -f "$SD_CORPUS/ID" ] && corpus_id=$(cat "$SD_CORPUS/ID")
-    python3 - "$SD_CORPUS" "$tree" <<'PY'
+    corpus_id=$(basename "$(cd "$corpus" && pwd -P)")
+    [ -f "$corpus/ID" ] && corpus_id=$(cat "$corpus/ID")
+    python3 - "$corpus" "$tree" <<'PY'
 import json, os, sys
 corpus, tree = os.path.abspath(sys.argv[1]), sys.argv[2]
 for line in open(os.path.join(corpus, "provenance.jsonl")):

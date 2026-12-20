@@ -1,0 +1,10 @@
+[Unit]
+Description=OSBuild Composer API socket
+Requires=osbuild-composer-prometheus.socket
+
+[Socket]
+Service=osbuild-composer.service
+ListenStream=443
+
+[Install]
+WantedBy=sockets.target

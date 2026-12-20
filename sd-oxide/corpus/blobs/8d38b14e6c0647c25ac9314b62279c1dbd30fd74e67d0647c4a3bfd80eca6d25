@@ -1,0 +1,54 @@
+[Unit]
+After=network.target
+Description=ESPHome Device Builder
+
+[Service]
+Environment="HOME=/var/lib/esphome"
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/nix/store/a9kskwsvqi69kyx195wmpw8m8pwq136w-esphome-device-builder-1.28.2/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/a9kskwsvqi69kyx195wmpw8m8pwq136w-esphome-device-builder-1.28.2/sbin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="PLATFORMIO_CORE_DIR=/var/lib/esphome/.platformio"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+CapabilityBoundingSet=
+DeviceAllow=char-ttyS rw
+DeviceAllow=char-ttyUSB rw
+DevicePolicy=closed
+ExecPaths=/var/lib/esphome
+ExecStart="/nix/store/a9kskwsvqi69kyx195wmpw8m8pwq136w-esphome-device-builder-1.28.2/bin/esphome-device-builder" "--host=0.0.0.0" "--port=6052" "--log-level=info" "--remote-build-host=0.0.0.0" "--remote-build-port=6055" "/var/lib/esphome"
+Group=esphome
+LockPersonality=true
+MemoryDenyWriteExecute=true
+NoNewPrivileges=true
+PrivateTmp=true
+ProcSubset=all
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHome=true
+ProtectHostname=false
+ProtectKernelLogs=false
+ProtectKernelModules=true
+ProtectKernelTunables=false
+ProtectProc=invisible
+ProtectSystem=strict
+ReadWritePaths=/var/lib/esphome
+RemoveIPC=true
+Restart=on-failure
+RestrictAddressFamilies=AF_INET
+RestrictAddressFamilies=AF_INET6
+RestrictAddressFamilies=AF_NETLINK
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=false
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RuntimeDirectoryMode=0750
+StateDirectory=esphome
+StateDirectoryMode=0750
+SupplementaryGroups=dialout
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=@mount
+UMask=0077
+User=esphome
+WorkingDirectory=/var/lib/esphome
+
+[Install]
+WantedBy=multi-user.target

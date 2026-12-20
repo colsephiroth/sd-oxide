@@ -1,0 +1,13 @@
+[Unit]
+Description=Optionally compress remote PCP archives from pmproxy
+Documentation=man:pmlogger_daily(1)
+ConditionPathExists=!/etc/cron.d/pcp-pmproxy
+
+[Service]
+Environment="PMLOGGER_DAILY_PARAMS="
+EnvironmentFile=-/etc/sysconfig/pmproxy_timers
+# proxy-managed archives only (-Q) and compress (-K)
+ExecStart=/usr/lib/pcp/bin/pmlogger_daily --noerror -Q -K $PMLOGGER_DAILY_PARAMS
+WorkingDirectory=/var/lib/pcp
+Group=pcp
+User=pcp

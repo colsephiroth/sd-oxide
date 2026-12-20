@@ -1,0 +1,10 @@
+[Unit]
+Description=Timer for ClamAV virus database updater (freshclam)
+
+[Timer]
+OnCalendar=hourly
+Unit=clamav-freshclam.service
+
+
+[Install]
+WantedBy=timers.target

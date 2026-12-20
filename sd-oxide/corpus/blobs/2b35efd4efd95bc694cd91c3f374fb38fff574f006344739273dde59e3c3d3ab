@@ -1,0 +1,11 @@
+[Unit]
+Description=sa-update-service
+PartOf=sa-update.service
+
+[Timer]
+OnCalendar=1:*
+Persistent=true
+
+
+[Install]
+WantedBy=timers.target

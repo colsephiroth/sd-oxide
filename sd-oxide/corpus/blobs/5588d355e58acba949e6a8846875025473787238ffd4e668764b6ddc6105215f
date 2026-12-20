@@ -1,0 +1,12 @@
+[Unit]
+Description=PKCS#11 daemon
+After=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/default/pkcs11-daemon
+ExecStart=/usr/bin/pkcs11-daemon $PKCS11_LIB
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

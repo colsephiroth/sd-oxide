@@ -1,0 +1,15 @@
+[Unit]
+Description=libvirt secret daemon socket
+Conflicts=libvirtd.socket
+After=libvirtd.socket
+
+[Socket]
+ListenStream=/run/libvirt/virtsecretd-sock
+Service=virtsecretd.service
+SocketMode=0666
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+Also=virtsecretd-ro.socket
+Also=virtsecretd-admin.socket

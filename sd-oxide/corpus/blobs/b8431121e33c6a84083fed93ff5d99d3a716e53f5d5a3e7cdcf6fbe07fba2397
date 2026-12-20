@@ -1,0 +1,13 @@
+[Unit]
+Description=Media Scanner
+PartOf=graphical-session.target
+Before=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=com.canonical.MediaScanner2.Daemon
+ExecStart=/usr/bin/mediascanner-service-2.0
+Restart=on-failure
+
+[Install]
+WantedBy=graphical-session.target

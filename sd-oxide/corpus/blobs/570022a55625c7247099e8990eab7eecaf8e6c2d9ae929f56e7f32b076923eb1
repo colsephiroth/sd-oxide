@@ -1,0 +1,13 @@
+[Unit]
+Description=NixStats agent
+After=network.target
+Documentation=man:nixstatsagent
+
+[Service]
+ExecStart=/usr/bin/nixstatsagent
+
+[Exec]
+User=nobody
+
+[Install]
+WantedBy=multi-user.target

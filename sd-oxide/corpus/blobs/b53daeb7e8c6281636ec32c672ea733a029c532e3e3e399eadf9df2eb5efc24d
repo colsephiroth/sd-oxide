@@ -1,0 +1,12 @@
+[Unit]
+After=loops-data-setup.service
+Description=Loops periodic tasks timer
+Requires=phpfpm-loops-server.service
+
+[Timer]
+OnBootSec=1d
+OnUnitActiveSec=1d
+
+
+[Install]
+WantedBy=timers.target

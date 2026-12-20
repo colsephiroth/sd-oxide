@@ -1,0 +1,16 @@
+[Unit]
+Description=Fast application argument generator
+Documentation=man:uwsm(1)
+PartOf=graphical-session.target
+After=graphical-session.target
+Conflicts=wayland-session-shutdown.target
+Before=wayland-session-shutdown.target
+CollectMode=inactive-or-failed
+[Service]
+Type=exec
+ExecStart=/usr/bin/uwsm aux app-daemon
+Restart=on-failure
+RestartMode=direct
+EnvironmentFile=-%t/uwsm/env_session.conf
+SyslogIdentifier=uwsm_app-daemon
+Slice=session.slice

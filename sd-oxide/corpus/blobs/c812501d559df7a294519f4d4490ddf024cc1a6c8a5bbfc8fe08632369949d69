@@ -1,0 +1,27 @@
+[Unit]
+Description="Openbao - A tool for managing secrets"
+Documentation=https://openbao.org/docs/
+Requires=network-online.target
+After=network-online.target
+
+[Service]
+User=openbao
+Group=openbao
+ProtectSystem=full
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=CAP_SYSLOG
+NoNewPrivileges=yes
+ExecStart=/usr/bin/bao server -config=/etc/openbao.d
+ExecReload=/bin/kill --signal HUP $MAINPID
+KillMode=process
+KillSignal=SIGINT
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+LimitNOFILE=65536
+MemorySwapMax=0
+
+[Install]
+WantedBy=multi-user.target

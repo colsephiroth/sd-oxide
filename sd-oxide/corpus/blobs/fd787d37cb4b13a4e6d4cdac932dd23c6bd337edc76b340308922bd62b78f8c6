@@ -1,0 +1,12 @@
+[Unit]
+Description=w1retap
+
+[Service]
+Type=forking
+User=w1retap
+Group=w1retap
+ExecStart=/usr/bin/w1retap -d -R -t 120
+ExecReload=/bin/kill -HUP $MAINPID
+
+[Install]
+WantedBy=multi-user.target

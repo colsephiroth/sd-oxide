@@ -1,0 +1,18 @@
+[Unit]
+Description=Warewulf cluster management daemon
+Documentation=https://warewulf.org/
+After=network-online.target
+AssertFileIsExecutable=/usr/bin/wwctl
+
+[Service]
+Type=exec
+EnvironmentFile=-/etc/default/warewulfd
+User=root
+Group=root
+ExecStart=/usr/bin/wwctl server $OPTIONS
+ExecReload=/bin/kill -HUP "$MAINPID"
+LimitNOFILE=524288
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

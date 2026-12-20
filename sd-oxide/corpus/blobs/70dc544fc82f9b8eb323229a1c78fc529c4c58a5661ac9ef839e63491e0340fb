@@ -1,0 +1,13 @@
+[Unit]
+Description=LVM lock daemon
+Documentation=man:lvmlockd(8)
+
+[Service]
+Type=notify
+ExecStart=/usr/sbin/lvmlockd --foreground
+PIDFile=/run/lvmlockd.pid
+SendSIGKILL=no
+
+[Install]
+WantedBy=multi-user.target
+

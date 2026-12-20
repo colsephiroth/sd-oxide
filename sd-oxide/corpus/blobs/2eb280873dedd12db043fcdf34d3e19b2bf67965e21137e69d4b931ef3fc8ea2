@@ -1,0 +1,9 @@
+[Unit]
+Description=Purge Roundcube database: remove old records that were marked as deleted
+
+[Timer]
+OnCalendar=*-*-* 00:05
+Persistent=true
+
+[Install]
+WantedBy=timers.target

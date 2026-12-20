@@ -1,0 +1,21 @@
+[Unit]
+Description=Restorecon maintaining path file context
+Documentation=man:restorecond(8)
+ConditionPathExists=/etc/selinux/restorecond.conf
+ConditionSecurity=selinux
+
+[Service]
+# added automatically, for details please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+ProtectHostname=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+# end of automatic additions
+Type=simple
+ExecStart=/usr/sbin/restorecond -F
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,16 @@
+[Unit]
+Description=HyperHdr ambient light systemd service
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/hyperhdr
+TimeoutStopSec=5
+KillMode=mixed
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+
+[Install]
+WantedBy=default.target

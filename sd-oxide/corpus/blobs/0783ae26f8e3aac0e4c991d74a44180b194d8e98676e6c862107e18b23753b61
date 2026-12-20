@@ -1,0 +1,14 @@
+[Unit]
+Description=Router advertisement daemon for IPv6
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/radvd.conf
+
+[Service]
+EnvironmentFile=-/etc/sysconfig/radvd
+ExecStart=/usr/sbin/radvd --nodaemon $RADVD_OPTIONS
+PIDFile=/run/radvd/radvd.pid
+ExecReload=/bin/kill -HUP $MAINPID
+
+[Install]
+WantedBy=multi-user.target

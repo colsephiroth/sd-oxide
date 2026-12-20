@@ -1,0 +1,21 @@
+[Unit]
+Description=qemu for xen dom0 disk backend
+Requires=proc-xen.mount xenstored.service
+After=proc-xen.mount xenstored.service xenconsoled.service
+Before=xendomains.service libvirtd.service libvirt-guests.service
+RefuseManualStop=true
+ConditionPathExists=/proc/xen/capabilities
+
+[Service]
+Type=simple
+PIDFile=/var/run/xen/qemu-dom0.pid
+ExecStartPre=/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin/grep -q control_d /proc/xen/capabilities
+ExecStartPre=/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin/mkdir -p /var/run/xen
+ExecStart=/usr/bin/env qemu-system-i386 -xen-domid 0 \
+	-xen-attach -name dom0 -nographic -M xenpv -daemonize \
+	-monitor /dev/null -serial /dev/null -parallel /dev/null \
+	-nodefaults -no-user-config \
+	-pidfile /var/run/xen/qemu-dom0.pid
+
+[Install]
+WantedBy=multi-user.target

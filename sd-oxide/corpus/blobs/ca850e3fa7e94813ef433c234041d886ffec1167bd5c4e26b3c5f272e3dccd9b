@@ -1,0 +1,11 @@
+[Unit]
+Description=Kopano Groupware Core iCal/CalDAV Gateway
+Documentation=man:kopano-ical(8) man:kopano-ical.cfg(5)
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/kopano-ical -F
+ExecReload=/bin/kill -HUP $MAINPID
+
+[Install]
+WantedBy=multi-user.target

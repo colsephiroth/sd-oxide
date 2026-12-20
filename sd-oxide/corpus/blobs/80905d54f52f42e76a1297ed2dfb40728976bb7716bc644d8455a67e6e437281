@@ -1,0 +1,15 @@
+# systemd definition for 'cryptmount'
+
+[Unit]
+Description=cryptmount startup
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/cryptmount --system-boot
+ExecStop=/usr/bin/cryptmount --system-shutdown
+ExecStopPost=/usr/bin/cryptmount --safetynet
+
+[Install]
+WantedBy=basic.target

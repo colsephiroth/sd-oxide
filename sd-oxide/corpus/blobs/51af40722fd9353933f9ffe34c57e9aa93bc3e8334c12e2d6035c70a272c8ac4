@@ -1,0 +1,9 @@
+[Unit]
+Description=Run Peering Manager housekeeping job
+
+[Timer]
+OnCalendar=daily
+
+
+[Install]
+WantedBy=timers.target

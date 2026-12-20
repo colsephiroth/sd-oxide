@@ -1,0 +1,20 @@
+[Unit]
+Description=Firmware update daemon
+Documentation=https://fwupd.org/
+After=dbus.service
+Before=gdm.service
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.fwupd
+ExecStart=/usr/lib/fwupd/fwupd
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full
+RestrictAddressFamilies=AF_NETLINK AF_UNIX
+SystemCallFilter=~@mount
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+RestrictRealtime=yes
+MemoryDenyWriteExecute=yes
+ReadWritePaths=/var/lib/fwupd /etc/fwupd/remotes.d -/boot/efi -/efi/EFI -/boot/EFI

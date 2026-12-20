@@ -1,0 +1,10 @@
+[Unit]
+Description=Attach serial input devices to kernel input subsystem
+
+[Service]
+Type=forking
+ExecStart=/usr/bin/inputattachctl start
+ExecStop=/usr/bin/inputattachctl stop
+
+[Install]
+WantedBy=multi-user.target

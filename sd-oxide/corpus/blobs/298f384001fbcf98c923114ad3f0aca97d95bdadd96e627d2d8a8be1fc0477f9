@@ -1,0 +1,13 @@
+[Unit]
+Description=snmptrapfmt, SNMP Trap Formatting Agent
+Documentation=man:snmptrapfmt(8)
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/snmptrapfmt -f /etc/snmp/snmptrapfmt.conf
+Restart=on-failure
+SyslogFacility=snmptrapfmt
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

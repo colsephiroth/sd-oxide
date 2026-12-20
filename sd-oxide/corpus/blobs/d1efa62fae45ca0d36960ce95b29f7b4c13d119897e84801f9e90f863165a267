@@ -1,0 +1,14 @@
+[Unit]
+Description=Remote login daemon from gtlssh
+Requires=network.target
+Documentation=man:gtlsshd(8)
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/default/gtlsshd
+ExecStart=/usr/bin/gtlsshd --nodaemon $gtlsshdflags
+StandardOutput=null
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

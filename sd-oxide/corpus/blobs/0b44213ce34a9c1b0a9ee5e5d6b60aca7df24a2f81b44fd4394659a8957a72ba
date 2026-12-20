@@ -1,0 +1,15 @@
+[Unit]
+Description=Availability of block devices
+Before=shutdown.target
+After=iscsi-shutdown.service iscsi.service iscsid.service fcoe.service rbdmap.service
+DefaultDependencies=no
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin/true
+ExecStop=/nix/store/mzx8fjyg3fxh877knb5m0rk47lhnjh4x-lvm2-with-dmeventd-2.03.41/bin/blkdeactivate -u -l wholevg -m disablequeueing -r wait
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target

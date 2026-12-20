@@ -1,0 +1,13 @@
+[Unit]
+Description=POP-3 server socket
+Documentation=file:/usr/share/doc/popa3d/README.Debian
+Conflicts=popa3d.service
+Before=popa3d.service
+
+[Socket]
+ListenStream=110
+Accept=yes
+KeepAlive=true
+
+[Install]
+WantedBy=sockets.target

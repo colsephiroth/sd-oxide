@@ -1,0 +1,4 @@
+[Unit]
+Description=PostgreSQL
+Requires=postgresql.service postgresql-setup.service
+

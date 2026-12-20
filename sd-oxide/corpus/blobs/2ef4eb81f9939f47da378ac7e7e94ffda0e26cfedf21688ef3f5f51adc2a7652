@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+[Unit]
+Description=NVMe-oF Discovery Daemon
+Documentation=man:nvme-discoverd(8)
+Before=remote-fs.target
+After=nvme-keysd.service
+Wants=modprobe@nvme_fabrics.service
+After=modprobe@nvme_fabrics.service
+# A TLS connection fails at once if tlshd is not running.
+After=tlshd.service
+After=systemd-resolved.service
+
+[Service]
+Type=notify-reload
+# Mask the legacy autoconnect rule while nvme-discoverd runs: both would
+# connect on the same events. A rule in /run overrides the one in
+# /usr/lib, including one left over from an older installation. The
+# daemon starts even if masking fails.
+ExecStartPre=-mkdir -p /run/udev/rules.d
+ExecStartPre=-ln -sfn /dev/null /run/udev/rules.d/70-nvmf-autoconnect.rules
+# libnvme applies the vendor defaults at each connect; the rules would set
+# them again, also on a connection that asked for its own ctrl_loss_tmo.
+ExecStartPre=-ln -sfn /dev/null /run/udev/rules.d/80-nvmf-storage_arrays.rules
+ExecStartPre=-udevadm control --reload
+ExecStart=/usr/bin/nvme-discoverd
+ExecStopPost=-rm -f /run/udev/rules.d/70-nvmf-autoconnect.rules
+ExecStopPost=-rm -f /run/udev/rules.d/80-nvmf-storage_arrays.rules
+ExecStopPost=-udevadm control --reload
+Restart=on-failure
+RuntimeDirectory=nvme/discoverd nvme/discoverd/units nvme/discoverd/controllers
+RuntimeDirectoryPreserve=yes
+
+[Install]
+WantedBy=multi-user.target

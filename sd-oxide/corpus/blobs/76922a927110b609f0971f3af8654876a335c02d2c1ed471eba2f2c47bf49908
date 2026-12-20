@@ -1,0 +1,10 @@
+[Unit]
+Description=Local Kerberos KDC
+
+[Service]
+Type=exec
+Environment=KRB5_KDC_PROFILE=/var/kerberos/localkdc/kdc.conf
+ExecStart=/usr/sbin/krb5kdc -n -w 1
+ExecReload=/bin/kill -HUP $MAINPID
+LogsDirectory=localkdc
+LogsDirectoryMode=0750

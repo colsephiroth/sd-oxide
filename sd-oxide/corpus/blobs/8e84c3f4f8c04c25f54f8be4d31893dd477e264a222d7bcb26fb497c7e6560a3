@@ -1,0 +1,7 @@
+[Socket]
+ListenStream=/run/opendnssec/engine.sock
+SocketUser=ods
+SocketGroup=ods
+
+[Install]
+WantedBy=sockets.target

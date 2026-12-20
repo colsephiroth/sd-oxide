@@ -1,0 +1,15 @@
+[Unit]
+Description=Stratis minimal daemon
+Documentation=man:stratisd(8)
+DefaultDependencies=no
+After=systemd-udevd.service
+Requires=systemd-udevd.service
+
+[Service]
+Type=notify
+Environment="RUST_BACKTRACE=1"
+ExecStartPre=-mkdir -p /run/cryptsetup
+ExecStart=/nix/store/ba6ghmn6s6rj3g6609l6d8skchqvjg70-stratisd-3.9.4/libexec/stratisd-min --log-level debug
+KillSignal=SIGINT
+KillMode=process
+Restart=on-abort

@@ -1,0 +1,7 @@
+[Unit]
+Descripion=Upload firmware to HP USB printer %i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/hp-firmware -n -y3 -s "%i"
+RemainAfterExit=yes

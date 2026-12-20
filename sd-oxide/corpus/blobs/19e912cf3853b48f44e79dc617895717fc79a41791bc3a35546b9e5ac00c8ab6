@@ -1,0 +1,9 @@
+[Unit]
+Description=Lomiri URL dispatcher system directory updater
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/lomiri-url-dispatcher/lomiri-update-directory /usr/share/lomiri-url-dispatcher/urls/
+
+[Install]
+WantedBy=graphical-session.target

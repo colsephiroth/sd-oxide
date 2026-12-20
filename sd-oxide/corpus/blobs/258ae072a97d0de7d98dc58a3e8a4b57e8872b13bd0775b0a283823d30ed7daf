@@ -1,0 +1,19 @@
+[Unit]
+Description=Mount ZFS filesystems
+Documentation=man:zfs(8)
+DefaultDependencies=no
+After=systemd-udev-settle.service
+After=zfs-import.target
+After=systemd-remount-fs.service
+After=zfs-load-module.service
+Before=local-fs.target
+ConditionPathIsDirectory=/sys/module/zfs
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/default/zfs
+ExecStart=zfs mount -a
+
+[Install]
+WantedBy=zfs.target

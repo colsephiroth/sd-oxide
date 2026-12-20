@@ -1,0 +1,23 @@
+[Unit]
+Description=OpenStack Manila Share
+After=postgresql.service mysql.service keystone.service rabbitmq-server.service ntp.service 
+
+
+
+[Service]
+User=manila
+Group=manila
+Type=simple
+WorkingDirectory=/var/lib/manila
+PermissionsStartOnly=true
+ExecStartPre=/bin/mkdir -p /var/lock/manila /var/log/manila /var/lib/manila
+ExecStartPre=/bin/chown manila:manila /var/lock/manila /var/lib/manila
+ExecStartPre=/bin/chown manila:adm /var/log/manila
+ExecStart=/etc/init.d/manila-share systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
+

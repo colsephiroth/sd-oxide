@@ -1,0 +1,13 @@
+[Unit]
+BindsTo=minecraft-server.service
+
+[Socket]
+FlushPending=true
+ListenFIFO=/run/minecraft-server.stdin
+RemoveOnStop=true
+SocketGroup=minecraft
+SocketMode=0660
+SocketUser=minecraft
+
+
+

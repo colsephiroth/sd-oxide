@@ -1,0 +1,12 @@
+[Unit]
+Description=IPA Custodia Service
+
+[Service]
+Type=notify
+ExecStart=/usr/lib/ipa/ipa-custodia /etc/ipa/custodia/custodia.conf
+PrivateTmp=yes
+Restart=on-failure
+RestartSec=60s
+
+[Install]
+WantedBy=multi-user.target

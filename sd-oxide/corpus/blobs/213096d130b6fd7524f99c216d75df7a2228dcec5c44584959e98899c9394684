@@ -1,0 +1,7 @@
+[Unit]
+Description=set legion cpu
+Documentation=man:legiond-ctl(1)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/legiond-ctl cpuset

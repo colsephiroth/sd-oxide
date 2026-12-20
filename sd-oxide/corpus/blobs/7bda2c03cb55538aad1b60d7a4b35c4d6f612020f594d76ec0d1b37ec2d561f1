@@ -1,0 +1,8 @@
+[Unit]
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=24h
+Persistent=true
+Unit=suricata-update.service
+

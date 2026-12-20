@@ -1,0 +1,23 @@
+[Unit]
+Description=OpenStack Manila Share (manila-share)
+After=postgresql.service mysql.service keystone.service rabbitmq-server.service ntp.service network-online.target local-fs.target remote-fs.target 
+Wants=postgresql.service mysql.service keystone.service rabbitmq-server.service ntp.service network-online.target 
+
+Documentation=man:manila-share(1)
+
+[Service]
+User=manila
+Group=manila
+Type=notify
+WorkingDirectory=~
+RuntimeDirectory=manila lock/manila
+CacheDirectory=manila
+ExecStart=/etc/init.d/manila-share systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+NotifyAccess=all
+
+[Install]
+WantedBy=multi-user.target

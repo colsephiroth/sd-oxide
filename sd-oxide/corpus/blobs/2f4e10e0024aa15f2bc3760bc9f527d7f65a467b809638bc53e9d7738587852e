@@ -1,0 +1,19 @@
+[Unit]
+Description=Dell SupportAssist Collector
+Documentation=http://www.dell.com/en-us/work/learn/supportassist
+
+ConditionFileIsExecutable=/usr/sbin/ipmi-raw
+ConditionPathExistsGlob=/dev/ipmi*
+ConditionPathIsMountPoint=/run/media/iDRAC_NATOSC
+ConditionPathExistsGlob=/dev/disk/by-id/usb-*_NATOSC_*-0:0
+
+RequiresMountsFor=/run/media/iDRAC_NATOSC
+RefuseManualStart=true
+
+[Service]
+Type=forking
+TimeoutStartSec=300
+PrivateTmp=yes
+Environment=MEDIA_DIR=/run/media/iDRAC_NATOSC
+ExecStart=/usr/libexec/sassist.sh start
+ExecStopPost=/usr/libexec/sassist.sh stop

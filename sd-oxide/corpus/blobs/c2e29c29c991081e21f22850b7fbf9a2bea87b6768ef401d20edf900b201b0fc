@@ -1,0 +1,28 @@
+[Unit]
+Description=Simple Desktop Display Manager
+Documentation=man:sddm(1) man:sddm.conf(5)
+# Change these if you configure sddm to start in a different tty
+Conflicts=getty@tty1.service kmsconvt@tty1.service
+After=getty@tty1.service kmsconvt@tty1.service
+
+After=systemd-user-sessions.service systemd-logind.service
+PartOf=graphical.target
+StartLimitIntervalSec=30
+StartLimitBurst=2
+
+# If using tty1 and plymouth, sddm will fail till plymouth stops
+# consider using:
+## After=plymouth-quit.service
+# or to forcefully stop plymouth and start earlier:
+## Conflicts=plymouth-quit-wait.service
+## After=plymouth-start.service plymouth-quit-wait.service
+## OnFailure=plymouth-quit.service
+
+[Service]
+ExecStart=/usr/bin/sddm
+Restart=always
+RestartSec=1s
+EnvironmentFile=-/etc/default/locale
+
+[Install]
+Alias=display-manager.service

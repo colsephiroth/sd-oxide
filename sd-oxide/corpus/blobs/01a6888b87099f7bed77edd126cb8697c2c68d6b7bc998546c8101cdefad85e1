@@ -1,0 +1,14 @@
+[Unit]
+Description=SaunaFS metalogger server daemon
+Documentation=man:sfsmetalogger
+After=network.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+ExecStart=/usr/sbin/sfsmetalogger -d start
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-abort
+
+[Install]
+WantedBy=multi-user.target

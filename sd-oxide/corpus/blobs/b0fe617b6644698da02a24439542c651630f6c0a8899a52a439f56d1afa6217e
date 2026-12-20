@@ -1,0 +1,28 @@
+[Unit]
+Description=OBS worker for %i
+After=network.target
+
+[Service]
+Type=simple
+Environment=OBS_CACHE_SIZE=8192
+# Settings from /etc/default/obsworker override the above
+EnvironmentFile=/etc/default/obsworker
+WorkingDirectory=-/var/cache/build/boot_%i
+RuntimeDirectory=obs-worker/%i
+CacheDirectory=obs-worker
+ExecStartPre=/bin/mkdir -p /var/cache/build/boot_%i
+ExecStartPre=/bin/sh -c "wget -q -O - http://${OBS_REPO_SERVERS}/getworkercode | cpio -i"
+ExecStartPre=/bin/chmod a+x bs_worker
+ExecStartPre=/bin/rm -f XML
+ExecStartPre=/bin/ln -sf . XML
+ExecStartPre=/bin/mkdir -p ${OBS_WORKER_DIRECTORY}/root_%i
+ExecStartPre=/bin/chmod 755 ${OBS_WORKER_DIRECTORY}/root_%i
+ExecStartPre=/bin/chown obsworker:obsworker /var/cache/build/boot_%i
+ExecStart=/var/cache/build/boot_%i/bs_worker --hardstatus --root /var/cache/build/root_%i --statedir %t/obs-worker/%i --id %H:%i --reposerver http://${OBS_REPO_SERVERS} --jobs ${OBS_WORKER_JOBS} --cachedir %C/obs-worker --cachesize ${OBS_CACHE_SIZE}
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+PrivateMounts=true
+
+[Install]
+WantedBy=multi-user.target

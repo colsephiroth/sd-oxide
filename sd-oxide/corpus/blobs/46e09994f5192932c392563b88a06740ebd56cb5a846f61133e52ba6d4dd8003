@@ -1,0 +1,13 @@
+[Unit]
+Description=MDMF or SDMF USB Device to NCID Gateway
+Documentation=man:xdmf2ncid(1)
+Wants=network-online.target
+After=network.target network-online.target ncidd.service
+
+[Service]
+Type=simple
+PIDFile=/run/xdmf2ncid.pid
+ExecStart=/usr/bin/xdmf2ncid --pidfile /run/xdmf2ncid.pid
+
+[Install]
+WantedBy=multi-user.target

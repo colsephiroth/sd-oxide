@@ -1,0 +1,12 @@
+[Unit]
+Description=Uptime record tracking daemon
+Documentation=man:uptimed(8) man:uprecords(1)
+After=time-sync.target
+
+[Service]
+Type=notify
+ExecStart=/usr/sbin/uptimed -f
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

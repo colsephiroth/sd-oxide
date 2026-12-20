@@ -1,0 +1,23 @@
+[Unit]
+After=network-online.target
+Description=Mealie, a self hosted recipe manager and meal planner
+Wants=network-online.target
+
+[Service]
+Environment="API_PORT=9000"
+Environment="BASE_URL=http://localhost:9000"
+Environment="DATA_DIR=/var/lib/mealie"
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="NLTK_DATA=/nix/store/xcl9pg98jh0vsk259b62zjyscy3mjdaw-averaged_perceptron_tagger_eng-0-unstable-2026-07-01"
+Environment="PATH=/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="PRODUCTION=true"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+DynamicUser=true
+ExecStart=/nix/store/b4r3b5ll7c86b89vyyf53haj0fb42adv-mealie-3.33.0/bin/mealie -b 0.0.0.0:9000 
+ExecStartPre=/nix/store/b4r3b5ll7c86b89vyyf53haj0fb42adv-mealie-3.33.0/libexec/init_db
+StandardOutput=journal
+StateDirectory=mealie
+User=mealie
+
+[Install]
+WantedBy=multi-user.target

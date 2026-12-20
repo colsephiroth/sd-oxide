@@ -1,0 +1,13 @@
+[Unit]
+After=local-fs.target
+ConditionPathExists=/etc/kbs.json
+Description=Confidential Containers Key Broker Service
+[Service]
+Environment=KBS_OPTIONS="--config /etc/kbs.json"
+Environment=OPENSSL_CONF=/etc/ssl/openssl.cnf
+ExecStart=/usr/libexec/kbs 
+RemainAfterExit=true
+User=coco_kbs
+WorkingDirectory=~
+[Install]
+WantedBy=multi-user.target

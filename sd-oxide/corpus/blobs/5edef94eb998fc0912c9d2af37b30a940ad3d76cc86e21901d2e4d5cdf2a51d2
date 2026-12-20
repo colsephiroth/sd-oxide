@@ -1,0 +1,17 @@
+[Unit]
+Description=Laniakea Maintenance Daemon
+Requires=postgresql.service
+After=network.target
+ConditionPathExists=/etc/laniakea/base-config.toml
+
+[Service]
+Type=notify
+Restart=on-failure
+TimeoutStartSec=10
+
+User=lkmaster
+Group=lkmaster
+ExecStart=/usr/lib/laniakea/lkscheduler/laniakea-scheduler
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodic journalwatch run
+
+[Timer]
+AccuracySec=10min
+OnCalendar=hourly
+Persistent=true
+
+
+[Install]
+WantedBy=timers.target

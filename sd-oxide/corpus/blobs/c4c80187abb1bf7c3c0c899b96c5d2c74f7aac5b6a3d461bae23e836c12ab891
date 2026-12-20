@@ -1,0 +1,12 @@
+[Unit]
+Description=Ganglia Monitor Daemon
+Documentation=man:gmond(1)
+After=network.target
+
+[Service]
+Type=forking
+ExecStart=/usr/sbin/gmond -c /etc/ganglia/gmond.conf
+CapabilityBoundingSet=~CAP_SYS_PTRACE
+
+[Install]
+WantedBy=multi-user.target

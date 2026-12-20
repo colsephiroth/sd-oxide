@@ -1,0 +1,15 @@
+[Unit]
+Description=NCID client using the Samba Module
+Documentation=man:ncid-samba(1)
+Requires=ncidd.service
+After=ncidd.service
+Wants=network-online.target
+After=network.target network-online.target ncidd.service nmb.service smb.service
+
+[Service]
+Type=simple
+PIDFile=/run/ncid-samba.pid
+ExecStart=/usr/bin/ncid --no-gui -p /run/ncid-samba.pid -m ncid-samba
+
+[Install]
+WantedBy=multi-user.target

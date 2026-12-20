@@ -1,0 +1,6 @@
+[Unit]
+Description=Multizone bidirectional nftables firewall - Refresh resolve hostnames
+Documentation=https://github.com/FoobarOy/foomuuri/wiki
+
+[Service]
+ExecStart=/usr/sbin/foomuuri resolve refresh

@@ -1,0 +1,25 @@
+[Unit]
+Description=irqbalance daemon
+Documentation=man:irqbalance(1)
+Documentation=https://github.com/Irqbalance/irqbalance
+ConditionVirtualization=!container
+
+[Service]
+EnvironmentFile=-/etc/default/irqbalance
+ExecStart=/usr/sbin/irqbalance --foreground $IRQBALANCE_ARGS
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ReadOnlyPaths=/
+ReadWritePaths=/proc/irq /run
+RestrictAddressFamilies=AF_UNIX
+# irqbalance needs /run read-write to be able to create /run/irqbalanceN.sock
+# (or it'll fall back on abstract sockets), but putting it on a separate
+# tmpfs also makes it inaccessible to irqbalance-ui so disable it for now.
+#TemporaryFileSystem=/run
+
+# If IRQBALANCE_ONESHOT environment is set, the service will exit so:
+Restart=no
+# (The above case would be better as a real Type=oneshot unit.)
+
+[Install]
+WantedBy=multi-user.target

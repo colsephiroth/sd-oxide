@@ -1,0 +1,14 @@
+[Unit]
+Description=Atuin daemon socket
+
+[Socket]
+DirectoryMode=0740
+ListenStream=%t/atuin/atuin.sock
+RemoveOnStop=true
+SocketMode=0640
+
+
+
+
+[Install]
+WantedBy=sockets.target

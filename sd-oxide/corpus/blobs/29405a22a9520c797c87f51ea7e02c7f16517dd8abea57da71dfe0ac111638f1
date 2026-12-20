@@ -1,0 +1,18 @@
+[Unit]
+Description=Transmission BitTorrent Daemon
+Wants=network-online.target
+After=network-online.target
+Documentation=man:transmission-daemon(1)
+
+[Service]
+User=debian-transmission
+Type=notify
+ExecStart=/usr/bin/transmission-daemon -f --log-level=error
+ExecReload=/bin/kill -s HUP $MAINPID
+NoNewPrivileges=true
+MemoryDenyWriteExecute=true
+ProtectSystem=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

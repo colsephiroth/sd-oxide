@@ -1,0 +1,10 @@
+[Unit]
+Description=LibreNMS Scheduler
+
+[Timer]
+AccuracySec=1second
+OnCalendar=minutely
+
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,13 @@
+[Unit]
+Description=NCID using the NMA Output Module
+Documentation=man:ncid-notify(1)
+Wants=network-online.target
+After=network.target network-online.target ncidd.service
+
+[Service]
+Type=simple
+PIDFile=/run/ncid-notify.pid
+ExecStart=/usr/bin/ncid --no-gui --pidfile /run/ncid-notify.pid -m ncid-notify
+
+[Install]
+WantedBy=multi-user.target

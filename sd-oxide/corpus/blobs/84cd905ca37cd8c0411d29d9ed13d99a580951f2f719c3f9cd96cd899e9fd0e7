@@ -1,0 +1,10 @@
+[Unit]
+Description=Run email reminders daily (collect and send)
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=600
+Persistent=true
+
+[Install]
+WantedBy=timers.target

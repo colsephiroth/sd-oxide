@@ -1,0 +1,15 @@
+[Unit]
+Description=Gromox mail spooler
+Documentation=man:delivery(8gx)
+Requires=gromox-delivery-queue.service
+After=mariadb.service mysql.service
+
+[Service]
+Type=simple
+Restart=on-failure
+ExecStart=/usr/libexec/gromox/delivery
+ExecReload=/bin/kill -HUP $MAINPID
+ProtectSystem=yes
+
+[Install]
+WantedBy=multi-user.target

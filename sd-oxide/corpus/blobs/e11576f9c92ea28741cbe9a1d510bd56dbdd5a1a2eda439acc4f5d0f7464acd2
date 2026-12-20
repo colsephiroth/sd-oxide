@@ -1,0 +1,18 @@
+[Unit]
+Description=Sun Grid Engine Master Scheduler
+Documentation=man:sge_qmaster(8)
+After=network-online.target remote-fs.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Do not daemonize, so that systemd can track the main process
+Environment=SGE_ND=yes
+# /etc/default/gridengine holds shell syntax (SGE_ARCH uses a command
+# substitution), so it cannot be used as an EnvironmentFile; the wrapper
+# script /usr/sbin/sge_qmaster sources it itself
+ExecCondition=/bin/sh -c '. /etc/default/gridengine; [ "$SGE_START_MASTERD" = yes ]'
+ExecStart=/usr/sbin/sge_qmaster
+
+[Install]
+WantedBy=multi-user.target

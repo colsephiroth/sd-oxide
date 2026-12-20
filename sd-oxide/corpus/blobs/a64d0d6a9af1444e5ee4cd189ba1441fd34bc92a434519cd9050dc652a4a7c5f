@@ -1,0 +1,8 @@
+[Unit]
+Description=suid, sgid file and directory checking
+Documentation=man:sxid(8)
+ConditionPathExists=/etc/sxid.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sxid

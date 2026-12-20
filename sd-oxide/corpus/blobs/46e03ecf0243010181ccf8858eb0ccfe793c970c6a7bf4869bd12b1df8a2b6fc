@@ -1,0 +1,17 @@
+[Unit]
+Description=libvirt QEMU daemon read-only socket
+BindsTo=virtqemud.socket
+After=virtqemud.socket
+Conflicts=libvirtd-ro.socket
+After=libvirtd-ro.socket
+
+[Socket]
+ListenStream=/run/libvirt/virtqemud-sock-ro
+Service=virtqemud.service
+SocketMode=0666
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+Also=virtqemud.socket
+Also=virtqemud-admin.socket

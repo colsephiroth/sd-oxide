@@ -1,0 +1,12 @@
+[Unit]
+Description=morty proxy
+Documentation=man:morty(1)
+
+[Service]
+User=morty
+Group=morty
+EnvironmentFile=-/etc/default/morty
+ExecStart=/usr/bin/morty
+
+[Install]
+WantedBy=multi-user.target

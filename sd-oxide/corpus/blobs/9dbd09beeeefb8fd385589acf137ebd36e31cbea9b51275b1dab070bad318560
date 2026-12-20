@@ -1,0 +1,7 @@
+[Unit]
+Description=Daily dlocate database update service
+Documentation=man:update-dlocatedb(8) man:dlocate(1)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/update-dlocatedb -b

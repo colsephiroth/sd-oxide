@@ -1,0 +1,2 @@
+[Unit]
+Description=The unit that every app units conflicts, so that they can be ended.

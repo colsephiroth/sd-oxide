@@ -1,0 +1,11 @@
+[Unit]
+Description=Lightweight Vector Database Based on Milvus
+
+[Service]
+ExecStart=/usr/bin/kylin-ai-vector-engine-default
+Restart=always
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

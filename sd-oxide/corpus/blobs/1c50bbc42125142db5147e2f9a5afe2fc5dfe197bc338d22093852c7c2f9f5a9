@@ -1,0 +1,8 @@
+[Unit]
+Description=Tang Server
+
+[Service]
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+ExecStart=/usr/lib/x86_64-linux-gnu/tangd /var/cache/tang

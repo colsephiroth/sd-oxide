@@ -1,0 +1,20 @@
+[Unit]
+Description=xrdp (X Remote Desktop Protocol) protocol server
+Documentation=man:xrdp(8) man:xrdp.ini(5)
+After=network.target
+
+[Service]
+Type=forking
+PIDFile=/run/xrdp/xrdp.pid
+EnvironmentFile=-/etc/sysconfig/xrdp
+EnvironmentFile=-/etc/default/xrdp
+User=xrdp
+Group=xrdp
+PermissionsStartOnly=true
+ExecStartPre=/bin/sh /usr/share/xrdp/socksetup
+ExecStart=/usr/sbin/xrdp $XRDP_OPTIONS
+ExecStop=/usr/sbin/xrdp $XRDP_OPTIONS --kill
+ExecStopPost=/bin/rm -rf /var/run/xrdp/sockdir
+
+[Install]
+WantedBy=multi-user.target

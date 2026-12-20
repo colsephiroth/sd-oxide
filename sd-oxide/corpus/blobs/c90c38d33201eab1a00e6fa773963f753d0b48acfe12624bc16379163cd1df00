@@ -1,0 +1,15 @@
+[Unit]
+Description=libvirt nodedev daemon socket
+Conflicts=libvirtd.socket
+After=libvirtd.socket
+
+[Socket]
+ListenStream=/run/libvirt/virtnodedevd-sock
+Service=virtnodedevd.service
+SocketMode=0666
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+Also=virtnodedevd-ro.socket
+Also=virtnodedevd-admin.socket

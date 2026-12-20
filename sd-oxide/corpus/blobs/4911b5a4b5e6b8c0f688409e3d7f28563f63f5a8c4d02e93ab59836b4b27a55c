@@ -1,0 +1,15 @@
+[Unit]
+Description=HHVM PHP/Hack runtime
+Documentation=man:hhvm
+After=network.target
+
+[Service]
+Environment=SYSTEM_CONFIG_FILE=/etc/hhvm/php.ini
+Environment=CONFIG_FILE=/etc/hhvm/server.ini
+Environment=ADDITIONAL_ARGS=
+Environment=RUN_AS_USER=www-data
+EnvironmentFile=-/etc/default/hhvm
+ExecStart=/usr/bin/hhvm --mode server --config $SYSTEM_CONFIG_FILE --config $CONFIG_FILE -v PidFile="" --user $RUN_AS_USER $ADDITIONAL_ARGS
+
+[Install]
+WantedBy=multi-user.target

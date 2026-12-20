@@ -1,0 +1,9 @@
+[Unit]
+Description=Kylin Ai Document Service
+After=login@.service
+
+[Service]
+ExecStart=python3 /usr/share/kylin-ai-document-service/python/server.py
+Restart=always
+StandardOutput=journal
+StandardError=journal

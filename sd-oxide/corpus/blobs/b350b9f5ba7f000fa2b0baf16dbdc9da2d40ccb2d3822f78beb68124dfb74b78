@@ -1,0 +1,21 @@
+[Unit]
+Description=OpenStack Fuel Astute Deployment Server
+After=postgresql.service mysql.service keystone.service rabbitmq-server.service ntp.service 
+
+
+[Service]
+User=root
+Group=root
+Type=simple
+WorkingDirectory=/var/lib/astute
+PermissionsStartOnly=true
+ExecStartPre=/bin/mkdir -p /var/lock/astute /var/log/astute /var/lib/astute
+ExecStartPre=/bin/chown root:root /var/lock/astute /var/log/astute /var/lib/astute
+ExecStart=/etc/init.d/astute systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
+

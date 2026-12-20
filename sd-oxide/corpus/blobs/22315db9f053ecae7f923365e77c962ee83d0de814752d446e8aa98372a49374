@@ -1,0 +1,30 @@
+[Unit]
+Description=OpenDMARC Milter
+Documentation=man:opendmarc(8) man:opendmarc.conf(5)
+After=network-online.target nss-lookup.target
+Wants=network-online.target
+
+[Service]
+Type=forking
+PIDFile=/run/opendmarc/opendmarc.pid
+ExecStart=/usr/sbin/opendmarc
+ExecReload=/bin/kill -USR1 $MAINPID
+Restart=on-failure
+User=opendmarc
+
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

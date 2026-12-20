@@ -1,0 +1,17 @@
+[Unit]
+Description=minimalist RoarAudio sound daemon
+Documentation=man:muroard(1)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/muroard --unix --bind /tmp/roar
+User=muroard
+PrivateTmp=false
+NonBlocking=yes
+ProtectSystem=full
+ProtectHome=no
+PrivateDevices=true
+LimitNOFILE=1024
+
+[Install]
+WantedBy=multi-user.target

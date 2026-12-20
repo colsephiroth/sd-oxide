@@ -1,0 +1,15 @@
+[Unit]
+Description=libvirt nwfilter daemon socket
+Conflicts=libvirtd.socket
+After=libvirtd.socket
+
+[Socket]
+ListenStream=/run/libvirt/virtnwfilterd-sock
+Service=virtnwfilterd.service
+SocketMode=0666
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+Also=virtnwfilterd-ro.socket
+Also=virtnwfilterd-admin.socket

@@ -280,13 +280,18 @@ ARCH_OLD = 'https://archive.archlinux.org/repos/'
 SOURCES = {
     'ubuntu-resolute': ('deb', ubuntu('resolute')),
     'ubuntu-noble': ('deb', ubuntu('noble')),
-    # End-of-life Ubuntu releases, from old-releases.ubuntu.com: 24.10, 22.10,
-    # 20.10, 18.10 and 15.04, the first release with systemd as init.
-    'ubuntu-oracular': ('deb', ubuntu('oracular', UBU_OLD)),
-    'ubuntu-kinetic': ('deb', ubuntu('kinetic', UBU_OLD)),
-    'ubuntu-groovy': ('deb', ubuntu('groovy', UBU_OLD)),
-    'ubuntu-cosmic': ('deb', ubuntu('cosmic', UBU_OLD)),
-    'ubuntu-vivid': ('deb', ubuntu('vivid', UBU_OLD)),
+    # End-of-life Ubuntu releases, from old-releases.ubuntu.com, roughly one a
+    # year back to 15.04, the first release with systemd as init.
+    'ubuntu-oracular': ('deb', ubuntu('oracular', UBU_OLD)),  # 24.10
+    'ubuntu-mantic': ('deb', ubuntu('mantic', UBU_OLD)),  # 23.10
+    'ubuntu-kinetic': ('deb', ubuntu('kinetic', UBU_OLD)),  # 22.10
+    'ubuntu-impish': ('deb', ubuntu('impish', UBU_OLD)),  # 21.10
+    'ubuntu-groovy': ('deb', ubuntu('groovy', UBU_OLD)),  # 20.10
+    'ubuntu-disco': ('deb', ubuntu('disco', UBU_OLD)),  # 19.04
+    'ubuntu-cosmic': ('deb', ubuntu('cosmic', UBU_OLD)),  # 18.10
+    'ubuntu-artful': ('deb', ubuntu('artful', UBU_OLD)),  # 17.10
+    'ubuntu-yakkety': ('deb', ubuntu('yakkety', UBU_OLD)),  # 16.10
+    'ubuntu-vivid': ('deb', ubuntu('vivid', UBU_OLD)),  # 15.04
     'debian-sid': ('deb', debian('sid')),
     'debian-trixie': ('deb', debian('trixie')),
     'debian-bookworm': ('deb', debian('bookworm')),

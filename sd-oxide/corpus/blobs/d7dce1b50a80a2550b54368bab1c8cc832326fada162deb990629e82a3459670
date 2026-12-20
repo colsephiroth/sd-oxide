@@ -1,0 +1,13 @@
+[Unit]
+Description=Network Caller ID NCID to NCID Gateway
+Documentation=man:ncid2ncid(1)
+Wants=network-online.target
+After=network.target network-online.target ncidd.service
+
+[Service]
+Type=forking
+PIDFile=/run/ncid2ncid.pid
+ExecStart=/usr/bin/ncid2ncid --pidfile /run/ncid2ncid.pid
+
+[Install]
+WantedBy=multi-user.target

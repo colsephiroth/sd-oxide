@@ -1,0 +1,4 @@
+[Unit]
+Description=Windmill
+Requires=windmill-server.service windmill-worker.service windmill-worker-native.service
+

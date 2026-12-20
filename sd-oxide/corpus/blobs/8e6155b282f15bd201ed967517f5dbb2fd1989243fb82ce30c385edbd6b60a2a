@@ -1,0 +1,19 @@
+[Unit]
+Description=Establish global networking routes for the system
+Documentation=man:route(8)
+DefaultDependencies=no
+After=local-fs.target network.target
+Before=network.target shutdown.target
+Conflicts=shutdown.target
+
+[Install]
+WantedBy=multi-user.target
+WantedBy=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/network/routes
+ExecStart=/etc/init.d/networking-routes start
+ExecStop=/etc/init.d/networking-routes stop
+RemainAfterExit=true
+TimeoutStartSec=5min

@@ -1,0 +1,19 @@
+[Unit]
+After=network.target
+Description=Nagios monitoring daemon
+X-Restart-Triggers=/nix/store/x41dvg2ygdm1wx6v1ag7jkmmrlk4fh79-X-Restart-Triggers-nagios
+
+[Service]
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/nix/store/7argwb6xhj57bp6fbpr2a70v70cjvgvx-nagios-4.5.14/bin:/nix/store/gcyx0c3mmb0f0391ycdyby84pxb92pfs-monitoring-plugins-2.4.0/bin:/nix/store/wi75dzcljvlbqipv52pawvhl28mqsp5a-msmtp-1.8.32/bin:/nix/store/hw4a7502jws1qvr3xirbinygqqc26702-mailutils-3.21/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/7argwb6xhj57bp6fbpr2a70v70cjvgvx-nagios-4.5.14/sbin:/nix/store/gcyx0c3mmb0f0391ycdyby84pxb92pfs-monitoring-plugins-2.4.0/sbin:/nix/store/wi75dzcljvlbqipv52pawvhl28mqsp5a-msmtp-1.8.32/sbin:/nix/store/hw4a7502jws1qvr3xirbinygqqc26702-mailutils-3.21/sbin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+ExecStart=/nix/store/7argwb6xhj57bp6fbpr2a70v70cjvgvx-nagios-4.5.14/bin/nagios /etc/nagios.cfg
+Group=nagios
+LogsDirectory=nagios
+Restart=always
+RestartSec=2
+StateDirectory=nagios
+User=nagios
+
+[Install]
+WantedBy=multi-user.target

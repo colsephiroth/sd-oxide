@@ -1,0 +1,11 @@
+[Unit]
+Description=Socket for identd (NullidentdMod)
+
+[Socket]
+Accept=true
+
+ListenStream=113
+
+
+[Install]
+WantedBy=sockets.target

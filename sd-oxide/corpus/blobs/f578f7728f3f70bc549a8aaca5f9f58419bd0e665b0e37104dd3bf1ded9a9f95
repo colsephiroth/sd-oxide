@@ -1,0 +1,13 @@
+[Unit]
+
+[Socket]
+ListenFIFO=/run/freeciv.stdin
+RemoveOnStop=true
+SocketGroup=freeciv
+SocketMode=660
+
+
+
+
+[Install]
+WantedBy=sockets.target

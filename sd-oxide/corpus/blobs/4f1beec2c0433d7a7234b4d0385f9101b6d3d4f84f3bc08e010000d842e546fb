@@ -1,0 +1,13 @@
+[Unit]
+Description=SysRq Daemon
+After=network.target
+ConditionPathExists=/etc/sysrqd.secret
+
+[Service]
+Type=forking
+ExecStart=/usr/sbin/sysrqd
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+[Unit]
+Description=Fedora automatic firstboot tasks
+After=packagekit.service rpm-ostreed.service
+ConditionKernelCommandLine=!rd.live.image
+ConditionFirstBoot=yes
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/sysconfig/fedora-firstboot
+ExecStart=/usr/libexec/fedora-autofirstboot/fedora-firstboot
+
+[Install]
+WantedBy=multi-user.target

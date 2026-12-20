@@ -1,0 +1,23 @@
+[Unit]
+Description=Varnish HTTP accelerator log daemon
+Documentation=https://www.varnish-cache.org/docs/ man:varnishncsa
+After=varnish.service
+
+[Service]
+Type=forking
+User=varnishlog
+Group=varnish
+ExecStart=/usr/bin/varnishncsa -a -w /var/log/varnish/varnishncsa.log -D -P /run/varnishncsa/varnishncsa.pid
+PIDFile=/run/varnishncsa/varnishncsa.pid
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-abnormal
+RuntimeDirectory=varnishncsa
+LogsDirectory=varnish
+LogsDirectoryMode=0750
+PrivateDevices=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

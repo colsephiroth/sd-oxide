@@ -1,0 +1,12 @@
+[Unit]
+Description=Lomiri Polkit agent
+After=lomiri-full-greeter.service lomiri-full-shell.service lomiri-greeter.service lomiri-shell.service lomiri.service
+PartOf=lomiri-full-greeter.service lomiri-full-shell.service lomiri-greeter.service lomiri-shell.service lomiri.service
+
+[Service]
+Type=simple
+Restart=always
+ExecStart=/usr/libexec/lomiri-polkit-agent/policykit-agent
+
+[Install]
+WantedBy=lomiri-full-greeter.service lomiri-full-shell.service lomiri-greeter.service lomiri-shell.service lomiri.service

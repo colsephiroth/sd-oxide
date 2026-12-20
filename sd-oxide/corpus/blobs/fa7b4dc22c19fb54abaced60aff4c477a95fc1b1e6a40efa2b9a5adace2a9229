@@ -1,0 +1,14 @@
+[Unit]
+Description=Reload thinkfan after waking up from suspend
+After=sysinit.target
+After=suspend.target
+After=suspend-then-hibernate.target
+After=hybrid-sleep.target
+After=hibernate.target
+
+[Service]
+Type=oneshot
+ExecStart=/nix/store/ikqnks20bv9c28z43mzzph42idx2rydb-procps-4.0.7/bin/pkill -x -usr2 thinkfan
+
+[Install]
+WantedBy=sleep.target

@@ -1,0 +1,71 @@
+[Unit]
+After=systemd-networkd.service systemd-tmpfiles-setup.service
+Before=nss-lookup.target network.target shutdown.target
+Conflicts=shutdown.target firewalld.service
+Description=Portmaster by Safing
+Documentation=https://safing.io https://docs.safing.io
+Requires=systemd-tmpfiles-setup.service
+Wants=nss-lookup.target
+
+[Service]
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+AmbientCapabilities=cap_chown
+AmbientCapabilities=cap_kill
+AmbientCapabilities=cap_net_admin
+AmbientCapabilities=cap_net_bind_service
+AmbientCapabilities=cap_net_broadcast
+AmbientCapabilities=cap_net_raw
+AmbientCapabilities=cap_sys_module
+AmbientCapabilities=cap_sys_ptrace
+AmbientCapabilities=cap_dac_override
+AmbientCapabilities=cap_fowner
+AmbientCapabilities=cap_fsetid
+AmbientCapabilities=cap_sys_resource
+AmbientCapabilities=cap_bpf
+AmbientCapabilities=cap_perfmon
+CapabilityBoundingSet=cap_chown
+CapabilityBoundingSet=cap_kill
+CapabilityBoundingSet=cap_net_admin
+CapabilityBoundingSet=cap_net_bind_service
+CapabilityBoundingSet=cap_net_broadcast
+CapabilityBoundingSet=cap_net_raw
+CapabilityBoundingSet=cap_sys_module
+CapabilityBoundingSet=cap_sys_ptrace
+CapabilityBoundingSet=cap_dac_override
+CapabilityBoundingSet=cap_fowner
+CapabilityBoundingSet=cap_fsetid
+CapabilityBoundingSet=cap_sys_resource
+CapabilityBoundingSet=cap_bpf
+CapabilityBoundingSet=cap_perfmon
+ExecStart="/nix/store/wr99jxlfs2l4gnjl3mc5nc2l57vq6r10-portmaster-2.2.9/bin/portmaster-core" "--bin-dir=/nix/store/wr99jxlfs2l4gnjl3mc5nc2l57vq6r10-portmaster-2.2.9/lib/portmaster" "--data-dir=/var/lib/portmaster" "--log-dir=/var/lib/portmaster/logs"
+ExecStartPre=/nix/store/c26pf5x16ai3fffbzbq0kcw5aqlx46yl-unit-script-portmaster-pre-start/bin/portmaster-pre-start
+ExecStopPost=-/nix/store/wr99jxlfs2l4gnjl3mc5nc2l57vq6r10-portmaster-2.2.9/bin/portmaster-core recover-iptables
+Group=root
+LockPersonality=true
+MemoryDenyWriteExecute=true
+MemoryLow=2G
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectControlGroups=true
+ProtectHome=read-only
+ProtectKernelLogs=true
+ProtectKernelTunables=true
+ProtectSystem=true
+ReadOnlyPaths=/nix/store
+ReadWritePaths=/var/lib/portmaster
+Restart=on-failure
+RestartSec=10
+RestrictAddressFamilies=AF_UNIX
+RestrictAddressFamilies=AF_NETLINK
+RestrictAddressFamilies=AF_INET
+RestrictAddressFamilies=AF_INET6
+RestrictNamespaces=true
+Type=simple
+User=root
+WorkingDirectory=/var/lib/portmaster
+
+[Install]
+WantedBy=multi-user.target

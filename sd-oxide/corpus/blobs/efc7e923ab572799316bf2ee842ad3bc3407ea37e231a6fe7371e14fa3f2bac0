@@ -1,0 +1,10 @@
+[Unit]
+Description=FileTea file sharing daemon
+After=network.target
+
+[Service]
+ExecStart=/usr/sbin/filetea
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

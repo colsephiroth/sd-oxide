@@ -1,0 +1,9 @@
+[Unit]
+Description=Mythbuntu Bare Server - Server
+After=network.target
+Requires=network.target
+ConditionPathExists=/var/lib/mythtv/bare/mythbuntu-bare.conf
+
+[Service]
+ExecStart=/usr/share/mythbuntu-bare/bareserver/bareserver.py
+Restart=always

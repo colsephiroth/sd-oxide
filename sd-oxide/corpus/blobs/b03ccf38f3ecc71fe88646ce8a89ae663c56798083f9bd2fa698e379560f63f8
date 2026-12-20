@@ -1,0 +1,18 @@
+[Unit]
+Description=Laniakea Mailgun
+After=network.target postgresql.service
+ConditionPathExists=/etc/laniakea/mailgun.toml
+
+[Service]
+Restart=on-failure
+RestartSec=15
+
+#ProtectSystem=full
+#ProtectHome=true
+
+User=_lklighthouse
+Group=_lklighthouse
+ExecStart=/usr/lib/laniakea/mailgun/laniakea-mailgun
+
+[Install]
+WantedBy=multi-user.target

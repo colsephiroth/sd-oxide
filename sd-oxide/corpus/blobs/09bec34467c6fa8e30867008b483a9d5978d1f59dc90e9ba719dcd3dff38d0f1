@@ -1,0 +1,10 @@
+[Unit]
+Description=Ubuntu Studio Default Panel Refresh
+Before=graphical.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/ubuntustudio-panel-refresh
+
+[Install]
+WantedBy=default.target

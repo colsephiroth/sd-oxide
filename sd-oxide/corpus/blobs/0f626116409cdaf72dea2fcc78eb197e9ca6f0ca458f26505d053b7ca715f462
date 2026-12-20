@@ -1,0 +1,7 @@
+[Unit]
+Description=Weekly pkgstats submission
+
+[Timer]
+OnCalendar=weekly
+RandomizedOffsetSec=1 week
+Persistent=true

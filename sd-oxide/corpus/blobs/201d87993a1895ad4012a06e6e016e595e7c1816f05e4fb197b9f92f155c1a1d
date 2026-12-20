@@ -1,0 +1,9 @@
+[Unit]
+Description=tvoe DVB streaming server
+
+[Service]
+User=Debian-tvoe
+ExecStart=/usr/bin/tvoe -qfc /etc/tvoe/tvoe.conf
+
+[Install]
+WantedBy=multi-user.target

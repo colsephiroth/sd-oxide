@@ -1,0 +1,9 @@
+[Unit]
+Description=Beetbrainz Replay Queued Scrobbles
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/beetbrainz-replay
+Nice=10

@@ -1,0 +1,13 @@
+[Unit]
+Description=Avenger SMTP Daemon
+After=network.target
+Documentation=man:asmtpd(8) man:asmtpd.conf(5)
+
+[Service]
+Type=forking
+ExecStart=/usr/sbin/asmtpd
+ExecReload=/bin/kill -HUP $MAINPID
+
+
+[Install]
+WantedBy=multi-user.target

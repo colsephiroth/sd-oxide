@@ -1,0 +1,13 @@
+[Unit]
+Description=Show Plymouth Reboot Screen
+After=getty@tty1.service display-manager.service plymouth-start.service
+Before=systemd-reboot.service
+DefaultDependencies=no
+ConditionKernelCommandLine=!plymouth.enable=0
+ConditionVirtualization=!container
+
+[Service]
+ExecStart=/nix/store/f2slhi9bpzbykc4w6khywzxym3b26hzw-plymouth-26.134.222/sbin/plymouthd --mode=reboot --attach-to-session
+ExecStartPost=-/nix/store/f2slhi9bpzbykc4w6khywzxym3b26hzw-plymouth-26.134.222/bin/plymouth show-splash
+Type=forking
+RemainAfterExit=yes

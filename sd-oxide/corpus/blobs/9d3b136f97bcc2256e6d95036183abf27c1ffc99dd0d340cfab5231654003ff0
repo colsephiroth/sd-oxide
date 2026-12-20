@@ -1,0 +1,11 @@
+[Unit]
+Description=Bluetooth management mechanism
+
+[Service]
+Type=dbus
+KillMode=process
+BusName=org.blueman.Mechanism
+ExecStart=/nix/store/q3csq5aj4xk70f62x5y4cwfsqmyh37pw-blueman-2.4.6/libexec/blueman-mechanism
+
+[Install]
+WantedBy=multi-user.target

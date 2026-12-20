@@ -1,0 +1,6 @@
+[Unit]
+Description=Paperless Document Management System Slice
+Documentation=https://docs.paperless-ngx.com
+
+[Slice]
+

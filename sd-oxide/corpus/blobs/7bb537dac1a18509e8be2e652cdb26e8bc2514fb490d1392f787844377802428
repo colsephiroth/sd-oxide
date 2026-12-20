@@ -1,0 +1,11 @@
+[Unit]
+
+[Socket]
+
+ListenStream=
+ListenStream=/run/cups/cups.sock
+ListenStream=127.0.0.1:631
+
+
+[Install]
+WantedBy=sockets.target

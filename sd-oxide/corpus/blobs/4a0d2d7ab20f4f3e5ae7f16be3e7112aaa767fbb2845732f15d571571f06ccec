@@ -1,0 +1,13 @@
+[Unit]
+Description=HFD system service
+Documentation=https://gitlab.com/ubports/core/hfd-service/
+
+[Service]
+ExecStart=/usr/libexec/hfd-service
+Restart=on-failure
+# If we're running on Android-based device, we want to wait until the
+# Android container is up.
+ExecPreStart=if [ -e /system/build.prop ]; then while ! initctl status lxc-android-config | grep -q ' start/running,\| start/post-start,'; do sleep 0.1; done; fi
+
+[Install]
+WantedBy=default.target

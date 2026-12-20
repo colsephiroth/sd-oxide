@@ -1,0 +1,13 @@
+[Unit]
+Description=Select default network scheme
+After=networking.service
+Wants=networking.service
+
+[Install]
+WantedBy=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/etc/init.d/ifscheme start
+ExecStop=/etc/init.d/ifscheme stop
+RemainAfterExit=true

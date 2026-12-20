@@ -1,0 +1,11 @@
+[Unit]
+Description=Mythbuntu Bare Server - Processor
+After=mythbuntu-bare-console.service
+Requires=mythbuntu-bare-console.service
+
+[Service]
+ExecStart=/usr/share/mythbuntu-bare/bareserver/bareprocessor.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,17 @@
+[Unit]
+Description = Ganeti KVM daemon (kvmd)
+Documentation = man:ganeti-kvmd(8)
+Requires = ganeti-common.service
+After = ganeti-common.service
+PartOf = ganeti-noded.target
+
+[Service]
+Type = simple
+Group = gnt-daemons
+EnvironmentFile = -/etc/default/ganeti
+EnvironmentFile = -/var/lib/ganeti/ganeti-kvmd.onetime.conf
+ExecStart = /usr/sbin/ganeti-kvmd -f $KVMD_ARGS $ONETIME_ARGS
+Restart = on-failure
+
+[Install]
+WantedBy = ganeti-node.target ganeti.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=LTSP cluster load balancer agent
+Requires=ltsp-cluster-accountmanager.service
+After=ltsp-cluster-accountmanager.service
+
+[Service]
+ExecStart=/usr/sbin/ltsp-cluster-lbagent --logfile=/var/log/ltsp-cluster-lbagent.log /etc/ltsp/lbaconfig.xml
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

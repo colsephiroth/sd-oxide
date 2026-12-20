@@ -1,0 +1,6 @@
+[Unit]
+Description=Tang Server key update script
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/x86_64-linux-gnu/tangd-update /var/db/tang /var/cache/tang

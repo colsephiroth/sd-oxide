@@ -1,0 +1,17 @@
+[Unit]
+Description=CacheFiles daemon
+After=local-fs.target remote-fs.target
+After=modprobe@cachefiles.service
+Requires=modprobe@cachefiles.service
+
+[Service]
+Type=simple
+# Disabled by default for compatibility with /etc/default/cachefilesd.
+# Set RUN=yes in a unit override, or in /etc/default/cachefilesd.
+Environment=RUN=no
+EnvironmentFile=-/etc/default/cachefilesd
+ExecCondition=test "$RUN" = "yes"
+ExecStart=/usr/sbin/cachefilesd -s -n $DAEMON_OPTS
+
+[Install]
+WantedBy=multi-user.target

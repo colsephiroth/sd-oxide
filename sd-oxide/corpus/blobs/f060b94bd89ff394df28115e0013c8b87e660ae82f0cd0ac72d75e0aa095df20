@@ -1,0 +1,12 @@
+[Unit]
+Description=VMA Daemon. Version: 8.7.7-0
+After=network.target
+Requires=network.target
+
+[Service]
+Restart=on-failure
+ExecStart=/usr/sbin/vmad --console
+RestartForceExitStatus=1 SIGTERM
+
+[Install]
+WantedBy=multi-user.target

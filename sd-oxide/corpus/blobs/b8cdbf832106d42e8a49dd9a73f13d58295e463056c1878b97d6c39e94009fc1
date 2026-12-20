@@ -1,0 +1,12 @@
+[Unit]
+Description=systemd-cron monthly script service
+Documentation=man:systemd.cron(7)
+PartOf=cron-monthly.target
+ConditionDirectoryNotEmpty=/etc/cron.monthly
+OnFailure=cron-failure@%i.service
+
+[Service]
+Type=oneshot
+IgnoreSIGPIPE=false
+ExecStart=/bin/run-parts --report /etc/cron.monthly
+ExecStartPre=/lib/systemd-cron/boot_delay 15

@@ -1,0 +1,23 @@
+[Unit]
+Description=OpenStack Senlin Engine Server
+After=postgresql.service mysql.service keystone.service rabbitmq-server.service ntp.service 
+
+
+
+[Service]
+User=senlin
+Group=senlin
+Type=simple
+WorkingDirectory=/var/lib/senlin
+PermissionsStartOnly=true
+ExecStartPre=/bin/mkdir -p /var/lock/senlin /var/log/senlin /var/lib/senlin
+ExecStartPre=/bin/chown senlin:senlin /var/lock/senlin /var/lib/senlin
+ExecStartPre=/bin/chown senlin:adm /var/log/senlin
+ExecStart=/etc/init.d/senlin-engine systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
+

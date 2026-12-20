@@ -1,0 +1,15 @@
+[Unit]
+
+Description = EPG HTTP Daemon that provides a web interface
+After = epgd.service
+
+[Service]
+
+Type = forking
+ExecStart = /usr/bin/epghttpd -c /etc/epgd
+Restart = always
+RestartSec = 10
+
+[Install]
+
+WantedBy = multi-user.target

@@ -1,0 +1,13 @@
+[Unit]
+Description=Ubuntu Studio System Installer
+PartOf=graphical-session.target
+After=graphical-session.target
+
+# Never run in GDM
+Conflicts=gnome-session@gnome-login.target
+
+[Service]
+Type=oneshot
+ExecStart=sh -c "mv $HOME/Desktop/*.desktop $HOME/; sleep 5; play /usr/share/desktop-provision/desktop-login.ogg & /snap/bin/ubuntu-desktop-bootstrap --try-or-install"
+ExecStopPost=sh -c "lookandfeeltool --resetLayout -a org.ubuntustudio-dark.desktop; ksplashqml --test /usr/share/plasma/look-and-feel/org.ubuntustudio.desktop/contents/splash/Splash.qml; mv $HOME/*.desktop $HOME/Desktop/"
+Restart=no

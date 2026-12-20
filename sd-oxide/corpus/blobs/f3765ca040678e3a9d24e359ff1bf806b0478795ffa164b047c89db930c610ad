@@ -1,0 +1,25 @@
+[Unit]
+Description=ipmiutil Async Bridge Agent
+After=network.target
+
+[Service]
+# added automatically, for details please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+ProtectSystem=full
+ProtectHome=true
+ProtectHostname=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+# end of automatic additions 
+Type=forking
+PIDFile=/run/ipmiutil_asy.pid
+EnvironmentFile=/usr/share/ipmiutil/ipmiutil.env
+ExecStartPre=/usr/share/ipmiutil/ipmiutil.pre
+ExecStart=/usr/bin/ipmiutil getevt -a -b
+
+[Install]
+WantedBy=multi-user.target
+

@@ -1,0 +1,14 @@
+[Unit]
+Description=Stop Intel throttling
+
+[Service]
+Type=simple
+ExecStart=/nix/store/8dj2bkywycvsby3wlghcybby0s95v2m7-throttled-0.13/bin/throttled.py --config /etc/throttled.conf
+# Setting PYTHONUNBUFFERED is necessary to see the output of this service in the journal
+Environment=PYTHONUNBUFFERED=1
+# The daemon exits non-zero if the power thread dies: let systemd revive it
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

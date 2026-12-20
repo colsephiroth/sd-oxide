@@ -1,0 +1,16 @@
+[Unit]
+Description=snac2 daemon (ActivityPub instance)
+Documentation=man:snac(1)
+After=network.target
+
+# TODO: add hardening
+[Service]
+Type=simple
+Restart=always
+RestartSec=5
+ExecStart=/usr/bin/snac httpd /var/lib/snac2
+User=debian-snac
+Group=debian-snac
+
+[Install]
+WantedBy=multi-user.target

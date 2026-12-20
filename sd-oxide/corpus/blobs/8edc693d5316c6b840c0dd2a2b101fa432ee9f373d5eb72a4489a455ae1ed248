@@ -1,0 +1,19 @@
+[Unit]
+Description = Ganeti configuration daemon (confd)
+Documentation = man:ganeti-confd(8)
+Requires = ganeti-common.service
+After = ganeti-common.service
+PartOf = ganeti-node.target
+ConditionPathExists = /var/lib/ganeti/config.data
+
+[Service]
+Type = simple
+User = gnt-confd
+Group = gnt-confd
+EnvironmentFile = -/etc/default/ganeti
+EnvironmentFile = -/var/lib/ganeti/ganeti-confd.onetime.conf
+ExecStart = /usr/sbin/ganeti-confd -f $CONFD_ARGS $ONETIME_ARGS
+Restart = on-failure
+
+[Install]
+WantedBy = ganeti-node.target ganeti.target

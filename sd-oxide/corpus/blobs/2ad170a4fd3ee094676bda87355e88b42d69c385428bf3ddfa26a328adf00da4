@@ -1,0 +1,9 @@
+[Unit]
+Description=Run system activity accounting tool on a regular basis
+
+[Timer]
+OnCalendar=*:00/10
+
+
+[Install]
+WantedBy=timers.target

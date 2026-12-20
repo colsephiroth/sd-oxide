@@ -1,0 +1,13 @@
+[Unit]
+Description=Translate touch event to keyborad shortcut
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+Restart=always
+RestartSec=1
+ExecStartPre=/usr/bin/modprobe uinput
+ExecStart=/usr/lib/libinput-touch-translator
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=Mysql backup timer
+
+[Timer]
+AccuracySec=5m
+OnCalendar=01:15:00
+Unit=mysql-backup.service
+
+
+[Install]
+WantedBy=timers.target

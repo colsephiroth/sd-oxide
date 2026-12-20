@@ -1,0 +1,12 @@
+[Unit]
+Description=Telephony service
+After=syslog.target
+
+[Service]
+Type=dbus
+BusName=org.ofono
+ExecStart=/nix/store/lkq7ikypl21ax1cscsb7dbsv9nvx5hnp-ofono-2.19/sbin/ofonod -n
+StandardError=null
+
+[Install]
+WantedBy=multi-user.target

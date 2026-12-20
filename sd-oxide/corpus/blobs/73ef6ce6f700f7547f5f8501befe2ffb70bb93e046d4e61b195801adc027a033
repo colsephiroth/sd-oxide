@@ -1,0 +1,13 @@
+[Unit]
+Description=Monitor and administer real servers in a LVS cluster of load balanced virtual servers
+Documentation=man:ldirectord(8)
+
+[Service]
+ExecStart=/usr/sbin/ldirectord start
+ExecStop=/usr/sbin/ldirectord stop
+ExecReload=/usr/sbin/ldirectord reload
+PIDFile=/run/ldirectord.ldirectord.pid
+Type=forking
+
+[Install]
+WantedBy=multi-user.target

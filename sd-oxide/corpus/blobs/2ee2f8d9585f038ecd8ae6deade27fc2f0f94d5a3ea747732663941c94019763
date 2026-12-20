@@ -1,0 +1,26 @@
+# Copyright (C) 2018, 2022 Samuel Thibault <samuel.thibault@ens-lyon.org>
+#
+# This program is free software; you can redistribute it and/or modify it under
+# the terms of the GNU General Public License as published by the Free Software
+# Foundation; either version 2 of the License, or (at your option) any later
+# version.
+#
+# This program is distributed in the hope that it will be useful, but WITHOUT ANY
+# WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+# PARTICULAR PURPOSE.  See the GNU General Public License for more details (file
+# COPYING in the root directory).
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+[Unit]
+Description=Speech-Dispatcher, common interface to speech synthesizers
+
+[Service]
+Type=forking
+ExecStart=/nix/store/6aqabrmxbp190j615w3plknx9yg2y72r-speech-dispatcher-0.12.1/bin/speech-dispatcher -d -t 0
+ExecReload=/nix/store/6ip5xrzh2ssp9l3fzbq5s6186kbsijgb-util-linux-2.42.4-bin/bin/kill -HUP $MAINPID
+
+[Install]
+WantedBy=multi-user.target
+Alias=speech-dispatcher.service

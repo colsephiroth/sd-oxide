@@ -1,0 +1,13 @@
+[Unit]
+Description=Gearman server implemented in Perl
+Documentation=man:gearmand-perl
+After=network.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/default/gearman-server
+ExecStart=/usr/bin/gearmand-perl $DAEMONOPTS
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

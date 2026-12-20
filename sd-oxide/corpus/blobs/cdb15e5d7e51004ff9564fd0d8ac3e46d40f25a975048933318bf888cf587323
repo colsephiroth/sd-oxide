@@ -1,0 +1,10 @@
+[Unit]
+Description=deepin-service-manager
+After=dbus.service dde-session-core.target
+
+[Service]
+ExecStart=/usr/bin/deepin-service-manager -n %i
+Slice=session.slice
+
+[Install]
+WantedBy=default.target

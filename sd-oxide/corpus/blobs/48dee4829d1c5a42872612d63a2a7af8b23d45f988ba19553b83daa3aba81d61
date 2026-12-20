@@ -1,0 +1,13 @@
+[Unit]
+Description=Mark boot as successful in GPT partition
+Requires=boot-complete.target
+After=boot-complete.target
+ConditionKernelCommandLine=androidboot.slot_suffix
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=aboot-gptctl mark-successful
+
+[Install]
+WantedBy=multi-user.target

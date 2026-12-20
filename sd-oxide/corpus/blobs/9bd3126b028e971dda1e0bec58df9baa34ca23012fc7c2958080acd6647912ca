@@ -1,0 +1,13 @@
+[Unit]
+Description=Load o2cb Modules
+Requires=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/etc/init.d/o2cb start
+ExecStop=/etc/init.d/o2cb stop
+
+[Install]
+WantedBy=multi-user.target

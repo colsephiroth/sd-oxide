@@ -1,0 +1,12 @@
+[Unit]
+Description=GNOME Remote Desktop
+
+[Service]
+Type=dbus
+User=gnome-remote-desktop
+BusName=org.gnome.RemoteDesktop
+ExecStart=/nix/store/naxsd4xdmmqfh3s61x4gyia2b95xhbnl-gnome-remote-desktop-51.0/libexec/gnome-remote-desktop-daemon --system
+Restart=on-failure
+
+[Install]
+WantedBy=graphical.target

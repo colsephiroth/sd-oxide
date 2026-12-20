@@ -1,0 +1,17 @@
+[Unit]
+Description=libvirt LXC daemon read-only socket
+BindsTo=virtlxcd.socket
+After=virtlxcd.socket
+Conflicts=libvirtd-ro.socket
+After=libvirtd-ro.socket
+
+[Socket]
+ListenStream=/run/libvirt/virtlxcd-sock-ro
+Service=virtlxcd.service
+SocketMode=0666
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+Also=virtlxcd.socket
+Also=virtlxcd-admin.socket

@@ -1,0 +1,9 @@
+[Unit]
+Description=CONMUX daemon for /etc/conmux/%I
+Requires=conmux.service
+After=conmux.service
+ConditionFileNotEmpty=/etc/conmux/%I
+
+[Service]
+ExecStart=/usr/sbin/conmux /etc/conmux/%I
+Restart=on-failure

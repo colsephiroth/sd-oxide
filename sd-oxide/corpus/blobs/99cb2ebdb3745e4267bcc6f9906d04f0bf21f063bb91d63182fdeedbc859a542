@@ -1,0 +1,11 @@
+[Unit]
+Description=SLiM Simple Login Manager
+Documentation=man:slim(1)
+After=systemd-user-sessions.service plymouth-quit.service
+
+[Service]
+ExecStartPre=/bin/sh -c '[ "$(cat /etc/X11/default-display-manager 2>/dev/null)" = "/usr/bin/slim" ]'
+ExecStart=/usr/bin/slim -n -s
+Restart=on-failure
+
+

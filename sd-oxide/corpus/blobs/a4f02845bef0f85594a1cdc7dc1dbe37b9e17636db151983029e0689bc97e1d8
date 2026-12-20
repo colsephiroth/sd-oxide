@@ -1,0 +1,22 @@
+[Unit]
+After=network.target
+Description=GoCD Agent
+
+[Service]
+Environment="AGENT_STARTUP_ARGS=-Xms128m -Xmx256m -Djava.io.tmpdir=/tmp -Dcruise.console.publish.interval=10 -Djava.security.egd=file:/dev/./urandom"
+Environment="AGENT_WORK_DIR=/var/lib/go-agent"
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="LOG_DIR=/var/lib/go-agent"
+Environment="LOG_FILE=/var/lib/go-agent/go-agent-start.log"
+Environment="NIX_PATH=nixpkgs=/nix/var/nix/profiles/per-user/root/channels/nixos:nixos-config=/etc/nixos/configuration.nix:/nix/var/nix/profiles/per-user/root/channels"
+Environment="NIX_REMOTE=daemon"
+Environment="PATH=/nix/store/g0h36d9yyqhniv9g9h6wawb6ykgg88kr-stdenv-linux/bin:/nix/store/riggdjaxhxdg4xglph67i55g8kwndv8l-openjdk-21.0.13.1+2/bin:/nix/store/b532kbnryf5cnyzrvbwvrzw0qp14vq5y-git-2.56.1/bin:/nix/store/fhydhyv46w7dz1m0jm3bnvbxyim32xh0-openssh-10.6p2/bin:/nix/store/p07jmsy872xlppipmmbr85aayc51rani-nix-2.35.6/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/g0h36d9yyqhniv9g9h6wawb6ykgg88kr-stdenv-linux/sbin:/nix/store/riggdjaxhxdg4xglph67i55g8kwndv8l-openjdk-21.0.13.1+2/sbin:/nix/store/b532kbnryf5cnyzrvbwvrzw0qp14vq5y-git-2.56.1/sbin:/nix/store/fhydhyv46w7dz1m0jm3bnvbxyim32xh0-openssh-10.6p2/sbin:/nix/store/p07jmsy872xlppipmmbr85aayc51rani-nix-2.35.6/sbin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+ExecStart=/nix/store/rx94csmsfbjd1hgl8fsc693g6piahd8m-unit-script-gocd-agent-start/bin/gocd-agent-start 
+Restart=on-failure
+RestartSec=30
+User=gocd-agent
+WorkingDirectory=/var/lib/go-agent
+
+[Install]
+WantedBy=multi-user.target
