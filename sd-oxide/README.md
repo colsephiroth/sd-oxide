@@ -170,11 +170,17 @@ passing as well as `cargo test`.
 **Converted** is the share of upstream's C code, at v263, that has a Rust
 port, in lines of code per function.
 
-- In scope: every `.c` and `.h` file of `src/basic`, `src/core` and
-  `src/shared`, compiled into our 263 build or not, and the parts of
-  `src/libsystemd` PID 1 needs. Left out: `test-*` and `fuzz-*`, the BPF
-  programs (`*.bpf.c`, `bpf/`), and the copies of kernel and libc headers
-  in `src/basic/include`. `src/fundamental` is not in scope.
+- In scope: every `.c` and `.h` file of `src/basic`, `src/core`,
+  `src/fundamental` and `src/shared`, compiled into our 263 build or not,
+  and the parts of `src/libsystemd` PID 1 needs. Left out: `test-*` and
+  `fuzz-*`, the BPF programs (`*.bpf.c`, `bpf/`), and the copies of kernel
+  and libc headers in `src/basic/include`.
+- Two decisions about the scope, made by Cole on 2026-12-20:
+  `src/fundamental` is in scope, counted like `src/basic` (libbasic is
+  built on it, although the brief for these numbers did not name it); and
+  the libsystemd part is derived from what `src/core` reaches only, so
+  libsystemd files that only `src/shared` code outside that closure uses
+  stay out.
 - The libsystemd part is `tools/libsystemd-scope.txt`: the 65 of its 79
   source files whose objects are reached from the objects of `src/core`
   (libsystemd-core, `systemd`, `systemd-executor`) by following undefined

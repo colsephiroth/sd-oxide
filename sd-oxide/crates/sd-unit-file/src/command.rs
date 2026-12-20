@@ -112,6 +112,7 @@ pub open spec fn implies_directory_spec(p: Seq<u8>) -> bool {
 }
 
 /// `path_implies_directory()`: `.`, `..`, or ending in `/`, `/.` or `/..`.
+// port: src/basic/path-util.c path_implies_directory tested=settings_differential
 pub fn implies_directory(p: &[u8]) -> (r: bool)
     ensures
         r == implies_directory_spec(p@),
@@ -131,6 +132,7 @@ pub open spec fn filename_is_valid_spec(p: Seq<u8>) -> bool {
 
 /// `filename_is_valid()`: not empty, not `.` or `..`, no slash, at most
 /// `NAME_MAX` bytes.
+// port: src/basic/path-util.c filename_is_valid tested=settings_differential
 pub fn filename_is_valid(p: &[u8]) -> (r: bool)
     ensures
         r == filename_is_valid_spec(p@),
@@ -174,6 +176,7 @@ pub fn filename_is_valid(p: &[u8]) -> (r: bool)
 }
 
 /// `filename_or_absolute_path_is_valid()`
+// port: src/basic/path-util.h filename_or_absolute_path_is_valid tested=settings_differential
 pub fn filename_or_absolute_path_is_valid(p: &[u8]) -> bool {
     if p.len() > 0 && p[0] == b'/' {
         path::is_valid(p)
@@ -292,6 +295,7 @@ fn failed(commands: Vec<Command>, ignore: bool) -> (r: ExecLine)
 ///
 /// Proved of the result, whatever the words and the specifiers are: see
 /// `exec_line_wf()`.
+// port: src/core/load-fragment.c config_parse_exec tested=settings_differential
 pub fn parse_exec(rvalue: &[u8], scope: Scope, facts: &Facts) -> (r: ExecLine)
     ensures
         exec_line_wf(r, rvalue@.len() as int),

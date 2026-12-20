@@ -230,7 +230,7 @@ tools/progress.py --check ||
     echo "tools/progress.py --check failed: fix that, the converted row below is not to be trusted" >&2
 tools/progress.py --json | while read -r kind rest; do
     case "$kind" in
-        converted) record converted "upstream ${tag:-v263} basic core shared libsystemd-for-pid1" "port annotations" "$rest" ;;
+        converted) record converted "upstream ${tag:-v263} basic core fundamental shared libsystemd-for-pid1" "port annotations" "$rest" ;;
         verified) record verified "sd-oxide crates" "verus" "$rest" ;;
     esac
 done

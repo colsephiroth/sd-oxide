@@ -22,6 +22,7 @@
 //!   forward;
 //! - [`strip`] returns exactly `strip_spec()`, which takes off whitespace
 //!   and nothing else, and leaves none at either end (`lemma_strip`);
+//!   stripping twice is stripping once (`lemma_strip_idempotent`);
 //! - [`is_comment`] returns exactly `is_comment_spec()`;
 //! - [`ends_escaped`] returns exactly `escaped_spec()`, and a line
 //!   continues exactly when it ends in an odd number of backslashes
@@ -547,7 +548,7 @@ fn is_ws(c: u8) -> (r: bool)
 
 /// `strstrip()`: where `s` without leading and trailing whitespace starts
 /// and ends.
-// port: src/basic/string-util.c strstrip
+// port: src/basic/string-util.c strstrip tested=settings_differential
 pub fn strip(s: &[u8]) -> (r: (usize, usize))
     ensures
         r.0 <= r.1 <= s.len(),

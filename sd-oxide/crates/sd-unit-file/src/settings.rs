@@ -462,6 +462,7 @@ fn atou(s: &[u8], max: u64) -> Result<u64, i32> {
 }
 
 /// `signal_to_string()`
+// port: src/basic/signal-util.c signal_to_string tested=settings_differential
 fn signal_to_string(sig: i32) -> String {
     match usize::try_from(sig).ok().and_then(|n| n.checked_sub(1)).and_then(|n| SIGNALS.get(n)) {
         Some(name) => (*name).to_owned(),
@@ -492,6 +493,7 @@ const CAP_SYSLOG: u32 = 34;
 const CAP_WAKE_ALARM: u32 = 35;
 
 /// `cap_last_cap()`: the highest capability of the running kernel.
+// port: src/basic/capability-util.c cap_last_cap partial
 fn cap_last_cap() -> u32 {
     std::fs::read_to_string("/proc/sys/kernel/cap_last_cap")
         .ok()
@@ -500,11 +502,13 @@ fn cap_last_cap() -> u32 {
 }
 
 /// `all_capabilities()`
+// port: src/basic/capability-util.h all_capabilities tested=settings_differential
 fn all_capabilities() -> u64 {
     u64::MAX >> (63 - cap_last_cap())
 }
 
 /// `capability_from_name()`: a number up to `CAP_LIMIT`, or a name in any case.
+// port: src/basic/capability-list.c capability_from_name tested=settings_differential
 fn capability_from_name(name: &[u8]) -> Option<u32> {
     if let Ok(i) = atoi(name) {
         return u32::try_from(i).ok().filter(|i| *i <= CAP_LIMIT);
@@ -514,6 +518,7 @@ fn capability_from_name(name: &[u8]) -> Option<u32> {
 }
 
 /// `capability_set_to_string()`
+// port: src/basic/capability-list.c capability_set_to_string tested=settings_differential
 fn capability_set_to_string(set: u64) -> String {
     (0..=cap_last_cap())
         .filter(|i| set & (1 << i) != 0)
@@ -559,6 +564,7 @@ const EXIT_STATUSES: &[(&str, u8)] = &[
 ];
 
 /// `signal_from_string()`
+// port: src/basic/signal-util.c signal_from_string tested=settings_differential
 fn signal_from_string(s: &[u8]) -> Result<i32, i32> {
     if let Ok(n) = atoi(s) {
         // SIGNAL_VALID()
@@ -621,12 +627,17 @@ fn description_is_valid(s: &[u8]) -> bool {
 }
 
 /// `documentation_url_is_valid()`
+// port: src/basic/web-util.c documentation_url_is_valid tested=settings_differential
+// port: src/basic/web-util.c http_url_is_valid tested=settings_differential
+// port: src/basic/web-util.c file_url_is_valid tested=settings_differential
 fn documentation_url_is_valid(url: &[u8]) -> bool {
     let rest = [&b"http://"[..], b"https://", b"file:/", b"info:", b"man:"].iter().find_map(|p| url.strip_prefix(*p));
     matches!(rest, Some(r) if !r.is_empty() && ascii_is_valid(r))
 }
 
 /// `env_assignment_is_valid()`
+// port: src/basic/env-util.c env_assignment_is_valid tested=settings_differential
+// port: src/basic/env-util.c env_value_is_valid tested=settings_differential
 fn env_assignment_is_valid(e: &[u8]) -> bool {
     let Some(eq) = e.iter().position(|&c| c == b'=') else {
         return false;
@@ -636,6 +647,8 @@ fn env_assignment_is_valid(e: &[u8]) -> bool {
 }
 
 /// `env_name_is_valid()`
+// port: src/basic/env-util.c env_name_is_valid tested=settings_differential
+// port: src/basic/env-util.c env_name_is_valid_n tested=settings_differential
 fn env_name_is_valid(name: &[u8]) -> bool {
     !name.is_empty()
         && !name.first().is_some_and(u8::is_ascii_digit)
@@ -645,6 +658,7 @@ fn env_name_is_valid(name: &[u8]) -> bool {
 
 /// `parse_uid()`: decimal, no sign, no leading zero or white space, and
 /// neither of the two IDs that mean "none".
+// port: src/basic/user-util.c parse_uid tested=settings_differential
 fn parse_uid(s: &[u8]) -> Result<u32, i32> {
     let flags = AtoFlags { refuse_plus_minus: true, refuse_leading_zero: true, refuse_leading_whitespace: true };
     let v = parse::safe_atou(s, 10, &flags, u64::from(u32::MAX))?;
@@ -656,6 +670,7 @@ fn parse_uid(s: &[u8]) -> Result<u32, i32> {
 const ENXIO: i32 = 6;
 
 /// `valid_user_group_name()` with `VALID_USER_ALLOW_NUMERIC|VALID_USER_RELAX`.
+// port: src/basic/user-util.c valid_user_group_name partial
 fn valid_user_group_name(u: &[u8]) -> bool {
     if u.is_empty() {
         return false;
@@ -676,11 +691,13 @@ fn valid_user_group_name(u: &[u8]) -> bool {
 }
 
 /// `fdname_is_valid()`
+// port: src/basic/fd-util.c fdname_is_valid tested=settings_differential
 fn fdname_is_valid(s: &[u8]) -> bool {
     s.len() <= specifier::FDNAME_MAX && s.iter().all(|&c| (32..127).contains(&c) && c != b':')
 }
 
 /// `service_name_is_valid()` in `src/libsystemd/sd-bus/bus-internal.c`.
+// port: src/libsystemd/sd-bus/bus-internal.c service_name_is_valid tested=settings_differential
 fn bus_service_name_is_valid(p: &[u8]) -> bool {
     if p.is_empty() || p.len() > BUS_NAME_MAX {
         return false;
@@ -709,6 +726,7 @@ fn bus_service_name_is_valid(p: &[u8]) -> bool {
 
 /// `format_timespan()` with an accuracy of 0, into a buffer of
 /// `FORMAT_TIMESPAN_MAX` bytes.
+// port: src/basic/time-util.c format_timespan partial
 pub fn format_timespan(mut t: u64) -> String {
     const TABLE: [(&str, u64); 9] = [
         ("y", parse::USEC_PER_YEAR),
@@ -754,6 +772,7 @@ pub fn format_timespan(mut t: u64) -> String {
 }
 
 /// `cescape_char()`
+// port: src/basic/escape.c cescape_char tested=settings_differential
 fn cescape_char(c: u8, out: &mut Vec<u8>) {
     let short = match c {
         7 => Some(b'a'),
@@ -793,6 +812,7 @@ fn utf8_len(c: &[u8]) -> usize {
 }
 
 /// `shell_maybe_quote()` without flags.
+// port: src/basic/escape.c shell_maybe_quote partial
 pub fn shell_maybe_quote(s: &[u8]) -> Vec<u8> {
     const NEED_QUOTES: &[u8] = b" \t\n\r\"\\`$*?['()<>|&;!";
     let mut i = 0;
@@ -833,6 +853,7 @@ pub fn shell_maybe_quote(s: &[u8]) -> Vec<u8> {
 
 /// `bus_print_property()` for one value: what follows `NAME=`, or `None`
 /// when `systemctl show` prints no line.
+// port: src/shared/bus-print-properties.c bus_print_property partial
 fn format_value(name: &str, v: &Value) -> Option<Vec<u8>> {
     let text = |s: String| Some(s.into_bytes());
     match v {
@@ -950,6 +971,7 @@ impl Loader<'_> {
     }
 
     /// `unit_path_printf()`
+    // port: src/core/unit-printf.c unit_path_printf tested=settings_differential
     fn path(&self, text: &[u8]) -> Result<Vec<u8>, PrintfError> {
         self.printf(text, specifier::PATH_PRINTF_MAX, Table::UnitFull)
     }
@@ -966,6 +988,7 @@ impl Loader<'_> {
 
     /// The same, with `PATH_CHECK_RELATIVE` in place of
     /// `PATH_CHECK_ABSOLUTE` if `relative`.
+    // port: src/shared/parse-helpers.c path_simplify_and_warn partial
     fn simplify_path_as(&mut self, p: &[u8], key: &str, fatal: bool, non_api_vfs: bool, relative: bool) -> Option<Vec<u8>> {
         let severity = if fatal { Severity::Error } else { Severity::Warning };
         let complaint = if !lexer::utf8_valid(p) {
@@ -1011,6 +1034,7 @@ impl Loader<'_> {
     // -- [Unit] -----------------------------------------------------------
 
     /// `config_parse_unit_description()`
+    // port: src/core/load-fragment.c config_parse_unit_description tested=settings_differential
     fn description(&mut self, value: &[u8]) -> Flow {
         let k = match self.full(value) {
             Ok(k) => k,
@@ -1024,6 +1048,7 @@ impl Loader<'_> {
 
     /// `config_parse_documentation()`, with `config_parse_unit_strv_printf()`
     /// and `config_parse_strv()`.
+    // port: src/core/load-fragment.c config_parse_documentation tested=settings_differential
     fn documentation(&mut self, key: &str, value: &[u8]) -> Flow {
         if value.is_empty() {
             return self.set("Documentation", Value::Strv(Vec::new()));
@@ -1066,6 +1091,7 @@ impl Loader<'_> {
     /// `unit_add_dependency_by_name()` with `UNIT_DEPENDENCY_FILE`, as far
     /// as the name goes: `resolve_template()`, and what
     /// `manager_load_unit_prepare()` and `unit_add_name()` refuse.
+    // port: src/core/unit.c unit_add_dependency_by_name partial
     fn add_dependency(&mut self, kinds: &[&'static str], name: &[u8]) -> Result<(), ()> {
         let own = resolve::parse(&self.unit.name);
         let mut name = name.to_vec();
@@ -1105,6 +1131,7 @@ impl Loader<'_> {
     }
 
     /// `config_parse_unit_deps()`
+    // port: src/core/load-fragment.c config_parse_unit_deps tested=settings_differential
     fn deps(&mut self, kind: &'static str, value: &[u8]) -> Flow {
         let mut p = Some(value);
         while let Some(word) = self.word(&mut p, ExtractFlags::RETAIN_ESCAPE, value) {
@@ -1127,6 +1154,7 @@ impl Loader<'_> {
     }
 
     /// `unit_is_likely_recursive_template_dependency()`
+    // port: src/core/load-fragment.c unit_is_likely_recursive_template_dependency partial
     fn likely_recursive_template_dependency(&self, name: &[u8], format: &[u8]) -> bool {
         let (Some(other), Some(own)) = (resolve::parse(name), resolve::parse(&self.unit.name)) else {
             return false;
@@ -1147,6 +1175,7 @@ impl Loader<'_> {
     }
 
     /// `config_parse_unit_mounts_for()`
+    // port: src/core/load-fragment.c config_parse_unit_mounts_for tested=settings_differential
     fn mounts_for(&mut self, key: &'static str, value: &[u8]) -> Flow {
         let mut p = Some(value);
         while let Some(word) = self.word(&mut p, ExtractFlags::UNQUOTE, value) {
@@ -1169,6 +1198,8 @@ impl Loader<'_> {
 
     /// `config_parse_unit_condition_path()` and
     /// `config_parse_unit_condition_string()`
+    // port: src/core/load-fragment.c config_parse_unit_condition_path tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_unit_condition_string tested=settings_differential
     fn condition(&mut self, key: &str, kind: &'static str, is_path: bool, value: &[u8]) -> Flow {
         let assert = key.starts_with("Assert");
         if value.is_empty() {
@@ -1208,6 +1239,7 @@ impl Loader<'_> {
     // -- Single values ------------------------------------------------------
 
     /// `config_parse_bool()`; `fatal` is its `ltype`.
+    // port: src/shared/conf-parser.c config_parse_bool tested=settings_differential
     fn boolean(&mut self, prop: &'static str, key: &str, fatal: bool, value: &[u8]) -> Flow {
         match parse::parse_boolean(value) {
             Some(b) => self.set(prop, Value::Bool(b)),
@@ -1217,6 +1249,28 @@ impl Loader<'_> {
     }
 
     /// The functions that `DEFINE_CONFIG_PARSE_ENUM()` makes.
+    // port: src/core/load-fragment.c config_parse_service_type tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_service_exit_type tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_service_restart tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_service_restart_mode tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_service_timeout_failure_mode tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_notify_access tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_collect_mode tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_job_mode tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_protect_system tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_protect_home tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_private_tmp tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_private_users tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_private_pids tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_private_bpf tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_protect_control_groups tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_protect_proc tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_proc_subset tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_exec_keyring_mode tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_exec_preserve_mode tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_exec_utmp_mode tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_oom_policy tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_device_policy tested=settings_differential
     fn enumeration(
         &mut self,
         prop: &'static str,
@@ -1239,6 +1293,8 @@ impl Loader<'_> {
     }
 
     /// `config_parse_unit_string_printf()` with `config_parse_string()`
+    // port: src/core/load-fragment.c config_parse_unit_string_printf tested=settings_differential
+    // port: src/shared/conf-parser.c config_parse_string partial
     fn string(&mut self, prop: &'static str, value: &[u8]) -> Flow {
         match self.full(value) {
             Ok(k) => self.set(prop, Value::Str(k)),
@@ -1248,6 +1304,8 @@ impl Loader<'_> {
 
     /// `config_parse_unit_path_printf()` with `config_parse_path()`;
     /// `fatal` is their `ltype`.
+    // port: src/core/load-fragment.c config_parse_unit_path_printf tested=settings_differential
+    // port: src/shared/conf-parser.c config_parse_path tested=settings_differential
     fn path_setting(&mut self, prop: &'static str, key: &str, fatal: bool, value: &[u8]) -> Flow {
         let k = match self.path(value) {
             Ok(k) => k,
@@ -1301,6 +1359,7 @@ impl Loader<'_> {
     }
 
     /// `config_parse_environ()`
+    // port: src/core/load-fragment.c config_parse_environ tested=settings_differential
     fn environment(&mut self, value: &[u8]) -> Flow {
         if value.is_empty() {
             return self.set("Environment", Value::Strv(Vec::new()));
@@ -1335,6 +1394,7 @@ impl Loader<'_> {
     }
 
     /// `config_parse_unit_env_file()`
+    // port: src/core/load-fragment.c config_parse_unit_env_file tested=settings_differential
     fn environment_file(&mut self, key: &str, value: &[u8]) -> Flow {
         if value.is_empty() {
             self.unit.environment_files.clear();
@@ -1353,6 +1413,7 @@ impl Loader<'_> {
     }
 
     /// `config_parse_user_group_compat()`
+    // port: src/core/load-fragment.c config_parse_user_group_compat tested=settings_differential
     fn user_group(&mut self, prop: &'static str, value: &[u8]) -> Flow {
         if value.is_empty() {
             return self.set(prop, Value::Str(Vec::new()));
@@ -1371,6 +1432,7 @@ impl Loader<'_> {
     }
 
     /// `config_parse_user_group_strv_compat()`
+    // port: src/core/load-fragment.c config_parse_user_group_strv_compat tested=settings_differential
     fn user_group_list(&mut self, prop: &'static str, value: &[u8]) -> Flow {
         if value.is_empty() {
             return self.set(prop, Value::Strv(Vec::new()));
@@ -1400,6 +1462,7 @@ impl Loader<'_> {
     }
 
     /// `config_parse_working_directory()`
+    // port: src/core/load-fragment.c config_parse_working_directory tested=settings_differential
     fn working_directory(&mut self, key: &str, value: &[u8]) -> Flow {
         if value.is_empty() {
             self.unit.values.remove("WorkingDirectory");
@@ -1427,6 +1490,7 @@ impl Loader<'_> {
     }
 
     /// `config_parse_pid_file()`
+    // port: src/core/load-fragment.c config_parse_pid_file tested=settings_differential
     fn pid_file(&mut self, key: &str, value: &[u8]) -> Flow {
         if value.is_empty() {
             return self.set("PIDFile", Value::Str(Vec::new()));
@@ -1457,6 +1521,7 @@ impl Loader<'_> {
     }
 
     /// `config_parse_bus_name()`
+    // port: src/core/load-fragment.c config_parse_bus_name tested=settings_differential
     fn bus_name(&mut self, value: &[u8]) -> Flow {
         let k = match self.printf(value, BUS_NAME_MAX, Table::UnitFull) {
             Ok(k) => k,
@@ -1469,6 +1534,8 @@ impl Loader<'_> {
     }
 
     /// `config_parse_exec_input()` and `config_parse_exec_output()`
+    // port: src/core/load-fragment.c config_parse_exec_input tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_exec_output tested=settings_differential
     fn stdio(&mut self, key: &'static str, value: &[u8]) -> Flow {
         let input = key == "StandardInput";
         let (file_prop, fd_prop): (&'static str, &'static str) = match key {
@@ -1523,6 +1590,7 @@ impl Loader<'_> {
     }
 
     /// `config_parse_service_sockets()`
+    // port: src/core/load-fragment.c config_parse_service_sockets tested=settings_differential
     fn sockets(&mut self, value: &[u8]) -> Flow {
         let mut p = Some(value);
         loop {
@@ -1552,6 +1620,27 @@ impl Loader<'_> {
     }
 
     /// One assignment: what the function the table names for it does.
+    // port: src/shared/conf-parser.c config_parse_tristate tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_job_mode_isolate tested=settings_differential
+    // port: src/shared/conf-parser.c config_parse_warn_compat tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_job_timeout_sec tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_job_running_timeout_sec tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_emergency_action tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_reboot_parameter tested=settings_differential
+    // port: src/shared/conf-parser.c config_parse_sec tested=settings_differential
+    // port: src/shared/conf-parser.c config_parse_sec_fix_0 tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_service_timeout tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_service_timeout_abort tested=settings_differential
+    // port: src/shared/conf-parser.c config_parse_unsigned tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_exit_status tested=settings_differential
+    // port: src/shared/conf-parser.c config_parse_mode tested=settings_differential
+    // port: src/shared/conf-parser.c config_parse_signal tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_kill_mode tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_exec_nice tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_exec_oom_score_adjust tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_exec_io_class tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_exec_io_priority tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_obsolete_unit_deps tested=settings_differential
     fn apply(&mut self, item: &'static Item, value: &[u8]) -> Flow {
         let key = item.key;
         match item.parser {
@@ -1791,6 +1880,7 @@ impl Loader<'_> {
     }
 
     /// `config_parse_memory_limit()`
+    // port: src/core/load-fragment.c config_parse_memory_limit tested=settings_differential
     fn memory_limit(&mut self, key: &'static str, value: &[u8]) -> Flow {
         let may_be_zero = matches!(
             key,
@@ -1819,6 +1909,7 @@ impl Loader<'_> {
     }
 
     /// `config_parse_tasks_max()`, with `cgroup_tasks_max_resolve()`.
+    // port: src/core/load-fragment.c config_parse_tasks_max tested=settings_differential
     fn tasks_max(&mut self, value: &[u8]) -> Flow {
         if value.is_empty() {
             // Back to the manager's default.
@@ -1841,6 +1932,8 @@ impl Loader<'_> {
     }
 
     /// `config_parse_rlimit()` with `rlimit_parse()`.
+    // port: src/shared/conf-parser.c config_parse_rlimit tested=settings_differential
+    // port: src/basic/rlimit-util.c rlimit_parse tested=settings_differential
     fn rlimit(&mut self, key: &'static str, value: &[u8]) -> Flow {
         let Some(&(_, soft_name, kind)) = RLIMITS.iter().find(|(k, _, _)| *k == key) else {
             return Flow::Continue;
@@ -1880,6 +1973,7 @@ impl Loader<'_> {
 
     /// `config_parse_capability_set()` with `parse_capability_set()` and
     /// `capability_set_from_string()` of `src/basic/`.
+    // port: src/core/load-fragment.c config_parse_capability_set tested=settings_differential
     fn capability_set(&mut self, key: &'static str, value: &[u8]) -> Flow {
         let initial = if key == "CapabilityBoundingSet" { CAP_MASK_ALL } else { 0 };
         if value.is_empty() {
@@ -1922,6 +2016,7 @@ impl Loader<'_> {
     }
 
     /// `config_parse_namespace_flags()`
+    // port: src/core/load-fragment.c config_parse_namespace_flags tested=settings_differential
     fn namespace_flags(&mut self, key: &'static str, value: &[u8]) -> Flow {
         let restrict = key == "RestrictNamespaces";
         let all = if restrict { NAMESPACE_FLAGS_ALL } else { NAMESPACE_FLAGS_ALL & !CLONE_NEWUSER };
@@ -1976,6 +2071,7 @@ impl Loader<'_> {
     }
 
     /// `config_parse_set_status()`
+    // port: src/core/load-fragment.c config_parse_set_status tested=settings_differential
     fn set_status(&mut self, key: &'static str, value: &[u8]) -> Flow {
         if value.is_empty() {
             self.status_sets.remove(key);
@@ -2017,6 +2113,7 @@ impl Loader<'_> {
     }
 
     /// `config_parse_protect_hostname()`
+    // port: src/core/load-fragment.c config_parse_protect_hostname tested=settings_differential
     fn protect_hostname(&mut self, key: &'static str, value: &[u8]) -> Flow {
         if value.is_empty() {
             return self.set("ProtectHostname", Value::Bool(false));
@@ -2048,6 +2145,7 @@ impl Loader<'_> {
     }
 
     /// `config_parse_namespace_path_strv()`
+    // port: src/core/load-fragment.c config_parse_namespace_path_strv tested=settings_differential
     fn namespace_paths(&mut self, key: &'static str, value: &[u8]) -> Flow {
         let prop = match key {
             "ReadWriteDirectories" => "ReadWritePaths",
@@ -2106,6 +2204,7 @@ impl Loader<'_> {
 
     /// `config_parse_exec_directories()`: the directories, without the
     /// symlinks and flags that may come with them.
+    // port: src/core/load-fragment.c config_parse_exec_directories partial
     fn exec_directories(&mut self, key: &'static str, value: &[u8]) -> Flow {
         if value.is_empty() {
             return self.set(key, Value::Strv(Vec::new()));
@@ -2182,6 +2281,7 @@ impl Loader<'_> {
     }
 
     /// `config_parse_delegate()`, in a unit type that can delegate.
+    // port: src/core/load-fragment.c config_parse_delegate partial
     fn delegate(&mut self, value: &[u8]) -> Flow {
         const CONTROLLERS: &[&str] = &[
             "cpu",
@@ -2220,6 +2320,8 @@ impl Loader<'_> {
 
     /// `config_parse_load_credential()` and
     /// `config_parse_import_credential()`: the names of the credentials.
+    // port: src/core/load-fragment.c config_parse_load_credential partial
+    // port: src/core/load-fragment.c config_parse_import_credential partial
     fn credential(&mut self, key: &'static str, value: &[u8]) -> Flow {
         let prop = if key == "ImportCredential" { "ImportCredential" } else { "LoadCredential" };
         if value.is_empty() {
@@ -2277,6 +2379,7 @@ impl Loader<'_> {
 
     /// `[Install]`: the manager does not read it. `unit_file_load()` in
     /// `src/shared/install.c` does, without expanding anything yet.
+    // port: src/shared/install.c unit_file_load partial
     fn install(&mut self, key: &str, value: &[u8]) -> Flow {
         if key == "DefaultInstance" {
             self.unit.install.default_instance = Some(value.to_vec());
@@ -2354,6 +2457,8 @@ impl Loader<'_> {
     }
 
     /// `service_add_extras()` and `service_verify()`
+    // port: src/core/service.c service_add_extras partial
+    // port: src/core/service.c service_verify partial
     fn service_loaded(&mut self) {
         let has = |u: &Unit, k: &str| u.commands.get(k).is_some_and(|l| !l.is_empty());
         let start = has(&self.unit, "ExecStart");
@@ -2438,6 +2543,7 @@ impl Loader<'_> {
 
     /// `service_fix_stdio()`. The manager's defaults are the built-in
     /// ones: `journal` for output, `inherit` for errors.
+    // port: src/core/service.c service_fix_stdio partial
     fn fix_stdio(&mut self) {
         let input = self.text("StandardInput", "null");
         // exec_input_is_inheritable()
@@ -2453,6 +2559,8 @@ impl Loader<'_> {
     /// settings that are covered. The manager is taken to know `tmp.mount`
     /// and `var.mount`, as one of a running system does, and the kernel
     /// to have PID and control group namespaces.
+    // port: src/core/unit.c unit_patch_contexts partial
+    // port: src/core/unit.c unit_verify_contexts partial
     fn patch_contexts(&mut self) -> Result<(), i32> {
         let home = self.get_str("WorkingDirectory").strip_prefix(b"!").unwrap_or(self.get_str("WorkingDirectory")) == b"~";
         if self.scope != Scope::System && self.get_str("WorkingDirectory").is_empty() {
@@ -2555,6 +2663,7 @@ impl Loader<'_> {
 
     /// `exec_needs_mount_namespace()` without parameters, as far as the
     /// covered settings decide it.
+    // port: src/core/execute.c exec_needs_mount_namespace partial
     fn needs_mount_namespace(&self) -> bool {
         let has = |p: &str| !self.get_str(p).is_empty();
         let private_network = self.flag("PrivateNetwork") || has("NetworkNamespacePath");
@@ -2585,6 +2694,7 @@ impl Loader<'_> {
     }
 
     /// `user_from_unit_name()`
+    // port: src/core/unit.c user_from_unit_name tested=settings_differential
     fn user_from_unit_name(&self) -> Vec<u8> {
         const HASH_KEY: [u8; 16] =
             [0x58, 0x1a, 0xaf, 0xe6, 0x28, 0x58, 0x4e, 0x96, 0xb4, 0x4e, 0xf5, 0x3b, 0x8c, 0x92, 0x07, 0xec];
@@ -2635,6 +2745,7 @@ const EILSEQ: i32 = 84;
 const PAGE_SIZE: u64 = 4096;
 
 /// `hostname_is_valid()` without flags.
+// port: src/basic/hostname-util.c hostname_is_valid partial
 fn hostname_is_valid(s: &[u8]) -> bool {
     if s.is_empty() || s.len() > HOST_NAME_MAX {
         return false;
@@ -2664,6 +2775,7 @@ fn hostname_is_valid(s: &[u8]) -> bool {
 
 /// `parse_permyriad()`: `50%`, `5.5%`, `12.34%`, `5‰`, `5.5‰`, `5‱`, as
 /// parts of ten thousand.
+// port: src/basic/percent-util.c parse_permyriad tested=settings_differential
 fn parse_permyriad(p: &[u8]) -> Result<u64, i32> {
     // parse_parts_integer()
     let integer = |n: &[u8]| -> Result<u64, i32> {
@@ -2715,6 +2827,8 @@ fn parse_permyriad(p: &[u8]) -> Result<u64, i32> {
 
 /// `physical_memory_scale()` and `system_tasks_max_scale()` for parts of
 /// ten thousand: `None` on overflow.
+// port: src/basic/limits-util.c physical_memory_scale partial
+// port: src/basic/limits-util.c system_tasks_max_scale partial
 fn scale(total: u64, v: u64) -> Option<u64> {
     if v == 0 {
         return Some(0);
@@ -2733,6 +2847,7 @@ fn read_number(path: &str) -> Option<u64> {
 /// root control group if that is less. Read from `/proc` and
 /// `/sys/fs/cgroup`, with the manager's root group taken to be the top
 /// of that tree.
+// port: src/basic/limits-util.c physical_memory partial
 fn physical_memory() -> u64 {
     let total = std::fs::read_to_string("/proc/meminfo")
         .ok()
@@ -2748,6 +2863,7 @@ fn physical_memory() -> u64 {
 }
 
 /// `system_tasks_max()`, read the same way.
+// port: src/basic/limits-util.c system_tasks_max partial
 fn system_tasks_max() -> u64 {
     let threads = read_number("/proc/sys/kernel/threads-max").unwrap_or(u64::MAX);
     let pids = read_number("/proc/sys/kernel/pid_max").map_or(u64::MAX, |p| p.saturating_sub(1));
@@ -2787,6 +2903,7 @@ const RLIMITS: &[(&str, &str, LimitKind)] = &[
 ];
 
 /// `rlimit_parse_one()`: `u64::MAX` is `RLIM_INFINITY`.
+// port: src/basic/rlimit-util.c rlimit_parse_one tested=settings_differential
 fn rlimit_parse_one(kind: LimitKind, val: &[u8]) -> Result<u64, i32> {
     let finite = |u: u64| if u == u64::MAX { Err(ERANGE) } else { Ok(u) };
     match kind {
@@ -2820,11 +2937,13 @@ const DIRECTORIES: [&str; 5] =
     ["RuntimeDirectory", "StateDirectory", "CacheDirectory", "LogsDirectory", "ConfigurationDirectory"];
 
 /// `path_compare()` for simplified paths.
+// port: src/basic/path-util.c path_compare partial
 fn path_compare(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
     a.split(|&c| c == b'/').cmp(b.split(|&c| c == b'/'))
 }
 
 /// `contains_instance_specifier_superset()`
+// port: src/core/load-fragment.c contains_instance_specifier_superset tested=settings_differential
 fn contains_instance_specifier_superset(s: &[u8]) -> bool {
     let Some(at) = s.iter().position(|&c| c == b'@') else {
         return false;
@@ -2850,12 +2969,14 @@ fn contains_instance_specifier_superset(s: &[u8]) -> bool {
 }
 
 /// `path_below_api_vfs()`
+// port: src/basic/mountpoint-util.c path_below_api_vfs tested=settings_differential
 fn below_api_vfs(p: &[u8]) -> bool {
     [&b"/dev"[..], b"/proc", b"/sys"].iter().any(|d| path::startswith(p, d).is_some())
 }
 
 /// `manager_load_unit()` for a unit that is not loaded yet: the unit
 /// `name` as the manager of `scope` reads it from `files`.
+// port: src/core/manager.c manager_load_unit partial
 pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Result<Unit, LoadError> {
     let parts = resolve::parse(name).ok_or(LoadError::InvalidName)?;
     if parts.is_template() || (parts.is_instance() && !resolve::may_template(parts.ty)) {

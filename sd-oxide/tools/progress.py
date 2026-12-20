@@ -57,7 +57,7 @@ LIBSYSTEMD_SCOPE = os.path.join(TOOLS, "libsystemd-scope.txt")
 # ---------------------------------------------------------------------------
 # Upstream side: the functions of the in-scope C files.
 
-WHOLE_DIRS = ("src/basic", "src/core", "src/shared")
+WHOLE_DIRS = ("src/basic", "src/core", "src/fundamental", "src/shared")
 
 
 def excluded(rel):
@@ -409,7 +409,7 @@ def nm_check(build):
     print("function symbols in objects of in-scope sources: %d" % total)
     print("  found in the same source file: %d" % found_same)
     print("  found in another in-scope file (inline functions of headers): %d" % found_any)
-    print("  inline functions of headers outside the scope (src/fundamental, src/systemd, ...): %d" % found_outside)
+    print("  inline functions of headers outside the scope (src/systemd, ...): %d" % found_outside)
     print("  not found: %d" % sum(len(v) for v in missing.values()))
     for rel, syms in sorted(missing.items()):
         print("    %s: %s" % (rel, " ".join(sorted(syms))))
@@ -1280,7 +1280,7 @@ def summary(as_json):
         return
     print("Converted: upstream functions at v263 with a Rust port (lines of code per function)")
     print("  %-11s %6s %9s %8s   %-16s %-16s %s" % ("", "files", "functions", "lines", "ported", "of them tested", "partial"))
-    for key in ("basic", "core", "shared", "libsystemd", "total"):
+    for key in ("basic", "core", "fundamental", "shared", "libsystemd", "total"):
         d = dirs.get(key)
         if d:
             print("  %-11s %6d %9d %8d   %4d fn %6d l  %4d fn %6d l  %4d fn" % (
