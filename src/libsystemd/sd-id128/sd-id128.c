@@ -19,6 +19,7 @@
 #include "string-util.h"
 #include "user-util.h"
 
+#ifndef SD_OXIDE /* sd-oxide: with -Dsd-oxide=true these come from sd-oxide/crates/libsystemd */
 _public_ char *sd_id128_to_string(sd_id128_t id, char s[static SD_ID128_STRING_MAX]) {
         size_t k = 0;
 
@@ -141,6 +142,7 @@ _public_ int sd_id128_get_machine(sd_id128_t *ret) {
                 *ret = saved_machine_id;
         return 0;
 }
+#endif /* SD_OXIDE */
 
 int id128_get_machine_at(int rfd, sd_id128_t *ret) {
         int r;
@@ -185,6 +187,7 @@ int id128_get_boot(sd_id128_t *ret) {
         return r;
 }
 
+#ifndef SD_OXIDE /* sd-oxide: with -Dsd-oxide=true these come from sd-oxide/crates/libsystemd */
 _public_ int sd_id128_get_boot(sd_id128_t *ret) {
         static thread_local sd_id128_t saved_boot_id = {};
         int r;
@@ -199,7 +202,9 @@ _public_ int sd_id128_get_boot(sd_id128_t *ret) {
                 *ret = saved_boot_id;
         return 0;
 }
+#endif /* SD_OXIDE */
 
+#ifndef SD_OXIDE /* sd-oxide: with -Dsd-oxide=true these come from sd-oxide/crates/libsystemd */
 static int get_invocation_from_keyring(sd_id128_t *ret) {
         _cleanup_free_ char *description = NULL;
         char *d, *p, *g, *u, *e;
@@ -392,3 +397,4 @@ _public_ int sd_id128_get_invocation_app_specific(sd_id128_t app_id, sd_id128_t 
 
         return sd_id128_get_app_specific(id, app_id, ret);
 }
+#endif /* SD_OXIDE */

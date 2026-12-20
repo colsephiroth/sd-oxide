@@ -4,7 +4,7 @@
 //! prototypes (`src/systemd/sd-daemon.h`): seventeen of the twenty that
 //! `libsystemd.sym` lists. The other three, `sd_notifyf()`,
 //! `sd_pid_notifyf()` and `sd_pid_notifyf_with_fds()`, take a format and
-//! variable arguments, which Rust cannot define; they are C
+//! variable arguments; they are C, for the reason the README gives,
 //! (`variadic.c`) and call [`sd_oxide_pid_notify`] with the formatted
 //! string.
 //!
@@ -506,7 +506,12 @@ fn pid_notify(pid: i32, unset_environment: c_int, state: Option<&CStr>, fds: Opt
 shim! {
     /// The function under `sd_notifyf()`, `sd_pid_notifyf()` and
     /// `sd_pid_notifyf_with_fds()` in `variadic.c`: not part of the
-    /// interface of the library, and not exported from it.
+    /// interface of the library, and not exported from it. The three
+    /// count as ported here: what they do beyond `vasprintf()`, which
+    /// stays C, is this function.
+    // port: src/libsystemd/sd-daemon/sd-daemon.c sd_notifyf
+    // port: src/libsystemd/sd-daemon/sd-daemon.c sd_pid_notifyf
+    // port: src/libsystemd/sd-daemon/sd-daemon.c sd_pid_notifyf_with_fds
     fn sd_oxide_pid_notify<'a>(pid: c_int, unset_environment: c_int, state: OptStr<'a>, fds: FdsPtr<'a>, n_fds: FdSize) -> c_int {
         pid_notify(pid, unset_environment, state, fds.with_size(n_fds))
     }

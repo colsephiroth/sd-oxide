@@ -6785,26 +6785,26 @@ src/libsystemd/sd-bus/sd-bus.c	time_callback	10	not-started
 src/libsystemd/sd-bus/sd-bus.c	timeout_compare	8	not-started
 src/libsystemd/sd-daemon/sd-daemon.c	is_socket_internal	27	tested	libsystemd::sd_daemon::is_socket_internal	daemon_differential
 src/libsystemd/sd-daemon/sd-daemon.c	pid_notify_with_fds_internal	123	tested	libsystemd::sd_daemon::pid_notify_with_fds_internal	daemon_differential
-src/libsystemd/sd-daemon/sd-daemon.c	sd_booted	9	tested	libsystemd::sd_daemon::sd_booted	daemon_differential
-src/libsystemd/sd-daemon/sd-daemon.c	sd_is_fifo	18	tested	libsystemd::sd_daemon::is_fifo	daemon_differential
-src/libsystemd/sd-daemon/sd-daemon.c	sd_is_mq	27	tested	libsystemd::sd_daemon::is_mq	daemon_differential
-src/libsystemd/sd-daemon/sd-daemon.c	sd_is_socket	18	tested	libsystemd::sd_daemon::is_socket	daemon_differential
-src/libsystemd/sd-daemon/sd-daemon.c	sd_is_socket_inet	27	tested	libsystemd::daemon::inet_match	daemon_differential
-src/libsystemd/sd-daemon/sd-daemon.c	sd_is_socket_sockaddr	42	tested	libsystemd::daemon::sockaddr_match	daemon_differential
-src/libsystemd/sd-daemon/sd-daemon.c	sd_is_socket_unix	30	tested	libsystemd::daemon::unix_match	daemon_differential
-src/libsystemd/sd-daemon/sd-daemon.c	sd_is_special	22	tested	libsystemd::sd_daemon::is_special	daemon_differential
-src/libsystemd/sd-daemon/sd-daemon.c	sd_listen_fds	52	tested	libsystemd::daemon::listen_decide	daemon_differential
-src/libsystemd/sd-daemon/sd-daemon.c	sd_listen_fds_with_names	32	tested	libsystemd::daemon::listen_names	daemon_differential
-src/libsystemd/sd-daemon/sd-daemon.c	sd_notify	3	tested	libsystemd::sd_daemon::sd_notify	daemon_differential
-src/libsystemd/sd-daemon/sd-daemon.c	sd_notify_barrier	3	tested	libsystemd::sd_daemon::sd_notify_barrier	daemon_differential
-src/libsystemd/sd-daemon/sd-daemon.c	sd_notifyf	18	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	sd_pid_notify	3	tested	libsystemd::sd_daemon::sd_pid_notify	daemon_differential
-src/libsystemd/sd-daemon/sd-daemon.c	sd_pid_notify_barrier	22	tested	libsystemd::sd_daemon::pid_notify_barrier	daemon_differential
-src/libsystemd/sd-daemon/sd-daemon.c	sd_pid_notify_with_fds	11	tested	libsystemd::sd_daemon::sd_pid_notify_with_fds	daemon_differential
-src/libsystemd/sd-daemon/sd-daemon.c	sd_pid_notifyf	18	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	sd_pid_notifyf_with_fds	22	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	sd_pidfd_get_inode_id	13	tested	libsystemd::sd_daemon::pidfd_get_inode_id	daemon_differential
-src/libsystemd/sd-daemon/sd-daemon.c	sd_watchdog_enabled	34	tested	libsystemd::daemon::watchdog_decide	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_booted	9	swapped	libsystemd::sd_daemon::sd_booted	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_is_fifo	18	swapped	libsystemd::sd_daemon::is_fifo	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_is_mq	27	swapped	libsystemd::sd_daemon::is_mq	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_is_socket	18	swapped	libsystemd::sd_daemon::is_socket	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_is_socket_inet	27	swapped	libsystemd::daemon::inet_match	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_is_socket_sockaddr	42	swapped	libsystemd::daemon::sockaddr_match	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_is_socket_unix	30	swapped	libsystemd::daemon::unix_match	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_is_special	22	swapped	libsystemd::sd_daemon::is_special	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_listen_fds	52	swapped	libsystemd::daemon::listen_decide	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_listen_fds_with_names	32	swapped	libsystemd::daemon::listen_names	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_notify	3	swapped	libsystemd::sd_daemon::sd_notify	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_notify_barrier	3	swapped	libsystemd::sd_daemon::sd_notify_barrier	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_notifyf	18	swapped	libsystemd::sd_daemon::sd_oxide_pid_notify
+src/libsystemd/sd-daemon/sd-daemon.c	sd_pid_notify	3	swapped	libsystemd::sd_daemon::sd_pid_notify	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_pid_notify_barrier	22	swapped	libsystemd::sd_daemon::pid_notify_barrier	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_pid_notify_with_fds	11	swapped	libsystemd::sd_daemon::sd_pid_notify_with_fds	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_pid_notifyf	18	swapped	libsystemd::sd_daemon::sd_oxide_pid_notify
+src/libsystemd/sd-daemon/sd-daemon.c	sd_pid_notifyf_with_fds	22	swapped	libsystemd::sd_daemon::sd_oxide_pid_notify
+src/libsystemd/sd-daemon/sd-daemon.c	sd_pidfd_get_inode_id	13	swapped	libsystemd::sd_daemon::pidfd_get_inode_id	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_watchdog_enabled	34	swapped	libsystemd::daemon::watchdog_decide	daemon_differential
 src/libsystemd/sd-daemon/sd-daemon.c	unsetenv_listen	8	not-started
 src/libsystemd/sd-daemon/sd-daemon.c	unsetenv_notify	5	not-started
 src/libsystemd/sd-daemon/sd-daemon.c	unsetenv_watchdog	6	not-started
@@ -7495,18 +7495,18 @@ src/libsystemd/sd-id128/sd-id128.c	get_invocation_from_keyring	64	partial	libsys
 src/libsystemd/sd-id128/sd-id128.c	id128_get_boot	8	ported	libsystemd::sd_id128::get_boot
 src/libsystemd/sd-id128/sd-id128.c	id128_get_machine	9	not-started
 src/libsystemd/sd-id128/sd-id128.c	id128_get_machine_at	14	not-started
-src/libsystemd/sd-id128/sd-id128.c	sd_id128_from_string	39	tested	sd_unit_file::facts::id128_from_string,sd_verified::id128::from_string	id128_differential,specifier_differential
-src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_app_specific	12	tested	sd_verified::id128::app_specific	id128_differential
-src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_boot	12	tested	libsystemd::sd_id128::get_boot	id128_differential
-src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_boot_app_specific	9	tested	libsystemd::sd_id128::sd_id128_get_boot_app_specific	id128_differential
-src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_invocation	16	tested	libsystemd::sd_id128::get_invocation	id128_differential
-src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_invocation_app_specific	9	tested	libsystemd::sd_id128::sd_id128_get_invocation_app_specific	id128_differential
-src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_machine	12	ported	libsystemd::sd_id128::get_machine
-src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_machine_app_specific	9	ported	libsystemd::sd_id128::sd_id128_get_machine_app_specific
-src/libsystemd/sd-id128/sd-id128.c	sd_id128_randomize	7	tested	libsystemd::sd_id128::sd_id128_randomize	id128_differential
-src/libsystemd/sd-id128/sd-id128.c	sd_id128_string_equal	10	tested	libsystemd::sd_id128::sd_id128_string_equal	id128_differential
-src/libsystemd/sd-id128/sd-id128.c	sd_id128_to_string	11	tested	sd_verified::id128::to_string	id128_differential
-src/libsystemd/sd-id128/sd-id128.c	sd_id128_to_uuid_string	13	tested	sd_verified::id128::to_uuid_string	id128_differential
+src/libsystemd/sd-id128/sd-id128.c	sd_id128_from_string	39	swapped	sd_unit_file::facts::id128_from_string,sd_verified::id128::from_string	id128_differential,specifier_differential
+src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_app_specific	12	swapped	sd_verified::id128::app_specific	id128_differential
+src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_boot	12	swapped	libsystemd::sd_id128::get_boot	id128_differential
+src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_boot_app_specific	9	swapped	libsystemd::sd_id128::sd_id128_get_boot_app_specific	id128_differential
+src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_invocation	16	swapped	libsystemd::sd_id128::get_invocation	id128_differential
+src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_invocation_app_specific	9	swapped	libsystemd::sd_id128::sd_id128_get_invocation_app_specific	id128_differential
+src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_machine	12	swapped	libsystemd::sd_id128::get_machine
+src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_machine_app_specific	9	swapped	libsystemd::sd_id128::sd_id128_get_machine_app_specific
+src/libsystemd/sd-id128/sd-id128.c	sd_id128_randomize	7	swapped	libsystemd::sd_id128::sd_id128_randomize	id128_differential
+src/libsystemd/sd-id128/sd-id128.c	sd_id128_string_equal	10	swapped	libsystemd::sd_id128::sd_id128_string_equal	id128_differential
+src/libsystemd/sd-id128/sd-id128.c	sd_id128_to_string	11	swapped	sd_verified::id128::to_string	id128_differential
+src/libsystemd/sd-id128/sd-id128.c	sd_id128_to_uuid_string	13	swapped	sd_verified::id128::to_uuid_string	id128_differential
 src/libsystemd/sd-journal/journal-authenticate-internal.c	journal_auth_set_ops	5	not-started
 src/libsystemd/sd-journal/journal-authenticate-internal.c	journal_auth_supported	3	not-started
 src/libsystemd/sd-journal/journal-authenticate-internal.c	journal_file_auth_append_tag	10	not-started

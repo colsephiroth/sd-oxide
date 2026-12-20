@@ -1431,22 +1431,30 @@ def port_map(files, table):
 def swapped_functions():
     """The one place that says which functions are swapped, for both scopes.
     What the build with -Dsd-oxide=true takes from Rust, read from both
-    sides: the functions that crates/sd-oxide-ffi exports (one per `shim!`,
-    as tools/ffi-symbols.sh lists them for the linker), and per upstream
+    sides: the functions that crates/sd-oxide-ffi and crates/libsystemd
+    export (one per `shim!`, as tools/ffi-symbols.sh and
+    tools/libsystemd-symbols.sh --public list them for the linker, the
+    latter with the three of variadic.c), and per upstream
     file the functions defined between `#ifndef SD_OXIDE` and its `#endif`.
     A function is swapped when it is in both; port_map() reports the rest."""
     exported = set()
-    for path in sorted(glob.glob(os.path.join(OXIDE, "crates", "sd-oxide-ffi", "src", "*.rs"))):
-        with open(path, encoding="utf-8") as f:
-            inside = False
-            for line in f:
-                if line.startswith("shim! {"):
-                    inside = True
-                elif inside:
-                    m = re.match(r"    fn ([a-z0-9_]+)<", line)
-                    if m:
-                        exported.add(m.group(1))
-                        inside = False
+    for crate in ("sd-oxide-ffi", "libsystemd"):
+        for path in sorted(glob.glob(os.path.join(OXIDE, "crates", crate, "src", "*.rs"))):
+            with open(path, encoding="utf-8") as f:
+                inside = False
+                for line in f:
+                    if line.startswith("shim! {"):
+                        inside = True
+                    elif inside:
+                        m = re.match(r"    fn ([a-z0-9_]+)<", line)
+                        if m:
+                            # sd_oxide_*: between the crate and its variadic.c.
+                            if not m.group(1).startswith("sd_oxide_"):
+                                exported.add(m.group(1))
+                            inside = False
+    # The printf-style functions of the library are C in front of Rust.
+    with open(os.path.join(OXIDE, "crates", "libsystemd", "src", "variadic.c"), encoding="utf-8") as f:
+        exported.update(re.findall(r"^_public_ [^\n(]*?\b([a-z0-9_]+)\(", f.read(), re.M))
     guarded = {}
     for file in all_scope_files():
         with open(os.path.join(ROOT, file), encoding="utf-8", errors="replace") as f:

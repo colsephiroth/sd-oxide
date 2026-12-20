@@ -1,13 +1,18 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 
 /* The three functions of sd-daemon that take a printf() format and variable
- * arguments, which Rust cannot define: each formats with vasprintf(), as
+ * arguments. They are C because the formatting is libc's vasprintf() either
+ * way, and a Rust definition (possible in newer compilers than the 1.85
+ * the tree names as its minimum) would be an unsafe function around the
+ * same call. Each formats with vasprintf(), as
  * systemd v263's src/libsystemd/sd-daemon/sd-daemon.c does, and hands the
  * string to the Rust function under all of the notify calls. Compiled by
  * tools/build-libsystemd.sh into libsystemd.so.0, and by systemd's build
  * with -Dsd-oxide=true in place of the three in sd-daemon.c. */
 
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 #include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -20,6 +25,11 @@
 int sd_oxide_pid_notify(pid_t pid, int unset_environment, const char *state, const int *fds, size_t n_fds);
 
 #define _public_ __attribute__((visibility("default")))
+
+/* The prototypes of sd-daemon.h, which this file does not need otherwise. */
+int sd_notifyf(int unset_environment, const char *format, ...) __attribute__((format(printf, 2, 3)));
+int sd_pid_notifyf(pid_t pid, int unset_environment, const char *format, ...) __attribute__((format(printf, 3, 4)));
+int sd_pid_notifyf_with_fds(pid_t pid, int unset_environment, const int *fds, size_t n_fds, const char *format, ...) __attribute__((format(printf, 5, 6)));
 
 static int notifyv(pid_t pid, int unset_environment, const int *fds, size_t n_fds, const char *format, va_list ap) {
         char *p = NULL;

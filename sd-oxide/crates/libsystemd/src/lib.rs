@@ -11,7 +11,7 @@
 //! - [`cabi`] is the edge to the C caller and [`sys`] the edge to the
 //!   kernel: the only two modules with `unsafe`. Their headers say what
 //!   is trusted.
-//! - `src/variadic.c` has the three functions Rust cannot define, the
+//! - `src/variadic.c` has the three functions that are kept in C, the
 //!   `printf()`-style `sd_notifyf()`, `sd_pid_notifyf()` and
 //!   `sd_pid_notifyf_with_fds()`: each formats with `vasprintf()` and
 //!   calls [`sd_daemon::sd_oxide_pid_notify`].

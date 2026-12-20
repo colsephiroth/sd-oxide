@@ -151,9 +151,27 @@ sources += libsystemd_sources
 
 libsystemd_c_args = ['-fvisibility=default']
 
+# sd-oxide (not upstream): with -Dsd-oxide=true the public functions of
+# sd-daemon and sd-id128 come from sd-oxide/crates/libsystemd, as one
+# object built by cargo plus variadic.c for the three printf-style
+# functions, and their C definitions are compiled out (#ifndef SD_OXIDE).
+sd_oxide_libsystemd_objects = []
+sd_oxide_libsystemd_sources = []
+if get_option('sd-oxide')
+        libsystemd_c_args += '-DSD_OXIDE=1'
+        sd_oxide_libsystemd_sources += files('../../sd-oxide/crates/libsystemd/src/variadic.c')
+        sd_oxide_libsystemd_objects += custom_target(
+                output : 'sd-oxide-libsystemd.o',
+                depfile : 'sd-oxide-libsystemd.o.d',
+                console : true,
+                command : [meson.project_source_root() / 'sd-oxide/tools/build-ffi-object.sh', '@OUTPUT@', '@DEPFILE@', meson.project_build_root() / 'src/basic/sd-oxide-target', 'libsystemd'])
+endif
+
 libsystemd_static = static_library(
         'systemd_static',
         libsystemd_sources,
+        sd_oxide_libsystemd_sources,
+        objects : sd_oxide_libsystemd_objects,
         include_directories : libsystemd_includes,
         implicit_include_directories : false,
         c_args : libsystemd_c_args,
