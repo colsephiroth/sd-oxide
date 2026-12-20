@@ -10,6 +10,7 @@ mod path;
 mod siphash;
 pub mod unit;
 pub mod unit_type;
+pub mod words;
 
 pub use lexer::{lex, Diagnostic, DiagnosticKind, Entry, Level, Lexed, Sections};
 pub use name::{escape, path_escape, path_unescape, unescape, NameError, NameFlags, NameKind, UnitName};

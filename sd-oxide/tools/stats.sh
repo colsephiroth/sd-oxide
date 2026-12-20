@@ -12,6 +12,9 @@
 # Environment:
 #   SD_ORACLE_ESCAPE  systemd-escape to compare against (default: from $PATH)
 #   SD_ORACLE_CASES   cases per escape mode (default 5000)
+#   SD_ORACLE_EXTRACT extract_first_word() oracle from
+#                     tools/oracle/build-extract-word-oracle.sh; the word
+#                     splitting row is skipped if unset
 #   SD_CORPUS         unpacked unit file corpus (the directory holding
 #                     provenance.jsonl and blobs/); skipped if unset
 #   SD_REF            checkout of upstream systemd, for its unit corpora
@@ -64,7 +67,21 @@ else
     printf '%s\n' "$out" | tail -5 >&2
 fi
 
-# 3. Lexer over each corpus. There is no automated upstream comparison for
+# 3. Word splitting against upstream's extract_first_word(), through the
+#    oracle built by tools/oracle/build-extract-word-oracle.sh.
+if [ -n "${SD_ORACLE_EXTRACT:-}" ]; then
+    out=$(cargo test --release --quiet --test words_differential -- --nocapture 2>&1)
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    given=$(printf '%s\n' "$out" | sed -n 's/^upstream gave \([0-9]*\) words and \([0-9]*\) errors$/"words":\1,"errors":\2/p' | head -1)
+    if [ -n "$counts" ]; then
+        record words-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} libbasic" "$counts${given:+,$given}"
+    else
+        echo "words differential test produced no result:" >&2
+        printf '%s\n' "$out" | tail -5 >&2
+    fi
+fi
+
+# 4. Lexer and unit names over each corpus. There is no automated upstream comparison for
 #    the lexer yet, so the oracle is "none" and only our own counts are kept.
 unit_files() { # dir...
     local types='service\|socket\|target\|mount\|automount\|swap\|timer\|path\|slice\|scope'
@@ -114,7 +131,7 @@ if [ -d "$ref" ]; then
     find "$ref/test/fuzz/fuzz-unit-file" -type f -print0 | lex_corpus "upstream-fuzz-unit-file $tag"
 fi
 
-# 4. Lexer over the collected distro corpus, one row per source and release.
+# 5. Lexer and unit names over the collected distro corpus, one row per source and release.
 #    The corpus stores contents by hash, so lay each source out as a tree of
 #    symlinks first: the lexer takes the unit type from the file name.
 if [ -n "${SD_CORPUS:-}" ] && [ -f "$SD_CORPUS/provenance.jsonl" ]; then
