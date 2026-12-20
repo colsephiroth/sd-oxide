@@ -65,3 +65,36 @@ entries at the end.
   this an invalid device or mount name". Confirmed against 263 (part of the
   unit name differential test, whose path list includes this input; 0
   differences).
+
+## 4. A path of `PATH_MAX - 1` bytes escapes to a name that does not unescape
+
+- **Where:** `src/basic/unit-name.c`, `unit_name_path_escape()` and
+  `unit_name_path_unescape()`, with `path_is_valid_full()` in
+  `src/basic/path-util.c`; v263.
+- **Input:** a relative, normalized path of exactly 4095 bytes, such as 16
+  components of 255 `a` joined by `/`.
+- **Upstream:** `systemd-escape -p` accepts it (the path is under
+  `PATH_MAX`) and drops nothing, since there is no leading slash.
+  `systemd-escape -p -u` on the result fails with `-EINVAL`: it puts a slash
+  in front, which makes 4096 bytes, and `path_is_normalized()` refuses that.
+  With the slash already there (`/aaa…`, 4096 bytes) escaping fails too.
+- **Expected:** unescaping accepts everything escaping produces. Found while
+  trying to prove just that with Verus: the round trip only holds up to the
+  final `path_is_normalized()` check.
+- **Status:** confirmed against 263. Harmless in practice: a unit name is at
+  most 255 bytes. Probably not worth filing.
+
+## 5. Unescaping accepts spellings that escaping never produces
+
+- **Where:** `src/basic/unit-name.c`, `unit_name_unescape()`, v263.
+- **Input:** `a\x2fb`, `\x41`, `\x2d`, `\x2F`.
+- **Upstream:** `systemd-escape -u` prints `a/b`, `A`, `-`, `/`. Any byte may
+  be written as `\xNN`, in either case of hex digit, so several names
+  unescape to the same string and `escape(unescape(e)) == e` does not hold.
+  `\x2f` gives a slash without going through `-`; with `-p`, `a\x2fb`
+  becomes `/a/b`.
+- **Expected:** nothing documents unescaping as strict, and
+  `unit_name_path_unescape()` re-checks its result with
+  `path_is_normalized()`, so `\x2f` cannot smuggle in `//` or `..`. Only
+  `unescape(escape(x)) == x` can be specified, not the other direction.
+- **Status:** probably intentional. Confirmed against 263.

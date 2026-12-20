@@ -1,24 +1,42 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! The parts of systemd v263's `src/basic/path-util.c` that unit name path
 //! escaping depends on. Paths are byte strings without NUL.
+//!
+//! The functions inside `verus!` are checked by Verus not to panic: every
+//! index is in bounds, no arithmetic overflows and every loop ends. That
+//! proof is why indexing is allowed here.
+#![allow(clippy::indexing_slicing)]
 
-const NAME_MAX: usize = 255;
+use vstd::prelude::*;
+
+
+verus! {
+
+pub(crate) const NAME_MAX: usize = 255;
+
 const PATH_MAX: usize = 4096;
 
-/// `skip_slash_or_dot()`: index of the first byte at or after `i` that is not
-/// part of a run of `/` and `./`.
-fn skip_slash_or_dot(p: &[u8], mut i: usize) -> usize {
-    while let Some(&c) = p.get(i) {
-        if c == b'/' || (c == b'.' && p.get(i + 1) == Some(&b'/')) {
-            i += 1;
-        } else {
-            break;
-        }
+/// `skip_slash_or_dot()`: index of the first byte at or after `from` that is
+/// not part of a run of `/` and `./`.
+fn skip_slash_or_dot(p: &[u8], from: usize) -> (i: usize)
+    ensures
+        from <= i,
+        from <= p.len() ==> i <= p.len(),
+        i < p.len() ==> p[i as int] != b'/',
+{
+    let mut i = from;
+    while i < p.len() && (p[i] == b'/' || (p[i] == b'.' && p.len() - i > 1 && p[i + 1] == b'/'))
+        invariant
+            from <= i,
+            from <= p.len() ==> i <= p.len(),
+        decreases p.len() - i,
+    {
+        i += 1;
     }
     i
 }
 
-enum Component {
+pub(crate) enum Component {
     /// No more components. `next` is where upstream leaves the cursor.
     End { next: usize },
     Found { start: usize, len: usize, next: usize },
@@ -26,40 +44,80 @@ enum Component {
 }
 
 /// `path_find_first_component()`.
-fn find_first_component(p: &[u8], from: usize, accept_dot_dot: bool) -> Component {
+pub(crate) fn find_first_component(p: &[u8], from: usize, accept_dot_dot: bool) -> (r: Component)
+    ensures
+        match r {
+            Component::End { next } => from <= next && (from <= p.len() ==> next == p.len()),
+            Component::Found { start, len, next } => {
+                &&& from <= start
+                &&& 1 <= len <= NAME_MAX
+                &&& start + len <= next <= p.len()
+            },
+            Component::Invalid => true,
+        },
+{
+    let n = p.len();
     let first = skip_slash_or_dot(p, from);
-    let rest = p.get(first..).unwrap_or_default();
-    if rest.is_empty() {
+    if first >= n {
         return Component::End { next: first };
     }
-    if rest == b"." {
-        return Component::End { next: first + 1 };
+    if n - first == 1 && p[first] == b'.' {
+        return Component::End { next: n };
     }
 
-    let len = rest.iter().position(|&c| c == b'/').unwrap_or(rest.len());
+    let mut end = first;
+    while end < n && p[end] != b'/'
+        invariant
+            first <= end <= n,
+            n == p.len(),
+        decreases n - end,
+    {
+        end += 1;
+    }
+    let len = end - first;
     if len > NAME_MAX {
         return Component::Invalid;
     }
-    if !accept_dot_dot && rest.get(..len) == Some(b"..") {
+    if !accept_dot_dot && len == 2 && p[first] == b'.' && p[first + 1] == b'.' {
         return Component::Invalid;
     }
 
-    let mut next = skip_slash_or_dot(p, first + len);
-    if p.get(next..) == Some(b".") {
-        next += 1;
+    let mut next = skip_slash_or_dot(p, end);
+    if n - next == 1 && p[next] == b'.' {
+        next = n;
     }
     Component::Found { start: first, len, next }
 }
 
+/// Appends `p[start..end]` to `out`.
+fn push_range(out: &mut Vec<u8>, p: &[u8], start: usize, end: usize)
+    requires
+        start <= end <= p.len(),
+    ensures
+        final(out)@ == old(out)@ + p@.subrange(start as int, end as int),
+{
+    let mut i = start;
+    while i < end
+        invariant
+            start <= i <= end <= p.len(),
+            out@ == old(out)@ + p@.subrange(start as int, i as int),
+        decreases end - i,
+    {
+        out.push(p[i]);
+        i += 1;
+    }
+}
+
 /// `path_simplify()`: drop redundant slashes and `.` components. An absolute
 /// path also loses leading `..` components.
-pub(crate) fn simplify(path: &[u8]) -> Vec<u8> {
+pub(crate) fn simplify(path: &[u8]) -> (out: Vec<u8>)
+{
+    let mut out = Vec::new();
     if path.is_empty() {
-        return Vec::new();
+        return out;
     }
 
-    let absolute = path.first() == Some(&b'/');
-    let mut out = Vec::with_capacity(path.len());
+    let absolute = path[0] == b'/';
     if absolute {
         out.push(b'/');
     }
@@ -67,29 +125,33 @@ pub(crate) fn simplify(path: &[u8]) -> Vec<u8> {
     let mut beginning = true;
     let mut pos = base;
 
-    loop {
+    loop
+        invariant
+            pos <= path.len(),
+        decreases path.len() - pos,
+    {
         match find_first_component(path, pos, true) {
             Component::End { .. } => break,
             Component::Found { start, len, next } => {
                 pos = next;
-                let comp = path.get(start..start + len).unwrap_or_default();
-                if absolute && beginning && comp == b".." {
+                let dot_dot = len == 2 && path[start] == b'.' && path[start + 1] == b'.';
+                if absolute && beginning && dot_dot {
                     continue;
                 }
                 beginning = false;
                 if out.len() > base {
                     out.push(b'/');
                 }
-                out.extend_from_slice(comp);
-            }
+                push_range(&mut out, path, start, start + len);
+            },
             Component::Invalid => {
                 // Upstream refuses to simplify the rest and copies it as is.
                 if out.len() > base {
                     out.push(b'/');
                 }
-                out.extend_from_slice(path.get(pos..).unwrap_or_default());
+                push_range(&mut out, path, pos, path.len());
                 return out;
-            }
+            },
         }
     }
 
@@ -100,16 +162,22 @@ pub(crate) fn simplify(path: &[u8]) -> Vec<u8> {
 }
 
 /// `path_is_valid_full()`.
-fn is_valid_full(p: &[u8], accept_dot_dot: bool) -> bool {
+fn is_valid_full(p: &[u8], accept_dot_dot: bool) -> bool
+{
     if p.is_empty() {
         return false;
     }
     let mut pos = 0;
-    loop {
-        pos = match find_first_component(p, pos, accept_dot_dot) {
+    loop
+        invariant
+            pos < p.len(),
+        decreases p.len() - pos,
+    {
+        match find_first_component(p, pos, accept_dot_dot) {
             Component::Invalid => return false,
-            Component::End { next } | Component::Found { next, .. } => next,
-        };
+            Component::End { next } => pos = next,
+            Component::Found { next, .. } => pos = next,
+        }
         if pos >= PATH_MAX {
             return false;
         }
@@ -119,19 +187,54 @@ fn is_valid_full(p: &[u8], accept_dot_dot: bool) -> bool {
     }
 }
 
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack.windows(needle.len()).any(|w| w == needle)
+/// Whether `a` directly followed by `b` occurs in `p`.
+fn contains_pair(p: &[u8], a: u8, b: u8) -> bool
+{
+    let mut i = 1;
+    while i < p.len()
+        invariant
+            1 <= i,
+        decreases p.len() - i,
+    {
+        if p[i - 1] == a && p[i] == b {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// `path_is_normalized()`.
-pub(crate) fn is_normalized(p: &[u8]) -> bool {
-    is_valid_full(p, false)
-        && p != b"."
-        && !p.starts_with(b"./")
-        && !p.ends_with(b"/.")
-        && !contains(p, b"/./")
-        && !contains(p, b"//")
+pub(crate) fn is_normalized(p: &[u8]) -> bool
+{
+    let n = p.len();
+    if !is_valid_full(p, false) {
+        return false;
+    }
+    // ".", a leading "./" and a trailing "/."
+    if n == 1 && p[0] == b'.' {
+        return false;
+    }
+    if n >= 2 && ((p[0] == b'.' && p[1] == b'/') || (p[n - 2] == b'/' && p[n - 1] == b'.')) {
+        return false;
+    }
+    // "/./" and "//"
+    let mut i = 2;
+    while i < n
+        invariant
+            2 <= i,
+            n == p.len(),
+        decreases n - i,
+    {
+        if p[i - 2] == b'/' && p[i - 1] == b'.' && p[i] == b'/' {
+            return false;
+        }
+        i += 1;
+    }
+    !contains_pair(p, b'/', b'/')
 }
+
+} // verus!
 
 /// `path_startswith()`: the rest of `path` after the components of
 /// `prefix`, or `None` when `prefix` doesn't match component by component.

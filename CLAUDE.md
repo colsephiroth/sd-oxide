@@ -42,5 +42,8 @@ Run from `sd-oxide/`:
 - `cargo test`: unit tests plus the differential test against `systemd-escape`.
   Set `SD_ORACLE_ESCAPE` to a 263 binary.
 - `cargo clippy --all-targets`: must be clean.
+- `tools/verus.sh`: checks the proofs in the `verus!` blocks (`escape.rs`,
+  `path.rs`). Must pass when that code changes. `VERUS` names the `verus`
+  binary; see the README for the version.
 - `tools/stats.sh`: appends this run's numbers to `stats/history.jsonl`. Run it
   when a change affects results, and commit the new lines with the change.

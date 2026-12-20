@@ -4,6 +4,7 @@
 //! Compatibility reference: systemd v263. Each module names the upstream
 //! source file it follows.
 
+pub mod escape;
 pub mod lexer;
 pub mod name;
 mod path;
