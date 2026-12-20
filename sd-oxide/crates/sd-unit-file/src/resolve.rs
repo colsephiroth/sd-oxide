@@ -30,7 +30,9 @@
 //!   unit name and its parts, and [`name_template`] exactly
 //!   `template_spec()`;
 //! - [`uniq`] returns exactly `uniq_spec()`, which has each distinct entry
-//!   once, in the order of first occurrence (`lemma_uniq`), and every search
+//!   once, in the order of first occurrence (`lemma_uniq`), is never longer
+//!   than the list and leaves a list without duplicates as it is
+//!   (`lemma_uniq_len`), and every search
 //!   path [`search_path`] returns has no two equal entries;
 //! - [`find`] returns the first entry with the name asked for, so a name
 //!   found in an earlier search directory wins, and [`wanted`] takes a

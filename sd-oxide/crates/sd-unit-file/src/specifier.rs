@@ -55,7 +55,9 @@
 //!   for a hashed name without instance. [`install_names`] likewise for
 //!   `%n %N %p %i %j` in `[Install]`;
 //! - `lemma_escape_roundtrip`: expanding an escaped string gives the string
-//!   back, whatever the table and the facts, when it fits the limit.
+//!   back, whatever the table and the facts, when it fits the limit;
+//! - `lemma_printf_len`: a successful expansion is never longer than the
+//!   limit.
 //!
 //! Not proved:
 //!

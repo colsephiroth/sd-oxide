@@ -31,7 +31,14 @@
 //!   [`slice_build_parent_bytes`], [`slice_build_subslice_bytes`] and
 //!   [`prefix_equal_bytes`] each return exactly their `*_spec()`;
 //! - `unit_name_build()` with valid parts fails exactly when the name would
-//!   be 256 bytes or longer (`lemma_build`);
+//!   be 256 bytes or longer (`lemma_build`), and a built name comes apart
+//!   into the prefix, instance and suffix it was built from
+//!   (`lemma_build_parts`);
+//! - the escape of a string that is not empty is a valid prefix
+//!   (`lemma_escape_is_prefix`); putting an instance name's own instance
+//!   back changes nothing (`lemma_replace_own_instance`); the template of
+//!   an instance name, with the instance put in, is the name again
+//!   (`lemma_template_instance`);
 //! - [`escape_mangle`] returns exactly `escape_mangle_spec()`, and
 //!   [`mangle_bytes`] returns exactly `mangle_head_spec()` or, when that
 //!   leaves the question open, `mangle_rest_spec()`; the one exception is

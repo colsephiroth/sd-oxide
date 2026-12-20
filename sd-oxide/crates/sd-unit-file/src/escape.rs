@@ -17,7 +17,9 @@
 //! - `unescape(escape(x)) == x` for every `x` without a NUL byte
 //!   (`lemma_roundtrip`);
 //! - escaped strings consist of `[A-Za-z0-9:_.\\-]` only and never start
-//!   with a dot (`lemma_escape_charset`, `lemma_escape_first`);
+//!   with a dot (`lemma_escape_charset`, `lemma_escape_first`); they hold
+//!   no `/` (`lemma_escape_no_slash`) and are as long as the input up to
+//!   four times as long (`lemma_escape_len`);
 //! - path unescaping gives back a path-escaped simplified path with one
 //!   leading slash in place of its outer slashes, unless its final
 //!   `path_is_normalized()` check refuses (`lemma_path_roundtrip`).
