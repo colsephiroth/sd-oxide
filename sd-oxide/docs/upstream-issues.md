@@ -810,9 +810,10 @@ entries at the end.
 - **Expected:** the man page to name the exceptions: the empty string, and
   for paths everything that is not an absolute, normalized path (it does
   say that leading, trailing and duplicate slashes are dropped).
+- **On main:** the passage and the code are unchanged on main
+  `d478e6a6fd` (2026-12-20). To be batched into one man page patch with
+  22 to 26, or dropped.
 - **Status:** confirmed against 263 (`systemd-escape`). Documentation only;
   the tool knows. What does hold is proved: `escape::lemma_roundtrip`,
   `escape::lemma_path_roundtrip` and `name::lemma_escape_is_prefix` in
   `docs/properties/escape.md`.
-  The passage and the code are unchanged on main `d478e6a6fd` (2026-12-20).
-  Documentation only: to be batched into one man page patch, or dropped.
