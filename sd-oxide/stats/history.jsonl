@@ -11,3 +11,16 @@
 {"time":"2026-12-20T10:07:11Z","commit":"2fa66dd0f93e","kind":"lex","corpus":"distro-units arch-20261122.0.629543","oracle":"none","files":505,"entries":6288,"warnings":0,"rejected":0,"unreadable":0}
 {"time":"2026-12-20T10:07:11Z","commit":"2fa66dd0f93e","kind":"lex","corpus":"upstream-units-and-tests v263","oracle":"none","files":862,"entries":5895,"warnings":1007,"rejected":2,"unreadable":0}
 {"time":"2026-12-20T10:07:11Z","commit":"2fa66dd0f93e","kind":"lex","corpus":"upstream-fuzz-unit-file v263","oracle":"none","files":32,"entries":584,"warnings":1182,"rejected":5,"unreadable":0}
+{"time":"2026-12-20T10:22:26Z","commit":"5b12477b8ac0-dirty","kind":"escape-diff","corpus":"generated seed=default","oracle":"systemd 263","cases":20000,"differences":0}
+{"time":"2026-12-20T10:22:26Z","commit":"5b12477b8ac0-dirty","kind":"lex","corpus":"distro-units ubuntu-24.04","oracle":"none","files":319,"entries":3371,"warnings":0,"rejected":0,"unreadable":0}
+{"time":"2026-12-20T10:22:26Z","commit":"5b12477b8ac0-dirty","kind":"lex","corpus":"upstream-units-and-tests v263","oracle":"none","files":862,"entries":5895,"warnings":1007,"rejected":2,"unreadable":0}
+{"time":"2026-12-20T10:22:26Z","commit":"5b12477b8ac0-dirty","kind":"lex","corpus":"upstream-fuzz-unit-file v263","oracle":"none","files":32,"entries":584,"warnings":1182,"rejected":5,"unreadable":0}
+{"time":"2026-12-20T10:22:26Z","commit":"5b12477b8ac0-dirty","kind":"lex","corpus":"unit-corpus-2026-12-20 arch-rolling","oracle":"none","files":2235,"entries":26646,"warnings":0,"rejected":0,"unreadable":0}
+{"time":"2026-12-20T10:22:26Z","commit":"5b12477b8ac0-dirty","kind":"lex","corpus":"unit-corpus-2026-12-20 debian-sid","oracle":"none","files":3450,"entries":39917,"warnings":5,"rejected":0,"unreadable":0}
+{"time":"2026-12-20T10:22:26Z","commit":"5b12477b8ac0-dirty","kind":"lex","corpus":"unit-corpus-2026-12-20 debian-trixie","oracle":"none","files":2826,"entries":30903,"warnings":1,"rejected":0,"unreadable":0}
+{"time":"2026-12-20T10:22:26Z","commit":"5b12477b8ac0-dirty","kind":"lex","corpus":"unit-corpus-2026-12-20 fedora-rawhide","oracle":"none","files":3239,"entries":34063,"warnings":0,"rejected":0,"unreadable":0}
+{"time":"2026-12-20T10:22:26Z","commit":"5b12477b8ac0-dirty","kind":"lex","corpus":"unit-corpus-2026-12-20 gentoo-master","oracle":"none","files":394,"entries":3513,"warnings":10,"rejected":0,"unreadable":0}
+{"time":"2026-12-20T10:22:26Z","commit":"5b12477b8ac0-dirty","kind":"lex","corpus":"unit-corpus-2026-12-20 opensuse-tumbleweed","oracle":"none","files":2726,"entries":32151,"warnings":0,"rejected":0,"unreadable":0}
+{"time":"2026-12-20T10:22:26Z","commit":"5b12477b8ac0-dirty","kind":"lex","corpus":"unit-corpus-2026-12-20 systemd-v263","oracle":"none","files":771,"entries":5226,"warnings":1007,"rejected":1,"unreadable":0}
+{"time":"2026-12-20T10:22:26Z","commit":"5b12477b8ac0-dirty","kind":"lex","corpus":"unit-corpus-2026-12-20 ubuntu-noble","oracle":"none","files":2765,"entries":28999,"warnings":1,"rejected":0,"unreadable":0}
+{"time":"2026-12-20T10:22:26Z","commit":"5b12477b8ac0-dirty","kind":"lex","corpus":"unit-corpus-2026-12-20 ubuntu-resolute","oracle":"none","files":3302,"entries":36824,"warnings":5,"rejected":0,"unreadable":0}

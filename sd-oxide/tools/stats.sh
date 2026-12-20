@@ -11,6 +11,8 @@
 # Environment:
 #   SD_ORACLE_ESCAPE  systemd-escape to compare against (default: from $PATH)
 #   SD_ORACLE_CASES   cases per escape mode (default 5000)
+#   SD_CORPUS         unpacked unit file corpus (the directory holding
+#                     provenance.jsonl and blobs/); skipped if unset
 #   SD_REF            checkout of upstream systemd, for its unit corpora
 #                     (default: the repository root, which is upstream at v263)
 set -u
@@ -71,4 +73,30 @@ if [ -d "$ref" ]; then
     tag=$(cat "$ref/meson.version" 2>/dev/null || echo unknown); tag="v$tag"
     unit_files "$ref/units" "$ref/test" | lex_corpus "upstream-units-and-tests $tag"
     find "$ref/test/fuzz/fuzz-unit-file" -type f -print0 | lex_corpus "upstream-fuzz-unit-file $tag"
+fi
+
+# 3. Lexer over the collected distro corpus, one row per source and release.
+#    The corpus stores contents by hash, so lay each source out as a tree of
+#    symlinks first: the lexer takes the unit type from the file name.
+if [ -n "${SD_CORPUS:-}" ] && [ -f "$SD_CORPUS/provenance.jsonl" ]; then
+    tree=$(mktemp -d)
+    trap 'rm -rf "$tree"' EXIT
+    corpus_id=$(basename "$(cd "$SD_CORPUS" && pwd -P)")
+    [ -f "$SD_CORPUS/ID" ] && corpus_id=$(cat "$SD_CORPUS/ID")
+    python3 - "$SD_CORPUS" "$tree" <<'PY'
+import json, os, sys
+corpus, tree = os.path.abspath(sys.argv[1]), sys.argv[2]
+for line in open(os.path.join(corpus, "provenance.jsonl")):
+    row = json.loads(line)
+    if row.get("type") != "file":
+        continue  # symlink rows are aliases and .wants links, not content
+    rel = os.path.normpath("/" + row["path"]).lstrip("/")
+    dest = os.path.join(tree, "%s-%s" % (row["source"], row["release"]), row["package"], rel)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    if not os.path.lexists(dest):
+        os.symlink(os.path.join(corpus, "blobs", row["sha256"]), dest)
+PY
+    for dir in "$tree"/*/; do
+        unit_files "$dir" | lex_corpus "$corpus_id $(basename "$dir")"
+    done
 fi
