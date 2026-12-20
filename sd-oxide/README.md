@@ -14,7 +14,10 @@ for Rust" below.
 - `crates/sd-verified`: verified primitives that the other crates share,
   and nothing about unit files: byte strings (`bytes.rs`: compare, copy,
   append, search), ASCII classes, case and stripping (`ascii.rs`), hex
-  digits (`hex.rs`), `strtoull()` (`num.rs`) and UTF-8 (`utf8.rs`). Each
+  digits (`hex.rs`), `strtoull()` (`num.rs`) and UTF-8 (`utf8.rs`); and
+  for the public library SHA-256 (`sha256.rs`, follows
+  `src/fundamental/sha256.c`), HMAC-SHA256 (`hmac.rs`, follows
+  `src/basic/hmac.c`) and the pure part of sd-id128 (`id128.rs`). Each
   is written in `verus!` and proved once; each header says what is proved.
 - `crates/sd-unit-file`: library for the unit file syntax layer. Lexer
   (`lexer.rs`, follows `src/shared/conf-parser.c`), unit names: validation,
@@ -49,8 +52,15 @@ for Rust" below.
   upstream's names and prototypes, as a static library that systemd's own
   build can link in place of the C functions (`unit_name.rs` for
   `src/basic/unit-name.c`, `extract_word.rs` for
-  `src/basic/extract-word.c`). `cmem.rs` is the only module of the
-  workspace with `unsafe` code; see "The C interface" below.
+  `src/basic/extract-word.c`). `cmem.rs` is its only module with
+  `unsafe` code; see "The C interface" below.
+- `crates/libsystemd`: the start of a replacement for the public library
+  `libsystemd.so.0`: sd-daemon and sd-id128, under upstream's names,
+  prototypes and symbol versions. `daemon.rs` has the decisions, in
+  `verus!`; `sd_daemon.rs` and `sd_id128.rs` the exported functions;
+  `cabi.rs` and `sys.rs` are the two modules with `unsafe`, towards the C
+  caller and towards the C library; `variadic.c` has the three
+  printf-style functions. See "The public library" below.
 - `crates/sd-unit`: CLI. `sd-unit show FILE`, `sd-unit lex FILE...`,
   `sd-unit escape [-p] [-u] STRING...`, `sd-unit name NAME...`,
   `sd-unit unit-paths`, `sd-unit unit-files`, `sd-unit resolve NAME...`
@@ -69,6 +79,15 @@ for Rust" below.
   the units it loaded.
   It needs neither root nor a booted systemd; `build-unit-oracle.sh
   BUILD_DIR` builds it. The file's header has the protocol.
+  `libsystemd-driver.c` calls the functions of sd-daemon and sd-id128 as
+  told on stdin, with whichever `libsystemd.so.0` the dynamic linker
+  finds, for the differential tests of the library;
+  `libsystemd-example.c` is a small socket-activated service for
+  `tools/libsystemd-programs.py`.
+- `tools/build-libsystemd.sh`, `tools/check-libsystemd-abi.sh`,
+  `tools/libsystemd-programs.py`: build the Rust `libsystemd.so.0`,
+  compare its ELF interface with upstream's, and run real programs on
+  both.
 - `tools/convert-extract-word-test.py`: turns upstream's
   `src/test/test-extract-word.c` into `tests/extract_word_upstream.rs`.
 - `tools/convert-load-fragment-table.py`: turns the build's
@@ -189,8 +208,10 @@ which is the number `tools/progress.py` records.
 prototypes of v263's headers, so that systemd's own code and tests can run
 on them. It builds a static library.
 
-The rule for `unsafe`: it is in one module, `cmem.rs`, and nowhere else in
-the workspace. `sd-verified`, `sd-unit-file`, `sd-unit` and every test file
+The rule for `unsafe`: it is in the edge modules and nowhere else in the
+workspace. Here that is one module, `cmem.rs`; `crates/libsystemd` has
+two more, under the same rule ("The public library" below).
+`sd-verified`, `sd-unit-file`, `sd-unit` and every test file
 carry `#![forbid(unsafe_code)]`; `sd-oxide-ffi` denies it and `cmem.rs`
 alone allows it. In `cmem.rs` each unsafe operation is wrapped in a safe
 function whose types and run-time checks make it impossible to call
@@ -290,7 +311,17 @@ set):
   (`unit_name_from_path_instance()`, `unit_name_to_path()`) and slices
   (`slice_build_parent_slice()`, `slice_build_subslice()`,
   `slice_name_is_valid()`);
-- `src/basic/extract-word.c`: `extract_first_word()`.
+- `src/basic/extract-word.c`: `extract_first_word()`;
+- `src/libsystemd/sd-daemon/sd-daemon.c`: all 20 exported functions, and
+  `src/libsystemd/sd-id128/sd-id128.c`: all 12. These are the functions
+  of `crates/libsystemd`, linked into `libsystemd_static`, so the build's
+  `libsystemd.so.0` and `libsystemd-shared` both carry them, and PID 1,
+  `systemd-notify` and everything else in the tree calls the Rust. The
+  internal `id128_get_machine()`, `id128_get_machine_at()` and
+  `id128_get_boot()` stay C and call the swapped
+  `sd_id128_get_machine()`. `sd_notifyf()`, `sd_pid_notifyf()` and
+  `sd_pid_notifyf_with_fds()` are `variadic.c`: `vasprintf()` in C, the
+  rest in Rust.
 
 Ported but not swapped, and why:
 
@@ -319,7 +350,15 @@ else outside `sd-oxide/` does:
 - `src/basic/meson.build`: the cargo step, the object and `-DSD_OXIDE=1`
   for `libbasic`, all under the option;
 - `src/basic/unit-name.c`: four `#ifndef SD_OXIDE` ... `#endif` pairs;
-- `src/basic/extract-word.c`: one pair.
+- `src/basic/extract-word.c`: one pair;
+- `src/libsystemd/meson.build`: a second cargo step
+  (`tools/build-ffi-object.sh ... libsystemd`), its object,
+  `sd-oxide/crates/libsystemd/src/variadic.c` as a source and
+  `-DSD_OXIDE=1` for `libsystemd_static`, all under the option;
+- `src/libsystemd/sd-daemon/sd-daemon.c`: one pair around all of its
+  functions;
+- `src/libsystemd/sd-id128/sd-id128.c`: three pairs around its public
+  functions and the two static helpers of `sd_id128_get_invocation()`.
 
 What the swapped build was tested with, and how to repeat it: build two
 trees, `-Dsd-oxide=true` and without, both with `-Dtests=true`, run
@@ -465,6 +504,142 @@ port, in lines of code per function.
   runs `tools/verus.sh` and records `"verus":"ok N verified"` with
   Verus's own count, or `failed`; without it the row says `unchecked`.
 
+## The public library
+
+`crates/libsystemd` is a second track next to the service manager: a Rust
+replacement for the public library `libsystemd.so.0` of v263, API by API.
+It has sd-daemon and sd-id128: the 20 and the 12 functions that
+`src/libsystemd/libsystemd.sym` exports for them, each with upstream's
+name, prototype, behaviour and symbol version. The other 878 symbols
+(sd-bus, sd-event, sd-journal, sd-device, sd-login, sd-json, sd-varlink,
+sd-hwdb, sd-path) are not there.
+
+**The library is partial.** A program that needs any symbol outside
+sd-daemon and sd-id128 does not start with it, and it must not be
+installed in place of the real one. It is useful in two ways, and both
+are tested: programs that use only these two APIs run on it through
+`LD_LIBRARY_PATH`, and systemd's own build links the same Rust in place
+of its C functions (`-Dsd-oxide=true`, "Swapping C for Rust" above), in
+which case the library stays complete.
+
+    tools/build-libsystemd.sh                  # target/libsystemd/libsystemd.so.0
+    tools/check-libsystemd-abi.sh BUILD/libsystemd.so.0
+    cc prog.c -I ../src -L target/libsystemd -lsystemd
+    LD_LIBRARY_PATH=target/libsystemd ./prog
+
+`build-libsystemd.sh` builds the crate as a static library, compiles
+`variadic.c` with the system's `cc`, and links both with a version script
+that is upstream's `libsystemd.sym` with the symbols the library lacks
+taken out and nothing else changed, so each symbol has the version node
+it has upstream (`sd_notify@@LIBSYSTEMD_209`,
+`sd_pidfd_get_inode_id@@LIBSYSTEMD_258`) and all 44 nodes are defined.
+The SONAME is `libsystemd.so.0`. It needs libc and libgcc_s only.
+`check-libsystemd-abi.sh` compares SONAME, exported functions with their
+versions and the version nodes with those of a real v263 library using
+readelf.
+
+How it is built up:
+
+- `daemon.rs` (in `verus!`) and `sd_verified::id128`, `::sha256`,
+  `::hmac` hold everything that is a function of bytes: what
+  `$LISTEN_PID`, `$LISTEN_PIDFDID`, `$LISTEN_FDS`, `$LISTEN_FDNAMES`,
+  `$WATCHDOG_USEC` and `$WATCHDOG_PID` amount to, which address
+  `$NOTIFY_SOCKET` names, the control message of a notification, the
+  comparison of socket addresses, the formats of an ID. Verus proves
+  these cannot panic, and the properties in `docs/properties/daemon.md`
+  and `id128.md`. HMAC-SHA256 is a port into `sd-verified` and no new
+  dependency; for it and SHA-256 only the absence of panics is proved,
+  the values are tested (FIPS 180-4, RFC 4231, upstream's `test-sha256.c`
+  and `test-hmac.c`, and against v263 through the application-specific
+  IDs).
+- `sd_daemon.rs` and `sd_id128.rs` are the exported functions: `shim!`s
+  with safe bodies, outside `verus!`, that read the environment and
+  files, make the system calls and call the verified code. They are
+  tested, not proved.
+- `sys.rs` is the edge to the C library: `extern "C"` declarations written
+  by hand and one safe function around each call, whose argument types
+  (`Fd`, slices, `&CStr`, fixed-size arrays) leave no pointer or length
+  for the caller to get wrong. No crate is used for this: `rustix` covers
+  most of the calls but not `mq_getattr()`, `secure_getenv()`, the keyring
+  calls or a raw `getsockname()`, so `unsafe` would remain, and it would
+  add three crates to a library that every program links and to the Verus
+  run, which works without cargo. The declarations are those of Linux on
+  x86-64 and aarch64, and the crate refuses to build elsewhere. `statx()`
+  is used instead of `stat()` so that no `struct stat` layout is declared.
+- `cabi.rs` is the edge to the C caller: the argument types of the
+  `shim!`s (`OptStr`, `Out`, `OutBuf`, `OutNames`, `FdsPtr` with its
+  count, `SockAddrPtr` with its length, `PathPtr`), each a pointer that
+  only C can make, converted once to a slice, a `&CStr` or a typed
+  out-parameter. The helpers the functions end in are proved in `verus!`
+  over `external_body` primitives, as in `cmem.rs`
+  (`docs/properties/cabi.md`): an out-parameter is written only on
+  success, and `sd_listen_fds_with_names()` hands out all names or none.
+- `variadic.c`: `sd_notifyf()`, `sd_pid_notifyf()` and
+  `sd_pid_notifyf_with_fds()` take a `printf()` format and `...`. The
+  formatting is libc's `vasprintf()` in upstream, and has to be here. So
+  these three are a small C file: each formats the string and calls the
+  Rust function under `sd_pid_notify_with_fds()`. It is compiled by the
+  script above with `cc`, or by meson in the swapped build; no `cc` crate
+  and no `build.rs`. Rust could define them: not with the 1.85 that
+  upstream's `.clippy.toml` names as the minimum, but rustc 1.100 accepts a
+  C-variadic definition, as an `unsafe extern "C" fn` that passes its
+  `VaList` to `vasprintf()` in an `unsafe` block. That would trade the C
+  file for three unsafe functions and a newer compiler; it has not been
+  done.
+
+The rule for `unsafe` is the one of "The C interface": only in `cabi.rs`
+(18 blocks: reads of C strings and arrays the caller passed, writes
+through out-parameters, `malloc()`, `strdup()`-style copies and `free()`
+for the name list) and `sys.rs` (26 blocks, one or two per wrapped call),
+each block with a `// SAFETY:` comment, no `pub unsafe fn`, the crate
+denies `unsafe_code` and these two modules allow it, `daemon.rs` forbids
+it, and a `shim!` forbids it in its body.
+
+Tests (`SD_ORACLE_LIBSYSTEMD` names the directory of a real v263
+`libsystemd.so.0`, built without `-Dsd-oxide=true`; without it the
+differential tests are skipped, because a distribution's library of
+another version answers differently):
+
+- `tests/id128_differential.rs`, `tests/daemon_differential.rs`: the
+  same generated calls into upstream's library and into ours, through
+  `tools/oracle/libsystemd-driver.c`, one process per library: return
+  values, what is written through out-parameters and into buffers, which
+  variables are left in the environment, close-on-exec flags, and for the
+  notification functions the datagrams, descriptors and credentials that
+  arrive at a socket. Descriptors of every kind (files, FIFOs, sockets of
+  each family and type, message queues, pidfds), valid and invalid
+  environments, NULL where it may be passed. They build the library and
+  the driver themselves (`SD_OXIDE_LIBSYSTEMD` names a directory that has
+  both instead).
+- `tests/cabi.rs`: the argument types and the functions that make no
+  system call, from Rust. `tools/miri.sh` runs it under Miri. Miri cannot
+  run `sys.rs` (calls into the C library), so the system call wrappers
+  are covered by the differential tests only.
+- upstream's tests on the swapped build, next to the same tests on a
+  build without the option (`swap-tests` in the statistics): all of
+  `meson test`, which includes `test-daemon`, `test-id128`,
+  `test-libsystemd-sym` and everything that calls `sd_notify()` or reads
+  the machine ID. (`test-hmac` and `test-sha256` test upstream's C, which
+  is not swapped: other C code still calls it.) A build with
+  `-Db_sanitize=address` runs `test-daemon` and `test-id128`; in a
+  container without ptrace the leak checker has to be off
+  (`ASAN_OPTIONS=detect_leaks=0`).
+- `tools/libsystemd-programs.py REF_BUILD SWAPPED_BUILD`: real programs.
+  Upstream's example `man/id128-app-specific.c` and a small
+  socket-activated service (`tools/oracle/libsystemd-example.c`) linked
+  against the partial library alone and run with each library;
+  `systemd-notify` and `systemd-socket-activate` of the swapped build
+  next to those of the reference build, with a socket of the script as
+  `$NOTIFY_SOCKET`.
+
+Not covered: `sd_id128_get_machine()` with a machine ID present (the
+test machine has no `/etc/machine-id`, and the function reads no other
+path; what it does with the file's contents is `id128::read_contents()`,
+proved against its specification and unit-tested);
+`sd_id128_get_invocation()` from the kernel keyring; `sd_booted()` on a
+booted system; `AF_VSOCK` notification sockets beyond the parsing of the
+address; sending credentials for another process, which needs privilege.
+
 **The libsystemd track** has the same two numbers for a second, separate
 scope: the public library `libsystemd.so.0`. The summary prints them after
 the ones above, `tools/stats.sh` records them as a second `converted` row
@@ -509,7 +684,6 @@ and its port map is `port-map-libsystemd.tsv`, in the format of
   (`crates/libsystemd`) and the modules of the other crates that they
   name (`sd_verified::hex`), followed through those crates
   (`crate::bytes`). The levels are the ones above; the properties are
-  counted once, for all crates. Until the crate exists the figures are
-  zero.
+  counted once, for all crates.
 
 Licence: LGPL-2.1-or-later, see `LICENSE.LGPL2.1` at the repository root.

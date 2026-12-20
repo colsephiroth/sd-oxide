@@ -8,7 +8,8 @@ is upstream systemd at v263, kept unchanged as the read-only reference.
 `AGENTS.md` is upstream's guidance for patches to upstream's C code. It does
 not apply to work in `sd-oxide/`. Do not edit files outside `sd-oxide/` other
 than this one, with one exception: the build option `-Dsd-oxide=true`, which
-links the Rust of `sd-oxide/crates/sd-oxide-ffi` in place of C functions. For
+links the Rust of `sd-oxide/crates/sd-oxide-ffi` and of
+`sd-oxide/crates/libsystemd` in place of C functions. For
 it, and only as far as it needs, `meson_options.txt`, `meson.build` files and
 `#ifndef SD_OXIDE` guards around swapped C functions may change. Keep those
 changes minimal, never change what the build does with the option off, and
@@ -19,6 +20,10 @@ Rust").
 
 - Replace the service manager only: `systemd` (PID 1 and `--user`),
   `systemctl`, `systemd-run`, `systemd-analyze`.
+- A second track: the public library `libsystemd.so.0`, API by API
+  (`crates/libsystemd`; sd-daemon and sd-id128 so far). Same names,
+  prototypes, behaviour and symbol versions as 263. The library is partial
+  until every API is there; say so wherever it is described.
 - Compatibility reference: systemd 263. Where the docs and the implementation
   disagree, upstream's behavior wins.
 
@@ -38,15 +43,20 @@ Rust").
 - Dependencies: keep them few. Every crate that ends up in PID 1 has to be
   audited and packaged by distros. `rustix` and `zbus` are acceptable; justify
   anything else.
-- `unsafe`: only in `crates/sd-oxide-ffi/src/cmem.rs`, the edge to C. Every
-  other crate and every test file starts with `#![forbid(unsafe_code)]`
-  (`sd-oxide-ffi` denies it, and `cmem.rs` alone allows it). There, each
+- `unsafe`: only in the edge modules: `crates/sd-oxide-ffi/src/cmem.rs`
+  (C callers of the swapped functions), and in `crates/libsystemd`
+  `src/cabi.rs` (C callers of the library) and `src/sys.rs` (calls into the
+  C library, declared by hand). Every other crate and every test file
+  starts with `#![forbid(unsafe_code)]` (the two crates deny it, and those
+  modules alone allow it). There, each
   unsafe operation sits in a safe function whose types and checks make a
   wrong call impossible, each `unsafe` block has a `// SAFETY:` comment that
   names the invariant, and there is no `pub unsafe fn`. An exported C
   function is a `shim!` with a safe body; no pointer logic is written per
   function. A new primitive with an `external_body` contract gets a
-  `trusted` row in `docs/properties/cmem.md`.
+  `trusted` row in `docs/properties/cmem.md`, `cabi.md` or `sys.md`. A new
+  system call gets one safe wrapper in `sys.rs`, whose argument types leave
+  no pointer or length to the caller.
 - Manager code must not panic. Return errors, log, and carry on. The workspace
   lints deny `unwrap`, `expect` and `panic!` outside tests.
 
@@ -69,9 +79,21 @@ Run from `sd-oxide/`:
   `command.rs`). Must pass when that code changes.
   Then `sd-oxide-ffi` (`cmem.rs` and the verified ends of the shims).
   `VERUS` names the `verus` binary; see the README for the version.
-- `tools/miri.sh`: the tests of `sd-oxide-ffi` under Miri with its leak
-  checker. Must pass when `cmem.rs` or a shim changes. It needs a nightly
-  toolchain; the head of the script says where it looks.
+  Then `libsystemd` (`daemon.rs`, the verified ends of `cabi.rs`).
+- `tools/miri.sh`: the tests of `sd-oxide-ffi` and `tests/cabi.rs` of
+  `libsystemd` under Miri with its leak checker. Must pass when `cmem.rs`,
+  `cabi.rs` or a shim changes. It needs a nightly toolchain; the head of
+  the script says where it looks. It cannot run `sys.rs`.
+- `tools/build-libsystemd.sh`: builds the Rust `libsystemd.so.0` into
+  `target/libsystemd/`; it fails unless the exported symbols are those of
+  `tools/libsystemd-symbols.sh --public`.
+  `tools/check-libsystemd-abi.sh BUILD/libsystemd.so.0` compares SONAME,
+  symbol versions and version nodes with a real 263 library.
+  `SD_ORACLE_LIBSYSTEMD=BUILD` (a build of this tree without
+  `-Dsd-oxide=true`) makes `cargo test` run `id128_differential` and
+  `daemon_differential` against it, and `tools/stats.sh` record them.
+  `tools/libsystemd-programs.py REF_BUILD SWAPPED_BUILD` runs real programs
+  on both.
 - `tools/oracle/build-unit-oracle.sh BUILD_DIR`: builds
   `sd-oxide-unit-oracle`, a 263 manager in test mode that expands specifiers,
   dumps units and serves `systemctl show` on request, for `SD_ORACLE_UNIT`.
@@ -96,8 +118,8 @@ Run from `sd-oxide/`:
   to the same in a tree without the option; `SD_SWAP_BUILD_ON` and
   `SD_SWAP_BUILD_OFF` make `tools/stats.sh` record both. Use build
   directories of their own. Never reconfigure or rebuild the one that holds
-  the 263 oracles. A function is swapped by a `shim!` in `sd-oxide-ffi` plus
-  an `#ifndef SD_OXIDE` guard around its C definition; `tools/progress.py
+  the 263 oracles. A function is swapped by a `shim!` in `sd-oxide-ffi` or
+  `libsystemd` plus an `#ifndef SD_OXIDE` guard around its C definition; `tools/progress.py
   --check` fails unless the two sets agree.
 - `tools/stats.sh`: appends this run's numbers to `stats/history.jsonl`. Run it
   when a change affects results, and commit the new lines with the change.
