@@ -820,7 +820,7 @@ fn oct3(s: &[u8], i: usize) -> (r: Option<u32>)
 }
 
 /// `unichar_is_valid()`.
-fn unichar_is_valid(ch: u32) -> (r: bool)
+pub(crate) fn unichar_is_valid(ch: u32) -> (r: bool)
     ensures
         r == unichar_valid_spec(ch),
 {
