@@ -11,6 +11,8 @@ pub mod facts;
 pub mod lexer;
 pub mod lookup;
 pub mod resolve;
+pub mod settings;
+pub mod settings_table;
 pub mod specifier;
 pub mod name;
 pub mod parse;

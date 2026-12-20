@@ -1,0 +1,1171 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! Differential test for typed settings: unit files go through a systemd
+//! v263 manager and through `settings::load()`, and what each makes of them
+//! must agree.
+//!
+//! The manager is the unit oracle (`tools/oracle/unit-oracle.c`), a real
+//! v263 `Manager` in test mode. It is asked in four ways:
+//!
+//! - `systemctl show`: the oracle's `serve` command opens the manager's
+//!   private bus socket, and v263's own `systemctl --user show` asks it for
+//!   every property. The lines of the properties `Unit::show()` covers
+//!   must be the same, `LoadState` included.
+//! - `deps`: the dependencies and mount requirements that come from the
+//!   unit's files, which `systemctl show` cannot tell from the default ones.
+//! - `conditions`: `Condition…=` and `Assert…=`, which `systemctl show`
+//!   does not print.
+//! - `systemd-analyze verify`, v263's own: the (file, line) pairs it
+//!   complains about must be the ones we have a diagnostic for, for the
+//!   lines that assign a covered setting or that the lexer rejects.
+//!
+//! Each manager is asked once as the system and once as the user manager.
+//!
+//! Environment:
+//! - `SD_ORACLE_UNIT`, `SD_ORACLE_SYSTEMCTL`, `SD_ORACLE_ANALYZE`: the
+//!   oracle binary (`tools/oracle/build-unit-oracle.sh`) and v263's
+//!   `systemctl` and `systemd-analyze`. The tests are skipped unless all
+//!   three are set.
+//! - `SD_CORPUS`: an unpacked unit file corpus (the directory holding
+//!   `provenance.jsonl` and `blobs/`). Skipped when unset.
+//! - `SD_ORACLE_CASES`: generated units (default 3000).
+//! - `SD_ORACLE_SEED`: PRNG seed.
+//! - `SD_ORACLE_SKIP=1`: skip.
+//! - `SD_SETTINGS_FAILURES`: a file to write every difference to (the test
+//!   itself prints the first 40). `SD_SETTINGS_KEEP=1` keeps the scratch
+//!   directories.
+//!
+//! `planted_bugs_are_noticed` runs the comparison with our result changed
+//! in one way at a time (see `mutate()`), and fails unless every such bug
+//! shows up as a difference.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+
+mod common;
+
+use common::{report, Rng};
+use sd_unit_file::lexer::{lex, Sections};
+use sd_unit_file::lookup::{LookupPaths, UnitFiles};
+use sd_unit_file::resolve::Scope;
+use sd_unit_file::settings::{self, covers, Unit};
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::{OsStr, OsString};
+use std::fmt::Write as _;
+use std::io::{BufRead, BufReader, Write as _};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+fn hex(b: &[u8]) -> String {
+    if b.is_empty() {
+        return "-".to_owned();
+    }
+    b.iter().fold(String::new(), |mut s, c| {
+        let _ = write!(s, "{c:02x}");
+        s
+    })
+}
+
+fn unhex(s: &str) -> Vec<u8> {
+    if s == "-" {
+        return Vec::new();
+    }
+    (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
+}
+
+fn lossy(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).into_owned()
+}
+
+struct Tools {
+    oracle: OsString,
+    systemctl: OsString,
+    analyze: OsString,
+}
+
+fn tools() -> Option<Tools> {
+    if std::env::var_os("SD_ORACLE_SKIP").is_some() {
+        eprintln!("SD_ORACLE_SKIP set, not comparing typed settings");
+        return None;
+    }
+    let get = |name: &str| {
+        let v = std::env::var_os(name);
+        if v.is_none() {
+            eprintln!("{name} not set, not comparing typed settings");
+        }
+        v
+    };
+    Some(Tools { oracle: get("SD_ORACLE_UNIT")?, systemctl: get("SD_ORACLE_SYSTEMCTL")?, analyze: get("SD_ORACLE_ANALYZE")? })
+}
+
+type Env = BTreeMap<String, Vec<u8>>;
+
+/// A scratch directory. Its path has to be short: the manager's socket is
+/// below it, and a socket address holds 108 bytes.
+struct Scratch {
+    dir: PathBuf,
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if std::env::var_os("SD_SETTINGS_KEEP").is_some() {
+            return;
+        }
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl Scratch {
+    fn new(tag: &str) -> Scratch {
+        let dir = std::env::temp_dir().join(format!("sdox-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        assert!(dir.as_os_str().len() < 60, "temporary directory {dir:?} is too long for a socket below it");
+        Scratch { dir }
+    }
+}
+
+/// One directory of unit files and the environment the managers run in.
+struct World {
+    units: PathBuf,
+    env: Env,
+}
+
+impl World {
+    fn new(dir: &Path) -> World {
+        let units = dir.join("units");
+        let runtime = dir.join("rt");
+        std::fs::create_dir_all(&units).unwrap();
+        std::fs::create_dir_all(runtime.join("systemd")).unwrap();
+        let mut env = Env::new();
+        env.insert("SYSTEMD_UNIT_PATH".to_owned(), units.clone().into_os_string().into_vec());
+        env.insert("XDG_RUNTIME_DIR".to_owned(), runtime.into_os_string().into_vec());
+        if let Some(home) = std::env::var_os("HOME") {
+            env.insert("HOME".to_owned(), home.into_vec());
+        }
+        World { units, env }
+    }
+
+    fn write(&self, rel: &str, contents: &[u8]) {
+        let p = self.units.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, contents).unwrap();
+    }
+
+    fn files(&self, scope: Scope) -> UnitFiles {
+        let input = LookupPaths::input_with(scope, None, |name| self.env.get(name).cloned()).unwrap();
+        UnitFiles::load(&LookupPaths::new(&input).unwrap())
+    }
+
+    fn command(&self, bin: &OsStr) -> Command {
+        let mut cmd = Command::new(bin);
+        cmd.env_clear();
+        for (k, v) in &self.env {
+            cmd.env(k, OsStr::from_bytes(v));
+        }
+        cmd
+    }
+}
+
+/// A running oracle.
+struct Session {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+    runtime: Vec<u8>,
+}
+
+impl Session {
+    fn start(tools: &Tools, world: &World, scope: Scope) -> Session {
+        let mut child = world
+            .command(&tools.oracle)
+            .arg(if scope == Scope::System { "--system" } else { "--user" })
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap_or_else(|e| panic!("cannot run oracle {}: {e}", tools.oracle.to_string_lossy()));
+        let stdin = child.stdin.take().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        // A socket directory of its own, so that managers of one world
+        // can run side by side.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let runtime = world.units.parent().unwrap().join(format!("s{n}"));
+        std::fs::create_dir_all(runtime.join("systemd")).unwrap();
+        let mut s = Session { child, stdin, stdout, runtime: runtime.into_os_string().into_vec() };
+        // unit_patch_contexts() asks whether the manager knows these two.
+        s.load(b"tmp.mount");
+        s.load(b"var.mount");
+        s
+    }
+
+    fn line(&mut self) -> String {
+        let mut l = String::new();
+        assert!(self.stdout.read_line(&mut l).unwrap() > 0, "oracle ended early");
+        l.truncate(l.trim_end_matches('\n').len());
+        l
+    }
+
+    /// `load NAME`: `None`, or the `errno` the manager refuses the name with.
+    fn load(&mut self, name: &[u8]) -> Option<u32> {
+        writeln!(self.stdin, "load {}", hex(name)).unwrap();
+        match self.line().split_once(' ') {
+            Some(("ok", _)) => None,
+            Some(("err", e)) => Some(e.parse().unwrap()),
+            other => panic!("oracle answered {other:?}"),
+        }
+    }
+
+    /// A command that answers with lines up to a ".".
+    fn block(&mut self, cmd: &str) -> Vec<String> {
+        writeln!(self.stdin, "{cmd}").unwrap();
+        let mut lines = Vec::new();
+        loop {
+            let l = self.line();
+            if l == "." || l == "nounit" {
+                return lines;
+            }
+            lines.push(l);
+        }
+    }
+
+    /// `systemctl show` for `names`: the lines of each unit.
+    fn show(&mut self, tools: &Tools, names: &[Vec<u8>]) -> Vec<Vec<(String, Vec<u8>)>> {
+        writeln!(self.stdin, "serve {}", hex(&self.runtime)).unwrap();
+        assert_eq!(self.line(), "ok -", "the oracle cannot listen on its private socket");
+        let out = Command::new(&tools.systemctl)
+            .env_clear()
+            .env("XDG_RUNTIME_DIR", OsStr::from_bytes(&self.runtime))
+            .args(["--user", "show", "--no-pager", "--"])
+            .args(names.iter().map(|n| OsStr::from_bytes(n)))
+            .output()
+            .unwrap_or_else(|e| panic!("cannot run {}: {e}", tools.systemctl.to_string_lossy()));
+        assert!(out.status.success(), "systemctl show failed: {}", lossy(&out.stderr));
+        let mut units = vec![Vec::new()];
+        for l in out.stdout.split(|&c| c == b'\n') {
+            if l.is_empty() {
+                units.push(Vec::new());
+                continue;
+            }
+            // "Name=value"; anything else is the rest of a value with a
+            // newline in it.
+            let name = l.iter().take_while(|c| c.is_ascii_alphanumeric()).count();
+            let unit: &mut Vec<(String, Vec<u8>)> = units.last_mut().unwrap();
+            if name > 0 && l[0].is_ascii_uppercase() && l.get(name) == Some(&b'=') {
+                unit.push((lossy(&l[..name]), l[name + 1..].to_vec()));
+            } else if let Some((_, value)) = unit.last_mut() {
+                value.push(b'\n');
+                value.extend_from_slice(l);
+            }
+        }
+        while units.last().is_some_and(Vec::is_empty) {
+            units.pop();
+        }
+        assert_eq!(units.len(), names.len(), "systemctl show printed another number of units than asked for");
+        units
+    }
+
+    fn finish(mut self) {
+        drop(self.stdin);
+        assert!(self.child.wait().unwrap().success(), "oracle failed");
+        let _ = std::fs::remove_dir_all(OsStr::from_bytes(&self.runtime));
+    }
+}
+
+/// The (file, line) pairs `systemd-analyze verify` logs about.
+fn analyze(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>]) -> BTreeSet<(PathBuf, u32)> {
+    let mut found = BTreeSet::new();
+    for batch in names.chunks(40) {
+        let mut cmd = world.command(&tools.analyze);
+        cmd.args(["verify", "--man=no"]);
+        if scope != Scope::System {
+            cmd.arg("--user");
+        }
+        cmd.arg("--").args(batch.iter().map(|n| OsStr::from_bytes(n)));
+        let out = cmd.output().unwrap_or_else(|e| panic!("cannot run {}: {e}", tools.analyze.to_string_lossy()));
+        for l in out.stderr.split(|&c| c == b'\n') {
+            // "/path/to/file:LINE: message"
+            if l.first() != Some(&b'/') {
+                continue;
+            }
+            let Some(colon) = l.iter().position(|&c| c == b':') else {
+                continue;
+            };
+            let rest = &l[colon + 1..];
+            let digits = rest.iter().take_while(|c| c.is_ascii_digit()).count();
+            if digits == 0 || !rest[digits..].starts_with(b": ") {
+                continue;
+            }
+            let line = std::str::from_utf8(&rest[..digits]).unwrap().parse().unwrap();
+            found.insert((PathBuf::from(OsString::from_vec(l[..colon].to_vec())), line));
+        }
+    }
+    found
+}
+
+/// Whether upstream adds a dependency like this one without a unit file
+/// asking for it by name.
+fn implied(kind: &str, name: &str, triggers: &[&str]) -> bool {
+    // A timer, path or socket unit and the unit it starts.
+    if matches!(kind, "Triggers" | "Before" | "References") && triggers.contains(&name) {
+        return true;
+    }
+    match kind {
+        "RequiresMountsFor" | "WantsMountsFor" => true,
+        "After" | "Requires" | "Wants" | "References" => {
+            name.ends_with(".slice")
+                || name.ends_with(".mount")
+                || name.starts_with("systemd-journald")
+                || matches!(
+                    name,
+                    "systemd-journald.socket"
+                        | "systemd-tmpfiles-setup.service"
+                        | "systemd-remount-fs.service"
+                        | "systemd-udevd.service"
+                        | "systemd-ptybrokerd.socket"
+                        | "dbus.socket"
+                        | "systemd-oomd.service"
+                        | "modprobe@loop.service"
+                        | "modprobe@dm_mod.service"
+                        | "modprobe@dm_verity.service"
+                )
+        }
+        _ => false,
+    }
+}
+
+/// Settings that are not covered but change a property that is: the key,
+/// and the properties that are then left out of the comparison for the
+/// unit.
+const INTERFERENCE: &[(&str, &[&str])] = &[
+    // exec_context_has_credentials() makes Type= default to exec.
+    ("SetCredential", &["Type"]),
+    ("SetCredentialEncrypted", &["Type"]),
+];
+
+/// The properties not to compare for `unit`, by `INTERFERENCE`.
+fn interference(unit: &Unit) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    for file in unit.fragment.iter().chain(&unit.dropins) {
+        let Ok(data) = std::fs::read(file) else {
+            continue;
+        };
+        for e in lex(&data, Sections::Any).entries {
+            for (key, props) in INTERFERENCE {
+                if e.key == *key {
+                    out.extend(props.iter().copied());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// What the comparison found.
+#[derive(Default)]
+struct Tally {
+    units: usize,
+    properties: usize,
+    dependencies: usize,
+    conditions: usize,
+    diagnostics: usize,
+    /// How upstream left the units: `loaded`, `bad-setting`, ...
+    states: BTreeMap<String, usize>,
+    /// Assignments of covered settings in the compared units, per key.
+    keys: BTreeMap<String, usize>,
+    failures: Vec<String>,
+}
+
+impl Tally {
+    fn add(&mut self, other: Tally) {
+        self.units += other.units;
+        self.properties += other.properties;
+        self.dependencies += other.dependencies;
+        self.conditions += other.conditions;
+        self.diagnostics += other.diagnostics;
+        for (k, v) in other.states {
+            *self.states.entry(k).or_default() += v;
+        }
+        for (k, v) in other.keys {
+            *self.keys.entry(k).or_default() += v;
+        }
+        self.failures.extend(other.failures);
+    }
+}
+
+/// Our result with a bug planted, to see that the comparison notices.
+fn mutate(unit: &mut Unit, what: &str) {
+    match what {
+        // A time span off by a microsecond.
+        "usec" => {
+            for v in unit.values.values_mut() {
+                if let settings::Value::Usec(u) = v {
+                    if *u != u64::MAX && *u != 0 {
+                        *u += 1;
+                    }
+                }
+            }
+        }
+        // A boolean read the wrong way round.
+        "bool" => {
+            if let Some(settings::Value::Bool(b)) = unit.values.get_mut("RemainAfterExit") {
+                *b = !*b;
+            }
+        }
+        // The last dependency forgotten.
+        "dep" => {
+            unit.dependencies.pop();
+        }
+        // The "-" prefix of commands not seen.
+        "exec" => {
+            for c in unit.commands.values_mut().flatten() {
+                c.ignore_failure = false;
+            }
+        }
+        // Negation of conditions lost.
+        "condition" => {
+            for c in &mut unit.conditions {
+                c.negate = false;
+            }
+        }
+        // A warning less.
+        "diagnostic" => {
+            unit.diagnostics.pop();
+        }
+        // A unit that is refused taken for a good one.
+        "state" => unit.load_state = settings::LoadState::Loaded,
+        // The last word of Environment= dropped.
+        "environment" => {
+            if let Some(settings::Value::Strv(l)) = unit.values.get_mut("Environment") {
+                l.pop();
+            }
+        }
+        other => panic!("{other} is not a mutation"),
+    }
+}
+
+/// Compares what both sides make of `names` in `world`.
+fn compare(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>], mutation: Option<&str>) -> Tally {
+    let mut tally = Tally::default();
+    let scope_name = if scope == Scope::System { "system" } else { "user" };
+    let files = world.files(scope);
+    let getenv = |name: &str| world.env.get(name).cloned();
+
+    let mut session = Session::start(tools, world, scope);
+    let mut theirs = Vec::new();
+    for name in names {
+        let refused = session.load(name);
+        let (deps, conditions) = match refused {
+            Some(_) => (Vec::new(), Vec::new()),
+            None => (session.block("deps"), session.block("conditions")),
+        };
+        theirs.push((refused, deps, conditions));
+    }
+    let loadable: Vec<Vec<u8>> = names.iter().zip(&theirs).filter(|(_, t)| t.0.is_none()).map(|(n, _)| n.clone()).collect();
+    let mut shown = Vec::new();
+    for batch in loadable.chunks(50) {
+        shown.extend(session.show(tools, batch));
+    }
+    session.finish();
+    let mut shown = shown.into_iter();
+    let complaints = analyze(tools, world, scope, &loadable);
+
+    for (name, (refused, deps, conditions)) in names.iter().zip(theirs) {
+        tally.units += 1;
+        let mut fail = |what: &str, theirs: &dyn std::fmt::Debug, ours: &dyn std::fmt::Debug| {
+            tally.failures.push(format!(
+                "{scope_name} manager, {} in {}: {what}\n    upstream: {theirs:?}\n    ours:     {ours:?}",
+                lossy(name),
+                world.units.display()
+            ));
+        };
+        let ours = settings::load(&files, scope, name, &getenv);
+        let mut ours = match (ours, refused) {
+            (Err(_), Some(_)) => {
+                *tally.states.entry("refused name".to_owned()).or_default() += 1;
+                continue;
+            }
+            (Ok(u), None) => u,
+            (ours, refused) => {
+                fail("loading", &refused, &ours.map(|u| u.load_state));
+                continue;
+            }
+        };
+        if let Some(what) = mutation {
+            mutate(&mut ours, what);
+        }
+
+        // Two services may not have the same BusName=: the second one
+        // fails to load, whatever its files say. Which one is second is
+        // the manager's affair, so ask a manager that has only this unit.
+        let state_of = |lines: &[(String, Vec<u8>)]| lines.iter().find(|(n, _)| n == "LoadState").map_or_else(String::new, |(_, v)| lossy(v));
+        if names.len() > 1 && ours.values.contains_key("BusName") && ours.load_state.as_str() != "error" {
+            let theirs_state = shown.as_slice().first().map(|l| state_of(l));
+            if theirs_state.as_deref() == Some("error") {
+                shown.next();
+                tally.units -= 1;
+                tally.add(compare(tools, world, scope, std::slice::from_ref(name), mutation));
+                continue;
+            }
+        }
+
+        // Properties.
+        let theirs: Vec<(String, Vec<u8>)> = shown.next().unwrap();
+        let state = state_of(&theirs);
+        *tally.states.entry(state).or_default() += 1;
+        // The units the manager makes itself (-.slice, -.mount, init.scope)
+        // are not what their files say.
+        if theirs.iter().any(|(n, v)| n == "Perpetual" && v == b"yes") {
+            *tally.states.entry("perpetual, not compared".to_owned()).or_default() += 1;
+            continue;
+        }
+        let ty = name.rsplit(|&c| c == b'.').next().unwrap_or_default();
+        let interfering = interference(&ours);
+        let our_lines = ours.show();
+        for prop in Unit::shown_properties(name) {
+            // Whether a unit of these types loads is decided by their own
+            // sections, which are not covered. Nor is what they are
+            // called without a Description=.
+            if !matches!(ty, b"service" | b"target" | b"scope")
+                && (prop == "LoadState" || (prop == "Description" && !ours.values.contains_key("Description")))
+            {
+                continue;
+            }
+            if interfering.contains(&prop.as_str()) {
+                continue;
+            }
+            let pick = |lines: &[(String, Vec<u8>)]| -> Vec<String> {
+                lines.iter().filter(|(n, _)| *n == prop).map(|(_, v)| lossy(v)).collect()
+            };
+            let (t, o) = (pick(&theirs), pick(&our_lines));
+            // Without a setting, these are what the manager itself runs with.
+            if o.is_empty() && matches!(prop.as_str(), "Nice" | "OOMScoreAdjust" | "IOSchedulingClass" | "IOSchedulingPriority") {
+                continue;
+            }
+            tally.properties += 1;
+            if t != o {
+                fail(&prop, &t, &o);
+            }
+        }
+
+        // Dependencies and mount requirements from the unit's files.
+        let mut t: Vec<(String, String)> =
+            deps.iter().map(|l| l.split_once(' ').map(|(k, n)| (k.to_owned(), lossy(&unhex(n)))).unwrap()).collect();
+        let mut o: Vec<(String, String)> = ours
+            .dependencies
+            .iter()
+            .chain(&ours.mounts_for)
+            .map(|(k, n)| ((*k).to_owned(), lossy(n)))
+            .collect();
+        t.sort();
+        o.sort();
+        tally.dependencies += o.len();
+        // Everything we read must be there. Upstream files more under the
+        // same origin: the unit's slice, the mount units of the paths it
+        // needs, and what its execution settings imply
+        // (unit_add_exec_dependencies()). Which of those there are depends
+        // on what else the manager has loaded.
+        let missing: Vec<&(String, String)> = o.iter().filter(|x| !t.contains(x)).collect();
+        let triggers: Vec<&str> = t.iter().filter(|x| x.0 == "Triggers").map(|x| x.1.as_str()).collect();
+        let extra: Vec<&(String, String)> = t.iter().filter(|x| !o.contains(x) && !implied(&x.0, &x.1, &triggers)).collect();
+        if !missing.is_empty() || !extra.is_empty() {
+            fail("dependencies (only on one side)", &extra, &missing);
+        }
+
+        // Conditions and asserts.
+        let ours_conditions: Vec<String> = [("Condition", &ours.conditions), ("Assert", &ours.asserts)]
+            .iter()
+            .flat_map(|(prefix, list)| {
+                list.iter().map(move |c| {
+                    format!("{prefix} Condition{} {} {} {}", c.kind, u8::from(c.trigger), u8::from(c.negate), hex(&c.parameter))
+                })
+            })
+            .collect();
+        tally.conditions += conditions.len();
+        if conditions != ours_conditions {
+            let readable = |l: &[String]| -> Vec<String> {
+                l.iter()
+                    .map(|l| match l.rsplit_once(' ') {
+                        Some((head, p)) => format!("{head} {}", lossy(&unhex(p))),
+                        None => l.clone(),
+                    })
+                    .collect()
+            };
+            fail("conditions", &readable(&conditions), &readable(&ours_conditions));
+        }
+
+        // Diagnostics, for the files of this unit.
+        let mut unit_files: Vec<PathBuf> = ours.fragment.iter().cloned().collect();
+        unit_files.extend(ours.dropins.iter().cloned());
+        let mut t: BTreeSet<(PathBuf, u32)> = BTreeSet::new();
+        for file in &unit_files {
+            let Ok(data) = std::fs::read(file) else {
+                continue;
+            };
+            // Which setting a line assigns.
+            let lexed = lex(&data, Sections::Any);
+            let mut covered: BTreeMap<u32, bool> = BTreeMap::new();
+            for e in &lexed.entries {
+                let c = covers(&e.section, &e.key);
+                if c == Some(true) {
+                    *tally.keys.entry(format!("[{}] {}", e.section, e.key)).or_default() += 1;
+                }
+                covered.insert(e.line, c != Some(false));
+            }
+            for (f, line) in complaints.iter().filter(|(f, _)| f == file) {
+                if covered.get(line).copied().unwrap_or(true) {
+                    t.insert((f.clone(), *line));
+                }
+            }
+        }
+        let o: BTreeSet<(PathBuf, u32)> = ours.diagnostics.iter().map(|d| (d.file.clone(), d.line)).collect();
+        tally.diagnostics += t.len();
+        if t != o {
+            let messages: Vec<String> = ours
+                .diagnostics
+                .iter()
+                .filter(|d| !t.contains(&(d.file.clone(), d.line)))
+                .map(|d| format!("{}:{}: {}", d.file.display(), d.line, d.message))
+                .collect();
+            fail(
+                "diagnostics (only on one side)",
+                &t.difference(&o).collect::<Vec<_>>(),
+                &(o.difference(&t).collect::<Vec<_>>(), messages),
+            );
+        }
+    }
+    tally
+}
+
+// ---------------------------------------------------------------------------
+// Generated unit files.
+// ---------------------------------------------------------------------------
+
+const BOOLS: &[&str] = &["yes", "no", "true", "false", "1", "0", "on", "off", "y", "n", "t", "f", "YES", "", "maybe", "2", " yes"];
+const SECS: &[&str] = &[
+    "5", "5s", "1min 30s", "infinity", "0", "500ms", "1.5", "2h", "bogus", "-1", "1y", "18446744073709551615", "1us", "3 m",
+    "1.5.5", "", "90", "0.000001", "1h 2min 3s 4ms 5us", "5 s", "12month", "1.", ".5", "1e3", "18446744073709551615us",
+    "18446744073709551614us", "5sec", "5  min", "0x10", "+5",
+];
+const NUMBERS: &[&str] =
+    &["0", "1", "5", "255", "256", "4294967295", "4294967296", "-1", "0x10", "010", "abc", "+5", " 7", "", "7 ", "1.5", "99999999999999999999"];
+const MODES: &[&str] = &["0644", "755", "7777", "8", "10000", "abc", "", "0", "0o755", "-1", "07777", "017777"];
+const SIGNALS: &[&str] = &[
+    "SIGTERM", "TERM", "15", "RTMIN+3", "SIGRTMAX-1", "0", "65", "64", "bogus", "sigterm", "SIGRTMIN", "RTMAX", "RTMIN+31",
+    "RTMAX-31", "RTMIN-1", "SIGIOT", "POLL", "CLD", "", "9", "SIGSIG", "RTMIN+", "+15", " 15",
+];
+const TEXTS: &[&str] = &[
+    "Some thing", "%n", "%i and %p", "100%%", "%z", "a\\x20b", "", "\"quoted\"", "tab\there", "\u{e9}t\u{e9}", "%N %I %j %J %f", "%t/x %S %C %L %E",
+    "%h %u %U", "trailing %", "x\u{7}y", "a  b", "'single'", "%H %m %b %v", "%%n", "back\\slash",
+];
+const PATHS: &[&str] = &[
+    "/abs/path", "relative", "/a/../b", "/a//b/", "%t/x", "-/x", "~", "", "/var/run/x.pid", "/", "/a/./b", "/run/%n.pid", "/x y", "-",
+    "-~", "/%i", "x.pid", "/tmp/", "/var/", "%S/x", "/a/b/..", "-relative", "/home/user", "\"/quoted\"",
+];
+const NAMES: &[&str] = &[
+    "a.service", "b.target", "foo@.service", "foo@x.service", "c.socket", "bad name", "%i.service", "%p@%i.service", "%n", "nosuffix",
+    "x.device", "a.mount", "tmp.mount", "\"q.service\"", "d.service", "e@%i.target", "%N.target", "foo@%n.service", "sub-%p.slice", "/abs",
+    "a.service.d", "x.bogus", "-.mount", "%j.timer", "%%.service",
+];
+const EXECS: &[&str] = &[
+    "/bin/true", "/bin/echo a b", "-/bin/false", "@/bin/sh sh -c 'exit 0'", "+/bin/id", "!/bin/id", "!!/bin/id", ":/bin/echo $HOME",
+    "|echo hi", "-@:+/bin/x arg", "relative arg", "/bin/a ; /bin/b", "/bin/a \\; b", "/bin/a;", ";", "", "/bin/echo \"quoted arg\" 'single'",
+    "/bin/echo %n %i %%", "/bin/echo \"unterminated", "/bin/echo a\\x20b \\n", "/dir/ arg", "/bin/a ; ; /bin/b", "-", "@", "@/bin/x",
+    "/bin/%i", "%z/bin", "/bin/echo ${VAR} $VAR $$", "  /bin/spaces  a  ", "/bin/a ;/bin/b", "/bin/a ; -/bin/b x ; +/bin/c", "|", "-|false",
+    "/bin/echo \\", "/bin/../bin/x", "//bin//x", "/bin/echo \\x", "!!!/bin/x", "+-/bin/x", "-+!/bin/x", "/bin/echo ';' x", "/a/b/c.d %%s",
+    "echo", ".", "..", "a/b", "/bin/echo caf\u{e9}", "/bin/echo \"a;b\" ;",
+];
+const ENVS: &[&str] = &[
+    "A=b", "\"A=b c\"", "'X=1' Y=2", "bad", "=x", "A=%n", "1A=x", "\"unterminated", "A=1 A=2", "B=", "A_B=c\\x20d", "A=\\n", "a-b=c",
+    "\"A=multi word\" \"B=%i\"", "", "Z=%z", "LONG=%t/%n", "C='q \"x\"'", "A=$B", "A=caf\u{e9}", "\"E=a\\nb\"", "A=b;c",
+];
+const USERS: &[&str] = &[
+    "root", "nobody", "0", "65535", "bad name", "-1", "foo:bar", "%u", "", "daemon", "1000", "x/y", "4294967295", "user.name", "-x", ".", "..", "1x",
+    "%i", " lead", "\u{e9}", "65534", "%U", "007",
+];
+const STDIO_IN: &[&str] = &[
+    "null", "tty", "tty-force", "tty-fail", "tty-graceful", "socket", "data", "fd:name", "fd:", "file:/x", "file:rel", "bogus", "", "fd:%n", "fd:a:b",
+    "broker", "file:/a/../b", "journal",
+];
+const STDIO_OUT: &[&str] = &[
+    "inherit", "null", "tty", "kmsg", "kmsg+console", "journal", "journal+console", "socket", "fd:name", "file:/x", "append:/x", "truncate:/x",
+    "syslog", "syslog+console", "bogus", "", "file:rel", "fd:", "append:%t/log", "fd:bad:name", "broker", "file:/a/..",
+];
+const CONDITIONS: &[&str] = &[
+    "/some/path", "!/some/path", "|/some/path", "|!/some/path", "!|/x", "relative", "", "/a/../b", "%t/x", "| /x", "! /x", "vm", "!container",
+    "x86-64", "|!arm", " |x", "/x y", "%z", "ac", ">=5.0", "debug", "/%i", "||x", "!!x",
+];
+const URLS: &[&str] = &[
+    "man:foo(1)", "http://example.com/", "https://example.com/a?b", "bogus", "file:/x", "info:x", "man:", "ftp://x", "\"man:a b\"",
+    "man:foo(1) http://x/ bad", "", "%n", "man:%p(8)", "http://caf\u{e9}/", "'https://x/y z'",
+];
+
+fn pick<'a>(rng: &mut Rng, pool: &[&'a str]) -> &'a str {
+    pool[rng.below(pool.len())]
+}
+
+/// Several of `pool`, separated by blanks.
+fn several(rng: &mut Rng, pool: &[&str]) -> String {
+    (0..1 + rng.below(3)).map(|_| pick(rng, pool)).collect::<Vec<_>>().join(if rng.below(8) == 0 { "  " } else { " " })
+}
+
+/// A value for a setting that `parser` reads.
+fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
+    if rng.below(25) == 0 {
+        return String::new();
+    }
+    if rng.below(40) == 0 {
+        // Something of another kind altogether.
+        let pools: &[&[&str]] = &[BOOLS, SECS, NUMBERS, TEXTS, PATHS, NAMES, EXECS];
+        let pool = pools[rng.below(pools.len())];
+        return pick(rng, pool).to_owned();
+    }
+    let words = |w: &[&str]| -> Vec<String> { w.iter().map(|s| (*s).to_owned()).collect() };
+    let enumeration = |rng: &mut Rng, w: &[&str]| -> String {
+        match rng.below(8) {
+            0 => pick(rng, BOOLS).to_owned(),
+            1 => pick(rng, &["bogus", "ALWAYS", " no", "none", "default", "full", "strict", "main"]).to_owned(),
+            _ => pick(rng, w).to_owned(),
+        }
+    };
+    match parser {
+        "config_parse_bool" | "config_parse_tristate" | "config_parse_job_mode_isolate" => pick(rng, BOOLS).to_owned(),
+        "config_parse_sec"
+        | "config_parse_sec_fix_0"
+        | "config_parse_service_timeout"
+        | "config_parse_service_timeout_abort"
+        | "config_parse_job_timeout_sec"
+        | "config_parse_job_running_timeout_sec" => pick(rng, SECS).to_owned(),
+        "config_parse_unsigned" | "config_parse_exit_status" | "config_parse_exec_io_priority" | "config_parse_exec_cpu_sched_prio" => {
+            pick(rng, NUMBERS).to_owned()
+        }
+        "config_parse_exec_nice" | "config_parse_exec_oom_score_adjust" => {
+            pick(rng, &["0", "-20", "19", "20", "-21", "5", "-1000", "1000", "1001", "x", "", "+3", "99999999999", " 4", "0x5"]).to_owned()
+        }
+        "config_parse_mode" => pick(rng, MODES).to_owned(),
+        "config_parse_signal" => pick(rng, SIGNALS).to_owned(),
+        "config_parse_unit_description" | "config_parse_unit_string_printf" | "config_parse_reboot_parameter" | "config_parse_warn_compat" => {
+            pick(rng, TEXTS).to_owned()
+        }
+        "config_parse_documentation" => several(rng, URLS),
+        "config_parse_unit_deps" | "config_parse_obsolete_unit_deps" | "config_parse_service_sockets" => several(rng, NAMES),
+        "config_parse_unit_mounts_for" => several(rng, PATHS),
+        "config_parse_unit_condition_path" | "config_parse_unit_condition_string" => pick(rng, CONDITIONS).to_owned(),
+        "config_parse_unit_path_printf" | "config_parse_pid_file" | "config_parse_working_directory" | "config_parse_unit_env_file" => {
+            pick(rng, PATHS).to_owned()
+        }
+        "config_parse_exec" => pick(rng, EXECS).to_owned(),
+        "config_parse_environ" => several(rng, ENVS),
+        "config_parse_user_group_compat" => pick(rng, USERS).to_owned(),
+        "config_parse_user_group_strv_compat" => several(rng, USERS),
+        "config_parse_bus_name" => {
+            pick(rng, &["org.example.Name", "a.b", "nodot", ":1.5", "org.%p.X", "a..b", "1a.b", "org.example.a-b", "", "a.b.", "%z.x", "org.x._y"]).to_owned()
+        }
+        "config_parse_exec_input" => pick(rng, STDIO_IN).to_owned(),
+        "config_parse_exec_output" => pick(rng, STDIO_OUT).to_owned(),
+        "config_parse_emergency_action" => enumeration(
+            rng,
+            &["none", "reboot", "reboot-force", "reboot-immediate", "poweroff", "poweroff-force", "poweroff-immediate", "exit", "exit-force",
+              "soft-reboot", "soft-reboot-force", "kexec", "kexec-force", "halt", "halt-force", "halt-immediate"],
+        ),
+        "config_parse_kill_mode" => enumeration(rng, &["control-group", "process", "mixed", "none"]),
+        "config_parse_exec_io_class" => enumeration(rng, &["none", "realtime", "best-effort", "idle", "0", "1", "2", "3", "4", "8"]),
+        "config_parse_exec_cpu_sched_policy" => enumeration(rng, &["other", "batch", "idle", "fifo", "rr", "ext", "0", "1", "7"]),
+        "NULL" if key == "DefaultInstance" => pick(rng, TEXTS).to_owned(),
+        "NULL" => several(rng, NAMES),
+        _ => {
+            let all: Vec<String> = match parser {
+                "config_parse_service_type" => words(&["simple", "forking", "oneshot", "dbus", "notify", "notify-reload", "idle", "exec"]),
+                "config_parse_service_exit_type" => words(&["main", "cgroup"]),
+                "config_parse_service_restart" => {
+                    words(&["no", "on-success", "on-failure", "on-abnormal", "on-watchdog", "on-abort", "always"])
+                }
+                "config_parse_service_restart_mode" => words(&["normal", "direct", "debug"]),
+                "config_parse_service_timeout_failure_mode" => words(&["terminate", "abort", "kill"]),
+                "config_parse_notify_access" => words(&["none", "main", "exec", "all"]),
+                "config_parse_collect_mode" => words(&["inactive", "inactive-or-failed"]),
+                "config_parse_job_mode" => words(&[
+                    "fail", "lenient", "replace", "replace-irreversibly", "isolate", "flush", "ignore-dependencies", "ignore-requirements",
+                    "triggering", "restart-dependencies",
+                ]),
+                "config_parse_protect_system" => words(&["no", "yes", "full", "strict"]),
+                "config_parse_protect_home" => words(&["no", "yes", "read-only", "tmpfs"]),
+                "config_parse_private_tmp" => words(&["no", "connected", "disconnected", "yes"]),
+                "config_parse_private_users" => words(&["no", "self", "identity", "full", "managed"]),
+                "config_parse_protect_control_groups" => words(&["no", "yes", "private", "strict"]),
+                "config_parse_protect_proc" => words(&["default", "noaccess", "invisible", "ptraceable"]),
+                "config_parse_proc_subset" => words(&["all", "pid"]),
+                "config_parse_exec_keyring_mode" => words(&["inherit", "private", "shared"]),
+                "config_parse_exec_preserve_mode" => words(&["no", "yes", "restart", "on-success"]),
+                "config_parse_exec_utmp_mode" => words(&["init", "login", "user"]),
+                "config_parse_oom_policy" => words(&["continue", "stop", "kill"]),
+                "config_parse_device_policy" => words(&["auto", "closed", "strict"]),
+                _ => words(&["yes", "no"]),
+            };
+            let all: Vec<&str> = all.iter().map(String::as_str).collect();
+            enumeration(rng, &all)
+        }
+    }
+}
+
+/// The covered settings of a section.
+fn covered_items(section: &str) -> Vec<&'static sd_unit_file::settings_table::Item> {
+    sd_unit_file::settings_table::ITEMS
+        .iter()
+        .filter(|i| i.section == section && covers(i.section, i.key) == Some(true))
+        .collect()
+}
+
+/// Assignments for one section.
+fn gen_section(rng: &mut Rng, section: &str, n: usize, out: &mut String) {
+    let items = covered_items(section);
+    writeln!(out, "[{section}]").unwrap();
+    for _ in 0..n {
+        match rng.below(40) {
+            0 => out.push_str("Bogus=1\n"),
+            1 => out.push_str("X-Private=1\n"),
+            2 => out.push_str("not an assignment\n"),
+            3 => out.push_str("# comment\n\n"),
+            _ => {
+                let item = items[rng.below(items.len())];
+                let value = gen_value(rng, item.parser, item.key);
+                // Now and then over two lines.
+                match value.find(' ') {
+                    Some(at) if rng.below(12) == 0 => {
+                        writeln!(out, "{}={}\\\n{}", item.key, &value[..at], &value[at..]).unwrap();
+                    }
+                    _ => writeln!(out, "{}={value}", item.key).unwrap(),
+                }
+            }
+        }
+    }
+}
+
+fn gen_file(rng: &mut Rng, service: bool, dropin: bool) -> String {
+    let mut out = String::new();
+    let sections: &[&str] = if service { &["Unit", "Service", "Install"] } else { &["Unit", "Install"] };
+    for section in sections {
+        let n = match *section {
+            "Unit" => rng.below(6),
+            "Service" => rng.below(if dropin { 5 } else { 10 }),
+            _ => rng.below(3),
+        };
+        if n == 0 && rng.below(2) == 0 {
+            continue;
+        }
+        // Most services should be ones upstream accepts.
+        if *section == "Service" && !dropin && rng.below(5) != 0 {
+            writeln!(out, "[Service]\nExecStart={}", pick(rng, &["/bin/true", "/bin/echo %n", "-/bin/sh -c 'exit 1'"])).unwrap();
+            let mut body = String::new();
+            gen_section(rng, section, n, &mut body);
+            out.push_str(body.strip_prefix("[Service]\n").unwrap());
+        } else {
+            gen_section(rng, section, n, &mut out);
+        }
+    }
+    out
+}
+
+/// Fills `world` with unit files and returns the units to load.
+fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
+    let mut names = Vec::new();
+    for n in 0..units {
+        let (file, name) = match rng.below(10) {
+            0 => (format!("g{n}.target"), format!("g{n}.target")),
+            1 | 2 => (format!("t{n}@.service"), format!("t{n}@in-st\\x2dance.service")),
+            3 => (format!("p{n}-q.service"), format!("p{n}-q.service")),
+            _ => (format!("g{n}.service"), format!("g{n}.service")),
+        };
+        let service = file.ends_with(".service");
+        match rng.below(30) {
+            0 => world.write(&file, b""),
+            1 => {} // No unit file.
+            _ => world.write(&file, gen_file(rng, service, false).as_bytes()),
+        }
+        for d in 0..rng.below(3).saturating_sub(rng.below(2)) {
+            let dir = if rng.below(4) == 0 { format!("{file}.d") } else { format!("{name}.d") };
+            world.write(&format!("{dir}/{}0-x.conf", 5 - d), gen_file(rng, service, true).as_bytes());
+        }
+        names.push(name.into_bytes());
+    }
+    // The units the generated dependencies name, so that some exist.
+    world.write("a.service", b"[Service]\nExecStart=/bin/true\n");
+    world.write("b.target", b"[Unit]\nDescription=b\n");
+    world.write("foo@.service", b"[Unit]\nDescription=foo %i\n[Service]\nExecStart=/bin/echo %i\n");
+    names.push(b"a.service".to_vec());
+    names.push(b"foo@bar.service".to_vec());
+    names.push(b"not-there.service".to_vec());
+    names.push(b"not-there.target".to_vec());
+    names.push(b"foo@.service".to_vec());
+    names.push(b"bad name.service".to_vec());
+    names
+}
+
+fn summary(what: &str, tally: &Tally) {
+    if let Some(path) = std::env::var_os("SD_SETTINGS_FAILURES") {
+        std::fs::write(path, tally.failures.join("\n")).unwrap();
+    }
+    eprintln!(
+        "{what}: {} units, {} properties, {} dependencies, {} conditions, {} complaints of systemd-analyze verify",
+        tally.units, tally.properties, tally.dependencies, tally.conditions, tally.diagnostics
+    );
+    eprintln!("{what}: upstream load states: {:?}", tally.states);
+    let mut keys: Vec<(&String, &usize)> = tally.keys.iter().collect();
+    keys.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+    eprintln!(
+        "{what}: {} assignments of {} covered settings: {}",
+        tally.keys.values().sum::<usize>(),
+        keys.len(),
+        keys.iter().map(|(k, n)| format!("{k} {n}")).collect::<Vec<_>>().join(", ")
+    );
+}
+
+#[test]
+fn matches_upstream_on_generated_units() {
+    let Some(tools) = tools() else {
+        return;
+    };
+    let cases: usize = std::env::var("SD_ORACLE_CASES").ok().and_then(|s| s.parse().ok()).unwrap_or(3000);
+    let seed: u64 = std::env::var("SD_ORACLE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0x5d0c_1de5);
+    let scratch = Scratch::new("gen");
+    const PER_WORLD: usize = 40;
+    let worlds: Vec<usize> = (0..cases.div_ceil(2 * PER_WORLD).max(1)).collect();
+    let total = std::sync::Mutex::new(Tally::default());
+    common::parallel(&worlds, |&w| {
+        let mut rng = Rng(seed ^ (w as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let world = World::new(&scratch.dir.join(format!("w{w}")));
+        let names = gen_world(&mut rng, &world, PER_WORLD);
+        let mut tally = compare(&tools, &world, Scope::System, &names, None);
+        tally.add(compare(&tools, &world, Scope::User, &names, None));
+        total.lock().unwrap().add(tally);
+        None
+    });
+    let total = total.into_inner().unwrap();
+    summary("generated", &total);
+    assert!(total.states.get("loaded").copied().unwrap_or(0) > total.units / 4, "too few units that upstream loads");
+    assert!(total.states.get("bad-setting").copied().unwrap_or(0) > 0, "no unit that upstream refuses");
+    report("cases", total.units, &total.failures, "systemd 263");
+}
+
+const MUTATIONS: &[&str] = &["usec", "bool", "dep", "exec", "condition", "diagnostic", "state", "environment"];
+
+#[test]
+fn planted_bugs_are_noticed() {
+    let Some(tools) = tools() else {
+        return;
+    };
+    let scratch = Scratch::new("mut");
+    let worlds: Vec<usize> = (0..8).collect();
+    let noticed = std::sync::Mutex::new(BTreeMap::<&str, usize>::new());
+    common::parallel(&worlds, |&w| {
+        let mut rng = Rng(0x00C0_FFEE ^ (w as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let world = World::new(&scratch.dir.join(format!("w{w}")));
+        let names = gen_world(&mut rng, &world, 40);
+        for m in MUTATIONS {
+            let tally = compare(&tools, &world, if w % 2 == 0 { Scope::System } else { Scope::User }, &names, Some(m));
+            *noticed.lock().unwrap().entry(m).or_default() += tally.failures.len();
+        }
+        None
+    });
+    let noticed = noticed.into_inner().unwrap();
+    eprintln!("planted bugs: differences per mutation: {noticed:?}");
+    for m in MUTATIONS {
+        assert!(noticed.get(m).copied().unwrap_or(0) > 0, "the comparison does not notice the planted bug {m:?}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The corpus.
+// ---------------------------------------------------------------------------
+
+/// The value of `"key": "..."` in a line of `provenance.jsonl`. The corpus
+/// tool writes plain JSON objects, one per line, with string values.
+fn json_field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let start = line.find(&format!("\"{key}\": \""))? + key.len() + 5;
+    let rest = &line[start..];
+    let mut end = 0;
+    let b = rest.as_bytes();
+    while end < b.len() && b[end] != b'"' {
+        end += if b[end] == b'\\' { 2 } else { 1 };
+    }
+    rest.get(..end)
+}
+
+/// Where a file of the corpus goes in a world: whether it is for the user
+/// manager, the directory of the unit path ("etc" before "lib"), and its
+/// path below that directory (`foo.service`, `foo.service.d/10-x.conf`).
+fn corpus_place(path: &str) -> Option<(bool, &'static str, String)> {
+    let tier = if path.starts_with("/etc/") { "etc" } else { "lib" };
+    for (marker, user) in [("/systemd/system/", false), ("/systemd/user/", true)] {
+        if let Some(at) = path.find(marker) {
+            return Some((user, tier, path[at + marker.len()..].to_owned()));
+        }
+    }
+    // Unit files that packages keep elsewhere: by their name, and a
+    // drop-in by its directory too.
+    let p = Path::new(path);
+    let file = p.file_name()?.to_str()?;
+    let parent = p.parent()?.file_name()?.to_str()?;
+    Some((false, tier, if parent.ends_with(".d") { format!("{parent}/{file}") } else { file.to_owned() }))
+}
+
+/// The unit to load for a file at `rel`: the unit file's own name, or the
+/// unit of the `.d` directory of a drop-in. A template becomes an instance.
+fn corpus_unit(rel: &str) -> Option<String> {
+    let mut parts = rel.split('/');
+    let (first, second, third) = (parts.next()?, parts.next(), parts.next());
+    let mut name = match (second, third) {
+        (None, _) => first.to_owned(),
+        (Some(file), None) if file.ends_with(".conf") => first.strip_suffix(".d")?.to_owned(),
+        _ => return None,
+    };
+    if let Some(at) = name.find("@.") {
+        name.insert_str(at + 1, "some-inst\\x2dance");
+    }
+    sd_unit_file::name::is_valid(&name, sd_unit_file::name::NameFlags::PLAIN | sd_unit_file::name::NameFlags::INSTANCE)
+        .then_some(name)
+}
+
+/// The files of one unit: directory, path below it, blob.
+type UnitFilesOf = Vec<(String, String, Option<String>)>;
+
+/// One world of the corpus: the files of one release of one distribution
+/// for one kind of manager directory, laid out as "etc" and "lib".
+#[derive(Default)]
+struct CorpusWorld {
+    /// (tier, path below it) to the blob, or `None` for a symlink to `/dev/null`.
+    files: BTreeMap<(String, String), Option<String>>,
+}
+
+#[test]
+fn matches_upstream_on_corpus_units() {
+    let Some(tools) = tools() else {
+        return;
+    };
+    let Some(corpus) = std::env::var_os("SD_CORPUS").map(PathBuf::from) else {
+        eprintln!("SD_CORPUS not set, not loading the units of a corpus");
+        return;
+    };
+    let provenance = std::fs::read_to_string(corpus.join("provenance.jsonl")).unwrap();
+
+    // Lay the corpus out as worlds. Two packages of one release may ship
+    // the same path with different contents; the later one opens another
+    // world.
+    let mut worlds: BTreeMap<(String, String, bool, usize), CorpusWorld> = BTreeMap::new();
+    let (mut rows, mut aliases) = (0usize, 0usize);
+    for line in provenance.lines() {
+        let (Some(source), Some(release), Some(path), Some(kind)) =
+            (json_field(line, "source"), json_field(line, "release"), json_field(line, "path"), json_field(line, "type"))
+        else {
+            continue;
+        };
+        let Some((user, tier, rel)) = corpus_place(path) else {
+            continue;
+        };
+        let content = match kind {
+            "file" => Some(json_field(line, "sha256").unwrap().to_owned()),
+            // A mask. The other symlinks are aliases and enablement
+            // (foo.target.wants/), which is the state of an installation
+            // rather than what a unit file says.
+            "symlink" if json_field(line, "target") == Some("/dev/null") && !rel.contains('/') => None,
+            _ => {
+                aliases += 1;
+                continue;
+            }
+        };
+        rows += 1;
+        for n in 0.. {
+            let world = worlds.entry((source.to_owned(), release.to_owned(), user, n)).or_default();
+            let key = (tier.to_owned(), rel.clone());
+            match world.files.get(&key) {
+                Some(existing) if *existing != content => continue,
+                _ => {
+                    world.files.insert(key, content);
+                    break;
+                }
+            }
+        }
+    }
+
+    // The units of each world, without those another world has already
+    // with the same files.
+    let scratch = Scratch::new("corpus");
+    struct Job {
+        world: World,
+        names: Vec<Vec<u8>>,
+    }
+    let mut jobs: Vec<Job> = Vec::new();
+    let mut seen: BTreeSet<(bool, String, UnitFilesOf)> = BTreeSet::new();
+    let mut duplicates = 0usize;
+    for (n, ((_, _, user, _), cw)) in worlds.iter().enumerate() {
+        let dir = scratch.dir.join(format!("c{n}"));
+        let mut world = World::new(&dir);
+        let unit_path = format!("{0}/etc:{0}/lib", world.units.display());
+        world.env.insert("SYSTEMD_UNIT_PATH".to_owned(), unit_path.into_bytes());
+        let mut units: BTreeMap<String, UnitFilesOf> = BTreeMap::new();
+        for ((tier, rel), content) in &cw.files {
+            let target = world.units.join(tier).join(rel);
+            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+            match content {
+                Some(sha) => {
+                    std::fs::copy(corpus.join("blobs").join(sha), &target).unwrap();
+                }
+                None => std::os::unix::fs::symlink("/dev/null", &target).unwrap(),
+            }
+            if let Some(unit) = corpus_unit(rel) {
+                units.entry(unit).or_default().push((tier.clone(), rel.clone(), content.clone()));
+            }
+        }
+        let mut names = Vec::new();
+        for (unit, files) in units {
+            if seen.insert((*user, unit.clone(), files)) {
+                names.push(unit.into_bytes());
+            } else {
+                duplicates += 1;
+            }
+        }
+        // A manager for every few hundred units, so that they spread over the threads.
+        for chunk in names.chunks(250) {
+            jobs.push(Job { world: World { units: world.units.clone(), env: world.env.clone() }, names: chunk.to_vec() });
+        }
+    }
+    let units: usize = jobs.iter().map(|j| j.names.len()).sum();
+    eprintln!(
+        "corpus: {rows} unit files, drop-ins and masks in {} worlds ({aliases} alias and enablement symlinks left out); {units} distinct units, {duplicates} repeats left out",
+        worlds.len()
+    );
+
+    // Longest first, for an even load.
+    jobs.sort_by_key(|j| std::cmp::Reverse(j.names.len()));
+    let work: Vec<(&Job, Scope)> = jobs.iter().flat_map(|j| [(j, Scope::System), (j, Scope::User)]).collect();
+    let total = std::sync::Mutex::new((Tally::default(), Tally::default()));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(16);
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some((job, scope)) = work.get(i) else {
+                    break;
+                };
+                let tally = compare(&tools, &job.world, *scope, &job.names, None);
+                let mut total = total.lock().unwrap();
+                if *scope == Scope::System {
+                    total.0.add(tally);
+                } else {
+                    total.1.add(tally);
+                }
+            });
+        }
+    });
+    let (system, user) = total.into_inner().unwrap();
+    eprintln!("corpus, system manager: upstream load states: {:?}", system.states);
+    eprintln!("corpus, user manager: upstream load states: {:?}", user.states);
+    let mut all = system;
+    all.add(user);
+    summary("corpus", &all);
+    assert!(all.keys.len() > 100, "too few covered settings in the corpus");
+    assert!(all.properties > 100 * all.units, "too few properties compared");
+    report("cases", all.units, &all.failures, "systemd 263");
+}

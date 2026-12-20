@@ -1,0 +1,2460 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! Typed unit settings: what the manager makes of the assignments in a
+//! unit file and its drop-ins. A port of the `config_parse_*()` functions
+//! of systemd v263's `src/core/load-fragment.c` and
+//! `src/shared/conf-parser.c` for `[Unit]`, `[Install]` and `[Service]`,
+//! of the loading around them (`unit_load_fragment()`,
+//! `unit_load_dropin()` in `src/core/load-dropin.c`, `unit_load()` in
+//! `src/core/unit.c`) and of what a service adds to itself once it is
+//! loaded (`service_add_extras()`, `service_verify()` in
+//! `src/core/service.c`).
+//!
+//! Which function reads which key is upstream's table, converted to
+//! `settings_table.rs`. [`covers`] says which of those functions are
+//! ported; an assignment of any other key is kept out of the result and
+//! out of the diagnostics.
+//!
+//! The values of single settings are parsed by `parse.rs`, command lines
+//! by `command.rs`, words split by `words.rs` and specifiers expanded by
+//! `specifier.rs`; those are verified with Verus. This file is the glue,
+//! and is not: it is plain Rust that is compared with v263 by
+//! `tests/settings_differential.rs`, property by property as `systemctl
+//! show` prints them ([`Unit::show`]).
+
+use crate::command::{self, ExecEnd};
+use crate::facts::{self, FactsError, Getenv, UnitInput};
+use crate::lexer::{self, lex, Sections};
+use crate::lookup::{ResolvedUnit, UnitFiles};
+use crate::name;
+use crate::parse::{self, AtoFlags, EINVAL, ERANGE, USEC_INFINITY, USEC_PER_MSEC, USEC_PER_SEC};
+use crate::path;
+use crate::resolve::{self, Scope};
+use crate::settings_table::{Item, ITEMS};
+use crate::specifier::{self, Facts, PrintfError, Table};
+use crate::unit::sections_for_unit_type;
+use crate::words::{extract_first_word, ExtractError, ExtractFlags};
+use std::collections::BTreeMap;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+
+/// `sysconf(_SC_ARG_MAX)` with the usual 8M stack limit.
+const ARG_MAX: usize = 2 * 1024 * 1024;
+/// `SD_BUS_MAXIMUM_NAME_LENGTH`
+const BUS_NAME_MAX: usize = 255;
+const ENOEXEC: i32 = 8;
+
+/// `UnitLoadState`, as far as loading from files gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadState {
+    Loaded,
+    NotFound,
+    BadSetting,
+    Error,
+    Masked,
+}
+
+impl LoadState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LoadState::Loaded => "loaded",
+            LoadState::NotFound => "not-found",
+            LoadState::BadSetting => "bad-setting",
+            LoadState::Error => "error",
+            LoadState::Masked => "masked",
+        }
+    }
+}
+
+/// The value of one property.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Value {
+    Bool(bool),
+    I32(i32),
+    U32(u32),
+    U64(u64),
+    /// Microseconds.
+    Usec(u64),
+    Str(Vec<u8>),
+    Strv(Vec<Vec<u8>>),
+}
+
+/// One command of `ExecStart=` and its relatives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecCommand {
+    pub path: Vec<u8>,
+    pub argv: Vec<Vec<u8>>,
+    /// `-`
+    pub ignore_failure: bool,
+    /// `:`
+    pub no_env_expand: bool,
+    /// `+`
+    pub fully_privileged: bool,
+    /// `!`
+    pub no_setuid: bool,
+    /// `|`
+    pub via_shell: bool,
+}
+
+/// One `Condition…=` or `Assert…=`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Condition {
+    /// The type as `condition_type_to_string()` names it, without the
+    /// `Condition` in front: `PathExists`.
+    pub kind: &'static str,
+    /// `|`
+    pub trigger: bool,
+    /// `!`
+    pub negate: bool,
+    pub parameter: Vec<u8>,
+}
+
+/// How much upstream makes of a line it logs about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Severity {
+    /// `LOG_INFO` and `LOG_NOTICE`: said, and the setting is used.
+    Notice,
+    /// `LOG_WARNING`: the assignment, or a part of it, is ignored.
+    Warning,
+    /// `LOG_ERR`: the unit is not loaded.
+    Error,
+}
+
+/// Something upstream logs about a line of a unit file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub file: PathBuf,
+    pub line: u32,
+    pub severity: Severity,
+    pub message: String,
+}
+
+/// `[Install]`, as `unit_file_load()` in `src/shared/install.c` reads it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Install {
+    pub aliases: Vec<Vec<u8>>,
+    pub wanted_by: Vec<Vec<u8>>,
+    pub required_by: Vec<Vec<u8>>,
+    pub upheld_by: Vec<Vec<u8>>,
+    pub also: Vec<Vec<u8>>,
+    pub default_instance: Option<Vec<u8>>,
+}
+
+/// A unit as loaded from its files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unit {
+    pub name: Vec<u8>,
+    pub load_state: LoadState,
+    /// The positive `errno` behind `Error` and `BadSetting`.
+    pub load_error: i32,
+    pub fragment: Option<PathBuf>,
+    pub dropins: Vec<PathBuf>,
+    /// The settings that are single values or lists of strings, under the
+    /// name `systemctl show` gives them.
+    pub values: BTreeMap<&'static str, Value>,
+    /// What the unit's files say it depends on, as (`After`, name).
+    /// Without the dependencies a unit gets by default.
+    pub dependencies: Vec<(&'static str, Vec<u8>)>,
+    /// `RequiresMountsFor=` and `WantsMountsFor=`, as (key, path).
+    pub mounts_for: Vec<(&'static str, Vec<u8>)>,
+    pub conditions: Vec<Condition>,
+    pub asserts: Vec<Condition>,
+    /// `ExecStart=` and its relatives, under their key.
+    pub commands: BTreeMap<&'static str, Vec<ExecCommand>>,
+    /// `EnvironmentFile=`: the path, and whether it may be missing (`-`).
+    pub environment_files: Vec<(Vec<u8>, bool)>,
+    pub install: Install,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Why nothing could be loaded.
+#[derive(Debug)]
+pub enum LoadError {
+    /// `manager_load_unit()` refuses the name: `-EINVAL`.
+    InvalidName,
+    /// The facts for specifier expansion could not be gathered.
+    Facts(FactsError),
+}
+
+impl std::fmt::Display for LoadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LoadError::InvalidName => f.write_str("not a unit name a manager can load"),
+            LoadError::Facts(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for LoadError {}
+
+fn find_item(section: &str, key: &str) -> Option<&'static Item> {
+    ITEMS.binary_search_by(|i| (i.section, i.key).cmp(&(section, key))).ok().and_then(|i| ITEMS.get(i))
+}
+
+/// The `config_parse_*()` functions that are ported. `NULL` is `[Install]`.
+const PORTED: &[&str] = &[
+    "NULL",
+    "config_parse_bool",
+    "config_parse_bus_name",
+    "config_parse_collect_mode",
+    "config_parse_delegate",
+    "config_parse_device_policy",
+    "config_parse_documentation",
+    "config_parse_emergency_action",
+    "config_parse_environ",
+    "config_parse_exec",
+    "config_parse_exec_input",
+    "config_parse_exec_io_class",
+    "config_parse_exec_io_priority",
+    "config_parse_exec_keyring_mode",
+    "config_parse_exec_nice",
+    "config_parse_exec_oom_score_adjust",
+    "config_parse_exec_output",
+    "config_parse_exec_preserve_mode",
+    "config_parse_exec_utmp_mode",
+    "config_parse_exit_status",
+    "config_parse_import_credential",
+    "config_parse_job_mode",
+    "config_parse_job_mode_isolate",
+    "config_parse_job_running_timeout_sec",
+    "config_parse_job_timeout_sec",
+    "config_parse_kill_mode",
+    "config_parse_load_credential",
+    "config_parse_mode",
+    "config_parse_notify_access",
+    "config_parse_obsolete_unit_deps",
+    "config_parse_oom_policy",
+    "config_parse_pid_file",
+    "config_parse_private_bpf",
+    "config_parse_private_pids",
+    "config_parse_private_tmp",
+    "config_parse_private_users",
+    "config_parse_proc_subset",
+    "config_parse_protect_control_groups",
+    "config_parse_protect_home",
+    "config_parse_protect_proc",
+    "config_parse_protect_system",
+    "config_parse_reboot_parameter",
+    "config_parse_sec",
+    "config_parse_sec_fix_0",
+    "config_parse_service_exit_type",
+    "config_parse_service_restart",
+    "config_parse_service_restart_mode",
+    "config_parse_service_sockets",
+    "config_parse_service_timeout",
+    "config_parse_service_timeout_abort",
+    "config_parse_service_timeout_failure_mode",
+    "config_parse_service_type",
+    "config_parse_signal",
+    "config_parse_tristate",
+    "config_parse_unit_condition_path",
+    "config_parse_unit_condition_string",
+    "config_parse_unit_deps",
+    "config_parse_unit_description",
+    "config_parse_unit_env_file",
+    "config_parse_unit_mounts_for",
+    "config_parse_unit_path_printf",
+    "config_parse_unit_string_printf",
+    "config_parse_unsigned",
+    "config_parse_user_group_compat",
+    "config_parse_user_group_strv_compat",
+    "config_parse_warn_compat",
+    "config_parse_working_directory",
+];
+
+/// Whether an assignment of `key` in `section` is read into the result,
+/// and into the diagnostics if something is wrong with it. `None` for a
+/// key upstream does not have.
+pub fn covers(section: &str, key: &str) -> Option<bool> {
+    let item = find_item(section, key)?;
+    Some(matches!(section, "Unit" | "Install" | "Service") && PORTED.contains(&item.parser))
+}
+
+// ---------------------------------------------------------------------------
+// The names of things.
+// ---------------------------------------------------------------------------
+
+const SERVICE_TYPES: &[&str] = &["simple", "forking", "oneshot", "dbus", "notify", "notify-reload", "idle", "exec"];
+const SERVICE_RESTARTS: &[&str] =
+    &["no", "on-success", "on-failure", "on-abnormal", "on-watchdog", "on-abort", "always"];
+const JOB_MODES: &[&str] = &[
+    "fail",
+    "lenient",
+    "replace",
+    "replace-irreversibly",
+    "isolate",
+    "flush",
+    "ignore-dependencies",
+    "ignore-requirements",
+    "triggering",
+    "restart-dependencies",
+];
+/// `emergency_action_table`; the first three are what a user manager may do.
+const EMERGENCY_ACTIONS: &[&str] = &[
+    "none",
+    "exit",
+    "exit-force",
+    "reboot",
+    "reboot-force",
+    "reboot-immediate",
+    "poweroff",
+    "poweroff-force",
+    "poweroff-immediate",
+    "soft-reboot",
+    "soft-reboot-force",
+    "kexec",
+    "kexec-force",
+    "halt",
+    "halt-force",
+    "halt-immediate",
+];
+const EXEC_INPUTS: &[&str] =
+    &["null", "tty", "tty-force", "tty-fail", "tty-graceful", "socket", "fd", "data", "file", "broker", "broker-log"];
+const EXEC_OUTPUTS: &[&str] = &[
+    "inherit",
+    "null",
+    "tty",
+    "kmsg",
+    "kmsg+console",
+    "journal",
+    "journal+console",
+    "socket",
+    "fd",
+    "file",
+    "append",
+    "truncate",
+    "broker",
+    "broker-log",
+];
+
+/// A setting that is one of a list of words: the parser function, the
+/// words, and what a boolean stands for if the setting takes one
+/// (`DEFINE_STRING_TABLE_LOOKUP_WITH_BOOLEAN`).
+const ENUMS: &[(&str, &[&str], Option<&str>)] = &[
+    ("config_parse_service_type", SERVICE_TYPES, None),
+    ("config_parse_service_exit_type", &["main", "cgroup"], None),
+    ("config_parse_service_restart", SERVICE_RESTARTS, None),
+    ("config_parse_service_restart_mode", &["normal", "direct", "debug"], None),
+    ("config_parse_service_timeout_failure_mode", &["terminate", "abort", "kill"], None),
+    ("config_parse_notify_access", &["none", "main", "exec", "all"], None),
+    ("config_parse_collect_mode", &["inactive", "inactive-or-failed"], None),
+    ("config_parse_job_mode", JOB_MODES, None),
+    ("config_parse_protect_system", &["no", "yes", "full", "strict"], Some("yes")),
+    ("config_parse_protect_home", &["no", "yes", "read-only", "tmpfs"], Some("yes")),
+    ("config_parse_private_tmp", &["no", "connected", "disconnected"], Some("connected")),
+    ("config_parse_private_users", &["no", "self", "identity", "full", "managed"], Some("self")),
+    ("config_parse_private_pids", &["no", "yes"], Some("yes")),
+    ("config_parse_private_bpf", &["no", "yes"], Some("yes")),
+    ("config_parse_protect_control_groups", &["no", "yes", "private", "strict"], Some("yes")),
+    ("config_parse_protect_proc", &["default", "noaccess", "invisible", "ptraceable"], None),
+    ("config_parse_proc_subset", &["all", "pid"], None),
+    ("config_parse_exec_keyring_mode", &["inherit", "private", "shared"], None),
+    ("config_parse_exec_preserve_mode", &["no", "yes", "restart", "on-success"], Some("yes")),
+    ("config_parse_exec_utmp_mode", &["init", "login", "user"], None),
+    ("config_parse_oom_policy", &["continue", "stop", "kill"], None),
+    ("config_parse_device_policy", &["auto", "closed", "strict"], None),
+];
+
+/// `unit_dependency_table`, for the `UNIT_*` constants the table of
+/// settings uses.
+fn dependency_name(ltype: &str) -> Option<&'static str> {
+    Some(match ltype {
+        "UNIT_REQUIRES" => "Requires",
+        "UNIT_REQUISITE" => "Requisite",
+        "UNIT_WANTS" => "Wants",
+        "UNIT_BINDS_TO" => "BindsTo",
+        "UNIT_PART_OF" => "PartOf",
+        "UNIT_UPHOLDS" => "Upholds",
+        "UNIT_CONFLICTS" => "Conflicts",
+        "UNIT_BEFORE" => "Before",
+        "UNIT_AFTER" => "After",
+        "UNIT_ON_SUCCESS" => "OnSuccess",
+        "UNIT_ON_FAILURE" => "OnFailure",
+        "UNIT_PROPAGATES_RELOAD_TO" => "PropagatesReloadTo",
+        "UNIT_RELOAD_PROPAGATED_FROM" => "ReloadPropagatedFrom",
+        "UNIT_PROPAGATES_STOP_TO" => "PropagatesStopTo",
+        "UNIT_STOP_PROPAGATED_FROM" => "StopPropagatedFrom",
+        "UNIT_JOINS_NAMESPACE_OF" => "JoinsNamespaceOf",
+        _ => return None,
+    })
+}
+
+/// `condition_type_table` without the `Condition` in front, for the
+/// `CONDITION_*` constants.
+fn condition_name(ltype: &str) -> Option<&'static str> {
+    if ltype == "CONDITION_VERSION" {
+        return Some("Version");
+    }
+    ITEMS
+        .iter()
+        .find(|i| i.section == "Unit" && i.ltype == ltype && i.key.starts_with("Condition"))
+        .and_then(|i| i.key.strip_prefix("Condition"))
+}
+
+/// `SERVICE_EXEC_*` to the key that fills it.
+fn exec_key(ltype: &str) -> Option<&'static str> {
+    Some(match ltype {
+        "SERVICE_EXEC_CONDITION" => "ExecCondition",
+        "SERVICE_EXEC_START_PRE" => "ExecStartPre",
+        "SERVICE_EXEC_START" => "ExecStart",
+        "SERVICE_EXEC_START_POST" => "ExecStartPost",
+        "SERVICE_EXEC_RELOAD" => "ExecReload",
+        "SERVICE_EXEC_RELOAD_POST" => "ExecReloadPost",
+        "SERVICE_EXEC_STOP" => "ExecStop",
+        "SERVICE_EXEC_STOP_POST" => "ExecStopPost",
+        _ => return None,
+    })
+}
+
+/// `signal_to_string()` for the signals with a name, in number order from
+/// 1; `__libc_current_sigrtmin()` is 34 and `SIGRTMAX` 64.
+const SIGNALS: &[&str] = &[
+    "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1", "SEGV", "USR2", "PIPE", "ALRM", "TERM",
+    "STKFLT", "CHLD", "CONT", "STOP", "TSTP", "TTIN", "TTOU", "URG", "XCPU", "XFSZ", "VTALRM", "PROF", "WINCH", "IO",
+    "PWR", "SYS",
+];
+const SIGRTMIN: i64 = 34;
+const SIGRTMAX: i64 = 64;
+
+fn atoi(s: &[u8]) -> Result<i32, i32> {
+    parse::safe_atoi(s, i64::from(i32::MIN), i64::from(i32::MAX)).and_then(|v| i32::try_from(v).map_err(|_| ERANGE))
+}
+
+const NO_FLAGS: AtoFlags =
+    AtoFlags { refuse_plus_minus: false, refuse_leading_zero: false, refuse_leading_whitespace: false };
+
+fn atou(s: &[u8], max: u64) -> Result<u64, i32> {
+    parse::safe_atou(s, 0, &NO_FLAGS, max)
+}
+
+/// `signal_from_string()`
+fn signal_from_string(s: &[u8]) -> Result<i32, i32> {
+    if let Ok(n) = atoi(s) {
+        // SIGNAL_VALID()
+        return if n > 0 && i64::from(n) <= SIGRTMAX { Ok(n) } else { Err(ERANGE) };
+    }
+    let s = s.strip_prefix(b"SIG").unwrap_or(s);
+    // static_signal_from_string()
+    if let Some(n) = SIGNALS.iter().position(|n| n.as_bytes() == s) {
+        return i32::try_from(n + 1).map_err(|_| ERANGE);
+    }
+    if let Some(p) = s.strip_prefix(b"RTMIN") {
+        if p.is_empty() {
+            return Ok(SIGRTMIN as i32);
+        }
+        if p.first() != Some(&b'+') {
+            return Err(EINVAL);
+        }
+        let n = i64::from(atoi(p)?);
+        if !(0..=SIGRTMAX - SIGRTMIN).contains(&n) {
+            return Err(ERANGE);
+        }
+        return i32::try_from(n + SIGRTMIN).map_err(|_| ERANGE);
+    }
+    if let Some(p) = s.strip_prefix(b"RTMAX") {
+        if p.is_empty() {
+            return Ok(SIGRTMAX as i32);
+        }
+        if p.first() != Some(&b'-') {
+            return Err(EINVAL);
+        }
+        let n = i64::from(atoi(p)?);
+        if !(SIGRTMIN - SIGRTMAX..=0).contains(&n) {
+            return Err(ERANGE);
+        }
+        return i32::try_from(n + SIGRTMAX).map_err(|_| ERANGE);
+    }
+    Err(EINVAL)
+}
+
+// ---------------------------------------------------------------------------
+// The checks upstream runs on single values.
+// ---------------------------------------------------------------------------
+
+fn ascii_is_valid(s: &[u8]) -> bool {
+    s.iter().all(|&c| c != 0 && c < 128)
+}
+
+fn has_control(s: &[u8]) -> bool {
+    s.iter().any(|&c| c < 32 || c == 127)
+}
+
+fn all_digits(s: &[u8]) -> bool {
+    s.iter().all(u8::is_ascii_digit)
+}
+
+/// `string_is_safe()` with `STRING_ALLOW_BACKSLASHES|STRING_ALLOW_QUOTES|
+/// STRING_ALLOW_GLOBS`, for a string that may be empty.
+fn description_is_valid(s: &[u8]) -> bool {
+    lexer::utf8_valid(s) && !has_control(s)
+}
+
+/// `documentation_url_is_valid()`
+fn documentation_url_is_valid(url: &[u8]) -> bool {
+    let rest = [&b"http://"[..], b"https://", b"file:/", b"info:", b"man:"].iter().find_map(|p| url.strip_prefix(*p));
+    matches!(rest, Some(r) if !r.is_empty() && ascii_is_valid(r))
+}
+
+/// `env_assignment_is_valid()`
+fn env_assignment_is_valid(e: &[u8]) -> bool {
+    let Some(eq) = e.iter().position(|&c| c == b'=') else {
+        return false;
+    };
+    let (name, value) = (e.get(..eq).unwrap_or_default(), e.get(eq + 1..).unwrap_or_default());
+    env_name_is_valid(name) && lexer::utf8_valid(value) && e.len() < ARG_MAX
+}
+
+/// `env_name_is_valid()`
+fn env_name_is_valid(name: &[u8]) -> bool {
+    !name.is_empty()
+        && !name.first().is_some_and(u8::is_ascii_digit)
+        && name.len() <= ARG_MAX - 2
+        && name.iter().all(|&c| c.is_ascii_alphanumeric() || c == b'_')
+}
+
+/// `parse_uid()`: decimal, no sign, no leading zero or white space, and
+/// neither of the two IDs that mean "none".
+fn parse_uid(s: &[u8]) -> Result<u32, i32> {
+    let flags = AtoFlags { refuse_plus_minus: true, refuse_leading_zero: true, refuse_leading_whitespace: true };
+    let v = parse::safe_atou(s, 10, &flags, u64::from(u32::MAX))?;
+    if v == 0xFFFF_FFFF || v == 0xFFFF {
+        return Err(ENXIO);
+    }
+    u32::try_from(v).map_err(|_| ERANGE)
+}
+const ENXIO: i32 = 6;
+
+/// `valid_user_group_name()` with `VALID_USER_ALLOW_NUMERIC|VALID_USER_RELAX`.
+fn valid_user_group_name(u: &[u8]) -> bool {
+    if u.is_empty() {
+        return false;
+    }
+    if parse_uid(u).is_ok() {
+        return true;
+    }
+    !(u.starts_with(b" ")
+        || u.ends_with(b" ")
+        || !lexer::utf8_valid(u)
+        || has_control(u)
+        || u.contains(&b':')
+        || u.contains(&b'/')
+        || all_digits(u)
+        || (u.first() == Some(&b'-') && all_digits(u.get(1..).unwrap_or_default()))
+        || u == b"."
+        || u == b"..")
+}
+
+/// `fdname_is_valid()`
+fn fdname_is_valid(s: &[u8]) -> bool {
+    s.len() <= specifier::FDNAME_MAX && s.iter().all(|&c| (32..127).contains(&c) && c != b':')
+}
+
+/// `service_name_is_valid()` in `src/libsystemd/sd-bus/bus-internal.c`.
+fn bus_service_name_is_valid(p: &[u8]) -> bool {
+    if p.is_empty() || p.len() > BUS_NAME_MAX {
+        return false;
+    }
+    let unique = p.first() == Some(&b':');
+    let body = if unique { p.get(1..).unwrap_or_default() } else { p };
+    let mut labels = 0;
+    for label in body.split(|&c| c == b'.') {
+        labels += 1;
+        let Some(first) = label.first() else {
+            return false;
+        };
+        if !unique && first.is_ascii_digit() {
+            return false;
+        }
+        if !label.iter().all(|&c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-') {
+            return false;
+        }
+    }
+    labels >= 2
+}
+
+// ---------------------------------------------------------------------------
+// Printing, the way `systemctl show` does.
+// ---------------------------------------------------------------------------
+
+/// `format_timespan()` with an accuracy of 0, into a buffer of
+/// `FORMAT_TIMESPAN_MAX` bytes.
+pub fn format_timespan(mut t: u64) -> String {
+    const TABLE: [(&str, u64); 9] = [
+        ("y", parse::USEC_PER_YEAR),
+        ("month", parse::USEC_PER_MONTH),
+        ("w", parse::USEC_PER_WEEK),
+        ("d", parse::USEC_PER_DAY),
+        ("h", parse::USEC_PER_HOUR),
+        ("min", parse::USEC_PER_MINUTE),
+        ("s", USEC_PER_SEC),
+        ("ms", USEC_PER_MSEC),
+        ("us", 1),
+    ];
+    if t == USEC_INFINITY {
+        return "infinity".to_owned();
+    }
+    if t == 0 {
+        return "0".to_owned();
+    }
+    let mut out = String::new();
+    for (suffix, usec) in TABLE {
+        if t == 0 {
+            break;
+        }
+        if t < usec {
+            continue;
+        }
+        let (a, b) = (t / usec, t % usec);
+        let space = if out.is_empty() { "" } else { " " };
+        // The digits of the unit: 6 for a second, 3 for a millisecond.
+        let digits = usec.ilog10() as usize;
+        let piece = if t < parse::USEC_PER_MINUTE && b > 0 && digits > 0 {
+            t = 0;
+            format!("{space}{a}.{b:0digits$}{suffix}")
+        } else {
+            t = b;
+            format!("{space}{a}{suffix}")
+        };
+        // snprintf() into what is left of 64 bytes.
+        let room = 63usize.saturating_sub(out.len());
+        out.push_str(piece.get(..piece.len().min(room)).unwrap_or(&piece));
+    }
+    out
+}
+
+/// `cescape_char()`
+fn cescape_char(c: u8, out: &mut Vec<u8>) {
+    let short = match c {
+        7 => Some(b'a'),
+        8 => Some(b'b'),
+        12 => Some(b'f'),
+        b'\n' => Some(b'n'),
+        b'\r' => Some(b'r'),
+        b'\t' => Some(b't'),
+        11 => Some(b'v'),
+        b'\\' => Some(b'\\'),
+        b'"' => Some(b'"'),
+        b'\'' => Some(b'\''),
+        _ => None,
+    };
+    match short {
+        Some(s) => out.extend_from_slice(&[b'\\', s]),
+        None if !(32..127).contains(&c) => {
+            out.extend_from_slice(&[b'\\', b'0' + (c >> 6), b'0' + ((c >> 3) & 7), b'0' + (c & 7)]);
+        }
+        None => out.push(c),
+    }
+}
+
+/// The length of the UTF-8 sequence at the start of `s`, if it is valid.
+fn utf8_char_len(s: &[u8]) -> Option<usize> {
+    (1..=4usize.min(s.len())).find(|&n| s.get(..n).is_some_and(|c| n == utf8_len(c) && lexer::utf8_valid(c)))
+}
+
+fn utf8_len(c: &[u8]) -> usize {
+    match c.first() {
+        Some(b) if *b < 0x80 => 1,
+        Some(b) if b & 0xE0 == 0xC0 => 2,
+        Some(b) if b & 0xF0 == 0xE0 => 3,
+        Some(b) if b & 0xF8 == 0xF0 => 4,
+        _ => 0,
+    }
+}
+
+/// `shell_maybe_quote()` without flags.
+pub fn shell_maybe_quote(s: &[u8]) -> Vec<u8> {
+    const NEED_QUOTES: &[u8] = b" \t\n\r\"\\`$*?['()<>|&;!";
+    let mut i = 0;
+    while let Some(&c) = s.get(i) {
+        let len = utf8_char_len(s.get(i..).unwrap_or_default());
+        if c < 32 || c == 127 || len.is_none() || NEED_QUOTES.contains(&c) {
+            break;
+        }
+        i += len.unwrap_or(1);
+    }
+    if i >= s.len() {
+        return s.to_vec();
+    }
+    let mut out = vec![b'"'];
+    out.extend_from_slice(s.get(..i).unwrap_or_default());
+    while let Some(&c) = s.get(i) {
+        match utf8_char_len(s.get(i..).unwrap_or_default()) {
+            Some(1) if c >= 32 && c != 127 => {
+                if b"\"\\`$".contains(&c) {
+                    out.push(b'\\');
+                }
+                out.push(c);
+                i += 1;
+            }
+            Some(n) if n > 1 => {
+                out.extend_from_slice(s.get(i..i + n).unwrap_or_default());
+                i += n;
+            }
+            _ => {
+                cescape_char(c, &mut out);
+                i += 1;
+            }
+        }
+    }
+    out.push(b'"');
+    out
+}
+
+/// `bus_print_property()` for one value: what follows `NAME=`, or `None`
+/// when `systemctl show` prints no line.
+fn format_value(name: &str, v: &Value) -> Option<Vec<u8>> {
+    let text = |s: String| Some(s.into_bytes());
+    match v {
+        Value::Bool(b) => text(if *b { "yes" } else { "no" }.to_owned()),
+        Value::I32(i) => text(i.to_string()),
+        Value::U32(u) if name.contains("UMask") || name.contains("Mode") => text(format!("{u:04o}")),
+        Value::U32(u) => text(u.to_string()),
+        Value::Usec(u) => text(format_timespan(*u)),
+        Value::U64(u) => {
+            let limit = ["MemoryLow", "MemoryMin", "MemoryHigh", "MemoryMax", "MemorySwapMax", "MemoryZSwapMax"]
+                .iter()
+                .any(|s| name.ends_with(s))
+                || name.ends_with("TasksMax")
+                || name.starts_with("Limit");
+            let weight = matches!(name, "CPUWeight" | "StartupCPUWeight" | "IOWeight" | "StartupIOWeight");
+            if *u == u64::MAX && limit {
+                text("infinity".to_owned())
+            } else if *u == u64::MAX && weight {
+                text("[not set]".to_owned())
+            } else {
+                text(u.to_string())
+            }
+        }
+        Value::Str(s) if s.is_empty() => None,
+        Value::Str(s) if s.contains(&b'\n') => text("[unprintable]".to_owned()),
+        Value::Str(s) => Some(s.clone()),
+        Value::Strv(l) if l.is_empty() => None,
+        Value::Strv(l) => Some(l.iter().map(|s| shell_maybe_quote(s)).collect::<Vec<_>>().join(&b' ')),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Loading.
+// ---------------------------------------------------------------------------
+
+/// What reading one assignment asks of the loop over the file.
+enum Flow {
+    Continue,
+    /// The parser failed with this `errno`: the rest of the file is not
+    /// read, and if it is the unit file, the unit is not loaded.
+    Stop(i32),
+}
+
+struct Loader<'a> {
+    unit: Unit,
+    scope: Scope,
+    facts: Facts,
+    files: &'a UnitFiles,
+    file: PathBuf,
+    line: u32,
+    /// `Service.type` is still `_SERVICE_TYPE_INVALID`, and so on: what
+    /// the unit files have not set, where upstream keeps track of that.
+    start_timeout_defined: bool,
+    job_running_timeout_set: bool,
+    /// The I/O priority class and data, `IOPRIO_CLASS_BE` and 4 to begin.
+    ioprio: (i32, i32),
+}
+
+fn str_value(s: &str) -> Value {
+    Value::Str(s.as_bytes().to_vec())
+}
+
+impl Loader<'_> {
+    fn log(&mut self, severity: Severity, message: String) {
+        self.unit.diagnostics.push(Diagnostic { file: self.file.clone(), line: self.line, severity, message });
+    }
+
+    fn warn(&mut self, message: String) -> Flow {
+        self.log(Severity::Warning, message);
+        Flow::Continue
+    }
+
+    /// `log_syntax_parse_error()`
+    fn parse_error(&mut self, key: &str, value: &[u8]) -> Flow {
+        self.warn(format!("Failed to parse {key}={}, ignoring", String::from_utf8_lossy(value)))
+    }
+
+    /// An error that fails the unit with `-ENOEXEC`.
+    fn fatal(&mut self, message: String) -> Flow {
+        self.log(Severity::Error, message);
+        Flow::Stop(ENOEXEC)
+    }
+
+    fn set(&mut self, prop: &'static str, v: Value) -> Flow {
+        self.unit.values.insert(prop, v);
+        Flow::Continue
+    }
+
+    fn get_str(&self, prop: &str) -> &[u8] {
+        match self.unit.values.get(prop) {
+            Some(Value::Str(s)) => s,
+            _ => b"",
+        }
+    }
+
+    fn printf(&self, text: &[u8], max: usize, table: Table) -> Result<Vec<u8>, PrintfError> {
+        specifier::printf(text, max, table, self.scope, &self.facts)
+    }
+
+    /// `unit_full_printf()`
+    fn full(&self, text: &[u8]) -> Result<Vec<u8>, PrintfError> {
+        self.printf(text, specifier::LONG_LINE_MAX, Table::UnitFull)
+    }
+
+    /// `unit_path_printf()`
+    fn path(&self, text: &[u8]) -> Result<Vec<u8>, PrintfError> {
+        self.printf(text, specifier::PATH_PRINTF_MAX, Table::UnitFull)
+    }
+
+    fn unresolved(&mut self, text: &[u8], e: PrintfError) -> Flow {
+        self.warn(format!("Failed to resolve unit specifiers in '{}', ignoring: {e}", String::from_utf8_lossy(text)))
+    }
+
+    /// `path_simplify_and_warn()`: the simplified path, or `None` after
+    /// logging why it will not do. `fatal` only changes the log level.
+    fn simplify_path(&mut self, p: &[u8], key: &str, fatal: bool, non_api_vfs: bool) -> Option<Vec<u8>> {
+        let severity = if fatal { Severity::Error } else { Severity::Warning };
+        let complaint = if !lexer::utf8_valid(p) {
+            // log_syntax_invalid_utf8() is always an error.
+            self.log(Severity::Error, format!("{key}= path is not valid UTF-8"));
+            return None;
+        } else if p.first() != Some(&b'/') {
+            "is not absolute"
+        } else {
+            let s = path::simplify(p);
+            if !path::is_valid(&s) {
+                "has invalid length"
+            } else if !path::is_normalized(&s) {
+                "is not normalized"
+            } else if non_api_vfs && below_api_vfs(&s) {
+                "is below API VFS"
+            } else {
+                return Some(s);
+            }
+        };
+        self.log(severity, format!("{key}= path {complaint}: {}", String::from_utf8_lossy(p)));
+        None
+    }
+
+    /// The next word of `p`, or `None` at the end or after logging that
+    /// the rest cannot be read.
+    fn word(&mut self, p: &mut Option<&[u8]>, flags: ExtractFlags, value: &[u8]) -> Option<Vec<u8>> {
+        match extract_first_word(p, None, flags) {
+            Ok(w) => w,
+            Err(e) => {
+                self.invalid_syntax(value, e);
+                None
+            }
+        }
+    }
+
+    fn invalid_syntax(&mut self, value: &[u8], _e: ExtractError) {
+        self.warn(format!("Invalid syntax, ignoring: {}", String::from_utf8_lossy(value)));
+    }
+
+    // -- [Unit] -----------------------------------------------------------
+
+    /// `config_parse_unit_description()`
+    fn description(&mut self, value: &[u8]) -> Flow {
+        let k = match self.full(value) {
+            Ok(k) => k,
+            Err(e) => return self.unresolved(value, e),
+        };
+        if !description_is_valid(&k) {
+            return self.warn("Unit description contains control characters or invalid UTF-8, ignoring".to_owned());
+        }
+        self.set("Description", Value::Str(k))
+    }
+
+    /// `config_parse_documentation()`, with `config_parse_unit_strv_printf()`
+    /// and `config_parse_strv()`.
+    fn documentation(&mut self, key: &str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            return self.set("Documentation", Value::Strv(Vec::new()));
+        }
+        let k = match self.full(value) {
+            Ok(k) => k,
+            Err(e) => return self.unresolved(value, e),
+        };
+        if k.is_empty() {
+            // config_parse_strv() resets the list too.
+            return self.set("Documentation", Value::Strv(Vec::new()));
+        }
+        let mut list = match self.unit.values.get("Documentation") {
+            Some(Value::Strv(l)) => l.clone(),
+            _ => Vec::new(),
+        };
+        let mut new = Vec::new();
+        let mut p = Some(k.as_slice());
+        loop {
+            match extract_first_word(&mut p, None, ExtractFlags::UNQUOTE | ExtractFlags::RETAIN_ESCAPE) {
+                Ok(Some(w)) => new.push(w),
+                Ok(None) => break,
+                Err(_) => return self.parse_error(key, &k),
+            }
+        }
+        list.extend(new);
+        // The whole list is checked again, each time.
+        let mut bad = 0;
+        list.retain(|a| {
+            let ok = documentation_url_is_valid(a);
+            bad += usize::from(!ok);
+            ok
+        });
+        for _ in 0..bad {
+            self.warn("Invalid URL, ignoring".to_owned());
+        }
+        self.set("Documentation", Value::Strv(list))
+    }
+
+    /// `unit_add_dependency_by_name()` with `UNIT_DEPENDENCY_FILE`, as far
+    /// as the name goes: `resolve_template()`, and what
+    /// `manager_load_unit_prepare()` and `unit_add_name()` refuse.
+    fn add_dependency(&mut self, kinds: &[&'static str], name: &[u8]) -> Result<(), ()> {
+        let own = resolve::parse(&self.unit.name);
+        let mut name = name.to_vec();
+        if let Some(parts) = resolve::parse(&name) {
+            if parts.is_template() {
+                // The instance of this unit, or its prefix if it has none.
+                let instance = match own.as_ref() {
+                    Some(o) => match o.at {
+                        Some(at) if o.is_instance() => self.unit.name.get(at + 1..o.dot).unwrap_or_default().to_vec(),
+                        _ => self.unit.name.get(..o.prefix_len()).unwrap_or_default().to_vec(),
+                    },
+                    None => Vec::new(),
+                };
+                name = resolve::replace_instance(&name, &instance).ok_or(())?;
+            }
+        }
+        let parts = resolve::parse(&name).ok_or(())?;
+        if parts.is_template() || (parts.is_instance() && !resolve::may_template(parts.ty)) {
+            return Err(());
+        }
+        if name == self.unit.name {
+            // "Dependency ...=... is dropped", logged without a line.
+            return Ok(());
+        }
+        for kind in kinds {
+            // UNIT_ATOM_BEFORE on a device: ".device units cannot be delayed".
+            if *kind == "Before" && name.ends_with(b".device") {
+                continue;
+            }
+            for k in [kind, "References"] {
+                if !self.unit.dependencies.iter().any(|(a, b)| *a == k && *b == name) {
+                    self.unit.dependencies.push((k, name.clone()));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// `config_parse_unit_deps()`
+    fn deps(&mut self, kind: &'static str, value: &[u8]) -> Flow {
+        let mut p = Some(value);
+        while let Some(word) = self.word(&mut p, ExtractFlags::RETAIN_ESCAPE, value) {
+            let k = match self.printf(&word, specifier::UNIT_NAME_MAX, Table::UnitName) {
+                Ok(k) => k,
+                Err(e) => {
+                    self.unresolved(&word, e);
+                    continue;
+                }
+            };
+            if self.likely_recursive_template_dependency(&k, &word) {
+                // Logged at debug level.
+                continue;
+            }
+            if self.add_dependency(&[kind], &k).is_err() {
+                self.warn(format!("Failed to add dependency on {}, ignoring", String::from_utf8_lossy(&k)));
+            }
+        }
+        Flow::Continue
+    }
+
+    /// `unit_is_likely_recursive_template_dependency()`
+    fn likely_recursive_template_dependency(&self, name: &[u8], format: &[u8]) -> bool {
+        let (Some(other), Some(own)) = (resolve::parse(name), resolve::parse(&self.unit.name)) else {
+            return false;
+        };
+        if !other.is_instance() || other.is_template() {
+            return false;
+        }
+        let prefix = |n: &[u8], p: &resolve::Parts| n.get(..p.prefix_len()).map(<[u8]>::to_vec);
+        if prefix(name, &other) != prefix(&self.unit.name, &own) || other.ty != own.ty {
+            return false;
+        }
+        // The other unit must come from the same unit file.
+        let theirs = self.files.find(name).ok().and_then(|r| r.fragment);
+        if theirs.is_none() || theirs != self.unit.fragment {
+            return false;
+        }
+        contains_instance_specifier_superset(format)
+    }
+
+    /// `config_parse_unit_mounts_for()`
+    fn mounts_for(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        let mut p = Some(value);
+        while let Some(word) = self.word(&mut p, ExtractFlags::UNQUOTE, value) {
+            let resolved = match self.path(&word) {
+                Ok(k) => k,
+                Err(e) => {
+                    self.unresolved(&word, e);
+                    continue;
+                }
+            };
+            let Some(s) = self.simplify_path(&resolved, key, false, false) else {
+                continue;
+            };
+            if !self.unit.mounts_for.iter().any(|(k, q)| *k == key && *q == s) {
+                self.unit.mounts_for.push((key, s));
+            }
+        }
+        Flow::Continue
+    }
+
+    /// `config_parse_unit_condition_path()` and
+    /// `config_parse_unit_condition_string()`
+    fn condition(&mut self, key: &str, kind: &'static str, is_path: bool, value: &[u8]) -> Flow {
+        let assert = key.starts_with("Assert");
+        if value.is_empty() {
+            if assert {
+                self.unit.asserts.clear();
+            } else {
+                self.unit.conditions.clear();
+            }
+            return Flow::Continue;
+        }
+        let (trigger, negate, at) = parse::condition_prefix(value, !is_path);
+        let rest = value.get(at..).unwrap_or_default();
+        let parameter = if is_path {
+            let p = match self.path(rest) {
+                Ok(p) => p,
+                Err(e) => return self.unresolved(rest, e),
+            };
+            match self.simplify_path(&p, key, false, false) {
+                Some(s) => s,
+                None => return Flow::Continue,
+            }
+        } else {
+            match self.full(rest) {
+                Ok(s) => s,
+                Err(e) => return self.unresolved(rest, e),
+            }
+        };
+        let c = Condition { kind, trigger, negate, parameter };
+        if assert {
+            self.unit.asserts.push(c);
+        } else {
+            self.unit.conditions.push(c);
+        }
+        Flow::Continue
+    }
+
+    // -- Single values ------------------------------------------------------
+
+    /// `config_parse_bool()`; `fatal` is its `ltype`.
+    fn boolean(&mut self, prop: &'static str, key: &str, fatal: bool, value: &[u8]) -> Flow {
+        match parse::parse_boolean(value) {
+            Some(b) => self.set(prop, Value::Bool(b)),
+            None if fatal => self.fatal(format!("Failed to parse {key}={}", String::from_utf8_lossy(value))),
+            None => self.parse_error(key, value),
+        }
+    }
+
+    /// The functions that `DEFINE_CONFIG_PARSE_ENUM()` makes.
+    fn enumeration(
+        &mut self,
+        prop: &'static str,
+        key: &str,
+        words: &[&'static str],
+        boolean: Option<&'static str>,
+        value: &[u8],
+    ) -> Flow {
+        // string_table_lookup_from_string_with_boolean(): the boolean
+        // comes first.
+        let found = boolean
+            .and_then(|yes| {
+                parse::parse_boolean(value).map(|b| if b { yes } else { words.first().copied().unwrap_or("no") })
+            })
+            .or_else(|| words.iter().copied().find(|w| w.as_bytes() == value));
+        match found {
+            Some(w) => self.set(prop, str_value(w)),
+            None => self.parse_error(key, value),
+        }
+    }
+
+    /// `config_parse_unit_string_printf()` with `config_parse_string()`
+    fn string(&mut self, prop: &'static str, value: &[u8]) -> Flow {
+        match self.full(value) {
+            Ok(k) => self.set(prop, Value::Str(k)),
+            Err(e) => self.unresolved(value, e),
+        }
+    }
+
+    /// `config_parse_unit_path_printf()` with `config_parse_path()`;
+    /// `fatal` is their `ltype`.
+    fn path_setting(&mut self, prop: &'static str, key: &str, fatal: bool, value: &[u8]) -> Flow {
+        let k = match self.path(value) {
+            Ok(k) => k,
+            Err(_) if fatal => {
+                return self.fatal(format!("Failed to resolve unit specifiers in '{}'", String::from_utf8_lossy(value)))
+            }
+            Err(e) => return self.unresolved(value, e),
+        };
+        if k.is_empty() {
+            return self.set(prop, Value::Str(Vec::new()));
+        }
+        match self.simplify_path(&k, key, fatal, false) {
+            Some(s) => self.set(prop, Value::Str(s)),
+            None if fatal => Flow::Stop(ENOEXEC),
+            None => Flow::Continue,
+        }
+    }
+
+    // -- [Service] ----------------------------------------------------------
+
+    /// `config_parse_exec()`
+    fn exec(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.commands.remove(key);
+            return Flow::Continue;
+        }
+        let line = command::parse_exec(value, self.scope, &self.facts);
+        let list = self.unit.commands.entry(key).or_default();
+        list.extend(line.commands.into_iter().map(|c| ExecCommand {
+            path: c.path,
+            argv: c.argv,
+            ignore_failure: c.prefix.ignore_failure,
+            no_env_expand: c.prefix.no_env_expand,
+            fully_privileged: c.prefix.fully_privileged,
+            no_setuid: c.prefix.no_setuid,
+            via_shell: c.prefix.via_shell,
+        }));
+        if line.logged {
+            let severity = match line.end {
+                ExecEnd::Done => Severity::Notice,
+                ExecEnd::Ignored => Severity::Warning,
+                ExecEnd::Fatal => Severity::Error,
+            };
+            self.log(severity, format!("{key}= has a command line that cannot be used as written"));
+        }
+        if line.end == ExecEnd::Fatal {
+            Flow::Stop(ENOEXEC)
+        } else {
+            Flow::Continue
+        }
+    }
+
+    /// `config_parse_environ()`
+    fn environment(&mut self, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            return self.set("Environment", Value::Strv(Vec::new()));
+        }
+        let mut env = match self.unit.values.remove("Environment") {
+            Some(Value::Strv(l)) => l,
+            _ => Vec::new(),
+        };
+        let mut p = Some(value);
+        while let Some(word) = self.word(&mut p, ExtractFlags::CUNESCAPE | ExtractFlags::UNQUOTE, value) {
+            // unit_env_printf()
+            let resolved = match self.printf(&word, ARG_MAX, Table::UnitFull) {
+                Ok(r) => r,
+                Err(e) => {
+                    self.unresolved(&word, e);
+                    continue;
+                }
+            };
+            if !env_assignment_is_valid(&resolved) {
+                self.warn("Invalid environment assignment, ignoring".to_owned());
+                continue;
+            }
+            // strv_env_replace_consume()
+            let name_len = resolved.iter().position(|&c| c == b'=').map_or(resolved.len(), |i| i + 1);
+            let name = resolved.get(..name_len).unwrap_or_default().to_vec();
+            match env.iter_mut().find(|e| e.starts_with(&name)) {
+                Some(e) => *e = resolved,
+                None => env.push(resolved),
+            }
+        }
+        self.set("Environment", Value::Strv(env))
+    }
+
+    /// `config_parse_unit_env_file()`
+    fn environment_file(&mut self, key: &str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.environment_files.clear();
+            return Flow::Continue;
+        }
+        let n = match self.path(value) {
+            Ok(n) => n,
+            Err(e) => return self.unresolved(value, e),
+        };
+        let optional = n.first() == Some(&b'-');
+        let p = if optional { n.get(1..).unwrap_or_default() } else { &n };
+        if let Some(s) = self.simplify_path(p, key, false, false) {
+            self.unit.environment_files.push((s, optional));
+        }
+        Flow::Continue
+    }
+
+    /// `config_parse_user_group_compat()`
+    fn user_group(&mut self, prop: &'static str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            return self.set(prop, Value::Str(Vec::new()));
+        }
+        let k = match self.full(value) {
+            Ok(k) => k,
+            Err(_) => return self.fatal("Failed to resolve unit specifiers".to_owned()),
+        };
+        if !valid_user_group_name(&k) {
+            return self.fatal("Invalid user/group name or numeric ID".to_owned());
+        }
+        if prop == "User" && k == b"nobody" {
+            self.log(Severity::Notice, "Special user nobody configured, this is not safe!".to_owned());
+        }
+        self.set(prop, Value::Str(k))
+    }
+
+    /// `config_parse_user_group_strv_compat()`
+    fn user_group_list(&mut self, prop: &'static str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            return self.set(prop, Value::Strv(Vec::new()));
+        }
+        let mut list = match self.unit.values.remove(prop) {
+            Some(Value::Strv(l)) => l,
+            _ => Vec::new(),
+        };
+        let mut p = Some(value);
+        let flow = loop {
+            let word = match extract_first_word(&mut p, None, ExtractFlags::NONE) {
+                Ok(Some(w)) => w,
+                Ok(None) => break Flow::Continue,
+                Err(_) => break self.fatal("Invalid syntax".to_owned()),
+            };
+            let k = match self.full(&word) {
+                Ok(k) => k,
+                Err(_) => break self.fatal("Failed to resolve unit specifiers".to_owned()),
+            };
+            if !valid_user_group_name(&k) {
+                break self.fatal("Invalid user/group name or numeric ID".to_owned());
+            }
+            list.push(k);
+        };
+        self.unit.values.insert(prop, Value::Strv(list));
+        flow
+    }
+
+    /// `config_parse_working_directory()`
+    fn working_directory(&mut self, key: &str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.values.remove("WorkingDirectory");
+            return Flow::Continue;
+        }
+        let missing_ok = value.first() == Some(&b'-');
+        let rest = if missing_ok { value.get(1..).unwrap_or_default() } else { value };
+        let dir = if rest == b"~" {
+            b"~".to_vec()
+        } else {
+            let k = match self.path(rest) {
+                Ok(k) => k,
+                Err(e) if missing_ok => return self.unresolved(rest, e),
+                Err(_) => return self.fatal("Failed to resolve unit specifiers in working directory path".to_owned()),
+            };
+            match self.simplify_path(&k, key, !missing_ok, false) {
+                Some(s) => s,
+                None if missing_ok => return Flow::Continue,
+                None => return Flow::Stop(ENOEXEC),
+            }
+        };
+        // The property has a "!" in front of a directory that may be missing.
+        let shown = if missing_ok { [b"!".as_slice(), &dir].concat() } else { dir };
+        self.set("WorkingDirectory", Value::Str(shown))
+    }
+
+    /// `config_parse_pid_file()`
+    fn pid_file(&mut self, key: &str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            return self.set("PIDFile", Value::Str(Vec::new()));
+        }
+        let k = match self.path(value) {
+            Ok(k) => k,
+            Err(e) => return self.unresolved(value, e),
+        };
+        // A relative path is below the runtime directory.
+        let n = if k.first() == Some(&b'/') {
+            k
+        } else {
+            let runtime: &[u8] = if self.scope == Scope::System { b"/run" } else { &self.facts.runtime_dir };
+            [runtime, b"/", &k].concat()
+        };
+        let Some(mut n) = self.simplify_path(&n, key, false, true) else {
+            // Upstream returns path_simplify_and_warn()'s -EINVAL here,
+            // which ends the reading of the file.
+            return Flow::Stop(EINVAL);
+        };
+        // patch_var_run()
+        if let Some(rest) = path::startswith(&n, b"/var/run/") {
+            let z = [b"/run/".as_slice(), rest].concat();
+            self.log(Severity::Notice, format!("{key}= references a path below legacy directory /var/run/"));
+            n = z;
+        }
+        self.set("PIDFile", Value::Str(n))
+    }
+
+    /// `config_parse_bus_name()`
+    fn bus_name(&mut self, value: &[u8]) -> Flow {
+        let k = match self.printf(value, BUS_NAME_MAX, Table::UnitFull) {
+            Ok(k) => k,
+            Err(e) => return self.unresolved(value, e),
+        };
+        if !bus_service_name_is_valid(&k) {
+            return self.warn("Invalid bus name, ignoring".to_owned());
+        }
+        self.set("BusName", Value::Str(k))
+    }
+
+    /// `config_parse_exec_input()` and `config_parse_exec_output()`
+    fn stdio(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        let input = key == "StandardInput";
+        let (file_prop, fd_prop): (&'static str, &'static str) = match key {
+            "StandardInput" => ("StandardInputFile", "StandardInputFileDescriptorName"),
+            "StandardOutput" => ("StandardOutputFile", "StandardOutputFileDescriptorName"),
+            _ => ("StandardErrorFile", "StandardErrorFileDescriptorName"),
+        };
+        let prefixes: &[&str] = if input { &["file"] } else { &["file", "append", "truncate"] };
+        if let Some(n) = value.strip_prefix(b"fd:") {
+            let resolved = match self.printf(n, specifier::FDNAME_MAX, Table::UnitFull) {
+                Ok(r) => r,
+                Err(e) => return self.unresolved(n, e),
+            };
+            if !fdname_is_valid(&resolved) {
+                return self.warn("Invalid file descriptor name, ignoring".to_owned());
+            }
+            self.unit.values.insert(fd_prop, Value::Str(resolved));
+            if !input {
+                self.unit.values.remove(file_prop);
+            }
+            return self.set(key, str_value("fd"));
+        }
+        if !input && (value == b"syslog" || value == b"syslog+console") {
+            self.log(Severity::Notice, format!("Standard output type {} is obsolete", String::from_utf8_lossy(value)));
+            self.unit.values.remove(file_prop);
+            return self.set(key, str_value(if value == b"syslog" { "journal" } else { "journal+console" }));
+        }
+        for kind in prefixes {
+            let Some(n) = value.strip_prefix(kind.as_bytes()).and_then(|v| v.strip_prefix(b":")) else {
+                continue;
+            };
+            let resolved = match self.path(n) {
+                Ok(r) => r,
+                Err(e) => return self.unresolved(n, e),
+            };
+            let Some(s) = self.simplify_path(&resolved, key, true, false) else {
+                return Flow::Continue;
+            };
+            self.unit.values.insert(file_prop, Value::Str(s));
+            return self.set(key, str_value(kind));
+        }
+        let words = if input { EXEC_INPUTS } else { EXEC_OUTPUTS };
+        match words.iter().copied().find(|w| w.as_bytes() == value) {
+            Some(w) => {
+                if !input {
+                    self.unit.values.remove(file_prop);
+                }
+                self.set(key, str_value(w))
+            }
+            None => self.parse_error(key, value),
+        }
+    }
+
+    /// `config_parse_service_sockets()`
+    fn sockets(&mut self, value: &[u8]) -> Flow {
+        let mut p = Some(value);
+        loop {
+            let word = match extract_first_word(&mut p, None, ExtractFlags::NONE) {
+                Ok(Some(w)) => w,
+                Ok(None) => return Flow::Continue,
+                Err(_) => return self.warn("Trailing garbage in sockets, ignoring".to_owned()),
+            };
+            let k = match self.printf(&word, specifier::UNIT_NAME_MAX, Table::UnitName) {
+                Ok(k) => k,
+                Err(e) => {
+                    self.unresolved(&word, e);
+                    continue;
+                }
+            };
+            if !k.ends_with(b".socket") {
+                self.warn("Unit must be of type socket, ignoring".to_owned());
+                continue;
+            }
+            if self.add_dependency(&["Wants", "After"], &k).is_err() {
+                self.warn("Failed to add dependency, ignoring".to_owned());
+            }
+            if self.add_dependency(&["TriggeredBy"], &k).is_err() {
+                self.warn("Failed to add dependency, ignoring".to_owned());
+            }
+        }
+    }
+
+    /// One assignment: what the function the table names for it does.
+    fn apply(&mut self, item: &'static Item, value: &[u8]) -> Flow {
+        let key = item.key;
+        match item.parser {
+            "config_parse_unit_description" => self.description(value),
+            "config_parse_documentation" => self.documentation(key, value),
+            "config_parse_unit_deps" => match dependency_name(item.ltype) {
+                Some(kind) => self.deps(kind, value),
+                None => Flow::Continue,
+            },
+            "config_parse_obsolete_unit_deps" => {
+                self.log(Severity::Warning, format!("Unit dependency type {key}= is obsolete"));
+                match dependency_name(item.ltype) {
+                    Some(kind) => self.deps(kind, value),
+                    None => Flow::Continue,
+                }
+            }
+            "config_parse_unit_mounts_for" => self.mounts_for(key, value),
+            "config_parse_unit_condition_path" | "config_parse_unit_condition_string" => {
+                match condition_name(item.ltype) {
+                    Some(kind) => self.condition(key, kind, item.parser.ends_with("path"), value),
+                    None => Flow::Continue,
+                }
+            }
+            "config_parse_bool" => {
+                self.boolean(key, key, item.ltype == "true", value)
+            }
+            "config_parse_tristate" => {
+                if value.is_empty() {
+                    self.unit.values.remove(key);
+                    return Flow::Continue;
+                }
+                match parse::parse_boolean(value) {
+                    Some(b) => self.set(key, Value::Bool(b)),
+                    None => self.parse_error(key, value),
+                }
+            }
+            "config_parse_job_mode_isolate" => match parse::parse_boolean(value) {
+                // "OnFailureIsolate is deprecated", logged without a line.
+                Some(b) => self.set("OnFailureJobMode", str_value(if b { "isolate" } else { "replace" })),
+                None => self.parse_error(key, value),
+            },
+            "config_parse_warn_compat" => {
+                if item.ltype != "DISABLED_CONFIGURATION" {
+                    self.log(Severity::Notice, format!("Support for option {key}= has been removed and it is ignored"));
+                }
+                Flow::Continue
+            }
+            "config_parse_job_timeout_sec" => match parse::parse_sec_fix_0(value) {
+                Ok(u) => {
+                    if !self.job_running_timeout_set {
+                        self.unit.values.insert("JobRunningTimeoutUSec", Value::Usec(u));
+                    }
+                    self.set("JobTimeoutUSec", Value::Usec(u))
+                }
+                Err(_) => self.parse_error(key, value),
+            },
+            "config_parse_job_running_timeout_sec" => match parse::parse_sec_fix_0(value) {
+                Ok(u) => {
+                    self.job_running_timeout_set = true;
+                    self.set("JobRunningTimeoutUSec", Value::Usec(u))
+                }
+                Err(_) => self.parse_error(key, value),
+            },
+            "config_parse_emergency_action" => match EMERGENCY_ACTIONS.iter().position(|a| a.as_bytes() == value) {
+                Some(i) if self.scope != Scope::System && i > 2 => {
+                    self.warn(format!("{key}= specified as user mode action, ignoring"))
+                }
+                Some(i) => self.set(key, str_value(EMERGENCY_ACTIONS.get(i).copied().unwrap_or("none"))),
+                None => self.parse_error(key, value),
+            },
+            "config_parse_reboot_parameter" => {
+                let k = match self.full(value) {
+                    Ok(k) => k,
+                    Err(e) => return self.unresolved(value, e),
+                };
+                if !ascii_is_valid(&k) || k.len() > command::NAME_MAX {
+                    return self.warn("Invalid reboot parameter, ignoring.".to_owned());
+                }
+                self.set(key, Value::Str(k))
+            }
+            "config_parse_sec" => {
+                let prop = sec_property(key);
+                match parse::parse_sec(value) {
+                    Ok(u) => self.set(prop, Value::Usec(u)),
+                    Err(_) => self.parse_error(key, value),
+                }
+            }
+            "config_parse_sec_fix_0" => match parse::parse_sec_fix_0(value) {
+                Ok(u) => self.set(sec_property(key), Value::Usec(u)),
+                Err(_) => self.parse_error(key, value),
+            },
+            "config_parse_service_timeout" => match parse::parse_sec_fix_0(value) {
+                Ok(u) => {
+                    self.start_timeout_defined = true;
+                    if key == "TimeoutSec" {
+                        self.unit.values.insert("TimeoutStopUSec", Value::Usec(u));
+                    }
+                    self.set("TimeoutStartUSec", Value::Usec(u))
+                }
+                Err(_) => self.parse_error(key, value),
+            },
+            "config_parse_service_timeout_abort" => {
+                if value.is_empty() {
+                    self.unit.values.remove("TimeoutAbortUSec");
+                    return Flow::Continue;
+                }
+                match parse::parse_sec(value) {
+                    Ok(u) => self.set("TimeoutAbortUSec", Value::Usec(u)),
+                    Err(_) => self.parse_error(key, value),
+                }
+            }
+            "config_parse_unsigned" => match atou(value, u64::from(u32::MAX)) {
+                Ok(u) => self.set(
+                    key,
+                    Value::U32(u as u32),
+                ),
+                Err(_) => self.parse_error(key, value),
+            },
+            "config_parse_exit_status" => {
+                if value.is_empty() {
+                    self.unit.values.remove(key);
+                    return Flow::Continue;
+                }
+                match atou(value, 255) {
+                    Ok(u) => self.set(key, Value::I32(u as i32)),
+                    Err(_) => self.parse_error(key, value),
+                }
+            }
+            "config_parse_mode" => match parse::parse_mode(value) {
+                Ok(m) => self.set(key, Value::U32(m)),
+                Err(_) => self.parse_error(key, value),
+            },
+            "config_parse_signal" => match signal_from_string(value) {
+                Ok(n) => self.set(key, Value::I32(n)),
+                Err(_) => self.parse_error(key, value),
+            },
+            "config_parse_kill_mode" => {
+                if value.is_empty() {
+                    return self.set(key, str_value("control-group"));
+                }
+                match ["control-group", "process", "mixed", "none"].into_iter().find(|w| w.as_bytes() == value) {
+                    Some(w) => {
+                        if w == "none" {
+                            self.log(Severity::Warning, "Unit uses KillMode=none.".to_owned());
+                        }
+                        self.set(key, str_value(w))
+                    }
+                    None => self.parse_error(key, value),
+                }
+            }
+            "config_parse_unit_string_printf" => self.string(key, value),
+            "config_parse_unit_path_printf" => self.path_setting(key, key, item.ltype == "true", value),
+            "config_parse_exec" => match exec_key(item.ltype) {
+                Some(k) => self.exec(k, value),
+                None => Flow::Continue,
+            },
+            "config_parse_environ" => self.environment(value),
+            "config_parse_unit_env_file" => self.environment_file(key, value),
+            "config_parse_user_group_compat" => self.user_group(key, value),
+            "config_parse_user_group_strv_compat" => self.user_group_list(key, value),
+            "config_parse_working_directory" => self.working_directory(key, value),
+            "config_parse_pid_file" => self.pid_file(key, value),
+            "config_parse_bus_name" => self.bus_name(value),
+            "config_parse_exec_input" | "config_parse_exec_output" => self.stdio(key, value),
+            "config_parse_service_sockets" => self.sockets(value),
+            "config_parse_exec_nice" => {
+                if value.is_empty() {
+                    self.unit.values.remove(key);
+                    return Flow::Continue;
+                }
+                match atoi(value) {
+                    Ok(n) if (-20..20).contains(&n) => self.set(key, Value::I32(n)),
+                    Ok(_) | Err(ERANGE) => self.warn("Nice priority out of range, ignoring".to_owned()),
+                    Err(_) => self.parse_error(key, value),
+                }
+            }
+            "config_parse_exec_oom_score_adjust" => {
+                if value.is_empty() {
+                    self.unit.values.remove(key);
+                    return Flow::Continue;
+                }
+                match atoi(value) {
+                    Ok(n) if (-1000..=1000).contains(&n) => self.set(key, Value::I32(n)),
+                    Ok(_) | Err(ERANGE) => self.warn("OOM score adjust value out of range, ignoring".to_owned()),
+                    Err(_) => self.parse_error(key, value),
+                }
+            }
+            "config_parse_exec_io_class" | "config_parse_exec_io_priority" => {
+                if value.is_empty() {
+                    self.ioprio = (2, 4);
+                    self.unit.values.remove("IOSchedulingClass");
+                    self.unit.values.remove("IOSchedulingPriority");
+                    return Flow::Continue;
+                }
+                if key == "IOSchedulingClass" {
+                    // ioprio_class_from_string(): a name, or a number up to 7.
+                    let class = ["none", "realtime", "best-effort", "idle"]
+                        .iter()
+                        .position(|w| w.as_bytes() == value)
+                        .and_then(|i| i32::try_from(i).ok())
+                        .or_else(|| atou(value, 7).ok().and_then(|u| i32::try_from(u).ok()));
+                    match class {
+                        Some(c) => self.ioprio.0 = c,
+                        None => return self.parse_error(key, value),
+                    }
+                } else {
+                    // ioprio_parse_priority()
+                    match atoi(value) {
+                        Ok(n) if (0..8).contains(&n) => self.ioprio.1 = n,
+                        _ => return self.parse_error(key, value),
+                    }
+                }
+                // ioprio_normalize(): class none is best-effort with priority 4.
+                if self.ioprio.0 == 0 {
+                    self.ioprio = (2, 4);
+                }
+                self.unit.values.insert("IOSchedulingClass", Value::I32(self.ioprio.0));
+                self.set("IOSchedulingPriority", Value::I32(self.ioprio.1))
+            }
+            "config_parse_delegate" => self.delegate(value),
+            "config_parse_load_credential" | "config_parse_import_credential" => self.credential(key, value),
+            "NULL" => self.install(key, value),
+            parser => match ENUMS.iter().find(|(p, _, _)| *p == parser) {
+                Some((_, words, boolean)) => self.enumeration(key, key, words, *boolean, value),
+                None => Flow::Continue,
+            },
+        }
+    }
+
+    /// `config_parse_delegate()`, in a unit type that can delegate.
+    fn delegate(&mut self, value: &[u8]) -> Flow {
+        const CONTROLLERS: &[&str] = &[
+            "cpu",
+            "cpuacct",
+            "cpuset",
+            "io",
+            "blkio",
+            "memory",
+            "devices",
+            "pids",
+            "bpf-firewall",
+            "bpf-devices",
+            "bpf-foreign",
+            "bpf-socket-bind",
+            "bpf-restrict-network-interfaces",
+            "bpf-bind-network-interface",
+        ];
+        if value.is_empty() {
+            return self.set("Delegate", Value::Bool(true));
+        }
+        if let Some(b) = parse::parse_boolean(value) {
+            return self.set("Delegate", Value::Bool(b));
+        }
+        let mut p = Some(value);
+        while let Some(word) = self.word(&mut p, ExtractFlags::UNQUOTE, value) {
+            if !CONTROLLERS.iter().any(|c| c.as_bytes() == word) {
+                self.warn(format!("Invalid controller name '{}', ignoring", String::from_utf8_lossy(&word)));
+            }
+        }
+        // A list that cannot be read to its end changes nothing.
+        if p.is_some() {
+            return Flow::Continue;
+        }
+        self.set("Delegate", Value::Bool(true))
+    }
+
+    /// `config_parse_load_credential()` and
+    /// `config_parse_import_credential()`: the names of the credentials.
+    fn credential(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        let prop = if key == "ImportCredential" { "ImportCredential" } else { "LoadCredential" };
+        if value.is_empty() {
+            self.unit.values.remove(prop);
+            return Flow::Continue;
+        }
+        // credential_name_valid()
+        let name_valid = |s: &[u8]| command::filename_is_valid(s) && fdname_is_valid(s);
+        let mut p = Some(value);
+        let word = match extract_first_word(&mut p, Some(b":"), ExtractFlags::DONT_COALESCE_SEPARATORS) {
+            Ok(Some(w)) => w,
+            _ => return self.warn(format!("Invalid syntax, ignoring: {}", String::from_utf8_lossy(value))),
+        };
+        let rest = p.unwrap_or_default();
+        // unit_cred_printf()
+        let id = match self.printf(&word, specifier::FDNAME_MAX, Table::UnitFull) {
+            Ok(id) => id,
+            Err(e) => return self.unresolved(&word, e),
+        };
+        if prop == "ImportCredential" {
+            // credential_glob_valid()
+            let n = id.iter().position(|c| b"*?[]".contains(c)).unwrap_or(id.len());
+            let glob_valid = match id.get(n..).unwrap_or_default() {
+                [] => name_valid(&id),
+                [b'*'] => n == 0 || name_valid(id.get(..n).unwrap_or_default()),
+                _ => false,
+            };
+            if !glob_valid || (!rest.is_empty() && !name_valid(rest)) {
+                return self.warn("Credential name or glob not valid, ignoring.".to_owned());
+            }
+        } else {
+            if !name_valid(&id) {
+                return self.warn("Credential name not valid, ignoring.".to_owned());
+            }
+            if !rest.is_empty() {
+                let path = match self.path(rest) {
+                    Ok(path) => path,
+                    Err(e) => return self.unresolved(rest, e),
+                };
+                let ok = if path.first() == Some(&b'/') { path::is_normalized(&path) } else { name_valid(&path) };
+                if !ok {
+                    return self.warn("Credential source not valid, ignoring.".to_owned());
+                }
+            }
+        }
+        let mut list = match self.unit.values.remove(prop) {
+            Some(Value::Strv(l)) => l,
+            _ => Vec::new(),
+        };
+        if !list.contains(&id) {
+            list.push(id);
+        }
+        self.set(prop, Value::Strv(list))
+    }
+
+    /// `[Install]`: the manager does not read it. `unit_file_load()` in
+    /// `src/shared/install.c` does, without expanding anything yet.
+    fn install(&mut self, key: &str, value: &[u8]) -> Flow {
+        if key == "DefaultInstance" {
+            self.unit.install.default_instance = Some(value.to_vec());
+            return Flow::Continue;
+        }
+        let list = match key {
+            "Alias" => &mut self.unit.install.aliases,
+            "WantedBy" => &mut self.unit.install.wanted_by,
+            "RequiredBy" => &mut self.unit.install.required_by,
+            "UpheldBy" => &mut self.unit.install.upheld_by,
+            _ => &mut self.unit.install.also,
+        };
+        if value.is_empty() {
+            list.clear();
+            return Flow::Continue;
+        }
+        let mut p = Some(value);
+        while let Ok(Some(w)) = extract_first_word(&mut p, None, ExtractFlags::UNQUOTE | ExtractFlags::RETAIN_ESCAPE) {
+            list.push(w);
+        }
+        Flow::Continue
+    }
+
+    /// `config_parse()` for one file. Returns the `errno` it fails with.
+    fn read_file(&mut self, file: &Path, sections: &[&str]) -> Result<(), i32> {
+        let data = std::fs::read(file).map_err(|e| e.raw_os_error().unwrap_or(EINVAL))?;
+        let lexed = lex(&data, Sections::Known(sections));
+        self.file = file.to_path_buf();
+        // The lexer's diagnostics come in line order; an assignment is
+        // applied before a later line is looked at, so a parser that
+        // stops the file hides what the lexer says about later lines.
+        let mut stopped: Option<(u32, i32)> = None;
+        for e in &lexed.entries {
+            self.line = e.line;
+            let Some(item) = find_item(&e.section, &e.key) else {
+                if !e.key.starts_with("X-") {
+                    self.log(
+                        Severity::Warning,
+                        format!("Unknown key '{}' in section [{}], ignoring.", e.key, e.section),
+                    );
+                }
+                continue;
+            };
+            if covers(&e.section, &e.key) != Some(true) {
+                continue;
+            }
+            if let Flow::Stop(errno) = self.apply(item, e.value.as_bytes()) {
+                stopped = Some((e.line, errno));
+                break;
+            }
+        }
+        let before = |line: u32| stopped.is_none_or(|(l, _)| line < l);
+        for d in lexed.diagnostics.iter().filter(|d| before(d.line)) {
+            self.unit.diagnostics.push(Diagnostic {
+                file: file.to_path_buf(),
+                line: d.line,
+                severity: Severity::Warning,
+                message: d.to_string(),
+            });
+        }
+        if let Some((_, errno)) = stopped {
+            return Err(errno);
+        }
+        if let Some(d) = &lexed.fatal {
+            self.unit.diagnostics.push(Diagnostic {
+                file: file.to_path_buf(),
+                line: d.line,
+                severity: Severity::Error,
+                message: d.to_string(),
+            });
+            // -EBADMSG for all but a line that is too long, -ENOBUFS.
+            return Err(74);
+        }
+        Ok(())
+    }
+
+    /// `service_add_extras()` and `service_verify()`
+    fn service_loaded(&mut self) {
+        let has = |u: &Unit, k: &str| u.commands.get(k).is_some_and(|l| !l.is_empty());
+        let start = has(&self.unit, "ExecStart");
+        if !self.unit.values.contains_key("Type") {
+            let credentials = ["LoadCredential", "ImportCredential"]
+                .iter()
+                .any(|p| matches!(self.unit.values.get(p), Some(Value::Strv(l)) if !l.is_empty()));
+            let t = if !self.get_str("BusName").is_empty() {
+                "dbus"
+            } else if credentials {
+                "exec"
+            } else if start {
+                "simple"
+            } else {
+                "oneshot"
+            };
+            self.unit.values.insert("Type", str_value(t));
+        }
+        let oneshot = self.get_str("Type") == b"oneshot";
+        if oneshot && !self.start_timeout_defined {
+            self.unit.values.insert("TimeoutStartUSec", Value::Usec(USEC_INFINITY));
+        }
+        let ty = self.get_str("Type").to_vec();
+        self.fix_stdio();
+        if let Err(errno) = self.patch_contexts() {
+            self.unit.load_state = if errno == ENOEXEC { LoadState::BadSetting } else { LoadState::Error };
+            self.unit.load_error = errno;
+            return;
+        }
+        let watchdog = !matches!(self.unit.values.get("WatchdogUSec"), None | Some(Value::Usec(0)));
+        let fd_store = !matches!(self.unit.values.get("FileDescriptorStoreMax"), None | Some(Value::U32(0)));
+        if !self.unit.values.contains_key("NotifyAccess") || self.get_str("NotifyAccess") == b"none" {
+            let needed = ty == b"notify" || ty == b"notify-reload" || watchdog || fd_store;
+            self.unit.values.insert("NotifyAccess", str_value(if needed { "main" } else { "none" }));
+        }
+        if !self.unit.values.contains_key("OOMPolicy") {
+            self.unit.values.insert("OOMPolicy", str_value(if self.flag("Delegate") { "continue" } else { "stop" }));
+        }
+
+        // service_verify()
+        let success_action = !matches!(self.get_str("SuccessAction"), b"" | b"none");
+        let remain = matches!(self.unit.values.get("RemainAfterExit"), Some(Value::Bool(true)));
+        let many = self.unit.commands.get("ExecStart").is_some_and(|l| l.len() > 1);
+        let restart = self.get_str("Restart").to_vec();
+        let bad = (!start && !has(&self.unit, "ExecStop") && !success_action)
+            || (!oneshot && !start)
+            || (!remain && !start && !success_action)
+            || (!oneshot && many)
+            || (oneshot && (restart == b"always" || restart == b"on-success"))
+            || (oneshot && self.get_str("ExitType") == b"cgroup")
+            || (ty == b"dbus" && self.get_str("BusName").is_empty())
+            || (ty == b"forking" && self.text("PrivatePIDs", "no") != "no");
+        if bad {
+            self.unit.load_state = LoadState::BadSetting;
+            self.unit.load_error = ENOEXEC;
+            return;
+        }
+        // RestartMaxDelaySec= below RestartSec= lowers the latter.
+        if let (Some(Value::Usec(max)), restart_usec) =
+            (self.unit.values.get("RestartMaxDelayUSec").cloned(), self.usec("RestartUSec", 100 * USEC_PER_MSEC))
+        {
+            if max < restart_usec {
+                self.unit.values.insert("RestartUSec", Value::Usec(max));
+            }
+        }
+        if matches!(self.unit.values.get("RestartRandomizedDelayUSec"), Some(Value::Usec(USEC_INFINITY))) {
+            self.unit.values.insert("RestartRandomizedDelayUSec", Value::Usec(0));
+        }
+    }
+
+    fn flag(&self, prop: &str) -> bool {
+        matches!(self.unit.values.get(prop), Some(Value::Bool(true)))
+    }
+
+    /// A setting that is a word, or `default` if it has not been set.
+    fn text(&self, prop: &str, default: &'static str) -> String {
+        match self.unit.values.get(prop) {
+            Some(Value::Str(s)) => String::from_utf8_lossy(s).into_owned(),
+            _ => default.to_owned(),
+        }
+    }
+
+    /// `service_fix_stdio()`. The manager's defaults are the built-in
+    /// ones: `journal` for output, `inherit` for errors.
+    fn fix_stdio(&mut self) {
+        let input = self.text("StandardInput", "null");
+        // exec_input_is_inheritable()
+        if matches!(input.as_str(), "tty" | "tty-force" | "tty-fail" | "tty-graceful" | "broker" | "broker-log" | "socket" | "fd") {
+            return;
+        }
+        if self.text("StandardOutput", "inherit") == "inherit" {
+            self.unit.values.insert("StandardOutput", str_value("journal"));
+        }
+    }
+
+    /// `unit_patch_contexts()` and `unit_verify_contexts()`, for the
+    /// settings that are covered. The manager is taken to know `tmp.mount`
+    /// and `var.mount`, as one of a running system does, and the kernel
+    /// to have PID and control group namespaces.
+    fn patch_contexts(&mut self) -> Result<(), i32> {
+        let home = self.get_str("WorkingDirectory").strip_prefix(b"!").unwrap_or(self.get_str("WorkingDirectory")) == b"~";
+        if self.scope != Scope::System && self.get_str("WorkingDirectory").is_empty() {
+            let dir = self.facts.home.clone()?;
+            self.unit.values.insert("WorkingDirectory", Value::Str([b"!".as_slice(), &dir].concat()));
+        }
+        let dynamic = self.flag("DynamicUser");
+        if dynamic {
+            if self.get_str("User").is_empty() {
+                let user = self.user_from_unit_name();
+                self.unit.values.insert("User", Value::Str(user));
+            }
+            if self.get_str("Group").is_empty() {
+                let user = self.get_str("User").to_vec();
+                self.unit.values.insert("Group", Value::Str(user));
+            }
+            if self.text("PrivateTmp", "no") == "no" {
+                self.unit.values.insert("PrivateTmp", str_value("disconnected"));
+            }
+            self.unit.values.insert("RemoveIPC", Value::Bool(true));
+            self.unit.values.insert("ProtectSystem", str_value("strict"));
+            if self.text("ProtectHome", "no") == "no" {
+                self.unit.values.insert("ProtectHome", str_value("read-only"));
+            }
+            self.unit.values.insert("NoNewPrivileges", Value::Bool(true));
+            self.unit.values.insert("RestrictSUIDSGID", Value::Bool(true));
+        }
+
+        // unit_get_private_tmp(): "connected" needs /tmp/ mounted first.
+        let default_dependencies = !matches!(self.unit.values.get("DefaultDependencies"), Some(Value::Bool(false)));
+        let root = self.get_str("RootDirectory");
+        let separate_rootfs = !self.get_str("RootImage").is_empty()
+            || if root.is_empty() { !self.get_str("RootMStack").is_empty() } else { root != b"/" };
+        if self.text("PrivateTmp", "no") == "connected"
+            && !default_dependencies
+            && !separate_rootfs
+            && !self.unit.mounts_for.iter().any(|(_, p)| p == b"/tmp")
+            && !self.unit.dependencies.iter().any(|(k, n)| *k == "After" && n == b"tmp.mount")
+        {
+            self.unit.values.insert("PrivateTmp", str_value("disconnected"));
+        }
+
+        if self.flag("PrivateDevices") && self.text("DevicePolicy", "auto") == "auto" {
+            self.unit.values.insert("DevicePolicy", str_value("closed"));
+        }
+
+        // unit_verify_contexts()
+        let has = |l: &Loader, p: &str| !l.get_str(p).is_empty();
+        let private_users = self.text("PrivateUsers", "no");
+        let private_pids = self.text("PrivatePIDs", "no") != "no";
+        let pam = has(self, "PAMName");
+        let (stdin, stdout, stderr) =
+            (self.text("StandardInput", "null"), self.text("StandardOutput", "inherit"), self.text("StandardError", "inherit"));
+        let broker = |s: &str| s == "broker" || s == "broker-log";
+        let any_broker = broker(&stdin) || broker(&stdout) || broker(&stderr);
+        let tty_input = matches!(stdin.as_str(), "tty" | "tty-force" | "tty-fail" | "tty-graceful");
+        let working_directory = self.get_str("WorkingDirectory");
+        let working_directory = working_directory.strip_prefix(b"!").unwrap_or(working_directory);
+        let refused = (self.scope != Scope::System && dynamic)
+            || (dynamic && home)
+            || (below_api_vfs(working_directory) && self.needs_mount_namespace())
+            || (!self.unit.name.ends_with(b".service") && private_pids)
+            || ((has(self, "User") || dynamic || has(self, "Group") || pam) && private_users == "managed")
+            || (has(self, "UserNamespacePath") && private_users != "no")
+            || (private_pids && pam)
+            || (any_broker && (has(self, "TTYPath") || tty_input || stdout == "tty" || stderr == "tty"))
+            || (pam && !matches!(self.text("KillMode", "control-group").as_str(), "control-group" | "mixed"));
+        if refused {
+            return Err(ENOEXEC);
+        }
+        Ok(())
+    }
+
+    /// `exec_needs_mount_namespace()` without parameters, as far as the
+    /// covered settings decide it.
+    fn needs_mount_namespace(&self) -> bool {
+        let has = |p: &str| !self.get_str(p).is_empty();
+        let private_network = self.flag("PrivateNetwork") || has("NetworkNamespacePath");
+        has("RootImage")
+            || has("RootMStack")
+            || self.flag("PrivateDevices")
+            || self.text("PrivateTmp", "no") != "no"
+            || self.flag("PrivateMounts")
+            || (!self.unit.values.contains_key("PrivateMounts") && private_network)
+            || self.text("ProtectSystem", "no") != "no"
+            || self.text("ProtectHome", "no") != "no"
+            || self.flag("ProtectKernelTunables")
+            || self.flag("ProtectKernelModules")
+            || self.flag("ProtectKernelLogs")
+            || self.text("ProtectControlGroups", "no") != "no"
+            || self.text("ProtectProc", "default") != "default"
+            || self.text("ProcSubset", "all") != "all"
+            || self.text("PrivateBPF", "no") != "no"
+            || self.flag("PrivateIPC")
+            || has("IPCNamespacePath")
+            || self.text("PrivatePIDs", "no") != "no"
+    }
+
+    /// `user_from_unit_name()`
+    fn user_from_unit_name(&self) -> Vec<u8> {
+        const HASH_KEY: [u8; 16] =
+            [0x58, 0x1a, 0xaf, 0xe6, 0x28, 0x58, 0x4e, 0x96, 0xb4, 0x4e, 0xf5, 0x3b, 0x8c, 0x92, 0x07, 0xec];
+        let n = resolve::parse(&self.unit.name).map_or(0, |p| p.prefix_len());
+        let prefix = self.unit.name.get(..n).unwrap_or_default();
+        // valid_user_group_name() without flags.
+        let strict = prefix.first().is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
+            && prefix.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'-')
+            && prefix.len() <= 31;
+        if strict {
+            prefix.to_vec()
+        } else {
+            format!("_du{:016x}", crate::siphash::siphash24(prefix, &HASH_KEY)).into_bytes()
+        }
+    }
+
+    fn usec(&self, prop: &str, default: u64) -> u64 {
+        match self.unit.values.get(prop) {
+            Some(Value::Usec(u)) => *u,
+            _ => default,
+        }
+    }
+}
+
+/// The property a `…Sec=` setting is shown as.
+fn sec_property(key: &'static str) -> &'static str {
+    match key {
+        "StartLimitIntervalSec" | "StartLimitInterval" => "StartLimitIntervalUSec",
+        "RestartSec" => "RestartUSec",
+        "WatchdogSec" => "WatchdogUSec",
+        "RuntimeMaxSec" => "RuntimeMaxUSec",
+        "RuntimeRandomizedExtraSec" => "RuntimeRandomizedExtraUSec",
+        "RestartMaxDelaySec" => "RestartMaxDelayUSec",
+        "RestartRandomizedDelaySec" => "RestartRandomizedDelayUSec",
+        "TimeoutCleanSec" => "TimeoutCleanUSec",
+        "TimeoutStopSec" => "TimeoutStopUSec",
+        "LogRateLimitIntervalSec" => "LogRateLimitIntervalUSec",
+        "MemoryPressureThresholdSec" => "MemoryPressureThresholdUSec",
+        "CPUPressureThresholdSec" => "CPUPressureThresholdUSec",
+        "IOPressureThresholdSec" => "IOPressureThresholdUSec",
+        k => k,
+    }
+}
+
+/// `contains_instance_specifier_superset()`
+fn contains_instance_specifier_superset(s: &[u8]) -> bool {
+    let Some(at) = s.iter().position(|&c| c == b'@') else {
+        return false;
+    };
+    let rest = s.get(at + 1..).unwrap_or_default();
+    let end = rest.iter().rposition(|&c| c == b'.').unwrap_or(rest.len());
+    let instance = rest.get(..end).unwrap_or_default();
+    if instance == b"%i" {
+        return false;
+    }
+    let mut percent = false;
+    for &c in instance {
+        if c == b'%' {
+            percent = !percent;
+        } else if percent {
+            if matches!(c, b'n' | b'N' | b'i') {
+                return true;
+            }
+            percent = false;
+        }
+    }
+    false
+}
+
+/// `path_below_api_vfs()`
+fn below_api_vfs(p: &[u8]) -> bool {
+    [&b"/dev"[..], b"/proc", b"/sys"].iter().any(|d| path::startswith(p, d).is_some())
+}
+
+/// `manager_load_unit()` for a unit that is not loaded yet: the unit
+/// `name` as the manager of `scope` reads it from `files`.
+pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Result<Unit, LoadError> {
+    let parts = resolve::parse(name).ok_or(LoadError::InvalidName)?;
+    if parts.is_template() || (parts.is_instance() && !resolve::may_template(parts.ty)) {
+        return Err(LoadError::InvalidName);
+    }
+    let name_str = std::str::from_utf8(name).map_err(|_| LoadError::InvalidName)?;
+    let suffix = name::to_type(name_str).ok_or(LoadError::InvalidName)?.as_str();
+    let sections = sections_for_unit_type(suffix).ok_or(LoadError::InvalidName)?;
+
+    let found = files.find(name).unwrap_or(ResolvedUnit {
+        fragment: None,
+        masked: false,
+        names: Vec::new(),
+        dropins: Vec::new(),
+    });
+    let fragment_bytes = found.fragment.as_ref().map(|f| f.as_os_str().as_bytes().to_vec());
+    let input = UnitInput { fragment_path: fragment_bytes.as_deref(), ..UnitInput::named(name) };
+    let facts = facts::unit(scope, &input, getenv).map_err(LoadError::Facts)?;
+
+    let mut l = Loader {
+        unit: Unit {
+            name: name.to_vec(),
+            load_state: LoadState::Loaded,
+            load_error: 0,
+            fragment: found.fragment.clone(),
+            dropins: Vec::new(),
+            values: BTreeMap::new(),
+            dependencies: Vec::new(),
+            mounts_for: Vec::new(),
+            conditions: Vec::new(),
+            asserts: Vec::new(),
+            commands: BTreeMap::new(),
+            environment_files: Vec::new(),
+            install: Install::default(),
+            diagnostics: Vec::new(),
+        },
+        scope,
+        facts,
+        files,
+        file: PathBuf::new(),
+        line: 0,
+        start_timeout_defined: false,
+        job_running_timeout_set: false,
+        ioprio: (2, 4),
+    };
+
+    if suffix == "scope" {
+        // scope_load(): a scope is made at run time, never read from a file.
+        l.unit.load_state = LoadState::NotFound;
+        l.unit.load_error = 2;
+        l.unit.fragment = None;
+        return Ok(l.unit);
+    }
+    if suffix == "service" && scope != Scope::System {
+        // exec_context_init()
+        l.unit.values.insert("KeyringMode", str_value("inherit"));
+    }
+    match &found.fragment {
+        Some(_) if found.masked => {
+            l.unit.load_state = LoadState::Masked;
+            return Ok(l.unit);
+        }
+        Some(fragment) => {
+            if let Err(errno) = l.read_file(fragment, sections) {
+                l.unit.load_state = if errno == ENOEXEC { LoadState::BadSetting } else { LoadState::Error };
+                l.unit.load_error = errno;
+                return Ok(l.unit);
+            }
+        }
+        // Most types need a unit file; the others make do with drop-ins,
+        // or with nothing at all.
+        None if !matches!(suffix, "device" | "slice" | "scope") => {
+            l.unit.load_state = LoadState::NotFound;
+            l.unit.load_error = 2;
+            return Ok(l.unit);
+        }
+        None => {}
+    }
+    for dropin in &found.dropins {
+        // What goes wrong in a drop-in stays in the drop-in.
+        let _ = l.read_file(dropin, sections);
+    }
+    l.unit.dropins = found.dropins;
+    if suffix == "service" {
+        l.service_loaded();
+    }
+    Ok(l.unit)
+}
+
+/// The properties [`Unit::show`] prints for every unit, with the values
+/// they have when no unit file sets them.
+fn unit_defaults() -> Vec<(&'static str, Value)> {
+    let b = |n: &'static str, v: bool| (n, Value::Bool(v));
+    let s = |n: &'static str, v: &str| (n, str_value(v));
+    vec![
+        ("Documentation", Value::Strv(Vec::new())),
+        s("SourcePath", ""),
+        b("StopWhenUnneeded", false),
+        b("RefuseManualStart", false),
+        b("RefuseManualStop", false),
+        b("AllowIsolate", false),
+        b("DefaultDependencies", true),
+        b("SurviveFinalKillSignal", false),
+        s("OnSuccessJobMode", "fail"),
+        s("OnFailureJobMode", "replace"),
+        ("JobTimeoutUSec", Value::Usec(USEC_INFINITY)),
+        ("JobRunningTimeoutUSec", Value::Usec(USEC_INFINITY)),
+        s("JobTimeoutAction", "none"),
+        s("JobTimeoutRebootArgument", ""),
+        ("StartLimitIntervalUSec", Value::Usec(10 * USEC_PER_SEC)),
+        ("StartLimitBurst", Value::U32(5)),
+        s("StartLimitAction", "none"),
+        s("FailureAction", "none"),
+        s("SuccessAction", "none"),
+        s("RebootArgument", ""),
+        s("CollectMode", "inactive"),
+    ]
+}
+
+/// The same for the settings of `[Service]`.
+fn service_defaults() -> Vec<(&'static str, Value)> {
+    let b = |n: &'static str, v: bool| (n, Value::Bool(v));
+    let s = |n: &'static str, v: &str| (n, str_value(v));
+    let t = |n: &'static str, v: u64| (n, Value::Usec(v));
+    vec![
+        s("ExitType", "main"),
+        s("Restart", "no"),
+        s("RestartMode", "normal"),
+        s("NotifyAccess", "none"),
+        t("RestartUSec", 100 * USEC_PER_MSEC),
+        ("RestartSteps", Value::U32(0)),
+        t("RestartMaxDelayUSec", USEC_INFINITY),
+        t("RestartRandomizedDelayUSec", 0),
+        t("TimeoutStartUSec", 90 * USEC_PER_SEC),
+        t("TimeoutStopUSec", 90 * USEC_PER_SEC),
+        s("TimeoutStartFailureMode", "terminate"),
+        s("TimeoutStopFailureMode", "terminate"),
+        t("RuntimeMaxUSec", USEC_INFINITY),
+        t("RuntimeRandomizedExtraUSec", 0),
+        b("RootDirectoryStartOnly", false),
+        b("RemainAfterExit", false),
+        b("GuessMainPID", true),
+        s("PIDFile", ""),
+        s("BusName", ""),
+        ("FileDescriptorStoreMax", Value::U32(0)),
+        s("FileDescriptorStorePreserve", "restart"),
+        s("KillMode", "control-group"),
+        ("KillSignal", Value::I32(15)),
+        ("FinalKillSignal", Value::I32(9)),
+        ("WatchdogSignal", Value::I32(6)),
+        ("ReloadSignal", Value::I32(1)),
+        b("SendSIGKILL", true),
+        b("SendSIGHUP", false),
+        ("Environment", Value::Strv(Vec::new())),
+        s("User", ""),
+        s("Group", ""),
+        ("SupplementaryGroups", Value::Strv(Vec::new())),
+        s("WorkingDirectory", ""),
+        s("RootDirectory", ""),
+        b("NonBlocking", false),
+        b("TTYReset", false),
+        b("TTYVHangup", false),
+        b("TTYVTDisallocate", false),
+        s("TTYPath", ""),
+        b("IgnoreSIGPIPE", true),
+        b("NoNewPrivileges", false),
+        b("LockPersonality", false),
+        b("MemoryDenyWriteExecute", false),
+        b("RestrictRealtime", false),
+        b("RestrictSUIDSGID", false),
+        b("RemoveIPC", false),
+        b("PrivateDevices", false),
+        b("PrivateNetwork", false),
+        b("PrivateIPC", false),
+        b("ProtectClock", false),
+        b("ProtectKernelTunables", false),
+        b("ProtectKernelModules", false),
+        b("ProtectKernelLogs", false),
+        b("DynamicUser", false),
+        b("CPUSchedulingResetOnFork", false),
+        b("SyslogLevelPrefix", true),
+        s("SyslogIdentifier", ""),
+        s("UtmpIdentifier", ""),
+        s("PAMName", ""),
+        s("ProtectSystem", "no"),
+        s("ProtectHome", "no"),
+        s("ProtectProc", "default"),
+        s("ProcSubset", "all"),
+        s("RuntimeDirectoryPreserve", "no"),
+        s("UtmpMode", "init"),
+        s("DevicePolicy", "auto"),
+        s("KeyringMode", "private"),
+        s("PrivatePIDs", "no"),
+        s("PrivateBPF", "no"),
+        s("StandardInput", "null"),
+        s("StandardOutput", "inherit"),
+        s("StandardError", "inherit"),
+        b("CacheDirectoryAccounting", false),
+        b("CoredumpReceive", false),
+        b("IOAccounting", false),
+        b("IPAccounting", false),
+        b("LogsDirectoryAccounting", false),
+        b("StateDirectoryAccounting", false),
+        b("MemoryAccounting", true),
+        b("MemoryZSwapWriteback", true),
+        b("TasksAccounting", true),
+        b("RootEphemeral", false),
+        b("MemoryKSM", false),
+        b("Delegate", false),
+        b("PrivateMounts", false),
+        s("RootImage", ""),
+        s("RootMStack", ""),
+        s("RootVerity", ""),
+        s("IPCNamespacePath", ""),
+        s("NetworkNamespacePath", ""),
+        s("UserNamespacePath", ""),
+        s("USBFunctionDescriptors", ""),
+        s("USBFunctionStrings", ""),
+        ("UMask", Value::U32(0o022)),
+        ("RuntimeDirectoryMode", Value::U32(0o755)),
+        ("StateDirectoryMode", Value::U32(0o755)),
+        ("CacheDirectoryMode", Value::U32(0o755)),
+        ("LogsDirectoryMode", Value::U32(0o755)),
+        ("ConfigurationDirectoryMode", Value::U32(0o755)),
+        t("TimeoutCleanUSec", USEC_INFINITY),
+        t("LogRateLimitIntervalUSec", 0),
+        ("LogRateLimitBurst", Value::U32(0)),
+    ]
+}
+
+impl Unit {
+    /// The unit's properties as `systemctl show` prints them: name and
+    /// value of each line, for the properties this port covers. A property
+    /// that `systemctl show` prints nothing for, because it is empty, is
+    /// left out here too.
+    pub fn show(&self) -> Vec<(String, Vec<u8>)> {
+        let mut out: Vec<(String, Vec<u8>)> = Vec::new();
+        let mut line = |name: &str, v: Vec<u8>| out.push((name.to_owned(), v));
+        line("LoadState", self.load_state.as_str().as_bytes().to_vec());
+        // Set when the unit is made, by the types that are not started by hand.
+        let ignore_on_isolate = match self.values.get("IgnoreOnIsolate") {
+            Some(Value::Bool(b)) => *b,
+            _ => [&b".automount"[..], b".device", b".mount", b".scope", b".slice", b".swap"].iter().any(|t| self.name.ends_with(t)),
+        };
+        line("IgnoreOnIsolate", if ignore_on_isolate { b"yes".to_vec() } else { b"no".to_vec() });
+        // unit_description()
+        line(
+            "Description",
+            match self.values.get("Description") {
+                Some(Value::Str(d)) if !d.is_empty() => d.clone(),
+                _ => self.name.clone(),
+            },
+        );
+
+        let service = self.name.ends_with(b".service");
+        let mut defaults = unit_defaults();
+        if service {
+            defaults.extend(service_defaults());
+        }
+        // device_init(): a device has the manager's device timeout.
+        let device_timeout = Value::Usec(90 * USEC_PER_SEC);
+        for (name, default) in &defaults {
+            let default = if *name == "JobRunningTimeoutUSec" && self.name.ends_with(b".device") { &device_timeout } else { default };
+            let v = self.values.get(name).unwrap_or(default);
+            if let Some(text) = format_value(name, v) {
+                line(name, text);
+            }
+        }
+        if !service {
+            return out;
+        }
+        // Set by service_add_extras(), which a unit file that cannot be
+        // read does not get to.
+        if let Some(Value::Str(t)) = self.values.get("Type") {
+            line("Type", t.clone());
+        }
+        if let Some(Value::Str(t)) = self.values.get("OOMPolicy") {
+            line("OOMPolicy", t.clone());
+        }
+        // The signal for a restart is the one for a stop unless it is set.
+        let signal = |n: &str| match self.values.get(n) {
+            Some(Value::I32(s)) => Some(*s),
+            _ => None,
+        };
+        let restart_signal = signal("RestartKillSignal").or(signal("KillSignal")).unwrap_or(15);
+        line("RestartKillSignal", restart_signal.to_string().into_bytes());
+        // exec_context_fdname()
+        for (stream, fallback) in [("StandardInput", "stdin"), ("StandardOutput", "stdout"), ("StandardError", "stderr")] {
+            let name = format!("{stream}FileDescriptorName");
+            if matches!(self.values.get(stream), Some(Value::Str(t)) if t == b"fd") {
+                match self.values.get(name.as_str()) {
+                    Some(Value::Str(n)) if !n.is_empty() => line(&name, n.clone()),
+                    _ => line(&name, fallback.as_bytes().to_vec()),
+                }
+            }
+        }
+        // Settings with a yes or no for older clients and the word for newer ones.
+        for (name, default) in [("PrivateTmp", "no"), ("PrivateUsers", "no"), ("ProtectControlGroups", "no")] {
+            let v = match self.values.get(name) {
+                Some(Value::Str(s)) => s.clone(),
+                _ => default.as_bytes().to_vec(),
+            };
+            line(name, if v == b"no" { b"no".to_vec() } else { b"yes".to_vec() });
+            line(&format!("{name}Ex"), v);
+        }
+        for name in ["Nice", "OOMScoreAdjust", "IOSchedulingClass", "IOSchedulingPriority", "FailureActionExitStatus", "SuccessActionExitStatus"] {
+            if let Some(text) = self.values.get(name).and_then(|v| format_value(name, v)) {
+                line(name, text);
+            }
+        }
+        for (key, commands) in &self.commands {
+            for c in commands {
+                let argv = c.argv.iter().map(|a| String::from_utf8_lossy(a).into_owned()).collect::<Vec<_>>().join(" ");
+                let path = String::from_utf8_lossy(&c.path);
+                const TAIL: &str = "start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }";
+                line(
+                    key,
+                    format!(
+                        "{{ path={path} ; argv[]={argv} ; ignore_errors={} ; {TAIL}",
+                        if c.ignore_failure { "yes" } else { "no" }
+                    )
+                    .into_bytes(),
+                );
+                let flags = [
+                    (c.ignore_failure, "ignore-failure"),
+                    (c.fully_privileged, "privileged"),
+                    (c.no_setuid, "no-setuid"),
+                    (c.no_env_expand, "no-env-expand"),
+                    (c.via_shell, "via-shell"),
+                ]
+                .iter()
+                .filter(|(on, _)| *on)
+                .map(|(_, n)| *n)
+                .collect::<Vec<_>>()
+                .join(" ");
+                line(
+                    &format!("{key}Ex"),
+                    format!("{{ path={path} ; argv[]={argv} ; flags={flags} ; {TAIL}").into_bytes(),
+                );
+            }
+        }
+        for (path, optional) in &self.environment_files {
+            let mut v = path.clone();
+            v.extend_from_slice(format!(" (ignore_errors={})", if *optional { "yes" } else { "no" }).as_bytes());
+            line("EnvironmentFiles", v);
+        }
+        out
+    }
+
+    /// The names [`Unit::show`] may print for a unit called `name`. A
+    /// comparison with `systemctl show` is about these lines.
+    pub fn shown_properties(name: &[u8]) -> Vec<String> {
+        let mut names: Vec<String> = vec!["LoadState".to_owned(), "Description".to_owned(), "IgnoreOnIsolate".to_owned()];
+        names.extend(unit_defaults().iter().map(|(n, _)| (*n).to_owned()));
+        if name.ends_with(b".service") {
+            names.extend(service_defaults().iter().map(|(n, _)| (*n).to_owned()));
+            for k in [
+                "ExecCondition",
+                "ExecStartPre",
+                "ExecStart",
+                "ExecStartPost",
+                "ExecReload",
+                "ExecReloadPost",
+                "ExecStop",
+                "ExecStopPost",
+            ] {
+                names.push(k.to_owned());
+                names.push(format!("{k}Ex"));
+            }
+            names.push("EnvironmentFiles".to_owned());
+            for n in [
+                "StandardInputFileDescriptorName", "StandardOutputFileDescriptorName", "StandardErrorFileDescriptorName",
+                "Type", "OOMPolicy", "RestartKillSignal", "PrivateTmp", "PrivateTmpEx", "PrivateUsers", "PrivateUsersEx",
+                "ProtectControlGroups", "ProtectControlGroupsEx", "Nice", "OOMScoreAdjust", "IOSchedulingClass",
+                "IOSchedulingPriority", "FailureActionExitStatus", "SuccessActionExitStatus",
+            ] {
+                names.push(n.to_owned());
+            }
+        }
+        names
+    }
+}

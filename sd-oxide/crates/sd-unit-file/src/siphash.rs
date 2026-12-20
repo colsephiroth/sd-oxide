@@ -139,6 +139,12 @@ pub(crate) fn siphash24_string(s: &[u8], key: &[u8; 16]) -> u64 {
     siphash24_parts(s, &nul, key)
 }
 
+/// `siphash24()` over the bytes of `s`.
+pub(crate) fn siphash24(s: &[u8], key: &[u8; 16]) -> u64 {
+    let none: [u8; 0] = [];
+    siphash24_parts(s, &none, key)
+}
+
 } // verus!
 
 #[cfg(test)]
