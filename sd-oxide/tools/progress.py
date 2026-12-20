@@ -651,7 +651,7 @@ def derive_public_scope(build):
 ITEM_START = {
     "#", "pub", "fn", "spec", "proof", "open", "closed", "uninterp", "exec", "broadcast", "impl", "mod",
     "const", "struct", "enum", "use", "type", "static", "trait", "unsafe", "macro_rules", "}", "extern",
-    "verus", "async", "union", "default",
+    "verus", "async", "union", "default", "shim",
 }
 MODIFIERS = {"pub", "unsafe", "async", "open", "closed", "uninterp", "spec", "proof", "exec", "broadcast", "default", "extern"}
 SIGNATURE_CLAUSES = {"requires", "ensures", "recommends", "decreases", "returns", "opens_invariants", "no_unwind"}

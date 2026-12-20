@@ -51,5 +51,9 @@ library sd-unit-file $(using sd-verified) "$@"
 run --crate-type=lib --crate-name sd_oxide_ffi crates/sd-oxide-ffi/src/lib.rs \
     $(using sd-verified) $(using sd-unit-file) "$@"
 
+# shellcheck disable=SC2046
+run --crate-type=lib --crate-name sd_libsystemd crates/libsystemd/src/lib.rs \
+    $(using sd-verified) $(using sd-unit-file) "$@"
+
 awk '/^verification results::/ { v += $3; e += $5; n++ }
      END { printf "verification results:: %d verified, %d errors (%d crates)\n", v, e, n }' "$log"

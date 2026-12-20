@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! Shared by the differential tests of the library: a PRNG and running
+//! `tools/oracle/libsystemd-driver.c` over one script with two libraries,
+//! upstream's `libsystemd.so.0` and the Rust one.
+//!
+//! Environment:
+//! - `SD_ORACLE_LIBSYSTEMD`: directory with v263's `libsystemd.so.0` to
+//!   compare against, built without `-Dsd-oxide=true`. Without it the
+//!   tests are skipped.
+//! - `SD_OXIDE_LIBSYSTEMD`: directory with the Rust `libsystemd.so.0` and
+//!   the `driver` linked against it (default: both are built into
+//!   `target/libsystemd` with `tools/build-libsystemd.sh` and
+//!   `tools/oracle/build-libsystemd-driver.sh`).
+//! - `SD_ORACLE_DUMP`: a file to append upstream's output to; `SD_ORACLE_SLOW`:
+//!   print the scripts that take two seconds or more.
+//! - `SD_ORACLE_CASES`, `SD_ORACLE_SEED`, `SD_ORACLE_SKIP=1`: as in the
+//!   other differential tests.
+
+#![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+
+/// xorshift64*, so the tests need no dependency.
+pub struct Rng(pub u64);
+
+impl Rng {
+    pub fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+    pub fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+    pub fn pick<'a, T: ?Sized>(&mut self, items: &[&'a T]) -> &'a T {
+        items[self.below(items.len())]
+    }
+    pub fn chance(&mut self, one_in: usize) -> bool {
+        self.below(one_in) == 0
+    }
+    pub fn bytes<const N: usize>(&mut self) -> [u8; N] {
+        let mut out = [0u8; N];
+        for b in &mut out {
+            *b = self.next() as u8;
+        }
+        out
+    }
+}
+
+/// A string argument of the driver: `x` and the bytes in hex.
+pub fn hex(bytes: &[u8]) -> String {
+    let mut s = String::from("x");
+    for b in bytes {
+        s.push_str(&format!("{b:02x}"));
+    }
+    s
+}
+
+/// A string argument that may be NULL.
+pub fn opt(bytes: Option<&[u8]>) -> String {
+    bytes.map_or_else(|| "-".to_owned(), hex)
+}
+
+pub struct Oracle {
+    driver: PathBuf,
+    ours: PathBuf,
+    theirs: Option<PathBuf>,
+    pub cases: usize,
+    pub seed: u64,
+    /// A directory for the sockets and files of the scripts.
+    pub dir: PathBuf,
+}
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn build() -> PathBuf {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            if let Some(dir) = std::env::var_os("SD_OXIDE_LIBSYSTEMD") {
+                return PathBuf::from(dir);
+            }
+            let out = root().join("target/libsystemd");
+            for (script, arg) in
+                [("tools/build-libsystemd.sh", out.clone()), ("tools/oracle/build-libsystemd-driver.sh", out.join("driver"))]
+            {
+                let status = Command::new(root().join(script))
+                    .arg(arg)
+                    .arg(&out)
+                    .env_remove("CARGO_TARGET_DIR")
+                    .status()
+                    .unwrap_or_else(|e| panic!("cannot run {script}: {e}"));
+                assert!(status.success(), "{script} failed");
+            }
+            out
+        })
+        .clone()
+}
+
+impl Oracle {
+    /// `None` when `SD_ORACLE_SKIP` is set or `SD_ORACLE_LIBSYSTEMD` is not.
+    pub fn from_env(name: &str, default_cases: usize) -> Option<Oracle> {
+        if std::env::var_os("SD_ORACLE_SKIP").is_some() {
+            eprintln!("SD_ORACLE_SKIP set, not comparing against libsystemd.so.0");
+            return None;
+        }
+        // Not the library the dynamic linker finds: the cases are made for
+        // v263 (Arch's 262.2 crashes on some of the invalid arguments), and
+        // a library cannot be asked for its version.
+        let Some(theirs) = std::env::var_os("SD_ORACLE_LIBSYSTEMD").map(PathBuf::from) else {
+            eprintln!("SD_ORACLE_LIBSYSTEMD not set, not comparing against libsystemd.so.0");
+            return None;
+        };
+        let theirs = Some(theirs);
+        let ours = build();
+        let cases = std::env::var("SD_ORACLE_CASES").ok().and_then(|s| s.parse().ok()).unwrap_or(default_cases);
+        let seed = std::env::var("SD_ORACLE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0x5d0c_1de5);
+        let dir = std::env::temp_dir().join(format!("sdo-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        eprintln!(
+            "oracle: libsystemd.so.0 of {}; ours: {}",
+            theirs.as_ref().map_or("the dynamic linker".into(), |p| p.display().to_string()),
+            ours.display()
+        );
+        Some(Oracle { driver: ours.join("driver"), ours, theirs, cases, seed, dir })
+    }
+
+    fn run_with(&self, lib: Option<&Path>, script: &str) -> String {
+        let mut cmd = Command::new(&self.driver);
+        cmd.env_clear().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        if let Some(lib) = lib {
+            cmd.env("LD_LIBRARY_PATH", lib);
+        }
+        let mut child = cmd.spawn().unwrap_or_else(|e| panic!("cannot run {}: {e}", self.driver.display()));
+        let mut stdin = child.stdin.take().unwrap();
+        let text = script.to_owned();
+        let writer = std::thread::spawn(move || {
+            let _ = stdin.write_all(text.as_bytes());
+        });
+        let started = std::time::Instant::now();
+        let out = child.wait_with_output().unwrap();
+        if started.elapsed().as_secs() >= 2 && std::env::var_os("SD_ORACLE_SLOW").is_some() {
+            eprintln!("slow ({:?}, {lib:?}):\n{script}", started.elapsed());
+        }
+        writer.join().unwrap();
+        assert!(
+            out.status.success(),
+            "driver failed ({}): {}\nscript:\n{script}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    /// The output of the script with upstream's library and with ours.
+    pub fn run(&self, script: &str) -> (String, String) {
+        let both = (self.run_with(self.theirs.as_deref(), script), self.run_with(Some(&self.ours), script));
+        if let Some(path) = std::env::var_os("SD_ORACLE_DUMP") {
+            // What upstream answered, to see what the generated cases cover.
+            let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+            file.write_all(both.0.as_bytes()).unwrap();
+        }
+        both
+    }
+
+    /// Runs a script in which every command is a case of its own: the
+    /// number of commands and the commands whose results differ.
+    pub fn compare_commands(&self, script: &str) -> (usize, Vec<String>) {
+        let (theirs, ours) = self.run(script);
+        let split = |s: &str| -> Vec<String> { s.split("\n> ").map(str::to_owned).collect() };
+        let (theirs, ours) = (split(&theirs), split(&ours));
+        assert_eq!(theirs.len(), ours.len(), "the two runs printed different numbers of commands");
+        let mut differences = Vec::new();
+        for (t, o) in theirs.iter().zip(&ours) {
+            if t != o {
+                differences.push(format!("upstream: {t}\nours:     {o}"));
+            }
+        }
+        (theirs.len(), differences)
+    }
+
+    /// Runs scripts that are one case each, in parallel: the differences.
+    pub fn compare_scripts(&self, scripts: &[String]) -> Vec<String> {
+        let threads = std::thread::available_parallelism().map_or(4, usize::from).min(8);
+        let chunk = scripts.len().div_ceil(threads).max(1);
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = scripts
+                .chunks(chunk)
+                .map(|part| {
+                    scope.spawn(move || {
+                        let mut differences = Vec::new();
+                        for script in part {
+                            let (theirs, ours) = self.run(script);
+                            if theirs != ours {
+                                differences.push(format!("script:\n{script}upstream:\n{theirs}ours:\n{ours}"));
+                            }
+                        }
+                        differences
+                    })
+                })
+                .collect();
+            handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        })
+    }
+
+    pub fn report(&self, what: &str, cases: usize, differences: &[String]) {
+        for d in differences.iter().take(10) {
+            eprintln!("{d}");
+        }
+        eprintln!("{what}: compared {cases} cases, {} differences", differences.len());
+        assert!(differences.is_empty(), "{} differences in {what}", differences.len());
+    }
+}
+
+impl Drop for Oracle {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}

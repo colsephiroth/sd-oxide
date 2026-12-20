@@ -8,8 +8,10 @@ promises of upstream's documentation.
 
 There is one file per Rust module, named after it, each with one table:
 the modules of `sd_unit_file`, those of `sd_verified`, the crate of
-shared primitives (`ascii`, `bytes`, `hex`, `num`, `utf8`), and those of
-`sd_oxide_ffi`, the C interface (`cmem`, `extract_word`, `unit_name`). No two crates
+shared primitives (`ascii`, `bytes`, `hex`, `num`, `utf8`, and for the
+library `sha256`, `hmac`, `id128`), those of `sd_oxide_ffi`, the C
+interface (`cmem`, `extract_word`, `unit_name`), and those of
+`libsystemd`, the public library (`daemon`, `cabi`, `sys`). No two crates
 have a module of the same name. `tools/progress.py --check` reads the
 tables; names in them are paths in the crate that has the module, or start
 with a crate's name.
@@ -28,7 +30,7 @@ with a crate's name.
     we follow the code (see `docs/upstream-issues.md`);
   - `trusted`: the contract of a function Verus does not look into
     (`external_body`): floating point, and the primitives of the C
-    interface in `cmem`, each around one `unsafe` operation. Nothing is proved; the row is there so that what the proofs
+    interfaces in `cmem`, `cabi` and `sys`, each around one `unsafe` operation. Nothing is proved; the row is there so that what the proofs
     lean on is listed.
 
 A row counts as proved only if everything under "proved by" is checked by
@@ -48,22 +50,28 @@ when it no longer matches the tables.
 |---|---|---|---|---|---|
 | [ascii](ascii.md) | 4 | 0 | 1 | 0 | 0 |
 | [bytes](bytes.md) | 4 | 0 | 1 | 0 | 0 |
+| [cabi](cabi.md) | 2 | 0 | 1 | 0 | 4 |
 | [cmem](cmem.md) | 3 | 0 | 1 | 0 | 7 |
 | [command](command.md) | 1 | 0 | 3 | 0 | 0 |
+| [daemon](daemon.md) | 7 | 0 | 2 | 1 | 0 |
 | [env_file](env_file.md) | 0 | 0 | 2 | 0 | 0 |
 | [escape](escape.md) | 7 | 0 | 1 | 2 | 0 |
 | [extract_word](extract_word.md) | 1 | 0 | 1 | 0 | 0 |
 | [hex](hex.md) | 1 | 0 | 0 | 0 | 0 |
+| [hmac](hmac.md) | 0 | 0 | 1 | 0 | 0 |
+| [id128](id128.md) | 6 | 0 | 1 | 1 | 0 |
 | [lexer](lexer.md) | 3 | 0 | 2 | 1 | 0 |
 | [name](name.md) | 8 | 0 | 4 | 0 | 0 |
 | [num](num.md) | 2 | 0 | 1 | 0 | 0 |
 | [parse](parse.md) | 11 | 0 | 6 | 3 | 1 |
 | [path](path.md) | 1 | 0 | 3 | 0 | 0 |
 | [resolve](resolve.md) | 6 | 0 | 3 | 0 | 0 |
+| [sha256](sha256.md) | 0 | 0 | 2 | 0 | 0 |
 | [siphash](siphash.md) | 0 | 0 | 1 | 0 | 0 |
 | [specifier](specifier.md) | 2 | 0 | 3 | 0 | 0 |
+| [sys](sys.md) | 1 | 0 | 1 | 0 | 1 |
 | [unit_name](unit_name.md) | 2 | 0 | 1 | 0 | 0 |
 | [utf8](utf8.md) | 2 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 3 | 0 | 5 | 1 | 0 |
-| all | 61 | 0 | 40 | 7 | 8 |
+| all | 77 | 0 | 48 | 9 | 13 |
 <!-- end of index -->
