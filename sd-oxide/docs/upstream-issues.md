@@ -410,3 +410,64 @@ entries at the end.
 - **Expected:** the page names fractions and `infinity`; the limit is
   probably fine as it is, a number that large having no use.
 - **Status:** confirmed against 263. Documentation only.
+
+## 25. systemd.syntax(7) says quotes only count at the edges of an item; `extract_first_word()` takes them anywhere
+
+- **Where:** `man/systemd.syntax.xml`, "Quoting": "the opening quote may
+  appear only at the beginning or after whitespace that is not quoted, and
+  the closing quote must be followed by whitespace or the end of line".
+  `src/basic/extract-word.c`, `extract_first_word()` with
+  `EXTRACT_UNQUOTE`: a quote opens and closes wherever it stands. v263.
+- **Input:** `a"b c"d e`, and `"a b"c d`.
+- **Upstream:** the words `ab cd`, `e`, and `a bc`, `d`: a quote in the
+  middle of a word starts a quoted part, and what follows the closing quote
+  is still the same word.
+- **Expected:** by the man page, `a"b`, `c"d`, `e` with the quotes kept (or
+  an error), and no word made of a quoted and an unquoted part.
+- **Status:** confirmed against 263 (`extract_first_word()` from the 263
+  build, flags `EXTRACT_UNQUOTE`). The code is probably what is meant (shell
+  behaviour); the man page is stricter than the code. `docs/properties.md`,
+  words, has it as contradicted.
+
+## 26. systemd.syntax(7) says a line ending in a backslash is continued; one ending in two is not
+
+- **Where:** `man/systemd.syntax.xml`: "Lines ending in a backslash are
+  concatenated with the following line while reading and the backslash is
+  replaced by a space character." `src/shared/conf-parser.c`,
+  `config_parse()`: the line continues only if the backslash is itself not
+  escaped, that is, after an odd number of backslashes. v263.
+- **Input:** a service file with `ExecStart=/bin/echo a\\` (two
+  backslashes), then a line ` garbage`.
+- **Upstream:** `systemd-analyze verify` says `:3: Missing '=', ignoring
+  line.`: the second line was not joined to the first. With one backslash
+  it is joined and there is no message.
+- **Expected:** nothing else from the code, but the man page does not say
+  that a doubled backslash at the end of a line is a backslash and not a
+  continuation; its Quoting section only says "any backslashes should be
+  doubled".
+- **Status:** confirmed against 263. A gap in the documentation, not a bug
+  in the code. `docs/properties.md`, lexer, has it as contradicted;
+  `lexer::lemma_escaped` proves the odd/even rule for our port.
+
+## 27. systemd.unit(5) calls unit name escaping "fully reversible" and its results "valid unit names"; the empty string and relative paths are neither
+
+- **Where:** `man/systemd.unit.xml`, "String Escaping for Inclusion in Unit
+  Names": the escaping maps "strings containing arbitrary byte values
+  (except NUL) into valid unit names", and "is fully reversible, as long as
+  it is known whether the escaped string was a path".
+  `src/basic/unit-name.c`, `unit_name_escape()` and
+  `unit_name_path_escape()`. v263.
+- **Input:** the empty string; with `--path`, the empty string and
+  `foo/bar`.
+- **Upstream:** `systemd-escape ''` prints an empty line, and no unit name
+  can have an empty prefix. `systemd-escape --path ''` prints `-`, which
+  unescapes to `/`; `systemd-escape --path foo/bar` prints `foo-bar`, which
+  unescapes to `/foo/bar`. For both `--path` cases the tool itself warns
+  "escaping is likely not going to be reversible".
+- **Expected:** the man page to name the exceptions: the empty string, and
+  for paths everything that is not an absolute, normalized path (it does
+  say that leading, trailing and duplicate slashes are dropped).
+- **Status:** confirmed against 263 (`systemd-escape`). Documentation only;
+  the tool knows. What does hold is proved: `escape::lemma_roundtrip`,
+  `escape::lemma_path_roundtrip` and `name::lemma_escape_is_prefix` in
+  `docs/properties.md`.

@@ -82,6 +82,7 @@ fn cut(v: &[u8], n: Option<usize>) -> Vec<u8> {
 /// `parse_env_file_internal()`: the assignments of an environment file, in
 /// the order they appear. Parsing stops at a NUL byte, where upstream's
 /// string ends.
+// port: src/basic/env-file.c parse_env_file_internal tested=specifier_differential
 pub fn parse(contents: &[u8]) -> Vec<Assignment> {
     let mut out: Vec<Assignment> = Vec::new();
     let mut key: Vec<u8> = Vec::new();
@@ -275,6 +276,8 @@ pub fn parse(contents: &[u8]) -> Vec<Assignment> {
 /// `Ok(None)` when the key is absent or its last assignment has no value.
 /// `Err(())` when any key or value in the file is not valid UTF-8, which
 /// makes upstream give up on the whole file with `-EINVAL`.
+// port: src/basic/env-file.c parse_env_file_push partial
+// port: src/basic/env-file.c check_utf8ness_and_warn partial
 #[allow(clippy::result_unit_err)]
 pub fn last_value(contents: &[u8], key: &[u8]) -> Result<Option<Vec<u8>>, ()> {
     let mut found = None;

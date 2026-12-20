@@ -175,6 +175,7 @@ fn database_entry(file: &str, id: u32) -> Option<Vec<Vec<u8>>> {
 }
 
 /// `synthesize_nobody()`
+// port: src/basic/user-util.c synthesize_nobody
 fn synthesize_nobody() -> bool {
     !Path::new("/etc/systemd/dont-synthesize-nobody").exists()
 }
@@ -198,6 +199,7 @@ fn usable_path(p: &[u8]) -> bool {
 }
 
 /// `default_root_shell()`
+// port: src/basic/user-util.c default_root_shell partial
 fn default_root_shell() -> &'static [u8] {
     if to_path(DEFAULT_USER_SHELL).exists() {
         DEFAULT_USER_SHELL
@@ -230,6 +232,7 @@ fn passwd_path(getenv: Getenv, uid: u32, var: &str, field: usize) -> Fact {
 
 /// `from_home_dir()` in `sd-path.c`: an absolute `$var`, else `suffix`
 /// below the home directory.
+// port: src/libsystemd/sd-path/sd-path.c from_home_dir tested=specifier_differential
 fn from_home_dir(getenv: Getenv, home: &Fact, var: &str, suffix: &[u8]) -> Fact {
     if let Some(e) = getenv(var).filter(|e| e.first() == Some(&b'/')) {
         return Ok(e);
@@ -244,6 +247,8 @@ fn from_home_dir(getenv: Getenv, home: &Fact, var: &str, suffix: &[u8]) -> Fact 
 /// `getenv_tmp_dir()` and `tmp_dir_internal()`: the first of `$TMPDIR`,
 /// `$TEMP` and `$TMP` that is an absolute, normalized path to a directory,
 /// else `def` if that is one.
+// port: src/basic/fs-util.c getenv_tmp_dir tested=specifier_differential
+// port: src/basic/fs-util.c tmp_dir_internal tested=specifier_differential
 fn tmp_dir(getenv: Getenv, def: &[u8]) -> Fact {
     fn is_dir(p: &[u8]) -> Result<(), i32> {
         match fs::metadata(to_path(p)) {
@@ -280,6 +285,7 @@ fn tmp_dir(getenv: Getenv, def: &[u8]) -> Fact {
 
 /// `sd_id128_from_string()`: 32 hex digits, or the same with the dashes of
 /// a UUID.
+// port: src/libsystemd/sd-id128/sd-id128.c sd_id128_from_string tested=specifier_differential
 fn id128_from_string(s: &[u8]) -> Option<[u8; 16]> {
     let (mut s, mut is_guid) = (s, false);
     if s.len() >= 9 && s.get(..9).is_some_and(|p| p.eq_ignore_ascii_case(b"urn:uuid:")) {
@@ -313,6 +319,7 @@ fn id128_from_string(s: &[u8]) -> Option<[u8; 16]> {
 /// `id128_read_fd()` with `ID128_REFUSE_NULL`, then the ID as 32 hex
 /// digits. `uuid` chooses between `ID128_FORMAT_UUID` and
 /// `ID128_FORMAT_PLAIN`.
+// port: src/libsystemd/sd-id128/id128-util.c id128_read_fd partial
 fn id128_read(contents: &[u8], uuid: bool) -> Fact {
     // we expect a short read of either 32/33 or 36/37 chars
     let buffer = contents.get(..38).unwrap_or(contents);
@@ -393,6 +400,7 @@ fn os_release(getenv: Getenv, root: Option<&[u8]>) -> Result<Vec<u8>, i32> {
 
 /// `parse_os_release_specifier()`: one field of os-release, empty when the
 /// file lacks it.
+// port: src/shared/specifier.c parse_os_release_specifier tested=specifier_differential
 fn os_release_field(file: &Result<Vec<u8>, i32>, key: &[u8]) -> Fact {
     let contents = file.as_ref().map_err(|e| *e)?;
     env_file::last_value(contents, key).map(Option::unwrap_or_default).map_err(|()| EINVAL)
@@ -448,11 +456,14 @@ fn architecture() -> Fact {
 // ---------------------------------------------------------------------------
 
 /// `filename_is_valid()`
+// port: src/basic/path-util.c filename_is_valid
 fn filename_is_valid(p: &[u8]) -> bool {
     !p.is_empty() && p != b"." && p != b".." && !p.contains(&b'/') && p.len() <= path::NAME_MAX
 }
 
 /// `cg_escape()`: a `_` in front of a name the kernel might use.
+// port: src/basic/cgroup-util.c cg_escape
+// port: src/basic/cgroup-util.c cg_needs_escape
 fn cg_escape(p: &[u8]) -> Result<Vec<u8>, i32> {
     const CONTROLLERS: [&[u8]; 14] = [
         b"cpu",
@@ -488,6 +499,7 @@ fn cg_escape(p: &[u8]) -> Result<Vec<u8>, i32> {
 }
 
 /// `cg_slice_to_path()`: `a-b.slice` is `a.slice/a-b.slice`.
+// port: src/basic/cgroup-util.c cg_slice_to_path
 fn cg_slice_to_path(unit: &[u8]) -> Result<Vec<u8>, i32> {
     if unit == b"-.slice" {
         return Ok(Vec::new());
@@ -516,6 +528,10 @@ fn cg_slice_to_path(unit: &[u8]) -> Result<Vec<u8>, i32> {
 }
 
 /// `unit_default_cgroup_path()` of the unit (`%c`) and of its slice (`%r`).
+// port: src/core/cgroup.c unit_default_cgroup_path partial
+// port: src/core/unit-printf.c specifier_cgroup partial
+// port: src/core/unit-printf.c specifier_cgroup_slice partial
+// port: src/core/unit-printf.c specifier_cgroup_root partial
 fn cgroup_paths(unit: &UnitInput) -> (Fact, Fact) {
     let root: &[u8] = if unit.cgroup_root.is_empty() { b"/" } else { unit.cgroup_root };
     let slice_path = match unit.slice {

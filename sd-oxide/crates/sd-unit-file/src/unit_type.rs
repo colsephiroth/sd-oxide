@@ -39,6 +39,7 @@ impl UnitType {
 
     /// `unit_type_to_string()`: the type without a dot, for example
     /// `service`.
+    // port: src/basic/unit-def.c unit_type_to_string
     pub fn as_str(self) -> &'static str {
         match self {
             UnitType::Service => "service",
@@ -74,6 +75,7 @@ impl UnitType {
 
     /// `unit_type_from_string()`: an exact, case-sensitive match of the type
     /// without a dot.
+    // port: src/basic/unit-def.c unit_type_from_string tested=name_differential
     pub fn from_name(s: &str) -> Option<UnitType> {
         UnitType::ALL.into_iter().find(|t| t.as_str() == s)
     }

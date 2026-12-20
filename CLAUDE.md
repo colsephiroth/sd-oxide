@@ -58,5 +58,11 @@ Run from `sd-oxide/`:
 - `tools/convert-load-fragment-table.py BUILD_DIR/src/core/load-fragment-gperf.gperf
   > crates/sd-unit-file/src/settings_table.rs`: regenerates the table of
   settings. Do not run `cargo fmt`; the tree is not formatted with it.
+- `tools/progress.py --check`: must pass. A Rust item that ports an upstream
+  function carries a `// port: FILE FUNCTION` annotation (with `partial` or
+  `tested=TEST` where that holds); after adding or changing one, run
+  `tools/progress.py --write` and commit `port-map.tsv`. A property proved
+  in `verus!` that stands apart from the code goes into
+  `docs/properties.md`. The README section "Progress numbers" has the rules.
 - `tools/stats.sh`: appends this run's numbers to `stats/history.jsonl`. Run it
   when a change affects results, and commit the new lines with the change.

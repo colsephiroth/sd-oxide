@@ -362,6 +362,7 @@ pub fn type_of(n: &[u8], from: usize) -> (r: Option<Ty>)
 }
 
 /// `unit_type_may_alias()`.
+// port: src/shared/unit-file.h unit_type_may_alias tested=resolve_differential
 fn may_alias(t: Ty) -> bool {
     match t {
         Ty::Service | Ty::Socket | Ty::Target | Ty::Device | Ty::Timer | Ty::Path => true,
@@ -370,6 +371,7 @@ fn may_alias(t: Ty) -> bool {
 }
 
 /// `unit_type_may_template()`.
+// port: src/shared/unit-file.h unit_type_may_template tested=resolve_differential
 pub fn may_template(t: Ty) -> bool {
     match t {
         Ty::Service | Ty::Socket | Ty::Target | Ty::Timer | Ty::Path => true,
@@ -766,6 +768,7 @@ pub open spec fn dropin_names_spec(name: Seq<u8>) -> Seq<Seq<u8>> {
     }
 }
 
+// port: src/shared/dropin.c unit_file_expand_dropin_names tested=resolve_differential
 pub fn dropin_names(name: &[u8]) -> (r: Vec<Vec<u8>>)
     ensures
         views(r@) == dropin_names_spec(name@),
@@ -960,6 +963,7 @@ pub open spec fn cur_id(m: Seq<IdEntry>, cur: Option<usize>) -> Option<Seq<u8>> 
 }
 
 /// `unit_ids_map_get()`: follow `name` through aliases to a unit file.
+// port: src/shared/unit-file.c unit_ids_map_get tested=resolve_differential
 pub fn ids_get(m: &Vec<IdEntry>, name: &[u8]) -> (r: Get)
     ensures
         r == ids_get_spec(m@, name@, None, 0),
@@ -1073,6 +1077,7 @@ pub fn fragment(m: &Vec<IdEntry>, name: &[u8]) -> (r: Fragment)
 
 /// `unit_validate_alias_symlink_or_warn()`: whether a symlink called `src`
 /// may make that name an alias of the unit `dst`. Both are file names.
+// port: src/shared/unit-file.c unit_validate_alias_symlink_or_warn tested=resolve_differential
 pub fn validate_alias(src: &[u8], dst: &[u8]) -> bool {
     let s = match parse(src) {
         None => return false,
@@ -1134,6 +1139,7 @@ fn basename(p: &[u8]) -> (r: (usize, usize))
 /// search path with its directories also resolved. A target inside the
 /// search path makes an alias, if the names allow it (`None` if not);
 /// anything else is a linked unit file.
+// port: src/shared/unit-file.c unit_file_resolve_symlink tested=resolve_differential
 pub fn symlink_target(dir: &[u8], filename: &[u8], simplified: &[u8], search: &Vec<Vec<u8>>) -> Option<Target> {
     let mut inside = false;
     let mut i = 0;
@@ -1189,6 +1195,7 @@ fn names_find(names: &Vec<NameEntry>, key: &[u8]) -> (r: Option<usize>)
 /// The second half of `unit_file_build_name_map()`: the reverse map. A name
 /// that leads to a masked file, or nowhere, is left out. An instance name
 /// that leads to a template counts as an alias of that template's instance.
+// port: src/shared/unit-file.c unit_file_build_name_map tested=resolve_differential
 pub fn build_names(m: &Vec<IdEntry>) -> Vec<NameEntry> {
     let mut names: Vec<NameEntry> = Vec::new();
     let mut s = 0;
@@ -1261,6 +1268,7 @@ fn set_put(set: &mut Vec<Vec<u8>>, name: &[u8]) {
 
 /// `add_names()`. `instance` is the instance of the unit asked for, if it
 /// is an instance. `false` stands for upstream's errors.
+// port: src/shared/unit-file.c add_names tested=resolve_differential
 fn add_names(
     m: &Vec<IdEntry>,
     names: &Vec<NameEntry>,
@@ -1335,6 +1343,7 @@ pub open spec fn found_spec(f: Option<usize>) -> Fragment {
 
 /// `unit_file_find_fragment()`. An error is `Fragment::Invalid` or
 /// `Fragment::Loop`.
+// port: src/shared/unit-file.c unit_file_find_fragment tested=resolve_differential
 pub fn find_fragment(m: &Vec<IdEntry>, names: &Vec<NameEntry>, unit_name: &[u8]) -> (r: Result<Found, Fragment>)
     ensures
         match r {
@@ -1412,6 +1421,29 @@ pub open spec fn uniq_spec(s: Seq<Seq<u8>>) -> Seq<Seq<u8>>
     }
 }
 
+/// Removing duplicates never makes a list longer, and leaves a list
+/// without duplicates as it is.
+pub proof fn lemma_uniq_len(s: Seq<Seq<u8>>)
+    ensures
+        uniq_spec(s).len() <= s.len(),
+        no_dups(s) ==> uniq_spec(s) == s,
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        let head = s.drop_last();
+        lemma_uniq_len(head);
+        lemma_uniq(head);
+        if no_dups(s) {
+            assert(no_dups(head));
+            if head.contains(s.last()) {
+                let k = choose|k: int| 0 <= k < head.len() && head[k] == s.last();
+                assert(s[k] == s[s.len() - 1]);
+            }
+            assert(head.push(s.last()) =~= s);
+        }
+    }
+}
+
 /// `uniq_spec()` has no entry twice, and has exactly the entries of its
 /// input.
 pub proof fn lemma_uniq(s: Seq<Seq<u8>>)
@@ -1471,6 +1503,7 @@ fn contains(l: &Vec<Vec<u8>>, x: &[u8]) -> (r: bool)
 }
 
 /// `strv_uniq()`.
+// port: src/basic/strv.c strv_uniq tested=resolve_differential
 pub fn uniq(l: &Vec<Vec<u8>>) -> (r: Vec<Vec<u8>>)
     ensures
         views(r@) == uniq_spec(views(l@)),
@@ -1560,6 +1593,7 @@ fn is_absolute(p: &[u8]) -> bool {
 
 /// `path_join()` of two strings: a slash goes in between unless one is
 /// there already, and an empty string is skipped.
+// port: src/basic/path-util.c path_extend_internal partial
 fn join(a: &[u8], b: &[u8]) -> Vec<u8> {
     let mut out = to_vec(a);
     if b.len() > 0 {
@@ -1572,6 +1606,7 @@ fn join(a: &[u8], b: &[u8]) -> Vec<u8> {
 }
 
 /// `sd_path_lookup()` with a suffix: joined, then simplified.
+// port: src/libsystemd/sd-path/sd-path.c sd_path_lookup partial
 fn lookup(dir: &[u8], suffix: &[u8]) -> Vec<u8> {
     path::simplify(join(dir, suffix).as_slice())
 }
@@ -1604,6 +1639,7 @@ pub fn split_colon(s: &[u8]) -> Vec<Vec<u8>> {
 }
 
 /// `path_is_valid_search_path()`.
+// port: src/libsystemd/sd-path/path-lookup.c path_is_valid_search_path tested=resolve_differential
 fn valid_search_path(e: &[u8]) -> bool {
     if e.len() > 1 && e[0] == b':' {
         return false;
@@ -1648,6 +1684,7 @@ fn absolute(v: &Option<Vec<u8>>) -> Option<&[u8]> {
 /// `search_from_environment()` in `sd-path.c`, with `suffix` put after
 /// each entry: the list in `env_search` if set, else `first` and `second`,
 /// behind `env_home` if that is absolute, else `$HOME/home_suffix`.
+// port: src/libsystemd/sd-path/sd-path.c search_from_environment partial
 fn search_dirs(
     env_home: &Option<Vec<u8>>,
     home: &Option<Vec<u8>>,
@@ -1755,6 +1792,7 @@ fn extend(out: &mut Vec<Vec<u8>>, l: &Vec<Vec<u8>>) {
 }
 
 /// `path_strv_make_absolute_cwd()`: every entry absolute and simplified.
+// port: src/basic/path-util.c path_strv_make_absolute_cwd tested=resolve_differential
 fn make_absolute(l: &Vec<Vec<u8>>, cwd: &[u8]) -> Vec<Vec<u8>> {
     let mut out: Vec<Vec<u8>> = Vec::new();
     let mut i = 0;
@@ -1862,6 +1900,7 @@ fn default_dirs(input: &PathInput) -> Result<Vec<Vec<u8>>, PathError> {
 /// `lookup_paths_init()`'s `search_path`: the directories to look for unit
 /// files in, most important first. `$SYSTEMD_UNIT_PATH` replaces the
 /// default directories, or goes in front of them if it ends in a colon.
+// port: src/libsystemd/sd-path/path-lookup.c lookup_paths_init partial
 pub fn search_path(input: &PathInput) -> (r: Result<Vec<Vec<u8>>, PathError>)
     ensures
         r matches Ok(v) ==> no_dups(views(v@)),
@@ -1925,6 +1964,7 @@ pub fn search_path(input: &PathInput) -> (r: Result<Vec<Vec<u8>>, PathError>)
 /// and in it the directory of the name, of its template and of its dash
 /// prefixes; last, in each search directory, the one for the unit type,
 /// such as `service.d`. `suffix` is `.d`.
+// port: src/shared/dropin.c unit_file_find_dropin_dirs tested=resolve_differential
 pub fn dropin_dirs(search: &Vec<Vec<u8>>, names: &Vec<Vec<u8>>, suffix: &[u8]) -> Vec<Vec<u8>> {
     let mut out: Vec<Vec<u8>> = Vec::new();
     let mut n = 0;
@@ -2162,6 +2202,7 @@ proof fn lemma_has_insert(o: Seq<DropIn>, pos: int, e: DropIn, n: Seq<u8>)
 /// What `conf_files_list_strv()` makes of directory listings, given in the
 /// order the directories are searched: for each file name the first
 /// directory that has it, sorted by file name.
+// port: src/basic/conf-files.c conf_files_list_strv partial
 pub fn merge_dropins(ls: &Vec<Vec<Vec<u8>>>) -> (out: Vec<DropIn>)
     ensures
         sorted(out@),

@@ -1,0 +1,1377 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: LGPL-2.1-or-later
+"""Progress numbers for sd-oxide: how much of upstream is converted, and how
+much of our Rust is verified.
+
+  tools/progress.py             print both summaries
+  tools/progress.py --write     regenerate port-map.tsv
+  tools/progress.py --check     fail if port-map.tsv is out of date, an
+                                annotation is wrong, or docs/properties.md
+                                names something that is not there or not
+                                proved
+  tools/progress.py --json      one JSON object per metric, for stats.sh
+  tools/progress.py --unannotated
+                                list pub fns in modules that have port
+                                annotations but carry none themselves
+  tools/progress.py --functions list the Rust functions and how each counts
+  tools/progress.py --nm BUILD  compare the C scanner with the symbols of a
+                                v263 build (validation of the scanner)
+  tools/progress.py --libsystemd-scope BUILD [OBJDIR...]
+                                recompute tools/libsystemd-scope.txt from a
+                                v263 build
+
+The README section "Progress numbers" says what is counted and how.
+
+Converted. Every function defined in the in-scope upstream C files (see
+scope_files()) is a row of port-map.tsv. A function counts as ported when a
+Rust item carries an annotation naming it:
+
+    // port: src/basic/unit-name.c unit_name_is_valid tested=name_differential
+    // port: src/basic/path-util.c path_simplify partial
+
+The annotation sits in the comment and attribute lines directly above the
+item. `partial` marks a port that deliberately does not cover all of the
+upstream function; it does not count. `tested=T` claims that the
+differential test crates/*/tests/T.rs compares the item's behaviour with
+263; the script checks that T exists, runs against an oracle and reaches the
+item (by name, through the functions the test file mentions).
+
+Verified. Rust functions are found with a small tokenizer; see RustFile.
+"""
+
+import bisect
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+
+TOOLS = os.path.dirname(os.path.abspath(__file__))
+OXIDE = os.path.dirname(TOOLS)
+ROOT = os.path.dirname(OXIDE)
+PORT_MAP = os.path.join(OXIDE, "port-map.tsv")
+PROPERTIES = os.path.join(OXIDE, "docs", "properties.md")
+LIBSYSTEMD_SCOPE = os.path.join(TOOLS, "libsystemd-scope.txt")
+
+# ---------------------------------------------------------------------------
+# Upstream side: the functions of the in-scope C files.
+
+WHOLE_DIRS = ("src/basic", "src/core", "src/shared")
+
+
+def excluded(rel):
+    """Files in the in-scope directories that are not counted."""
+    base = os.path.basename(rel)
+    if base.startswith(("test-", "fuzz-")):
+        return True  # tests and fuzzers
+    if base.endswith(".bpf.c") or "/bpf/" in rel:
+        return True  # programs for the kernel's BPF machine
+    if rel.startswith("src/basic/include/"):
+        return True  # copies of kernel and libc headers
+    return False
+
+
+def libsystemd_scope():
+    with open(LIBSYSTEMD_SCOPE) as f:
+        return [line.strip() for line in f if line.strip() and not line.startswith("#")]
+
+
+def scope_files():
+    """Sorted list of the in-scope .c and .h files, relative to the tree."""
+    files = []
+    for d in WHOLE_DIRS:
+        for dirpath, _, names in os.walk(os.path.join(ROOT, d)):
+            for n in names:
+                if n.endswith((".c", ".h")):
+                    rel = os.path.relpath(os.path.join(dirpath, n), ROOT)
+                    if not excluded(rel):
+                        files.append(rel)
+    for rel in libsystemd_scope():
+        files.append(rel)
+        header = rel[:-2] + ".h"
+        if os.path.exists(os.path.join(ROOT, header)):
+            files.append(header)
+    return sorted(set(files))
+
+
+def scope_dir(rel):
+    return rel.split("/")[1]
+
+
+def c_clean(text):
+    """Blank out comments and the contents of string and character literals,
+    keeping every newline, so that braces and parentheses can be counted."""
+    out = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "/" and text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            out.append("".join(ch if ch == "\n" else " " for ch in text[i:j]))
+            i = j
+        elif c == "/" and text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            out.append(" " * (j - i))
+            i = j
+        elif c in "\"'":
+            j = i + 1
+            while j < n and text[j] != c and text[j] != "\n":
+                j += 2 if text[j] == "\\" else 1
+            j = min(j, n - 1)
+            out.append(c + "_" * (j - i - 1) + (c if text[j] == c else text[j]))
+            i = j + 1
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+# Macros whose invocation at file level defines functions with names that
+# follow from the arguments. Each generated function is a row with the
+# invocation's line count. {0} is the first argument, and so on.
+STRING_TABLE = {
+    "": ("{0}_to_string", "{0}_from_string"),
+    "_TO_STRING": ("{0}_to_string",),
+    "_FROM_STRING": ("{0}_from_string",),
+    "_WITH_BOOLEAN": ("{0}_to_string", "{0}_from_string"),
+    "_FROM_STRING_WITH_BOOLEAN": ("{0}_from_string",),
+    "_WITH_FALLBACK": ("{0}_to_string_alloc", "{0}_from_string"),
+    "_TO_STRING_FALLBACK": ("{0}_to_string_alloc",),
+    "_FROM_STRING_FALLBACK": ("{0}_from_string",),
+    "_FROM_STRING_WITH_FALLBACK": ("{0}_from_string",),
+}
+FUNCTION_MACROS = {
+    "DEFINE_TRIVIAL_CLEANUP_FUNC": ("{1}p",),
+    "DEFINE_TRIVIAL_CLEANUP_FUNC_FULL": ("{1}p",),
+    "DEFINE_TRIVIAL_CLEANUP_FUNC_FULL_RENAME": ("{2}p",),
+    "DEFINE_TRIVIAL_CLEANUP_FUNC_FULL_MACRO": ("{1}p",),
+    "DEFINE_TRIVIAL_CLEANUP_FUNC_FULL_MACRO_RENAME": ("{2}p",),
+    "DEFINE_POINTER_ARRAY_FREE_FUNC": ("{1}",),
+    "DEFINE_ARRAY_FREE_FUNC": ("{0}",),
+    "DEFINE_TRIVIAL_DESTRUCTOR": ("{0}",),
+    "DEFINE_TRIVIAL_REF_FUNC": ("{1}_ref",),
+    "DEFINE_TRIVIAL_UNREF_FUNC": ("{1}_unref",),
+    "DEFINE_TRIVIAL_REF_UNREF_FUNC": ("{1}_ref", "{1}_unref"),
+    "DEFINE_PRIVATE_TRIVIAL_REF_FUNC": ("{1}_ref",),
+    "DEFINE_PRIVATE_TRIVIAL_UNREF_FUNC": ("{1}_unref",),
+    "DEFINE_PRIVATE_TRIVIAL_REF_UNREF_FUNC": ("{1}_ref", "{1}_unref"),
+    "DEFINE_PUBLIC_TRIVIAL_REF_FUNC": ("{1}_ref",),
+    "DEFINE_PUBLIC_TRIVIAL_UNREF_FUNC": ("{1}_unref",),
+    "DEFINE_PUBLIC_TRIVIAL_REF_UNREF_FUNC": ("{1}_ref", "{1}_unref"),
+    "DEFINE_ATOMIC_REF_FUNC": ("{1}_ref",),
+    "DEFINE_ATOMIC_UNREF_FUNC": ("{1}_unref",),
+    "DEFINE_ATOMIC_REF_UNREF_FUNC": ("{1}_ref", "{1}_unref"),
+    "DEFINE_PUBLIC_ATOMIC_REF_UNREF_FUNC": ("{1}_ref", "{1}_unref"),
+    "DEFINE_CONFIG_PARSE": ("{0}",),
+    "DEFINE_CONFIG_PARSE_PTR": ("{0}",),
+    "DEFINE_CONFIG_PARSE_ENUM": ("{0}",),
+    "DEFINE_CONFIG_PARSE_ENUM_FULL": ("{0}",),
+    "DEFINE_CONFIG_PARSE_ENUM_WITH_DEFAULT": ("{0}",),
+    "DEFINE_CONFIG_PARSE_ENUMV": ("{0}",),
+    "BUS_DEFINE_PROPERTY_GET": ("{0}",),
+    "BUS_DEFINE_PROPERTY_GET2": ("{0}",),
+    "BUS_DEFINE_PROPERTY_GET_GLOBAL": ("{0}",),
+    "BUS_DEFINE_PROPERTY_GET_REF": ("{0}",),
+    "BUS_DEFINE_PROPERTY_GET_ENUM": ("{0}",),
+    "BUS_DEFINE_SET_TRANSIENT": ("bus_set_transient_{0}",),
+    "BUS_DEFINE_SET_TRANSIENT_IS_VALID": ("bus_set_transient_{0}",),
+    "BUS_DEFINE_SET_TRANSIENT_PARSE": ("bus_set_transient_{0}",),
+    "BUS_DEFINE_SET_TRANSIENT_PARSE_PTR": ("bus_set_transient_{0}",),
+    "BUS_DEFINE_SET_TRANSIENT_TO_STRING": ("bus_set_transient_{0}",),
+    "BUS_DEFINE_SET_TRANSIENT_TO_STRING_ALLOC": ("bus_set_transient_{0}",),
+    "BUS_DEFINE_SET_TRANSIENT_STRING_WITH_CHECK": ("bus_set_transient_{0}",),
+    "BUS_DEFINE_SET_CGROUP_WEIGHT": ("bus_cgroup_set_{0}",),
+    "BUS_DEFINE_SET_CGROUP_LIMIT": ("bus_cgroup_set_{0}",),
+    "JSON_DISPATCH_ENUM_DEFINE": ("{0}",),
+    "DEFINE_PARSER": ("config_parse_{0}",),
+    "DEFINE_CAST": ("{0}",),
+    "_DEFINE_ABS_WRAPPER": ("ERRNO_IS_{0}",),
+    "DEFINE_ANSI_FUNC": ("ansi_{0}",),
+    "DEFINE_ANSI_FUNC_256": ("ansi_{0}",),
+    "DEFINE_ANSI_FUNC_UNDERLINE": ("ansi_{0}_underline",),
+    "DEFINE_ANSI_FUNC_UNDERLINE_256": ("ansi_{0}_underline",),
+}
+for _scope in ("DEFINE_STRING_TABLE_LOOKUP", "DEFINE_PRIVATE_STRING_TABLE_LOOKUP"):
+    for _suffix, _names in STRING_TABLE.items():
+        FUNCTION_MACROS[_scope + _suffix] = _names
+
+IDENT = re.compile(r"[A-Za-z_]\w*")
+MACRO_CALL = re.compile(r"\s*(?:static\s+|extern\s+)?([A-Z_][A-Z0-9_]*|_Pragma)\s*\((.*)\)\s*;?\s*\Z", re.S)
+ATTRIBUTE = re.compile(r"_\w+_\Z|__attribute__\Z|__\w+__\Z")
+NOT_FUNCTIONS = {"if", "for", "while", "switch", "sizeof", "typeof", "return", "defined"}
+
+
+def split_args(s):
+    args, depth, cur = [], 0, []
+    for ch in s:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        if ch == "," and depth == 0:
+            args.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    args.append("".join(cur).strip())
+    return args
+
+
+def header_function(header):
+    """The name of the function a file-level `header {` defines, or None for
+    a type or an initialized object."""
+    depth = 0
+    last_ident = None
+    pos = 0
+    n = len(header)
+    while pos < n:
+        ch = header[pos]
+        if ch == "(":
+            if depth == 0 and last_ident and not ATTRIBUTE.match(last_ident):
+                if last_ident in NOT_FUNCTIONS:
+                    return None
+                return last_ident
+            depth += 1
+            last_ident = None
+        elif ch == ")":
+            depth -= 1
+        elif ch == "=" and depth == 0:
+            return None
+        elif depth == 0:
+            m = IDENT.match(header, pos)
+            if m:
+                last_ident = m.group()
+                pos = m.end()
+                continue
+            if not ch.isspace():
+                if ch != "*":
+                    last_ident = None
+        pos += 1
+    return None
+
+
+class CFile:
+    """Function definitions of one C file: (name, first line, last line,
+    lines of code, kind) with kind "fn" or "macro"."""
+
+    def __init__(self, rel):
+        self.rel = rel
+        with open(os.path.join(ROOT, rel), encoding="utf-8", errors="replace") as f:
+            raw = f.read()
+        self.lines = c_clean(raw).split("\n")
+        self.functions = []
+        self.other_macros = []  # file-level FOO_DEFINE_BAR(...) we do not expand
+        self.scan()
+
+    def loc(self, first, last):
+        return sum(1 for i in range(first, last + 1) if self.lines[i].strip())
+
+    def scan(self):
+        lines = self.lines
+        n = len(lines)
+        directive = [False] * n
+        i = 0
+        while i < n:
+            if lines[i].lstrip().startswith("#"):
+                directive[i] = True
+                while lines[i].rstrip().endswith("\\") and i + 1 < n:
+                    i += 1
+                    directive[i] = True
+            i += 1
+        i = 0
+        start = None  # first line of the header being collected
+        header = []
+        depth = 0  # parentheses
+        while i < n:
+            line = lines[i]
+            if directive[i]:
+                i += 1
+                continue
+            if start is None:
+                if not line or line[0].isspace() or line[0] == "}":
+                    i += 1
+                    continue
+                start, header, depth = i, [], 0
+            brace = None
+            ended = False
+            for k, ch in enumerate(line):
+                if ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                elif ch == ";" and depth <= 0:
+                    ended = True
+                    break
+                elif ch == "{" and depth <= 0:
+                    brace = k
+                    break
+            if brace is not None:
+                header.append(line[:brace])
+                name = header_function("\n".join(header))
+                # A body that closes on the line it opens on, or else runs
+                # to the next line that starts with a closing brace.
+                rest = line[brace:]
+                last = i
+                if rest.count("{") != rest.count("}"):
+                    last = i + 1
+                    while last < n and not (lines[last].startswith("}") and not directive[last]):
+                        last += 1
+                    if last >= n:
+                        last = n - 1
+                if name:
+                    self.functions.append((name, start, last, self.loc(start, last), "fn"))
+                start = None
+                i = last + 1
+                continue
+            header.append(line)
+            text = "\n".join(header)
+            if ended or (depth <= 0 and MACRO_CALL.match(text) and ")" in line):
+                m = MACRO_CALL.match(text)
+                if m:
+                    self.macro(m.group(1), m.group(2), start, i)
+                start = None
+            i += 1
+
+    def macro(self, name, args, first, last):
+        names = FUNCTION_MACROS.get(name)
+        if names is None:
+            if "DEFINE" in name:
+                self.other_macros.append((name, first))
+            return
+        args = split_args(args)
+        for pattern in names:
+            try:
+                fn = pattern.format(*args)
+            except IndexError:
+                continue
+            if IDENT.fullmatch(fn):
+                self.functions.append((fn, first, last, self.loc(first, last), "macro"))
+
+
+def upstream_functions():
+    """{(file, function): lines}; a name defined twice in a file (under
+    different #if branches) is one row with the lines added up."""
+    table = {}
+    others = {}
+    for rel in scope_files():
+        cf = CFile(rel)
+        for name, _, _, loc, _ in cf.functions:
+            table[(rel, name)] = table.get((rel, name), 0) + loc
+        for name, _ in cf.other_macros:
+            others[name] = others.get(name, 0) + 1
+    return table, others
+
+
+def nm_check(build):
+    """Compare with the function symbols of the objects of a v263 build."""
+    by_source = {}
+    for obj in glob.glob(os.path.join(build, "**", "*.c.o"), recursive=True):
+        if not re.search(r"/(libbasic\.a|libsystemd-core-263\.a|libsystemd-shared-263\.a|libsystemd_static\.a|systemd\.p|systemd-executor)\.p/|/systemd(-executor)?\.p/", obj):
+            continue
+        out = subprocess.run(["nm", "-l", "--defined-only", obj], capture_output=True, text=True).stdout
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) < 3 or parts[1] not in "Tt":
+                continue
+            sym = parts[2].split(".")[0]
+            by_source.setdefault(obj, set()).add(sym)
+    scope = scope_files()
+    names_by_file = {rel: {f[0] for f in CFile(rel).functions} for rel in scope}
+    all_names = set().union(*names_by_file.values())
+    outside = set()
+    for h in glob.glob(os.path.join(ROOT, "src", "**", "*.h"), recursive=True):
+        rel = os.path.relpath(h, ROOT)
+        if rel not in names_by_file:
+            outside.update(f[0] for f in CFile(rel).functions)
+            for name in re.findall(r"_SD_DEFINE_POINTER_CLEANUP_FUNC\(\w+, (\w+)\)", open(h).read()):
+                outside.add(name + "p")
+    total = found_same = found_any = found_outside = 0
+    missing = {}
+    for obj, syms in sorted(by_source.items()):
+        base = os.path.basename(obj)[: -len(".o")]
+        cands = [rel for rel in scope if rel.replace("/", "_").endswith(base) or rel.split("src/", 1)[1].replace("/", "_") == base]
+        if not cands:
+            continue
+        own = names_by_file[cands[0]]
+        for s in syms:
+            total += 1
+            if s in own:
+                found_same += 1
+            elif s in all_names:
+                found_any += 1
+            elif s in outside:
+                found_outside += 1
+            else:
+                missing.setdefault(cands[0], []).append(s)
+    print("function symbols in objects of in-scope sources: %d" % total)
+    print("  found in the same source file: %d" % found_same)
+    print("  found in another in-scope file (inline functions of headers): %d" % found_any)
+    print("  inline functions of headers outside the scope (src/fundamental, src/systemd, ...): %d" % found_outside)
+    print("  not found: %d" % sum(len(v) for v in missing.values()))
+    for rel, syms in sorted(missing.items()):
+        print("    %s: %s" % (rel, " ".join(sorted(syms))))
+
+
+def derive_libsystemd_scope(build, extra):
+    """The src/libsystemd sources PID 1 needs: start from every object of
+    src/core (libsystemd-core, the systemd and systemd-executor
+    executables), follow undefined symbols to the objects of libbasic,
+    libsystemd-shared and libsystemd that define them, and repeat. The
+    libsystemd objects reached are the scope."""
+    groups = {
+        "core": glob.glob(build + "/src/core/libsystemd-core-*.a.p/*.o")
+        + glob.glob(build + "/systemd.p/*.o")
+        + glob.glob(build + "/systemd-executor.p/*.o")
+        + [o for d in extra for o in glob.glob(d + "/*.o")],
+        "basic": glob.glob(build + "/src/basic/libbasic.a.p/*.o"),
+        "shared": glob.glob(build + "/src/shared/libsystemd-shared-*.a.p/*.o"),
+        "libsystemd": glob.glob(build + "/src/libsystemd/libsystemd_static.a.p/*.o"),
+    }
+    info, defs = {}, {}
+    for group, objs in groups.items():
+        for obj in objs:
+            defined, undefined = set(), set()
+            out = subprocess.run(["nm", "-g", obj], capture_output=True, text=True).stdout
+            for line in out.splitlines():
+                parts = line.split()
+                if len(parts) == 2 and parts[0] == "U":
+                    undefined.add(parts[1])
+                elif len(parts) == 3:
+                    defined.add(parts[2])
+            info[obj] = (group, undefined)
+            for s in defined:
+                defs.setdefault(s, obj)
+    if not any("main.c" in o for o in groups["core"]):
+        sys.exit("no object for src/core/main.c: build the systemd executable first")
+    seen = set(groups["core"])
+    work = list(seen)
+    while work:
+        for s in info[work.pop()][1]:
+            target = defs.get(s)
+            if target and target not in seen:
+                seen.add(target)
+                work.append(target)
+    sources = []
+    for obj in seen:
+        if info[obj][0] == "libsystemd":
+            directory, _, name = os.path.basename(obj)[: -len(".o")].partition("_")
+            sources.append("src/libsystemd/%s/%s" % (directory, name))
+    for rel in sources:
+        if not os.path.exists(os.path.join(ROOT, rel)):
+            sys.exit("no such source: " + rel)
+    with open(LIBSYSTEMD_SCOPE, "w") as f:
+        f.write("# The src/libsystemd sources PID 1 needs at v263. Written by\n")
+        f.write("# tools/progress.py --libsystemd-scope BUILD; see the README.\n")
+        for rel in sorted(sources):
+            f.write(rel + "\n")
+    print("%d of %d libsystemd objects, %d of %d libsystemd-shared objects reached" % (
+        len(sources), len(groups["libsystemd"]),
+        sum(1 for o in seen if info[o][0] == "shared"), len(groups["shared"])))
+
+
+# ---------------------------------------------------------------------------
+# Rust side: functions, what Verus checks of them, and port annotations.
+
+ITEM_START = {
+    "#", "pub", "fn", "spec", "proof", "open", "closed", "uninterp", "exec", "broadcast", "impl", "mod",
+    "const", "struct", "enum", "use", "type", "static", "trait", "unsafe", "macro_rules", "}", "extern",
+    "verus", "async", "union", "default",
+}
+MODIFIERS = {"pub", "unsafe", "async", "open", "closed", "uninterp", "spec", "proof", "exec", "broadcast", "default", "extern"}
+SIGNATURE_CLAUSES = {"requires", "ensures", "recommends", "decreases", "returns", "opens_invariants", "no_unwind"}
+LOOP_CLAUSES = {"invariant", "invariant_except_break", "ensures", "decreases"}
+AFTER_GROUP_CONTINUES = {
+    ",", "else", "{", "==", "==>", "<==>", "&&", "||", "&&&", "|||", "!=", "<", ">", "<=", ">=", "+", ".", ")",
+    "=~=", "===", "<==", "implies",
+} | SIGNATURE_CLAUSES | LOOP_CLAUSES
+ESCAPE_ATTRIBUTES = ("external_body", "external", "exec_allows_no_decreases_clause", "assume_specification", "external_fn_specification")
+PORT = re.compile(r"//\s*port:\s*(.*)")
+OPEN = {"(": ")", "[": "]", "{": "}"}
+PUNCT3 = ("&&&", "|||", "==>", "<==", "=~=", "===", "..=", "<<=", ">>=", "...")
+PUNCT4 = ("<==>", "=~~=")
+PUNCT2 = ("==", "!=", "<=", ">=", "&&", "||", "->", "=>", "::", "..", "+=", "-=", "*=", "/=", "%=", "^=", "&=", "|=", "<<", ">>")
+
+
+def rust_tokens(src):
+    """(text, line) for every token; comments are dropped but // port:
+    annotations are returned separately as (line, text)."""
+    toks, ports = [], []
+    i, n, line = 0, len(src), 1
+    while i < n:
+        c = src[i]
+        if c == "\n":
+            line += 1
+            i += 1
+        elif c.isspace():
+            i += 1
+        elif src.startswith("//", i):
+            j = src.find("\n", i)
+            j = n if j < 0 else j
+            m = PORT.match(src[i:j])
+            if m:
+                ports.append((line, m.group(1).strip()))
+            i = j
+        elif src.startswith("/*", i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if src.startswith("/*", j):
+                    depth, j = depth + 1, j + 2
+                elif src.startswith("*/", j):
+                    depth, j = depth - 1, j + 2
+                else:
+                    j += 1
+            line += src.count("\n", i, j)
+            i = j
+        elif c == '"' or (c in "br" and re.match(r'b?r#*"|b"', src[i:i + 12])):
+            m = re.match(r'(b?)(r?)(#*)"', src[i:i + 12])
+            j = i + m.end()
+            if m.group(2):
+                end = '"' + m.group(3)
+                k = src.find(end, j)
+                k = n if k < 0 else k + len(end)
+            else:
+                k = j
+                while k < n and src[k] != '"':
+                    k += 2 if src[k] == "\\" else 1
+                k += 1
+            toks.append(('""', line))
+            line += src.count("\n", i, k)
+            i = k
+        elif c == "'" or (c == "b" and src.startswith("b'", i)):
+            j = i + (2 if c == "b" else 1)
+            if j < n and src[j] == "\\":
+                k = src.find("'", j + 2) + 1
+                toks.append(("''", line))
+                i = k
+            elif j + 1 < n and src[j + 1] == "'":
+                toks.append(("''", line))
+                i = j + 2
+            else:
+                m = IDENT.match(src, j)
+                toks.append(("'" + (m.group() if m else ""), line))
+                i = m.end() if m else j
+        elif c.isalpha() or c == "_":
+            m = IDENT.match(src, i)
+            toks.append((m.group(), line))
+            i = m.end()
+        elif c.isdigit():
+            m = re.compile(r"[0-9][0-9a-zA-Z_]*(\.[0-9][0-9a-zA-Z_]*)?").match(src, i)
+            toks.append(("0", line))
+            i = m.end()
+        else:
+            for width, table in ((4, PUNCT4), (3, PUNCT3), (2, PUNCT2)):
+                if src[i:i + width] in table:
+                    toks.append((src[i:i + width], line))
+                    i += width
+                    break
+            else:
+                toks.append((c, line))
+                i += 1
+    return toks, ports
+
+
+class RustFn:
+    def __init__(self):
+        self.name = self.mode = self.file = self.module = None
+        self.owner = None  # type of the impl block
+        self.first = self.end = 0  # token range, attributes included
+        self.body = None  # token range of the body, braces included
+        self.attrs = ""
+        self.in_verus = self.test = self.public = False
+        self.ensures = []  # names called in the ensures and returns clauses
+        self.solver_asserts = 0  # assert ... by (bit_vector) and the like
+        self.signature = set()  # identifiers before the body
+        self.has_ensures = False
+        self.assumes = False
+        self.ghost = set()  # token indices that are specification or proof
+        self.calls = set()
+
+    @property
+    def item(self):
+        parts = [self.module] + ([self.owner] if self.owner else []) + [self.name]
+        return "::".join(parts)
+
+    def checked(self):
+        """Whether Verus checks the body: inside verus!, no attribute that
+        makes Verus trust or skip it, no assume() or admit()."""
+        if not self.in_verus or self.test or self.assumes or self.body is None:
+            return False
+        return not any(re.search(r"verifier\s*::\s*%s\b" % a, self.attrs) for a in ESCAPE_ATTRIBUTES)
+
+    def level(self, covered, spec_names):
+        """0: not checked by Verus. 1: checked, so proved not to panic.
+        2: and an independent property of docs/properties.md covers it.
+        The second value says whether the postcondition calls a spec fn
+        of the crate, the "mirror spec" count."""
+        if self.mode != "exec" or self.test:
+            return None, False
+        if not self.checked():
+            return 0, False
+        return (2 if self.item in covered else 1), bool(spec_names & set(self.ensures))
+
+
+class RustFile:
+    """The functions and other items of one Rust source file.
+
+    A small recursive scanner over the token list: it knows attributes,
+    `verus! { }`, `mod`, `impl`, `trait`, `fn` and the items that end in a
+    semicolon or a brace group, and fails on anything else, so that a
+    construct it does not know cannot be miscounted silently."""
+
+    def __init__(self, rel, crate, module):
+        self.rel, self.crate, self.module = rel, crate, module
+        with open(os.path.join(OXIDE, rel), encoding="utf-8") as f:
+            self.src = f.read()
+        self.toks, self.ports = rust_tokens(self.src)
+        self.match = self.match_brackets()
+        self.fns = []
+        self.items = {}  # first token index -> (kind, path, RustFn or None, is test code)
+        self.category = ["decl"] * len(self.toks)
+        self.parse(0, len(self.toks), False, False, [], None)
+
+    def fail(self, i, what):
+        line = self.toks[i][1] if i < len(self.toks) else "end"
+        sys.exit("%s:%s: %s" % (self.rel, line, what))
+
+    def match_brackets(self):
+        match, stack = {}, []
+        for i, (t, _) in enumerate(self.toks):
+            if t in OPEN:
+                stack.append(i)
+            elif t in (")", "]", "}"):
+                if not stack or OPEN[self.toks[stack[-1]][0]] != t:
+                    self.fail(i, "unbalanced " + t)
+                match[stack.pop()] = i
+        if stack:
+            self.fail(stack[-1], "unclosed bracket")
+        return match
+
+    def t(self, i):
+        return self.toks[i][0] if i < len(self.toks) else ""
+
+    def skip_group(self, i):
+        return self.match[i] + 1
+
+    def parse(self, i, end, in_verus, test, mods, owner):
+        while i < end:
+            first = i
+            attrs = []
+            while self.t(i) == "#":
+                j = i + 2 if self.t(i + 1) == "!" else i + 1
+                if self.t(j) != "[":
+                    self.fail(i, "attribute expected")
+                attrs.append(" ".join(x for x, _ in self.toks[j:self.match[j] + 1]))
+                i = self.skip_group(j)
+            if i >= end:
+                break
+            attrs = " ".join(attrs)
+            item_test = test or bool(re.search(r"cfg \( test \)|\[ test \]", attrs))
+            mode, public = "exec", False
+            while self.t(i) in MODIFIERS or (self.t(i) == "const" and self.t(i + 1) in ("fn", "unsafe")):
+                tok = self.t(i)
+                if tok in ("spec", "proof"):
+                    mode = tok
+                public = public or tok == "pub"
+                i += 1
+                if tok in ("pub", "spec") and self.t(i) == "(":
+                    i = self.skip_group(i)
+                if tok == "extern" and self.t(i) == '""':
+                    i += 1
+            kw = self.t(i)
+            name = self.t(i + 1)
+            if kw == "fn":
+                i = self.function(first, i, attrs, mode, public, in_verus, item_test, mods, owner)
+            elif kw == "verus" and self.t(i + 1) == "!" and self.t(i + 2) == "{":
+                self.parse(i + 3, self.match[i + 2], True, item_test, mods, owner)
+                i = self.skip_group(i + 2)
+            elif kw in ("mod", "impl", "trait"):
+                j = i + 1
+                while self.t(j) not in ("{", ";"):
+                    j = self.skip_group(j) if self.t(j) in OPEN else j + 1
+                self.items[first] = (kw, "::".join([self.crate] + self.module + mods + [name]), None, item_test)
+                if self.t(j) == ";":
+                    i = j + 1
+                    continue
+                if kw == "mod":
+                    self.parse(j + 1, self.match[j], in_verus, item_test, mods + [name], owner)
+                else:
+                    head = [x for x, _ in self.toks[i + 1:j]]
+                    if kw == "impl":
+                        if "for" in head:
+                            head = head[head.index("for") + 1:]
+                        elif head and head[0] == "<":
+                            depth = 0
+                            for k, x in enumerate(head):
+                                depth += (x == "<") - (x == ">")
+                                if depth == 0:
+                                    head = head[k + 1:]
+                                    break
+                    names = [x for x in head if IDENT.fullmatch(x) and x not in ("where", "dyn")]
+                    self.parse(j + 1, self.match[j], in_verus, item_test, mods, names[0] if names else None)
+                if item_test:
+                    self.mark(first, self.skip_group(j), "test")
+                i = self.skip_group(j)
+            elif kw in ("struct", "enum", "union", "macro_rules", "const", "static", "type", "use", "group", "extern"):
+                j = i
+                braces_end = kw in ("struct", "enum", "union", "macro_rules")
+                while True:
+                    tok = self.t(j)
+                    if tok == ";":
+                        j += 1
+                        break
+                    if tok in OPEN:
+                        close = self.skip_group(j)
+                        if tok == "{" and braces_end:
+                            j = close
+                            break
+                        j = close
+                    elif j >= end:
+                        self.fail(i, "item does not end")
+                    else:
+                        j += 1
+                if kw == "macro_rules":
+                    name = self.t(i + 2)
+                if kw in ("const", "static") and name == "mut":
+                    name = self.t(i + 2)
+                self.items[first] = (kw, "::".join([self.crate] + self.module + mods + [name]), None, item_test)
+                ghost = (mode != "exec" or kw == "group" or (kw == "use" and "broadcast" in [x for x, _ in self.toks[first:i]]))
+                self.mark(first, j, "test" if item_test else "spec" if ghost else "decl")
+                i = j
+            else:
+                self.fail(i, "unknown item starting with `%s`" % kw)
+
+    def mark(self, a, b, category):
+        for k in range(a, b):
+            self.category[k] = category
+
+    def function(self, first, i, attrs, mode, public, in_verus, test, mods, owner):
+        f = RustFn()
+        f.name, f.mode, f.attrs, f.public = self.t(i + 1), mode, attrs, public
+        f.file, f.in_verus, f.test, f.owner = self.rel, in_verus, test, owner
+        f.module = "::".join([self.crate] + self.module + mods)
+        f.first = first
+        j = i + 2
+        clause = None  # index of the first specification clause
+        ensures_from = None
+        ensures = []
+        while True:
+            tok = self.t(j)
+            if tok == ";":
+                f.end = j + 1
+                break
+            if tok in SIGNATURE_CLAUSES and self.t(j - 1) != ".":
+                clause = j if clause is None else clause
+                if ensures_from is not None:
+                    ensures.append((ensures_from, j))
+                    ensures_from = None
+                if tok in ("ensures", "returns"):
+                    ensures_from = j + 1
+                    f.has_ensures = True
+                j += 1
+            elif tok == "{":
+                close = self.skip_group(j)
+                if self.t(close) in ITEM_START or close >= len(self.toks):
+                    f.body = (j, close)
+                    f.end = close
+                    if ensures_from is not None:
+                        ensures.append((ensures_from, j))
+                    break
+                j = close
+            elif tok in OPEN:
+                j = self.skip_group(j)
+            elif j >= len(self.toks):
+                self.fail(i, "function does not end")
+            else:
+                j += 1
+        for a, b in ensures:
+            f.ensures += [self.t(k) for k in range(a, b) if IDENT.fullmatch(self.t(k)) and self.t(k + 1) == "("]
+        if clause is not None and f.body:
+            f.ghost.update(range(clause, f.body[0]))
+        f.signature = {self.t(k) for k in range(i, f.body[0] if f.body else f.end) if IDENT.fullmatch(self.t(k))}
+        if f.body:
+            a, b = f.body
+            f.assumes = any(self.t(k) in ("assume", "admit") and self.t(k + 1) == "(" and self.t(k - 1) != "."
+                            for k in range(a, b))
+            f.calls = {x for x, _ in self.toks[a:b] if IDENT.fullmatch(x)}
+            if mode == "exec" and in_verus:
+                self.ghost_code(f)
+            if in_verus:
+                f.solver_asserts = sum(1 for k in range(a, b) if self.t(k) == "by" and self.t(k + 1) == "("
+                                       and self.t(k + 2) in ("bit_vector", "nonlinear_arith", "compute", "compute_only"))
+        if test:
+            category = "test"
+        elif mode != "exec":
+            category = "spec"
+        else:
+            category = "exec"
+        for k in range(f.first, f.end):
+            self.category[k] = "spec" if (k in f.ghost and category == "exec") else category
+        self.items[first] = ("fn", f.item, f, test)
+        self.fns.append(f)
+        return f.end
+
+    def statement_end(self, j):
+        """End of the assert, assume or let statement that starts at j."""
+        by = False
+        while True:
+            tok = self.t(j)
+            if tok == ";":
+                return j + 1
+            if tok == "by":
+                by = True
+            if tok in OPEN:
+                close = self.skip_group(j)
+                if tok == "{" and by:
+                    return close + 1 if self.t(close) == ";" else close
+                j = close
+            elif tok in (")", "]", "}", ""):
+                self.fail(j, "statement does not end")
+            else:
+                j += 1
+
+    def ghost_code(self, f):
+        """Mark the tokens of an exec function's body that are proof or
+        specification: proof blocks, assertions, ghost variables, loop
+        invariants."""
+        a, b = f.body
+        j = a + 1
+        while j < b - 1:
+            tok, prev = self.t(j), self.t(j - 1)
+            stop = None
+            if tok == "proof" and self.t(j + 1) == "{":
+                stop = self.skip_group(j + 1)
+            elif tok in ("assert", "assume") and prev != "." and self.t(j + 1) in ("(", "forall"):
+                stop = self.statement_end(j)
+                f.assumes = f.assumes or tok == "assume"
+            elif tok == "admit" and self.t(j + 1) == "(":
+                f.assumes = True
+            elif tok == "let" and self.t(j + 1) in ("ghost", "tracked"):
+                stop = self.statement_end(j)
+            elif tok == "broadcast" and self.t(j + 1) == "use":
+                stop = self.statement_end(j)
+            elif tok in LOOP_CLAUSES and prev not in (".", "::", "fn", "let") and self.t(j + 1) not in ("(", ":", "=", ".", ",", ")", ";"):
+                k = j + 1
+                while True:
+                    x = self.t(k)
+                    if x == "{":
+                        close = self.skip_group(k)
+                        if self.t(k - 1) == "," or self.t(close) not in AFTER_GROUP_CONTINUES:
+                            stop = k
+                            break
+                        k = close
+                    elif x in OPEN:
+                        k = self.skip_group(k)
+                    elif x in (")", "]", "}", ";", ""):
+                        self.fail(j, "loop clause without a loop body")
+                    else:
+                        k += 1
+            if stop is None:
+                j += 1
+            else:
+                f.ghost.update(range(j, stop))
+                j = stop
+
+    def line_categories(self):
+        """{line: category} with category one of test, spec, decl, or the
+        RustFn of an executable function."""
+        owner = {}
+        for f in self.fns:
+            if f.mode == "exec" and not f.test:
+                for k in range(f.first, f.end):
+                    if k not in f.ghost:
+                        owner[k] = f
+        lines = {}
+        rank = {"decl": 0, "spec": 1, "test": 2}
+        for k, (_, line) in enumerate(self.toks):
+            new = owner.get(k) or self.category[k]
+            if new == "exec":
+                new = "spec"  # cannot happen: exec tokens have an owner
+            old = lines.get(line)
+            if old is None or isinstance(new, RustFn) or (not isinstance(old, RustFn) and rank[new] > rank[old]):
+                lines[line] = new
+        return lines
+
+
+def rust_files():
+    files = []
+    for crate_dir in sorted(glob.glob(os.path.join(OXIDE, "crates", "*"))):
+        crate = os.path.basename(crate_dir).replace("-", "_")
+        src = os.path.join(crate_dir, "src")
+        for path in sorted(glob.glob(os.path.join(src, "**", "*.rs"), recursive=True)):
+            parts = os.path.relpath(path, src)[:-3].split(os.sep)
+            if parts[-1] in ("lib", "main", "mod"):
+                parts = parts[:-1]
+            files.append(RustFile(os.path.relpath(path, OXIDE), crate, parts))
+    return files
+
+
+STATUSES = ("proved", "stated", "wanted", "contradicted")
+
+
+def properties(files):
+    """The rows of docs/properties.md, the functions its proved rows cover,
+    and what is wrong with it.
+
+    A row is `| property | source | proved by | covers | status |` with
+    item paths in backticks, relative to the sd_unit_file crate. "Proved
+    by" names proof functions and executable functions (for a property that
+    is in the function's own ensures clause). A proved row is accepted when
+    each of them is checked by Verus, and each covered function either is
+    one of them or has a postcondition built on a spec fn that one of the
+    proof functions talks about."""
+    by_item = {}
+    for rf in files:
+        for f in rf.fns:
+            if not f.test:
+                by_item.setdefault(f.item, f)
+    spec_calls = {}
+    for f in by_item.values():
+        if f.mode == "spec":
+            spec_calls.setdefault(f.name, set()).update(f.calls)
+
+    def closure(names):
+        seen, work = set(), [n for n in names if n in spec_calls]
+        while work:
+            n = work.pop()
+            if n not in seen:
+                seen.add(n)
+                work.extend(m for m in spec_calls[n] if m in spec_calls)
+        return seen
+
+    rows, errors, covered = [], [], set()
+    try:
+        with open(PROPERTIES, encoding="utf-8") as f:
+            text = f.read().split("\n")
+    except FileNotFoundError:
+        return rows, covered, ["docs/properties.md is missing"]
+    section = ""
+    for number, line in enumerate(text, 1):
+        if line.startswith("## "):
+            section = line[3:].strip()
+        cells = [c.strip() for c in re.split(r"(?<!\\)\|", line)[1:-1]] if line.startswith("|") else []
+        if not cells or cells[-1] == "Status" or set(cells[-1]) <= set("-: "):
+            continue
+        where = "docs/properties.md:%d" % number
+        if len(cells) != 5:
+            errors.append("%s: a row has five cells: property, source, proved by, covers, status" % where)
+            continue
+        status = cells[4]
+        if status not in STATUSES:
+            errors.append("%s: status `%s` is not one of %s" % (where, status, ", ".join(STATUSES)))
+            continue
+        if not cells[1]:
+            errors.append("%s: no source: a man page and section, or `code only`" % where)
+        provers, covers = [], []
+        for cell, out in ((cells[2], provers), (cells[3], covers)):
+            for name in re.findall(r"`([^`]+)`", cell):
+                f = by_item.get("sd_unit_file::" + name)
+                if f is None or not f.in_verus:
+                    errors.append("%s: no `%s` inside verus!" % (where, name))
+                else:
+                    out.append(f)
+        rows.append({"section": section, "text": cells[0], "documented": not cells[1].startswith("code only"),
+                     "status": status})
+        for f in provers:
+            if f.mode == "spec":
+                errors.append("%s: `%s` is a spec fn, it proves nothing" % (where, f.name))
+        for f in covers:
+            if f.mode != "exec":
+                errors.append("%s: `%s` is not an executable function" % (where, f.name))
+        if status in ("wanted", "contradicted"):
+            if provers:
+                errors.append("%s: a %s property has no proof" % (where, status))
+            continue
+        if not provers or not covers:
+            errors.append("%s: a %s property names what proves it and what it covers" % (where, status))
+            continue
+        if status == "stated":
+            continue
+        ok = True
+        for f in provers:
+            if not f.checked():
+                errors.append("%s: `%s` is not checked by Verus (assume, admit or external)" % (where, f.name))
+                ok = False
+            elif not f.has_ensures:
+                errors.append("%s: `%s` has no ensures clause" % (where, f.name))
+                ok = False
+        talked_about = set()
+        for f in provers:
+            if f.mode == "proof":
+                talked_about |= f.signature & set(spec_calls)
+        for f in covers:
+            if f in provers:
+                continue
+            if not f.checked():
+                errors.append("%s: `%s` is not checked by Verus" % (where, f.name))
+                ok = False
+            elif not closure(f.ensures) & talked_about:
+                errors.append("%s: nothing under \"proved by\" talks about a spec fn in the ensures of `%s`" % (where, f.name))
+                ok = False
+        if ok:
+            covered.update(f.item for f in covers)
+    return rows, covered, errors
+
+
+def verified(files, covered):
+    """Line counts for the "verified" metric."""
+    spec_names = {f.name for rf in files for f in rf.fns if f.mode == "spec" and not f.test}
+    count = {"exec": 0, "panic_free": 0, "property": 0, "mirror": 0, "in_verus_unchecked": 0, "outside_verus": 0,
+             "spec_proof": 0, "declarations": 0, "test": 0}
+    per_fn = {}
+    for rf in files:
+        for line, cat in rf.line_categories().items():
+            if isinstance(cat, RustFn):
+                level, mirror = cat.level(covered, spec_names)
+                per_fn[cat] = per_fn.get(cat, 0) + 1
+                count["exec"] += 1
+                if level >= 1:
+                    count["panic_free"] += 1
+                if level == 2:
+                    count["property"] += 1
+                if mirror:
+                    count["mirror"] += 1
+                if level == 0:
+                    count["in_verus_unchecked" if cat.in_verus else "outside_verus"] += 1
+            else:
+                count[{"spec": "spec_proof", "decl": "declarations", "test": "test"}[cat]] += 1
+    fns = [f for rf in files for f in rf.fns if not f.test]
+    execs = [f.level(covered, spec_names) for f in fns if f.mode == "exec"]
+    count["functions"] = {
+        "exec": len(execs),
+        "panic_free": sum(1 for level, _ in execs if level >= 1),
+        "property": sum(1 for level, _ in execs if level == 2),
+        "mirror": sum(1 for _, mirror in execs if mirror),
+        "spec": sum(1 for f in fns if f.mode == "spec"),
+        "proof": sum(1 for f in fns if f.mode == "proof"),
+    }
+    return count, per_fn, spec_names
+
+
+# ---------------------------------------------------------------------------
+# Port annotations and the port map.
+
+DIFFERENTIAL = re.compile(r"(_differential|_upstream)\Z")
+
+
+class Annotation:
+    def __init__(self, rf, line, text):
+        self.where = "%s:%d" % (rf.rel, line)
+        self.crate = rf.crate
+        self.error = None
+        self.item = self.name = None
+        self.partial = False
+        self.test = None
+        words = text.split()
+        if len(words) < 2:
+            self.error = "expected `// port: FILE FUNCTION [partial] [tested=TEST]`"
+            self.file = self.function = ""
+            return
+        self.file, self.function = words[0], words[1]
+        for w in words[2:]:
+            if w == "partial":
+                self.partial = True
+            elif w.startswith("tested=") and len(w) > 7:
+                self.test = w[7:]
+            else:
+                self.error = "unknown word `%s`" % w
+        if self.partial and self.test:
+            self.error = "`partial` and `tested=` exclude each other"
+
+
+def annotations(files):
+    out = []
+    for rf in files:
+        starts = sorted(rf.items)
+        first_line = [rf.toks[k][1] for k in starts]
+        token_lines = [line for _, line in rf.toks]
+        source_lines = rf.src.split("\n")
+        for line, text in rf.ports:
+            a = Annotation(rf, line, text)
+            out.append(a)
+            # The next token after the comment has to start an item.
+            k = bisect.bisect_right(token_lines, line)
+            pos = bisect.bisect_left(starts, k)
+            if k >= len(rf.toks) or pos >= len(starts) or starts[pos] != k or line in token_lines \
+                    or any(not text.strip() for text in source_lines[line:token_lines[k] - 1]):
+                a.error = a.error or "not directly above an item"
+                continue
+            kind, path, fn, test = rf.items[k]
+            if test:
+                a.error = a.error or "on test code"
+            a.item, a.name = path, path.rsplit("::", 1)[1]
+    return out
+
+
+def reached_names(files, crate, test):
+    """Identifiers reachable from a test file: those it mentions, and those
+    in the bodies of the crate's functions with a reached name. By name
+    only, so it is a floor under the `tested=` claim, not a proof of it."""
+    crate_dir = os.path.join(OXIDE, "crates", crate.replace("_", "-"), "tests")
+    path = os.path.join(crate_dir, test + ".rs")
+    if not DIFFERENTIAL.search(test) or not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        src = f.read()
+    if "SD_ORACLE_" not in src and not test.endswith("_upstream"):
+        return None
+    common = os.path.join(crate_dir, "common", "mod.rs")
+    if re.search(r"^mod common;", src, re.M) and os.path.exists(common):
+        with open(common, encoding="utf-8") as f:
+            src += f.read()
+    names = {t for t, _ in rust_tokens(src)[0] if IDENT.fullmatch(t)}
+    by_name = {}
+    for rf in files:
+        for f in rf.fns:
+            if not f.test:
+                by_name.setdefault(f.name, []).append(f)
+    work = [n for n in names if n in by_name]
+    while work:
+        for f in by_name[work.pop()]:
+            for n in f.calls - names:
+                names.add(n)
+                if n in by_name:
+                    work.append(n)
+    return names
+
+
+def port_map(files, table):
+    """Rows of the port map and the list of problems with the annotations."""
+    errors = []
+    by_function = {}
+    reach = {}
+    for a in annotations(files):
+        if not a.error and (a.file, a.function) not in table:
+            a.error = "no function `%s` in %s" % (a.function, a.file) if any(f == a.file for f, _ in table) \
+                else "%s is not an in-scope upstream file" % a.file
+        if not a.error and a.test:
+            key = (a.crate, a.test)
+            if key not in reach:
+                reach[key] = reached_names(files, *key)
+            if reach[key] is None:
+                a.error = "tests/%s.rs is not a differential test of this crate" % a.test
+            elif a.name not in reach[key]:
+                a.error = "tests/%s.rs does not reach `%s`" % (a.test, a.name)
+        if a.error:
+            errors.append("%s: %s" % (a.where, a.error))
+        else:
+            by_function.setdefault((a.file, a.function), []).append(a)
+    rows = []
+    for (file, function), lines in sorted(table.items()):
+        notes = by_function.get((file, function), [])
+        full = [a for a in notes if not a.partial]
+        tests = sorted({a.test for a in full if a.test})
+        status = "tested" if tests else "ported" if full else "partial" if notes else "not-started"
+        items = sorted({a.item for a in (full or notes)})
+        rows.append((file, function, lines, status, ",".join(items), ",".join(tests)))
+    return rows, errors
+
+
+def render_map(rows):
+    out = ["# Written by tools/progress.py --write from the `// port:` annotations in the Rust code. Do not edit.\n",
+           "# file\tfunction\tlines\tstatus\trust\ttest\n"]
+    for row in rows:
+        out.append("\t".join(str(x) for x in row).rstrip("\t") + "\n")
+    return "".join(out)
+
+
+def converted(rows):
+    dirs = {}
+    for file, _, lines, status, _, _ in rows:
+        for key in (scope_dir(file), "total"):
+            d = dirs.setdefault(key, {"files": set(), "functions": 0, "lines": 0, "ported_functions": 0,
+                                      "ported_lines": 0, "tested_functions": 0, "tested_lines": 0, "partial_functions": 0})
+            d["files"].add(file)
+            d["functions"] += 1
+            d["lines"] += lines
+            if status in ("ported", "tested"):
+                d["ported_functions"] += 1
+                d["ported_lines"] += lines
+            if status == "tested":
+                d["tested_functions"] += 1
+                d["tested_lines"] += lines
+            if status == "partial":
+                d["partial_functions"] += 1
+    return dirs
+
+
+def unannotated(files):
+    out = []
+    for rf in files:
+        if not rf.ports:
+            continue
+        noted = {a.item for a in annotations([rf])}
+        for f in rf.fns:
+            if f.public and f.mode == "exec" and not f.test and f.item not in noted:
+                out.append("%s:%d: %s" % (rf.rel, rf.toks[f.first][1], f.item))
+    return out
+
+
+def run_verus(files):
+    """"unchecked" without $VERUS, else what tools/verus.sh said. The count
+    Verus reports is compared with what the scanner expects it to check:
+    every spec and proof function, every exec function without an escape,
+    and every assertion handed to a separate solver."""
+    if not os.environ.get("VERUS"):
+        return "unchecked"
+    run = subprocess.run([os.path.join(TOOLS, "verus.sh")], capture_output=True, text=True)
+    m = re.search(r"verification results:: (\d+) verified, (\d+) errors", run.stdout + run.stderr)
+    if not m or run.returncode != 0 or m.group(2) != "0":
+        return "failed" + (" %s errors" % m.group(2) if m else "")
+    fns = [f for rf in files if rf.crate == "sd_unit_file" for f in rf.fns if f.in_verus and not f.test]
+    expected = sum(1 for f in fns if f.mode != "exec" or f.checked()) + sum(f.solver_asserts for f in fns)
+    status = "ok %s verified" % m.group(1)
+    if expected != int(m.group(1)):
+        status += " but the scanner expected %d" % expected
+    return status
+
+
+def percent(part, whole):
+    return round(100.0 * part / whole, 2) if whole else 0.0
+
+
+def summary(as_json):
+    files = rust_files()
+    table, other_macros = upstream_functions()
+    rows, errors = port_map(files, table)
+    dirs = converted(rows)
+    props, covered, property_errors = properties(files)
+    errors += property_errors
+    count, _, _ = verified(files, covered)
+    tally = lambda status, documented=None: sum(  # noqa: E731
+        1 for r in props if r["status"] == status and documented in (None, r["documented"]))
+    verus = run_verus(files)
+    total = dirs["total"]
+    if as_json:
+        print("converted " + ",".join('"%s":%s' % kv for kv in (
+            ("in_scope_files", len(total["files"])),
+            ("in_scope_functions", total["functions"]),
+            ("in_scope_lines", total["lines"]),
+            ("ported_functions", total["ported_functions"]),
+            ("ported_lines", total["ported_lines"]),
+            ("tested_functions", total["tested_functions"]),
+            ("tested_lines", total["tested_lines"]),
+            ("partial_functions", total["partial_functions"]),
+            ("ported_percent", percent(total["ported_lines"], total["lines"])),
+            ("tested_percent", percent(total["tested_lines"], total["lines"])),
+        )))
+        print("verified " + ",".join('"%s":%s' % kv for kv in (
+            ("exec_lines", count["exec"]),
+            ("panic_free_lines", count["panic_free"]),
+            ("property_lines", count["property"]),
+            ("mirror_spec_lines", count["mirror"]),
+            ("unchecked_in_verus_lines", count["in_verus_unchecked"]),
+            ("spec_proof_lines", count["spec_proof"]),
+            ("exec_functions", count["functions"]["exec"]),
+            ("panic_free_functions", count["functions"]["panic_free"]),
+            ("property_functions", count["functions"]["property"]),
+            ("mirror_spec_functions", count["functions"]["mirror"]),
+            ("properties_proved", tally("proved")),
+            ("properties_proved_documented", tally("proved", True)),
+            ("properties_wanted", tally("wanted") + tally("stated")),
+            ("properties_contradicted", tally("contradicted")),
+            ("panic_free_percent", percent(count["panic_free"], count["exec"])),
+            ("property_percent", percent(count["property"], count["exec"])),
+            ("mirror_spec_percent", percent(count["mirror"], count["exec"])),
+            ("verus", '"%s"' % verus),
+        )))
+        return
+    print("Converted: upstream functions at v263 with a Rust port (lines of code per function)")
+    print("  %-11s %6s %9s %8s   %-16s %-16s %s" % ("", "files", "functions", "lines", "ported", "of them tested", "partial"))
+    for key in ("basic", "core", "shared", "libsystemd", "total"):
+        d = dirs.get(key)
+        if d:
+            print("  %-11s %6d %9d %8d   %4d fn %6d l  %4d fn %6d l  %4d fn" % (
+                key, len(d["files"]), d["functions"], d["lines"], d["ported_functions"], d["ported_lines"],
+                d["tested_functions"], d["tested_lines"], d["partial_functions"]))
+    print("  ported: %.2f%% of the lines, tested against 263: %.2f%%" % (
+        percent(total["ported_lines"], total["lines"]), percent(total["tested_lines"], total["lines"])))
+    print("  not rows: %d invocations of macros that define functions under names the scanner does not derive" % sum(other_macros.values()))
+    print("Verified: lines of executable Rust functions that Verus checks")
+    fn = count["functions"]
+    print("  executable:                %6d lines in %d functions" % (count["exec"], fn["exec"]))
+    print("  proved not to panic:       %6d lines in %d functions, %.2f%%" % (
+        count["panic_free"], fn["panic_free"], percent(count["panic_free"], count["exec"])))
+    print("  and an independent property: %4d lines in %d functions, %.2f%%" % (
+        count["property"], fn["property"], percent(count["property"], count["exec"])))
+    print("  (matches a mirror spec:    %6d lines in %d functions, %.2f%%: the ensures calls a spec fn)" % (
+        count["mirror"], fn["mirror"], percent(count["mirror"], count["exec"])))
+    print("  properties: %d proved (%d from upstream's documentation), %d stated or wanted, %d documented but contradicted by the code" % (
+        tally("proved"), tally("proved", True), tally("wanted") + tally("stated"), tally("contradicted")))
+    print("  in verus!, not checked:    %6d lines" % count["in_verus_unchecked"])
+    print("  outside verus!:            %6d lines" % count["outside_verus"])
+    print("  not counted: %d lines of specification and proof (%d spec fns, %d proof fns), %d of declarations, %d of tests" % (
+        count["spec_proof"], fn["spec"], fn["proof"], count["declarations"], count["test"]))
+    print("  verus: " + verus)
+    todo = unannotated(files)
+    if todo:
+        print("%d pub fns without a port annotation in files that have some (--unannotated lists them)" % len(todo))
+    for e in errors:
+        print("error: " + e, file=sys.stderr)
+
+
+def check():
+    files = rust_files()
+    table, _ = upstream_functions()
+    rows, errors = port_map(files, table)
+    errors += properties(files)[2]
+    try:
+        with open(PORT_MAP) as f:
+            current = f.read()
+    except FileNotFoundError:
+        current = None
+    if current != render_map(rows):
+        errors.append("port-map.tsv is out of date: run tools/progress.py --write")
+    for e in errors:
+        print("error: " + e, file=sys.stderr)
+    return 1 if errors else 0
+
+
+def write():
+    files = rust_files()
+    table, _ = upstream_functions()
+    rows, errors = port_map(files, table)
+    for e in errors:
+        print("error: " + e, file=sys.stderr)
+    if errors:
+        return 1
+    with open(PORT_MAP, "w") as f:
+        f.write(render_map(rows))
+    return 0
+
+
+def main(argv):
+    if argv[:1] == ["--nm"] and len(argv) == 2:
+        nm_check(argv[1])
+    elif argv[:1] == ["--libsystemd-scope"] and len(argv) >= 2:
+        derive_libsystemd_scope(argv[1], argv[2:])
+    elif argv == ["--functions"]:
+        files = rust_files()
+        covered = properties(files)[1]
+        _, per_fn, spec_names = verified(files, covered)
+        for rf in files:
+            for f in rf.fns:
+                if f.mode == "exec" and not f.test:
+                    level, mirror = f.level(covered, spec_names)
+                    print("%s\t%d\t%s%s%s" % (f.item, per_fn.get(f, 0), ("not checked", "panic-free", "property")[level],
+                                              ", mirror spec" if mirror else "", "" if f.in_verus else ", outside verus!"))
+    elif argv == ["--unannotated"]:
+        print("\n".join(unannotated(rust_files())))
+    elif argv == ["--write"]:
+        return write()
+    elif argv == ["--check"]:
+        return check()
+    elif argv == ["--json"]:
+        summary(True)
+    elif not argv:
+        summary(False)
+    else:
+        sys.stderr.write(__doc__)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
