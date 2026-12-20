@@ -195,7 +195,7 @@ fn random_id() -> [u8; 16] {
     let mut h = Sha256::new();
     h.update(b"systemd fallback random bytes v1");
     h.update(&counter.to_ne_bytes());
-    h.update(&std::process::id().to_ne_bytes());
+    h.update(&sys::pid().to_ne_bytes());
     if let Ok(t) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
         h.update(&t.as_nanos().to_ne_bytes());
     }

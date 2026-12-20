@@ -69,9 +69,9 @@ when it no longer matches the tables.
 | [sha256](sha256.md) | 0 | 0 | 2 | 0 | 0 |
 | [siphash](siphash.md) | 0 | 0 | 1 | 0 | 0 |
 | [specifier](specifier.md) | 2 | 0 | 3 | 0 | 0 |
-| [sys](sys.md) | 1 | 0 | 1 | 0 | 1 |
+| [sys](sys.md) | 1 | 0 | 1 | 0 | 2 |
 | [unit_name](unit_name.md) | 2 | 0 | 1 | 0 | 0 |
 | [utf8](utf8.md) | 2 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 3 | 0 | 5 | 1 | 0 |
-| all | 77 | 0 | 48 | 9 | 13 |
+| all | 77 | 0 | 48 | 9 | 14 |
 <!-- end of index -->

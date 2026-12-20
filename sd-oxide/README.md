@@ -590,7 +590,7 @@ How it is built up:
 The rule for `unsafe` is the one of "The C interface": only in `cabi.rs`
 (18 blocks: reads of C strings and arrays the caller passed, writes
 through out-parameters, `malloc()`, `strdup()`-style copies and `free()`
-for the name list) and `sys.rs` (26 blocks, one or two per wrapped call),
+for the name list) and `sys.rs` (30 blocks, one or two per wrapped call),
 each block with a `// SAFETY:` comment, no `pub unsafe fn`, the crate
 denies `unsafe_code` and these two modules allow it, `daemon.rs` forbids
 it, and a `shim!` forbids it in its body.
@@ -631,6 +631,51 @@ another version answers differently):
   `systemd-notify` and `systemd-socket-activate` of the swapped build
   next to those of the reference build, with a socket of the script as
   `$NOTIFY_SOCKET`.
+
+- `tests/fork_safety.rs`: see "After `fork()`" below.
+
+**After `fork()`.** A program with several threads may fork and call the
+library in the child before `exec()`. The C does nothing there that could
+wait for another thread, except what the C library does itself, and the
+Rust must not add to that. It reads the environment with the C library's
+`getenv()` and `secure_getenv()` and removes variables with its
+`unsetenv()` (`sys::env()`, `sys::secure_env()`, `sys::env_unset()`), each
+where upstream calls the same function; `std::env` is not used, because it
+takes a lock of Rust's standard library that a thread missing in the child
+may hold forever. `tests/fork_safety.rs` forks a process in which four
+threads hold that lock almost all the time and calls `sd_listen_fds()`,
+`sd_listen_fds_with_names()`, `sd_watchdog_enabled()`, `sd_notify()`,
+`sd_pid_notify()`, `sd_pid_notify_with_fds()`,
+`sd_id128_get_invocation()` and `sd_id128_get_invocation_app_specific()`
+in the child, 100 times; with `std::env` in the library the first child
+hangs. What else was looked at, in all of the crate and what it calls of
+`sd-verified` and `sd-unit-file`:
+
+- no lock, `Once`, lazily initialised static or hash map anywhere; the
+  only statics are the per-thread caches of the three IDs, which are
+  `const`-initialised `Cell`s without destructor, as upstream's
+  `thread_local` variables are, and like them are inherited by the child;
+- the process ID is `getpid()` on every call (`sys::pid()`), not a cached
+  value, where upstream has a cache that it resets in the child;
+- files are opened with `std::fs`, which takes no lock; times are
+  `clock_gettime()`;
+- memory: the Rust allocates with `malloc()` where upstream works in
+  place: a copy of each variable read, the path of `$NOTIFY_SOCKET`, the
+  names of `sd_listen_fds_with_names()`. glibc's `malloc()` is usable in
+  the child of a fork, but it is not async-signal-safe, and upstream's
+  `sd_listen_fds()` and `sd_watchdog_enabled()` do not call it. So in a
+  signal handler, or in a forked child with a C library whose `malloc()`
+  is not usable there, these are not as safe as the C;
+- a panic would write through a lock of the standard library. The
+  verified code is proved not to panic, the workspace lints deny `unwrap`,
+  `expect` and `panic!`, and the build ends the process on a panic
+  (`panic = "abort"`); nothing formats or prints;
+- `unsetenv()` takes glibc's own lock of the environment, in upstream's C
+  as here: a child forked while another thread is inside `setenv()` waits
+  on it in both.
+
+So all 32 functions are as safe after `fork()` as upstream's with glibc,
+with the one difference in the use of `malloc()` named above.
 
 Not covered: `sd_id128_get_machine()` with a machine ID present (the
 test machine has no `/etc/machine-id`, and the function reads no other

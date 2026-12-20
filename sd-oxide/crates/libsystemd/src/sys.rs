@@ -33,7 +33,11 @@
 //!
 //! [`fd_cloexec`] is the one primitive verified code calls; it sits in
 //! `verus!` with an `external_body` contract and a `trusted` row in
-//! `docs/properties/sys.md`, which lists the other functions too.
+//! `docs/properties/sys.md`, which lists the other functions too. So do
+//! [`env`] and [`env_unset`], the C library's `getenv()` and
+//! `unsetenv()`: the library never uses `std::env`, whose lock a forked
+//! child of a process with threads may wait on forever (README, "After
+//! `fork()`").
 #![allow(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -70,6 +74,14 @@ unsafe extern "C" {
     fn name_to_handle_at(dirfd: c_int, path: *const c_char, handle: *mut FileHandle, mount_id: *mut c_int, flags: c_int) -> c_int;
     fn getrandom(buf: *mut c_void, len: usize, flags: c_uint) -> isize;
     fn secure_getenv(name: *const c_char) -> *const c_char;
+    fn getenv(name: *const c_char) -> *const c_char;
+    fn unsetenv(name: *const c_char) -> c_int;
+    safe fn getpid() -> c_int;
+    safe fn fork() -> c_int;
+    safe fn _exit(status: c_int) -> !;
+    safe fn kill(pid: c_int, sig: c_int) -> c_int;
+    safe fn usleep(usec: c_uint) -> c_int;
+    fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int;
 }
 
 #[repr(C)]
@@ -267,6 +279,34 @@ pub fn fd_cloexec(fd: &Fd) -> (r: Result<(), i32>)
     // SAFETY: as above.
     check(unsafe { fcntl(fd.n, F_SETFD, flags | FD_CLOEXEC) }).map_err(clamp)?;
     Ok(())
+}
+
+/// A C string is opaque to Verus: only passed on.
+#[verifier::external_type_specification]
+#[verifier::external_body]
+#[allow(dead_code)]
+pub struct ExCStr(CStr);
+
+/// `getenv(name)`, copied: `None` when unset.
+///
+/// This is the C library's `getenv()` and not `std::env::var_os()`,
+/// which takes a lock of Rust's standard library first: in the child of
+/// a `fork()` of a process with several threads, that lock may be held
+/// by a thread that does not exist in the child, and the call would
+/// never return. `getenv()` takes no lock (glibc), as in upstream's C.
+#[verifier::external_body]
+pub fn env(name: &CStr) -> (r: Option<Vec<u8>>)
+    ensures
+        r matches Some(v) ==> forall|i: int| 0 <= i < v@.len() ==> v@[i] != 0,
+{
+    // SAFETY: `name` is a NUL-terminated string.
+    let p = unsafe { getenv(name.as_ptr()) };
+    if p.is_null() {
+        return None;
+    }
+    // SAFETY: as in secure_env(): the result points to the
+    // NUL-terminated value in the environment and is copied at once.
+    Some(unsafe { CStr::from_ptr(p) }.to_bytes().to_vec())
 }
 
 } // verus!
@@ -619,4 +659,82 @@ pub fn secure_env(name: &CStr) -> Option<Vec<u8>> {
     // this thread (as with getenv(), another thread calling setenv() at
     // the same moment is the caller's problem, as it is in C).
     Some(unsafe { CStr::from_ptr(p) }.to_bytes().to_vec())
+}
+
+/// `unsetenv(name)`, the C library's, for the reason [`env`] gives. It
+/// takes the C library's own lock of the environment, exactly as
+/// upstream's call does. It fails only for a name that is empty or has a
+/// `=` in it, which upstream answers with `assert_se()`: the process
+/// ends.
+pub fn env_unset(name: &CStr) {
+    // SAFETY: `name` is a NUL-terminated string; unsetenv() keeps no
+    // pointer to it.
+    if unsafe { unsetenv(name.as_ptr()) } != 0 {
+        std::process::abort();
+    }
+}
+
+/// `getpid()`.
+pub fn pid() -> i32 {
+    getpid()
+}
+
+/// How the child of [`fork_run`] ended.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Forked {
+    /// It returned this value (the low 8 bits of it).
+    Exited(i32),
+    /// It was ended by this signal.
+    Signaled(i32),
+    /// It had not ended after the time given and was killed.
+    TimedOut,
+}
+
+/// For tests: `fork()`s, runs `child` in the child process, which then
+/// ends with `_exit()` of what `child` returned, and waits for it for at
+/// most `timeout_ms` milliseconds; a child that is still there then is
+/// killed. The library itself never forks.
+///
+/// Safe for any `child`: it runs in a copy of the process, on a copy of
+/// this thread's stack, and never returns into the caller's frames. What
+/// it can meet is a lock that another thread held at the moment of the
+/// `fork()`, and then it hangs: that is what the timeout is for, and what
+/// `tests/fork_safety.rs` looks for.
+#[doc(hidden)]
+pub fn fork_run(child: fn() -> i32, timeout_ms: u32) -> Result<Forked, i32> {
+    const WNOHANG: c_int = 1;
+    const SIGKILL: c_int = 9;
+    let pid = fork();
+    if pid < 0 {
+        return Err(errno());
+    }
+    if pid == 0 {
+        _exit(child() & 0xff);
+    }
+    let mut waited: u32 = 0;
+    let mut killed = false;
+    loop {
+        let mut status: c_int = 0;
+        // SAFETY: `status` is writable storage for one int.
+        let r = unsafe { waitpid(pid, &mut status, WNOHANG) };
+        if r < 0 {
+            let e = errno();
+            if e == EINTR {
+                continue;
+            }
+            return Err(e);
+        }
+        if r == pid {
+            if killed {
+                return Ok(Forked::TimedOut);
+            }
+            return Ok(if status & 0x7f == 0 { Forked::Exited((status >> 8) & 0xff) } else { Forked::Signaled(status & 0x7f) });
+        }
+        if waited >= timeout_ms && !killed {
+            kill(pid, SIGKILL);
+            killed = true;
+        }
+        usleep(1000);
+        waited = waited.saturating_add(1);
+    }
 }

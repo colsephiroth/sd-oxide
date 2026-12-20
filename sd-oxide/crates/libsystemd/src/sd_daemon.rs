@@ -32,20 +32,20 @@ use crate::sys::{self, Fd, Stat, AF_INET, AF_INET6, AF_UNIX, AF_VSOCK, E2BIG, EA
 use core::ffi::{c_int, CStr};
 use std::ffi::CString;
 use std::os::fd::OwnedFd;
-use std::os::unix::ffi::OsStringExt;
 
 const SNDBUF_SIZE: c_int = 8 * 1024 * 1024;
 
-/// `getenv()`.
-fn env(name: &str) -> Option<Vec<u8>> {
-    std::env::var_os(name).map(OsStringExt::into_vec)
+/// `getenv()`: the C library's, not `std::env`, which would take a lock
+/// that a forked child may never get (see [`sys::env`]).
+fn env(name: &CStr) -> Option<Vec<u8>> {
+    sys::env(name)
 }
 
 /// `unsetenv()` for each name, if asked to.
-fn unset(unset_environment: c_int, names: &[&str]) {
+fn unset(unset_environment: c_int, names: &[&CStr]) {
     if unset_environment != 0 {
         for name in names {
-            std::env::remove_var(name);
+            sys::env_unset(name);
         }
     }
 }
@@ -59,9 +59,10 @@ fn ret(r: Result<c_int, i32>) -> c_int {
     }
 }
 
-/// `getpid_cached()`.
+/// `getpid_cached()`, not cached: the system call each time, so there is
+/// no cache to reset in a forked child.
 fn pid() -> i32 {
-    std::process::id() as i32
+    sys::pid()
 }
 
 /// `is_name_to_handle_at_fatal_error()`, for a positive errno value.
@@ -86,7 +87,7 @@ fn pidfd_inode_id(fd: &Fd) -> Result<u64, i32> {
 // port: src/basic/pidfd-util.c pidfd_get_inode_id partial
 // port: src/basic/pidfd-util.c pidfd_check_pidfs partial
 fn own_pidfd_id() -> Result<u64, i32> {
-    let own = sys::pidfd_open(std::process::id())?;
+    let own = sys::pidfd_open(pid() as u32)?;
     let fd = Fd::from(&own);
     if sys::fstatfs_type(&fd)? != sys::PID_FS_MAGIC {
         return Err(EOPNOTSUPP);
@@ -96,9 +97,9 @@ fn own_pidfd_id() -> Result<u64, i32> {
 
 fn listen_fds() -> Result<c_int, i32> {
     let env = ListenEnv {
-        pid: env("LISTEN_PID").map(|e| daemon::env_u64(&e)),
-        pidfdid: env("LISTEN_PIDFDID").map(|e| daemon::env_u64(&e)),
-        fds: env("LISTEN_FDS").map(|e| daemon::env_int(&e)),
+        pid: env(c"LISTEN_PID").map(|e| daemon::env_u64(&e)),
+        pidfdid: env(c"LISTEN_PIDFDID").map(|e| daemon::env_u64(&e)),
+        fds: env(c"LISTEN_FDS").map(|e| daemon::env_int(&e)),
     };
     // Upstream asks for its own id only when it has one to compare with.
     let own = match env.pidfdid {
@@ -112,7 +113,7 @@ fn listen_fds() -> Result<c_int, i32> {
     daemon::cloexec_passed(n)
 }
 
-const LISTEN_VARS: [&str; 4] = ["LISTEN_PID", "LISTEN_PIDFDID", "LISTEN_FDS", "LISTEN_FDNAMES"];
+const LISTEN_VARS: [&CStr; 4] = [c"LISTEN_PID", c"LISTEN_PIDFDID", c"LISTEN_FDS", c"LISTEN_FDNAMES"];
 
 shim! {
     /// `int sd_listen_fds(int unset_environment)`
@@ -131,7 +132,7 @@ shim! {
             unset(unset_environment, &LISTEN_VARS);
             return ret(r);
         };
-        let names = match env("LISTEN_FDNAMES").map(|e| daemon::split_names(&e)) {
+        let names = match env(c"LISTEN_FDNAMES").map(|e| daemon::split_names(&e)) {
             Some(Err(e)) => {
                 unset(unset_environment, &LISTEN_VARS);
                 return ret(Err(e));
@@ -430,7 +431,7 @@ fn pid_notify_with_fds_internal(pid_arg: i32, state: Option<&[u8]>, fds: Option<
     if fds.len() > SCM_MAX_FD {
         return Err(E2BIG);
     }
-    let Some(e) = env("NOTIFY_SOCKET") else {
+    let Some(e) = env(c"NOTIFY_SOCKET") else {
         return Ok(0);
     };
     let address = daemon::notify_address(&e)?;
@@ -499,7 +500,7 @@ fn pid_notify_with_fds_internal(pid_arg: i32, state: Option<&[u8]>, fds: Option<
 /// asked to.
 fn pid_notify(pid: i32, unset_environment: c_int, state: Option<&CStr>, fds: Option<&[c_int]>) -> c_int {
     let r = pid_notify_with_fds_internal(pid, state.map(CStr::to_bytes), fds);
-    unset(unset_environment, &["NOTIFY_SOCKET"]);
+    unset(unset_environment, &[c"NOTIFY_SOCKET"]);
     ret(r)
 }
 
@@ -561,7 +562,7 @@ shim! {
     /// `int sd_pid_notify_barrier(pid_t pid, int unset_environment, uint64_t timeout)`
     fn sd_pid_notify_barrier<'a>(pid: c_int, unset_environment: c_int, timeout: u64) -> c_int {
         let r = pid_notify_barrier(pid, timeout);
-        unset(unset_environment, &["NOTIFY_SOCKET"]);
+        unset(unset_environment, &[c"NOTIFY_SOCKET"]);
         ret(r)
     }
 }
@@ -571,7 +572,7 @@ shim! {
     // port: src/libsystemd/sd-daemon/sd-daemon.c sd_notify_barrier tested=daemon_differential
     fn sd_notify_barrier<'a>(unset_environment: c_int, timeout: u64) -> c_int {
         let r = pid_notify_barrier(0, timeout);
-        unset(unset_environment, &["NOTIFY_SOCKET"]);
+        unset(unset_environment, &[c"NOTIFY_SOCKET"]);
         ret(r)
     }
 }
@@ -618,11 +619,11 @@ shim! {
     /// `int sd_watchdog_enabled(int unset_environment, uint64_t *usec)`
     fn sd_watchdog_enabled<'a>(unset_environment: c_int, usec: Out<'a, u64>) -> c_int {
         let r = daemon::watchdog_decide(
-            env("WATCHDOG_USEC").map(|e| daemon::env_u64(&e)),
-            env("WATCHDOG_PID").map(|e| daemon::env_u64(&e)),
+            env(c"WATCHDOG_USEC").map(|e| daemon::env_u64(&e)),
+            env(c"WATCHDOG_PID").map(|e| daemon::env_u64(&e)),
             pid(),
         );
-        unset(unset_environment, &["WATCHDOG_USEC", "WATCHDOG_PID"]);
+        unset(unset_environment, &[c"WATCHDOG_USEC", c"WATCHDOG_PID"]);
         match r {
             Ok(Some(u)) => ret_out(1, Ok(u), usec),
             Ok(None) => 0,
