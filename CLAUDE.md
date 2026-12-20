@@ -86,6 +86,11 @@ Run from `sd-oxide/`:
   `tools/progress.py --write` and commit `port-map.tsv`. A property proved
   in `verus!` that stands apart from the code goes into
   `docs/properties/<module>.md` (module names are unique across the crates). The README section "Progress numbers" has the rules.
+  `--write` also regenerates `port-map-libsystemd.tsv`, the map of the
+  second scope (the public library `libsystemd.so.0`; its file list is
+  `tools/libsystemd-public-scope.txt`, recomputed with
+  `tools/progress.py --public-libsystemd-scope BUILD`), and `--api` lists
+  the library's exported symbols with their status.
 - The swap: `meson setup build-oxide -Dsd-oxide=true -Dtests=true`, then
   `ninja -C build-oxide` and `meson test -C build-oxide --no-rebuild`, next
   to the same in a tree without the option; `SD_SWAP_BUILD_ON` and

@@ -271,5 +271,10 @@ tools/progress.py --json | while read -r kind rest; do
     case "$kind" in
         converted) record converted "upstream ${tag:-v263} basic core fundamental shared libsystemd-for-pid1" "port annotations" "$rest" ;;
         verified) record verified "sd-oxide crates" "verus" "$rest" ;;
+        # The libsystemd track: the public library libsystemd.so.0, its
+        # Rust, and its exported symbols API by API.
+        converted-libsystemd) record converted "upstream ${tag:-v263} public libsystemd.so.0" "port annotations" "$rest" ;;
+        verified-libsystemd) record verified "sd-oxide libsystemd crates" "verus" "$rest" ;;
+        api-libsystemd) record exported-api "upstream ${tag:-v263} libsystemd.sym" "port annotations" "$rest" ;;
     esac
 done
