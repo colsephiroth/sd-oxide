@@ -98,3 +98,62 @@ entries at the end.
   `path_is_normalized()`, so `\x2f` cannot smuggle in `//` or `..`. Only
   `unescape(escape(x)) == x` can be specified, not the other direction.
 - **Status:** probably intentional. Confirmed against 263.
+
+## 6. Which drop-in wins between a unit's names depends on hash order
+
+- **Where:** `src/shared/dropin.c`, `unit_file_find_dropin_dirs()`, which
+  walks the `aliases` set with `SET_FOREACH`; the set comes from
+  `unit_file_find_fragment()` and `add_names()` in `src/shared/unit-file.c`
+  through `unit_find_paths()` in `src/systemctl/systemctl-util.c`; v263.
+- **Input:** two drop-ins with the same file name in the `.d` directories of
+  two names of one unit. With aliases: `a.service`, symlinks `b.service` and
+  `c.service` to it, and `a.service.d/10-x.conf`, `b.service.d/10-x.conf`,
+  `c.service.d/10-x.conf`. Without any symlink: `a-b@.service`,
+  `etc/a-@.service.d/50-z.conf` and `run/a-.service.d/50-z.conf`, asking for
+  `a-b@zz.service`; here the second name is the template `a-b@.service`,
+  which `add_names()` adds to the names of every instance.
+- **Upstream:** `conf_files_list_strv()` keeps the first directory that has a
+  file name, and the directories are ordered by the set's iteration order,
+  which follows a per-process random hash seed. 30 runs of
+  `systemctl cat b.service` printed the drop-in of `a`, `b` and `c` 9, 14 and
+  7 times; 30 runs of `systemctl --global cat a-b@zz.service` printed the
+  one below `etc` 21 times and the one below `run` 9 times.
+- **Expected:** the same answer on every run. In the second case also `etc`
+  before `run`, as the search path has it: the template's directories are
+  searched as a separate name, so a directory later in the path can win.
+  PID 1 passes the unit's id as `name`, which is searched first, so there
+  only the order among the other aliases is random.
+- **Status:** confirmed against 263. sd-oxide searches the name asked for
+  first and the other names sorted.
+
+## 7. The comment in `unit_file_find_fragment()` names the wrong unit file
+
+- **Where:** `src/shared/unit-file.c`, `unit_file_find_fragment()`, the
+  comment with the examples; v263.
+- **Input:** `foo@.service`, `foo@inst.service`, and a symlink
+  `foo-alias@.service` to `foo@.service`; ask for `foo-alias@inst.service`.
+- **Upstream:** the comment says `foo-alias@inst.service → …/foo@inst.service,
+  {foo@inst.service, foo-alias@inst.service}`. `systemctl cat` and
+  `systemd-analyze unit-files` in 263 give `…/foo@.service`: the instance has
+  no entry of its own, the lookup falls back to the template
+  `foo-alias@.service`, and the alias found there leads to `foo@.service`
+  without looking for `foo@inst.service`. The two lines above it also leave
+  out the template name, which is in the set for every instance.
+- **Expected:** comment and code agree. If the comment is right, an instance
+  reached through a template alias misses its own unit file.
+- **Status:** confirmed against 263.
+
+## 8. `unit_file_build_name_map()` resolves the search directories outside the root
+
+- **Where:** `src/shared/unit-file.c`, `unit_file_build_name_map()`:
+  `chase(*dir, /* root= */ NULL, 0, &resolved_dir, NULL)`; v263.
+- **Input:** a root directory (`--root=`) in which a search directory, or a
+  directory above it, is an absolute symlink, such as
+  `ROOT/etc/systemd/system → /srv/units`.
+- **Upstream:** the search path already has the root in front, and it is
+  followed without a root, so the symlink leads to `/srv/units` on the host
+  and not to `ROOT/srv/units`. Symlinks of unit files are resolved with
+  `lp->root_dir` a few lines below.
+- **Expected:** symlinks stay below the root, as for the unit files.
+- **Status:** suspected. Read in the source; not run, since `systemctl cat`
+  refuses `--root=` and `systemd-analyze unit-files` has no such option.
