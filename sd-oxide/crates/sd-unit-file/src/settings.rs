@@ -12,7 +12,17 @@
 //! Which function reads which key is upstream's table, converted to
 //! `settings_table.rs`. [`covers`] says which of those functions are
 //! ported; an assignment of any other key is kept out of the result and
-//! out of the diagnostics.
+//! out of the diagnostics. Ported are all of `[Unit]` but `Tags=`, all of
+//! `[Install]`, and 209 of the 304 keys of `[Service]`. Not ported, in the
+//! order of how often distributions use them: `SystemCallFilter=`,
+//! `RestrictAddressFamilies=`, `SystemCallArchitectures=`, `Slice=`,
+//! `DeviceAllow=`, `SystemCallErrorNumber=`, `IPAddressAllow=` and
+//! `IPAddressDeny=`, `BindPaths=` and `BindReadOnlyPaths=`, the CPU
+//! scheduling, weight, quota and affinity settings, `SocketBind*=`,
+//! `MountFlags=`, `UnsetEnvironment=` and `PassEnvironment=`,
+//! `SecureBits=`, the log level and facility, `SetCredential=`, the images
+//! and their policies, and the rest of the cgroup, BPF and managed OOM
+//! settings. The sections of the other unit types are not read at all.
 //!
 //! The values of single settings are parsed by `parse.rs`, command lines
 //! by `command.rs`, words split by `words.rs` and specifiers expanded by
@@ -28,7 +38,8 @@
 //!   namespaces are supported;
 //! - percentages of memory and of tasks are taken of `/proc/meminfo`,
 //!   `/sys/fs/cgroup/memory.max`, `kernel.pid_max` and `kernel.threads-max`
-//!   as this process reads them ([`physical_memory`], [`system_tasks_max`]);
+//!   as this process reads them, and capabilities are those up to
+//!   `kernel.cap_last_cap`;
 //! - no other unit claims the same `BusName=`;
 //! - `exec_needs_mount_namespace()` is followed only for the settings
 //!   ported here.
@@ -210,6 +221,7 @@ const PORTED: &[&str] = &[
     "NULL",
     "config_parse_bool",
     "config_parse_bus_name",
+    "config_parse_capability_set",
     "config_parse_collect_mode",
     "config_parse_delegate",
     "config_parse_device_policy",
@@ -237,6 +249,7 @@ const PORTED: &[&str] = &[
     "config_parse_load_credential",
     "config_parse_memory_limit",
     "config_parse_mode",
+    "config_parse_namespace_flags",
     "config_parse_namespace_path_strv",
     "config_parse_notify_access",
     "config_parse_obsolete_unit_deps",
@@ -260,6 +273,7 @@ const PORTED: &[&str] = &[
     "config_parse_service_restart",
     "config_parse_service_restart_mode",
     "config_parse_service_sockets",
+    "config_parse_set_status",
     "config_parse_service_timeout",
     "config_parse_service_timeout_abort",
     "config_parse_service_timeout_failure_mode",
@@ -446,6 +460,103 @@ const NO_FLAGS: AtoFlags =
 fn atou(s: &[u8], max: u64) -> Result<u64, i32> {
     parse::safe_atou(s, 0, &NO_FLAGS, max)
 }
+
+/// `signal_to_string()`
+fn signal_to_string(sig: i32) -> String {
+    match usize::try_from(sig).ok().and_then(|n| n.checked_sub(1)).and_then(|n| SIGNALS.get(n)) {
+        Some(name) => (*name).to_owned(),
+        None if (SIGRTMIN..=SIGRTMAX).contains(&i64::from(sig)) => format!("RTMIN+{}", i64::from(sig) - SIGRTMIN),
+        None => sig.to_string(),
+    }
+}
+
+/// `CAP_MASK_ALL`
+const CAP_MASK_ALL: u64 = 0x7fff_ffff_ffff_ffff;
+/// `CAP_LIMIT`
+const CAP_LIMIT: u32 = 62;
+/// The capabilities of `linux/capability.h` that v263 is built with, by number.
+const CAPABILITIES: &[&str] = &[
+    "cap_chown", "cap_dac_override", "cap_dac_read_search", "cap_fowner", "cap_fsetid", "cap_kill", "cap_setgid",
+    "cap_setuid", "cap_setpcap", "cap_linux_immutable", "cap_net_bind_service", "cap_net_broadcast", "cap_net_admin",
+    "cap_net_raw", "cap_ipc_lock", "cap_ipc_owner", "cap_sys_module", "cap_sys_rawio", "cap_sys_chroot",
+    "cap_sys_ptrace", "cap_sys_pacct", "cap_sys_admin", "cap_sys_boot", "cap_sys_nice", "cap_sys_resource",
+    "cap_sys_time", "cap_sys_tty_config", "cap_mknod", "cap_lease", "cap_audit_write", "cap_audit_control",
+    "cap_setfcap", "cap_mac_override", "cap_mac_admin", "cap_syslog", "cap_wake_alarm", "cap_block_suspend",
+    "cap_audit_read", "cap_perfmon", "cap_bpf", "cap_checkpoint_restore",
+];
+const CAP_SYS_MODULE: u32 = 16;
+const CAP_SYS_RAWIO: u32 = 17;
+const CAP_SYS_TIME: u32 = 25;
+const CAP_MKNOD: u32 = 27;
+const CAP_SYSLOG: u32 = 34;
+const CAP_WAKE_ALARM: u32 = 35;
+
+/// `cap_last_cap()`: the highest capability of the running kernel.
+fn cap_last_cap() -> u32 {
+    std::fs::read_to_string("/proc/sys/kernel/cap_last_cap")
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .map_or(40, |c| c.min(CAP_LIMIT))
+}
+
+/// `all_capabilities()`
+fn all_capabilities() -> u64 {
+    u64::MAX >> (63 - cap_last_cap())
+}
+
+/// `capability_from_name()`: a number up to `CAP_LIMIT`, or a name in any case.
+fn capability_from_name(name: &[u8]) -> Option<u32> {
+    if let Ok(i) = atoi(name) {
+        return u32::try_from(i).ok().filter(|i| *i <= CAP_LIMIT);
+    }
+    let n = CAPABILITIES.iter().position(|c| c.as_bytes().eq_ignore_ascii_case(name))?;
+    u32::try_from(n).ok()
+}
+
+/// `capability_set_to_string()`
+fn capability_set_to_string(set: u64) -> String {
+    (0..=cap_last_cap())
+        .filter(|i| set & (1 << i) != 0)
+        .map(|i| match CAPABILITIES.get(i as usize) {
+            Some(name) => (*name).to_owned(),
+            None => format!("0x{i:x}"),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+const CLONE_NEWUSER: u64 = 0x1000_0000;
+/// `namespace_info[]`: the names and their clone flags.
+const NAMESPACES: &[(&str, u64)] = &[
+    ("cgroup", 0x0200_0000),
+    ("ipc", 0x0800_0000),
+    ("net", 0x4000_0000),
+    ("mnt", 0x0002_0000),
+    ("pid", 0x2000_0000),
+    ("user", CLONE_NEWUSER),
+    ("uts", 0x0400_0000),
+    ("time", 0x0000_0080),
+];
+/// `NAMESPACE_FLAGS_ALL`
+const NAMESPACE_FLAGS_ALL: u64 = 0x0200_0000 | 0x0800_0000 | 0x4000_0000 | 0x0002_0000 | 0x2000_0000 | CLONE_NEWUSER | 0x0400_0000 | 0x80;
+
+/// `exit_status_mappings[]` of `src/shared/exit-status.c`.
+const EXIT_STATUSES: &[(&str, u8)] = &[
+    ("SUCCESS", 0), ("FAILURE", 1), ("INVALIDARGUMENT", 2), ("NOTIMPLEMENTED", 3), ("NOPERMISSION", 4),
+    ("NOTINSTALLED", 5), ("NOTCONFIGURED", 6), ("NOTRUNNING", 7), ("USAGE", 64), ("DATAERR", 65), ("NOINPUT", 66),
+    ("NOUSER", 67), ("NOHOST", 68), ("UNAVAILABLE", 69), ("SOFTWARE", 70), ("OSERR", 71), ("OSFILE", 72),
+    ("CANTCREAT", 73), ("IOERR", 74), ("TEMPFAIL", 75), ("PROTOCOL", 76), ("NOPERM", 77), ("CONFIG", 78),
+    ("CHDIR", 200), ("NICE", 201), ("FDS", 202),
+    ("EXEC", 203), ("MEMORY", 204), ("LIMITS", 205), ("OOM_ADJUST", 206), ("SIGNAL_MASK", 207), ("STDIN", 208),
+    ("STDOUT", 209), ("CHROOT", 210), ("IOPRIO", 211), ("TIMERSLACK", 212), ("SECUREBITS", 213),
+    ("SETSCHEDULER", 214), ("CPUAFFINITY", 215), ("GROUP", 216), ("USER", 217), ("CAPABILITIES", 218),
+    ("CGROUP", 219), ("SETSID", 220), ("CONFIRM", 221), ("STDERR", 222), ("PAM", 224), ("NETWORK", 225),
+    ("NAMESPACE", 226), ("NO_NEW_PRIVILEGES", 227), ("SECCOMP", 228), ("SELINUX_CONTEXT", 229),
+    ("PERSONALITY", 230), ("APPARMOR", 231), ("ADDRESS_FAMILIES", 232), ("RUNTIME_DIRECTORY", 233),
+    ("CHOWN", 235), ("SMACK_PROCESS_LABEL", 236), ("KEYRING", 237), ("STATE_DIRECTORY", 238),
+    ("CACHE_DIRECTORY", 239), ("LOGS_DIRECTORY", 240), ("CONFIGURATION_DIRECTORY", 241), ("NUMA_POLICY", 242),
+    ("CREDENTIALS", 243), ("BPF", 244), ("KSM", 245), ("MEMORY_THP", 246), ("EXCEPTION", 255),
+];
 
 /// `signal_from_string()`
 fn signal_from_string(s: &[u8]) -> Result<i32, i32> {
@@ -730,6 +841,16 @@ fn format_value(name: &str, v: &Value) -> Option<Vec<u8>> {
         Value::U32(u) if name.contains("UMask") || name.contains("Mode") => text(format!("{u:04o}")),
         Value::U32(u) => text(u.to_string()),
         Value::Usec(u) => text(format_timespan(*u)),
+        Value::U64(u) if matches!(name, "CapabilityBoundingSet" | "AmbientCapabilities") => {
+            Some(capability_set_to_string(*u).into_bytes()).filter(|t| !t.is_empty())
+        }
+        Value::U64(u) if name == "RestrictNamespaces" => text(if u & NAMESPACE_FLAGS_ALL == 0 {
+            "yes".to_owned()
+        } else if u & NAMESPACE_FLAGS_ALL == NAMESPACE_FLAGS_ALL {
+            "no".to_owned()
+        } else {
+            NAMESPACES.iter().filter(|(_, f)| u & f == *f).map(|(n, _)| *n).collect::<Vec<_>>().join(" ")
+        }),
         Value::U64(u) => {
             let limit = ["MemoryLow", "MemoryMin", "MemoryHigh", "MemoryMax", "MemorySwapMax", "MemoryZSwapMax"]
                 .iter()
@@ -778,6 +899,8 @@ struct Loader<'a> {
     job_running_timeout_set: bool,
     /// The I/O priority class and data, `IOPRIO_CLASS_BE` and 4 to begin.
     ioprio: (i32, i32),
+    /// The exit statuses and signals of `SuccessExitStatus=` and its like.
+    status_sets: BTreeMap<&'static str, (std::collections::BTreeSet<u8>, std::collections::BTreeSet<i32>)>,
 }
 
 fn str_value(s: &str) -> Value {
@@ -1649,6 +1772,9 @@ impl Loader<'_> {
                 self.set("IOSchedulingPriority", Value::I32(self.ioprio.1))
             }
             "config_parse_delegate" => self.delegate(value),
+            "config_parse_capability_set" => self.capability_set(key, value),
+            "config_parse_namespace_flags" => self.namespace_flags(key, value),
+            "config_parse_set_status" => self.set_status(key, value),
             "config_parse_memory_limit" => self.memory_limit(key, value),
             "config_parse_tasks_max" => self.tasks_max(value),
             "config_parse_rlimit" => self.rlimit(key, value),
@@ -1750,6 +1876,144 @@ impl Loader<'_> {
             )),
             Err(_) => self.parse_error(key, value),
         }
+    }
+
+    /// `config_parse_capability_set()` with `parse_capability_set()` and
+    /// `capability_set_from_string()` of `src/basic/`.
+    fn capability_set(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        let initial = if key == "CapabilityBoundingSet" { CAP_MASK_ALL } else { 0 };
+        if value.is_empty() {
+            return self.set(key, Value::U64(0));
+        }
+        let (invert, list) = match value.strip_prefix(b"~") {
+            Some(rest) => (true, rest),
+            None => (false, value),
+        };
+        let mut parsed = 0u64;
+        let mut p = Some(list);
+        loop {
+            let word = match extract_first_word(&mut p, None, ExtractFlags::UNQUOTE | ExtractFlags::RELAX) {
+                Ok(Some(w)) => w,
+                Ok(None) => break,
+                Err(_) => return self.parse_error(key, value),
+            };
+            // A name that is not known is skipped without a word.
+            if let Some(bit) = capability_from_name(&word) {
+                parsed |= 1 << bit;
+            }
+        }
+        let current = match self.unit.values.get(key) {
+            Some(Value::U64(c)) => *c,
+            _ => initial,
+        };
+        let new = if parsed == 0 || current == initial {
+            if invert {
+                all_capabilities() & !parsed
+            } else {
+                parsed
+            }
+        } else if invert {
+            current & !parsed
+        } else {
+            current | parsed
+        };
+        // CAP_MASK_UNSET
+        self.set(key, Value::U64(if new == u64::MAX { 0 } else { new }))
+    }
+
+    /// `config_parse_namespace_flags()`
+    fn namespace_flags(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        let restrict = key == "RestrictNamespaces";
+        let all = if restrict { NAMESPACE_FLAGS_ALL } else { NAMESPACE_FLAGS_ALL & !CLONE_NEWUSER };
+        if value.is_empty() {
+            return self.set(key, Value::U64(u64::MAX));
+        }
+        match parse::parse_boolean(value) {
+            Some(true) => return self.set(key, Value::U64(if restrict { 0 } else { all })),
+            Some(false) => return self.set(key, Value::U64(if restrict { all } else { 0 })),
+            None => {}
+        }
+        let (invert, list) = match value.strip_prefix(b"~") {
+            Some(rest) => (true, rest),
+            None => (false, value),
+        };
+        // namespace_flags_from_string()
+        let mut f = 0u64;
+        let mut p = Some(list);
+        loop {
+            let word = match extract_first_word(&mut p, None, ExtractFlags::NONE) {
+                Ok(Some(w)) => w,
+                Ok(None) => break,
+                Err(_) => return self.parse_error(key, value),
+            };
+            match NAMESPACES.iter().find(|(n, _)| n.as_bytes() == word) {
+                Some((_, flag)) => f |= flag,
+                None => return self.parse_error(key, value),
+            }
+        }
+        let current = match self.unit.values.get(key) {
+            Some(Value::U64(c)) => *c,
+            _ => u64::MAX,
+        };
+        let f = if current == u64::MAX {
+            if invert {
+                !f & all
+            } else {
+                f
+            }
+        } else if invert {
+            current & !f
+        } else {
+            current | f
+        };
+        if f & CLONE_NEWUSER != 0 && !restrict {
+            return self.warn(format!(
+                "The user namespace cannot be delegated with DelegateNamespaces=, ignoring: {}",
+                String::from_utf8_lossy(list)
+            ));
+        }
+        self.set(key, Value::U64(f))
+    }
+
+    /// `config_parse_set_status()`
+    fn set_status(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.status_sets.remove(key);
+            return self.set(key, Value::Str(Vec::new()));
+        }
+        let mut p = Some(value);
+        let flow = loop {
+            let word = match extract_first_word(&mut p, None, ExtractFlags::NONE) {
+                Ok(Some(w)) => w,
+                Ok(None) => break Flow::Continue,
+                Err(_) => break self.parse_error(key, value),
+            };
+            // exit_status_from_string(): numbers are exit statuses, not signals.
+            let status = match EXIT_STATUSES.iter().find(|(n, _)| n.as_bytes() == word) {
+                Some((_, v)) => Some(*v),
+                None => parse::safe_atou(&word, 0, &NO_FLAGS, 255).ok().and_then(|v| u8::try_from(v).ok()),
+            };
+            let set = self.status_sets.entry(key).or_default();
+            match status {
+                Some(v) => {
+                    set.0.insert(v);
+                }
+                None => match signal_from_string(&word) {
+                    Ok(sig) => {
+                        set.1.insert(sig);
+                    }
+                    Err(_) => {
+                        self.warn(format!("Failed to parse value, ignoring: {}", String::from_utf8_lossy(&word)));
+                    }
+                },
+            }
+        };
+        // As systemctl prints the two sets.
+        let (statuses, signals) = self.status_sets.get(key).cloned().unwrap_or_default();
+        let words: Vec<String> =
+            statuses.iter().map(|v| v.to_string()).chain(signals.iter().map(|&sig| signal_to_string(sig))).collect();
+        self.unit.values.insert(key, Value::Str(words.join(" ").into_bytes()));
+        flow
     }
 
     /// `config_parse_protect_hostname()`
@@ -2238,6 +2502,26 @@ impl Loader<'_> {
             }
         }
 
+        let mut drop = 0u64;
+        if self.flag("PrivateDevices") {
+            drop |= 1 << CAP_MKNOD | 1 << CAP_SYS_RAWIO;
+        }
+        if self.flag("ProtectKernelModules") {
+            drop |= 1 << CAP_SYS_MODULE;
+        }
+        if self.flag("ProtectKernelLogs") {
+            drop |= 1 << CAP_SYSLOG;
+        }
+        if self.flag("ProtectClock") {
+            drop |= 1 << CAP_SYS_TIME | 1 << CAP_WAKE_ALARM;
+        }
+        if drop != 0 {
+            let bounding = match self.unit.values.get("CapabilityBoundingSet") {
+                Some(Value::U64(c)) => *c,
+                _ => CAP_MASK_ALL,
+            };
+            self.unit.values.insert("CapabilityBoundingSet", Value::U64(bounding & !drop));
+        }
         if self.flag("PrivateDevices") && self.text("DevicePolicy", "auto") == "auto" {
             self.unit.values.insert("DevicePolicy", str_value("closed"));
         }
@@ -2616,6 +2900,7 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
         start_timeout_defined: false,
         job_running_timeout_set: false,
         ioprio: (2, 4),
+        status_sets: BTreeMap::new(),
     };
 
     if suffix == "scope" {
@@ -2793,6 +3078,13 @@ fn service_defaults() -> Vec<(&'static str, Value)> {
         ("StartupMemorySwapMax", Value::U64(u64::MAX)),
         ("MemoryZSwapMax", Value::U64(u64::MAX)),
         ("StartupMemoryZSwapMax", Value::U64(u64::MAX)),
+        ("CapabilityBoundingSet", Value::U64(CAP_MASK_ALL)),
+        ("AmbientCapabilities", Value::U64(0)),
+        ("RestrictNamespaces", Value::U64(u64::MAX)),
+        ("DelegateNamespaces", Value::U64(u64::MAX)),
+        ("SuccessExitStatus", Value::Str(Vec::new())),
+        ("RestartPreventExitStatus", Value::Str(Vec::new())),
+        ("RestartForceExitStatus", Value::Str(Vec::new())),
         ("ReadWritePaths", Value::Strv(Vec::new())),
         ("ReadOnlyPaths", Value::Strv(Vec::new())),
         ("InaccessiblePaths", Value::Strv(Vec::new())),

@@ -825,6 +825,27 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
             &["foo", "foo/bar", "foo:link", "foo:link:ro", "foo::ro", "foo:link:rw", "/abs", "private", "private/x", "a/../b", "%p", "foo:/abs", "bar baz",
               "\"q q\"", "foo:private", "a\\:b", ":x", "%z", "foo/bar/baz", "z", "a-b", "a/b", "./x", "x:y:z:w"],
         ),
+        "config_parse_capability_set" => {
+            let l = several(
+                rng,
+                &["CAP_SYS_ADMIN", "cap_net_admin", "CAP_CHOWN", "Cap_Mknod", "CAP_SYS_RAWIO", "CAP_SYSLOG", "CAP_SYS_TIME", "CAP_BOGUS", "0", "40", "41", "62",
+                  "63", "-1", "\"CAP_KILL\"", "CAP_WAKE_ALARM", "CAP_SYS_MODULE", "CAP_CHECKPOINT_RESTORE", "0x5", "\"unbalanced", "trailing\\"],
+            );
+            if rng.below(4) == 0 { format!("~{l}") } else { l }
+        }
+        "config_parse_namespace_flags" => {
+            if rng.below(4) == 0 {
+                pick(rng, &["yes", "no", "true", "0", "~", "", "bogus", "~bogus", "user", "~user"]).to_owned()
+            } else {
+                let l = several(rng, &["cgroup", "ipc", "net", "mnt", "pid", "user", "uts", "time", "bogus", "NET"]);
+                if rng.below(3) == 0 { format!("~{l}") } else { l }
+            }
+        }
+        "config_parse_set_status" => several(
+            rng,
+            &["0", "1", "2", "255", "256", "-1", "SIGHUP", "HUP", "SIGKILL", "TERM", "CHDIR", "EXCEPTION", "NOTRUNNING", "bogus", "RTMIN+3", "SIGRTMAX", "65",
+              "0x10", "010", "+7", "APPARMOR", "DATAERR", "CONFIG", "sighup", "\"q", "42", "SIGUSR1"],
+        ),
         "config_parse_signal" => pick(rng, SIGNALS).to_owned(),
         "config_parse_unit_description" | "config_parse_unit_string_printf" | "config_parse_reboot_parameter" | "config_parse_warn_compat" => {
             pick(rng, TEXTS).to_owned()

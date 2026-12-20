@@ -42,14 +42,21 @@ Run from `sd-oxide/`:
 - `cargo test`: unit tests plus the differential test against `systemd-escape`.
   Set `SD_ORACLE_ESCAPE` to a 263 binary. The other differential tests run
   when their oracle is named: `SD_ORACLE_EXTRACT`, `SD_ORACLE_ANALYZE` and
-  `SD_ORACLE_SYSTEMCTL`, `SD_ORACLE_UNIT` (see the README).
+  `SD_ORACLE_SYSTEMCTL`, `SD_ORACLE_UNIT` (see the README). The typed
+  settings test (`settings_differential`) needs the last three together,
+  and `SD_CORPUS` for its corpus half.
 - `cargo clippy --all-targets`: must be clean.
 - `tools/verus.sh`: checks the proofs in the `verus!` blocks (`escape.rs`,
   `path.rs`, `resolve.rs`, `specifier.rs`, `env_file.rs`, `name.rs`,
-  `words.rs`, `lexer.rs`, `siphash.rs`). Must pass when that code changes.
+  `words.rs`, `lexer.rs`, `siphash.rs`, `parse.rs`, `command.rs`). Must pass when that code changes.
   `VERUS` names the `verus` binary; see the README for the version.
 - `tools/oracle/build-unit-oracle.sh BUILD_DIR`: builds
-  `sd-oxide-unit-oracle`, a 263 manager in test mode that expands specifiers
-  and dumps units on request, for `SD_ORACLE_UNIT`.
+  `sd-oxide-unit-oracle`, a 263 manager in test mode that expands specifiers,
+  dumps units and serves `systemctl show` on request, for `SD_ORACLE_UNIT`.
+  It relinks two libraries of BUILD_DIR with ninja unless
+  `SD_ORACLE_NO_NINJA=1`.
+- `tools/convert-load-fragment-table.py BUILD_DIR/src/core/load-fragment-gperf.gperf
+  > crates/sd-unit-file/src/settings_table.rs`: regenerates the table of
+  settings. Do not run `cargo fmt`; the tree is not formatted with it.
 - `tools/stats.sh`: appends this run's numbers to `stats/history.jsonl`. Run it
   when a change affects results, and commit the new lines with the change.
