@@ -75,6 +75,8 @@ for Rust" below.
   `src/core/load-fragment-gperf.gperf` into `settings_table.rs`.
 - `docs/upstream-issues.md`: things in upstream that look like bugs, for
   Cole to verify before anything is reported.
+- `upstream-repro/`: a reproducer script per entry of that list, run
+  against v263 and upstream main, with transcripts; see its README.
 - `tools/verus.sh`: checks the Verus proofs.
 - `tools/stats.sh`: runs the differential tests, the lexer and the unit name
   comparison over each corpus, and appends the numbers to

@@ -1,0 +1,59 @@
+Candidate fix for upstream-issues.md #17 and #18, against systemd main at d478e6a6fd (2026-12-20).
+Not sent upstream. Checked with 17-parse-size-minus-after-vt.sh and 18-parse-size-overflow-fraction.sh (absent after the patch) and test-parse-util, which passes with the added cases.
+
+diff --git a/src/basic/parse-util.c b/src/basic/parse-util.c
+index 175c2124e1..0471cb2b01 100644
+--- a/src/basic/parse-util.c
++++ b/src/basic/parse-util.c
+@@ -230,6 +230,11 @@ int parse_size(const char *t, uint64_t base, uint64_t *size) {
+                         return -errno;
+                 if (e == p)
+                         return -EINVAL;
++
++                /* strtoull() skips everything isspace() accepts, which is more than WHITESPACE, before
++                 * it takes a sign. Look for the sign where strtoull() found it. */
++                while (isspace((unsigned char) *p))
++                        p++;
+                 if (*p == '-')
+                         return -ERANGE;
+ 
+@@ -261,7 +266,8 @@ int parse_size(const char *t, uint64_t base, uint64_t *size) {
+                 if (i >= n_entries)
+                         return -EINVAL;
+ 
+-                if (l + (frac > 0) > ULLONG_MAX / table[i].factor)
++                /* factor is at most 2^60, so the right side is at least 15 and cannot wrap. */
++                if (l > ULLONG_MAX / table[i].factor - (frac > 0))
+                         return -ERANGE;
+ 
+                 tmp = l * table[i].factor + (unsigned long long) (frac * table[i].factor);
+diff --git a/src/test/test-parse-util.c b/src/test/test-parse-util.c
+index 1820226b38..4a405b1b3c 100644
+--- a/src/test/test-parse-util.c
++++ b/src/test/test-parse-util.c
+@@ -173,6 +173,12 @@ TEST(parse_size_iec) {
+         ASSERT_ERROR(parse_size("-1024P", 1024, &bytes), ERANGE);
+ 
+         ASSERT_ERROR(parse_size("-10B 20K", 1024, &bytes), ERANGE);
++        ASSERT_ERROR(parse_size("\v-1", 1024, &bytes), ERANGE);
++        ASSERT_ERROR(parse_size("\f-18446744073709551611K", 1024, &bytes), ERANGE);
++        ASSERT_ERROR(parse_size("10B \v-20", 1024, &bytes), ERANGE);
++        ASSERT_ERROR(parse_size("18446744073709551615K", 1024, &bytes), ERANGE);
++        ASSERT_ERROR(parse_size("18446744073709551615.5K", 1024, &bytes), ERANGE);
++        ASSERT_ERROR(parse_size("18446744073709551615.5", 1024, &bytes), ERANGE);
+ }
+ 
+ TEST(parse_size_si) {
+@@ -243,6 +249,12 @@ TEST(parse_size_si) {
+         ASSERT_ERROR(parse_size("-1000P", 1000, &bytes), ERANGE);
+ 
+         ASSERT_ERROR(parse_size("-10B 20K", 1000, &bytes), ERANGE);
++        ASSERT_ERROR(parse_size("\v-1", 1000, &bytes), ERANGE);
++        ASSERT_ERROR(parse_size("\f-18446744073709551611K", 1000, &bytes), ERANGE);
++        ASSERT_ERROR(parse_size("10B \v-20", 1000, &bytes), ERANGE);
++        ASSERT_ERROR(parse_size("18446744073709551615K", 1000, &bytes), ERANGE);
++        ASSERT_ERROR(parse_size("18446744073709551615.5K", 1000, &bytes), ERANGE);
++        ASSERT_ERROR(parse_size("18446744073709551615.5", 1000, &bytes), ERANGE);
+ }
+ 
+ TEST(parse_range) {

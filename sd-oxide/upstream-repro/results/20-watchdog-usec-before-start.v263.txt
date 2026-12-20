@@ -1,0 +1,39 @@
+# 20-watchdog-usec-before-start.sh
+# build under test: /home/claude/systemd-evidence/build-v263
+# systemd-analyze --version: systemd 263 (263-ga9cc41f)
+# scratch directory: /tmp/claude-1000/repro/sd-repro.gQHrHF (printed as $S below)
+# building harness/user-manager.c against src/core/libsystemd-core-263.so and src/shared/libsystemd-shared-263.so
+--- units/wd.service (cat -v)
+[Service]
+ExecStart=/bin/true
+WatchdogSec=30
+TimeoutStartSec=40
+---
+--- units/nowd.service (cat -v)
+[Service]
+ExecStart=/bin/true
+---
+# what the manager parsed, from its own dump:
+$ $BUILD/systemd --user --test   # log, then the dump cut down to the sections and lines shown
+Queued start job for default target default.target.
+Loaded units and determined initial transaction in 7ms.
+[exit status 0]
+	→ Unit wd.service:
+		Unit Load State: loaded
+		TimeoutStartSec: 40s
+		WatchdogSec: 30s
+$ harness/user-manager wd.service nowd.service   # a manager in test mode, serving $XDG_RUNTIME_DIR/systemd/private
+# the same unit over D-Bus, loaded and never started (TimeoutStartUSec as the control):
+$ $BUILD/systemctl --user show wd.service -p LoadState -p ActiveState -p TimeoutStartUSec -p WatchdogUSec
+LoadState=loaded
+ActiveState=inactive
+TimeoutStartUSec=40s
+WatchdogUSec=infinity
+[exit status 0]
+# a service without WatchdogSec=, for which a started service reports 0:
+$ $BUILD/systemctl --user show nowd.service -p LoadState -p ActiveState -p WatchdogUSec
+LoadState=loaded
+ActiveState=inactive
+WatchdogUSec=infinity
+[exit status 0]
+RESULT: present
