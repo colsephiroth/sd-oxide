@@ -6,6 +6,7 @@
 
 pub mod escape;
 pub mod lexer;
+pub mod resolve;
 pub mod name;
 mod path;
 mod siphash;
