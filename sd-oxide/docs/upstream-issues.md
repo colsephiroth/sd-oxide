@@ -6,11 +6,41 @@ upstream; Cole verifies each one first.
 
 Each entry names the upstream file and function, the input that shows it,
 what upstream does against what its docs or the rest of its code lead one to
-expect, the version, and a status:
+expect, the version, and a status.
+
+## Evidence bar
+
+Maintainers' time is not ours to spend. An entry is ready to file only when
+it has all of:
+
+1. **A reproducer** in [`../upstream-repro/`](../upstream-repro/README.md)
+   that shows the problem from scratch on a clean v263 build, with the exact
+   commands and their output saved under `results/`.
+2. **The same script run against current upstream main**, so that nothing
+   already fixed is reported.
+3. **Why it is a bug**: the man page passage it contradicts, or the sibling
+   code that handles the same case differently, with exact source lines.
+   Without that it stays "possibly intended".
+4. **Impact** in one sentence: who it hurts and how. Cosmetic and
+   documentation-only entries are batched or dropped.
+5. **A check that upstream does not know it already** (issue tracker and
+   git log), with the search terms.
+6. **Cole's review.**
+
+Statuses, in order:
 
 - **suspected**: read in the source or seen in a port, not yet run against 263
-- **confirmed against 263**: reproduced with a v263 build
+- **confirmed against 263**: seen with a v263 build, by hand or in a test
+- **reproduced**: has a reproducer script and a saved transcript
+- **still present on main** / **fixed on main** (with the commit, if found):
+  the reproducer's verdict on the main commit named
+- **ready to file**: all six points met. Only Cole sets this.
 - **filed**: reported upstream (with a link)
+
+"known upstream: LINK" is added to any status when an upstream issue or
+pull request already covers it. An entry that turns out to be intended,
+not reproducible or trivial is marked **demoted**, with the reason, and
+kept so that it is not found again.
 
 Entries that are probably intentional are kept too, marked as such, so they
 can be checked once and then dropped.
@@ -101,30 +131,62 @@ entries at the end.
 
 ## 6. Which drop-in wins between a unit's names depends on hash order
 
-- **Where:** `src/shared/dropin.c`, `unit_file_find_dropin_dirs()`, which
-  walks the `aliases` set with `SET_FOREACH`; the set comes from
-  `unit_file_find_fragment()` and `add_names()` in `src/shared/unit-file.c`
-  through `unit_find_paths()` in `src/systemctl/systemctl-util.c`; v263.
+- **Where:** `src/shared/dropin.c:365-369`, `unit_file_find_dropin_dirs()`
+  (the same lines at v263 and at main `d478e6a6fd`): the directories of
+  `name` first, then `SET_FOREACH(n, aliases)`. The manager passes `u->id,
+  u->aliases` (`src/core/load-dropin.c:19-35`); `systemctl` without a
+  manager passes `/* name= */ NULL, names`
+  (`src/systemctl/systemctl-util.c:610-612`, `unit_find_paths()`), where
+  `names` holds every name of the unit, for an instance also its template.
+  A `Set` is walked in the order of a hash whose key is random per process
+  (`src/basic/hashmap.c:802-803`, `shared_hash_key_initialize()`).
 - **Input:** two drop-ins with the same file name in the `.d` directories of
-  two names of one unit. With aliases: `a.service`, symlinks `b.service` and
-  `c.service` to it, and `a.service.d/10-x.conf`, `b.service.d/10-x.conf`,
-  `c.service.d/10-x.conf`. Without any symlink: `a-b@.service`,
-  `etc/a-@.service.d/50-z.conf` and `run/a-.service.d/50-z.conf`, asking for
-  `a-b@zz.service`; here the second name is the template `a-b@.service`,
-  which `add_names()` adds to the names of every instance.
-- **Upstream:** `conf_files_list_strv()` keeps the first directory that has a
-  file name, and the directories are ordered by the set's iteration order,
-  which follows a per-process random hash seed. 30 runs of
-  `systemctl cat b.service` printed the drop-in of `a`, `b` and `c` 9, 14 and
-  7 times; 30 runs of `systemctl --global cat a-b@zz.service` printed the
-  one below `etc` 21 times and the one below `run` 9 times.
-- **Expected:** the same answer on every run. In the second case also `etc`
-  before `run`, as the search path has it: the template's directories are
-  searched as a separate name, so a directory later in the path can win.
-  PID 1 passes the unit's id as `name`, which is searched first, so there
-  only the order among the other aliases is random.
-- **Status:** confirmed against 263. sd-oxide searches the name asked for
-  first and the other names sorted.
+  two names of one unit. (1) `a.service` with the symlinks `b.service` and
+  `c.service`, and `b.service.d/10-x.conf`, `c.service.d/10-x.conf`.
+  (2) No symlink: `t@.service`, `t@zz.service.d/50-z.conf` in the first
+  directory of the unit path and `t@.service.d/50-z.conf` in the second.
+- **Upstream:** `conf_files_list_strv()` keeps the first directory that has
+  a file name, so the order of the directories decides. (1) The manager
+  itself (40 runs of `systemd --user --test`) used the drop-in of `b` 19
+  times and that of `c` 21 times: which setting is in effect changes from
+  one start of the manager to the next. (2) 40 runs of `systemctl --global
+  cat t@zz.service` printed the instance's drop-in 23 times and the
+  template's 17 times, where the manager uses the instance's every time.
+- **Why it is a bug:** for (2), systemd.unit(5), "Description"
+  (`man/systemd.unit.xml:208-211`): "For instantiated units, this logic
+  will first look for the instance `.d/` subdirectory (e.g.
+  `foo@bar.service.d/`) and read its `.conf` files, followed by the
+  template `.d/` subdirectory". For (1) the page only says "dropins for the
+  aliased name and all aliases are loaded" (`:223-224`) and gives no order
+  between aliases, but no order is not the same as a different one each
+  time; the sibling is the same function's own handling of `name`, which is
+  put first on purpose.
+- **Impact:** a unit with two aliases whose drop-in directories hold a file
+  of the same name gets one or the other at random on each boot, and
+  `systemctl cat`/`edit` with `--global` or `--root=` (and for template
+  names) can show a different drop-in than the manager uses; both need an
+  unusual layout, so few people are hit, but those who are cannot find out
+  why.
+- **Might be intended?** No. Nothing in the history says the order is meant
+  to be arbitrary: `4562c35527` (2020-05-27, "core: store unit aliases in a
+  separate set", PR #15940) put the unit's id in front and left the other
+  names in a set, as they had been before. An oversight with little reach.
+- **Known upstream:** none found. Searched issues and PRs for `drop-in
+  alias order random`, `dropin alias`, `drop-in order aliases symlink`,
+  `unit_file_find_dropin_dirs`, `systemctl cat template drop-in instance
+  order`, `alias drop-in random OR nondeterministic`.
+- **Reproducer:** `upstream-repro/06-dropin-order-between-names.sh` (stock
+  binaries: `systemd --user --test`, `systemctl --global cat`). Transcripts:
+  `results/06-dropin-order-between-names.v263.txt`,
+  `….main-d478e6a6.txt`. On a booted system (not run by us): make the
+  three files of (1) below `/run/systemd/system`, then `systemctl
+  daemon-reexec; systemctl show -p DropInPaths a.service` a few times.
+- **Candidate fix:** `upstream-repro/patches/06-dropin-order-between-names.patch`
+  (walk the aliases sorted; `systemctl` passes the name asked for). The
+  reproducer says absent with it.
+- **Status:** reproduced; still present on main `d478e6a6fd` (2026-12-20).
+  Awaits Cole's review. sd-oxide searches the name asked for first and the
+  other names sorted.
 
 ## 7. The comment in `unit_file_find_fragment()` names the wrong unit file
 
@@ -160,23 +222,55 @@ entries at the end.
 
 ## 9. `%f` fails for any unit whose name merely looks hashed
 
-- **Where:** `src/basic/unit-name.c`, `unit_name_to_path()`, which refuses
-  with `-ENAMETOOLONG` when `unit_name_is_hashed()` says yes; reached from
-  `specifier_filename()` in `src/core/unit-printf.c`; v263.
+- **Where:** `src/basic/unit-name.c:525-545`, `unit_name_is_hashed()`, and
+  `:672-673`, `unit_name_to_path()`: `if (unit_name_is_hashed(name)) return
+  -ENAMETOOLONG;` (the same lines at v263 and at main `d478e6a6fd`). Reached
+  from `specifier_filename()` (`src/core/unit-printf.c:83`), from
+  `mount_add_extras()` when `Where=` is not set (`src/core/mount.c:603`,
+  main `:602`), and from `automount.c:259`, `swap.c:333`, `device.c:162`.
 - **Input:** a short, ordinary unit whose prefix ends in `_` and sixteen
-  lowercase hex digits, such as `backup_0123456789abcdef.service`, with
-  `ExecStart=/bin/echo %f`.
-- **Upstream:** `unit_name_is_hashed()` only looks at the last 17 bytes of
-  the prefix, not at the length, so this 31 byte name counts as a hashed
-  long name. `systemd-analyze verify` in 263 prints `Failed to resolve unit
+  lowercase hex digits: `backup_0123456789abcdef.service` with
+  `ExecStart=/bin/echo %f`, and `mnt-backup_0123456789abcdef.mount` without
+  `Where=`. Both names are what `systemd-escape --path` makes of
+  `/backup_0123456789abcdef` and `/mnt/backup_0123456789abcdef`.
+- **Upstream:** `unit_name_is_hashed()` looks at the last 17 bytes of the
+  prefix and not at the length, so a 31 byte name counts as a shortened
+  long name. `systemd-analyze verify` prints `Failed to resolve unit
   specifiers in '%f': File name too long` and `Unit configuration has fatal
-  error, unit will not be started`. `backup_0123456789abcdeg.service` gives
-  `/backup_0123456789abcdeg`, and so does the instance
-  `x@backup_0123456789abcdef.service`, whose `%f` comes from the instance
-  and skips the check.
-- **Expected:** only names that `unit_name_hash_long()` can have produced
-  are refused: those are always `UNIT_NAME_MAX - 1` bytes long.
-- **Status:** confirmed against 263. sd-oxide does the same.
+  error, unit will not be started`; the mount unit fails with `Failed to
+  derive mount point path from unit name, because unit name is hashed`. The
+  same files named `…abcdeg` load, and `%f` is `/backup_0123456789abcdeg`.
+- **Why it is a bug:** the sibling is the function that makes hashed names,
+  `unit_name_hash_long()` (`src/basic/unit-name.c:547-590`): it refuses
+  names shorter than `UNIT_NAME_MAX` (`:555-556`) and always returns a name
+  of exactly `UNIT_NAME_MAX - 1` (255) bytes (`:575-584`), so no name of
+  another length is one of its results. systemd.unit(5), "Specifiers"
+  (`man/systemd.unit.xml:2536-2538`, main `:2535-2537`), describes `%f` as
+  "the unescaped prefix name prepended with /", without exception.
+- **Impact:** a unit named after a path whose last component ends in `_`
+  and sixteen hex digits (an ID-like directory name) cannot use `%f`, and
+  as a mount or automount unit must spell out `Where=`; the error message
+  ("File name too long", "name is hashed") is wrong for it. Rare.
+- **Might be intended?** No: the check is there so that a hash is not
+  unescaped as if it were a path (`1d0727e76f`, 2022-03-15, "core: shorten
+  long unit names that are based on paths and append path hash at the
+  end"); short names were not thought of. Upstream's `test-unit-name.c`
+  (`:136-147`) only tests long names.
+- **Known upstream:** none found. Searched for `"unit name is hashed"`,
+  `unit_name_is_hashed`, `hashed unit name %f ENAMETOOLONG`, `"File name too
+  long" specifier %f`, `"is hashed" unit name` (only PR #23367, the feature
+  itself).
+- **Reproducer:** `upstream-repro/09-specifier-f-hashed-looking-name.sh`
+  (stock binaries: `systemd-analyze --user verify`, `systemd-escape`,
+  `systemd --user --test`). Transcripts:
+  `results/09-specifier-f-hashed-looking-name.v263.txt`,
+  `….main-d478e6a6.txt`. On a booted system (not run by us): the same
+  service file in `/run/systemd/system`, then `systemd-analyze verify
+  backup_0123456789abcdef.service`.
+- **Candidate fix:** `upstream-repro/patches/09-specifier-f-hashed-looking-name.patch`
+  (a length check, and two lines for `test-unit-name.c`).
+- **Status:** reproduced; still present on main `d478e6a6fd` (2026-12-20).
+  Awaits Cole's review. sd-oxide does the same as upstream.
 
 ## 10. `%T` and `%V` ignore `$TMPDIR` for a root of `/`, which other specifiers treat as no root
 
@@ -225,21 +319,50 @@ entries at the end.
 
 ## 13. A line that is not valid UTF-8 fails the whole file, with a message that says it is ignored
 
-- **Where:** `src/shared/conf-parser.c`, `parse_line()`:
-  `return log_syntax_invalid_utf8(unit, LOG_WARNING, filename, line, l);`,
-  and `config_parse()`, which returns on any negative result; v263.
-- **Input:** `bad.service` with `Description=a\xffb` as line 2 of `[Unit]`,
-  then a valid `[Service]` with `ExecStart=/bin/true`.
-- **Upstream:** logs `bad.service:2: String is not UTF-8 clean, ignoring
-  assignment: …`, then stops reading the file: `log_syntax_invalid_utf8()`
-  returns `-EINVAL`, and `systemd-analyze verify` ends with `Unit bad.service
-  failed to load properly, please adjust/correct and reload service manager:
-  Invalid argument`.
-- **Expected:** what the message says, the one line ignored and the rest of
-  the file read. That is what the same call does in the value parsers of
-  `conf-parser.c`, which log it and then `return 0`. `parse_line()` passes
-  the result on, unlike its other warnings (missing `=`, unknown section).
-- **Status:** confirmed against 263.
+- **Where:** `src/shared/conf-parser.c:203-204`, `parse_line()`:
+  `if (!utf8_is_valid(l)) return log_syntax_invalid_utf8(unit, LOG_WARNING,
+  filename, line, l);` (the same lines at v263 and at main `d478e6a6fd`).
+  `log_syntax_invalid_utf8_internal()` (`src/basic/log.c:1650-1669`) logs
+  "String is not UTF-8 clean, ignoring assignment: %s" and returns
+  `-EINVAL`; `config_parse()` stops at any negative result.
+- **Input:** `latin1.service` with `Description=caf\xe9` (é in ISO 8859-1)
+  as line 2, then a valid `[Service]` with `ExecStart=/bin/true`.
+- **Upstream:** logs `latin1.service:2: String is not UTF-8 clean, ignoring
+  assignment: Description=caf…` at warning level, then gives up on the
+  file: `Unit latin1.service failed to load properly, please adjust/correct
+  and reload service manager: Invalid argument`, load state `error`.
+- **Why it is a bug:** the message and the result disagree. The siblings a
+  few lines below in the same function (`conf-parser.c:259-263`) log
+  "Missing '=', ignoring line." and "Missing key name before '=', ignoring
+  line." through `log_syntax(…, 0, …)`, which returns 0, and the file is
+  read on; the errors that are meant to end the parse there use `LOG_ERR`
+  and say so ("Invalid section header"). No man page says what an invalid
+  UTF-8 line does.
+- **Impact:** one non-UTF-8 byte outside a comment, such as an old Latin-1
+  `Description=`, makes a unit unloadable (or a whole `.network`, `.conf`
+  or other `config_parse()` file ignored), and the log tells the admin the
+  line was merely skipped.
+- **Might be intended?** Possibly, in part. The line came with `78d17fa099`
+  (2018-06-04, "conf-parser: reject utf8-invalid lines", PR #9149): "reject
+  lines", at warning level, with a helper whose text says "ignoring
+  assignment", reads like the line was to be skipped; that the helper
+  returns `-EINVAL` "in all cases" is from `d04ce5a9c4` (2018-01). But
+  failing a file with undecodable bytes is defensible. What is not intended
+  either way is the message: the fix is either to ignore the line or to say
+  the file is refused.
+- **Known upstream:** none found. Searched for `"not UTF-8 clean"`,
+  `"String is not UTF-8 clean" unit`, `UTF-8 clean`, `utf8 conf-parser
+  invalid line unit fails to load`.
+- **Reproducer:** `upstream-repro/13-invalid-utf8-line.sh` (stock binaries:
+  `systemd-analyze --user verify`, `systemd --user --test`). Transcripts:
+  `results/13-invalid-utf8-line.v263.txt`, `….main-d478e6a6.txt`. On a
+  booted system (not run by us): `printf '[Unit]\nDescription=caf\xe9\n[Service]\nExecStart=/bin/true\n'
+  > /run/systemd/system/latin1.service; systemd-analyze verify latin1.service`.
+- **Candidate fix:** `upstream-repro/patches/13-invalid-utf8-line.patch`
+  (ignore the line, as the message says).
+- **Status:** reproduced; still present on main `d478e6a6fd` (2026-12-20).
+  Awaits Cole's review; the open question is which of the two fixes
+  upstream would want.
 
 ## 14. The byte order mark is removed from the first line that has one, not only from the first line
 
@@ -275,76 +398,234 @@ entries at the end.
 - **Status:** the limit is confirmed against 263; the line number is read in
   the source (the message is only logged with `CONFIG_PARSE_WARN`).
 
-## 16. `systemctl show` fails for a never-started unit with `StateDirectoryAccounting=yes`
+## 16. `systemctl show` and `systemctl status` fail for a never-started unit with `StateDirectoryAccounting=yes`
 
-- **Where:** `src/core/dbus-execute.c`, `property_get_quota_usage()` returns
-  the error of `unit_get_exec_quota_stats()` (`src/core/unit.c`), which opens
-  the first directory of the list with `xopenat()`. v263.
-- **Input:** a service with `StateDirectory=foo` and
+- **Where:** `src/core/dbus-execute.c:1489-1493`,
+  `property_get_quota_usage()`: `r = unit_get_exec_quota_stats(…); if (r <
+  0) return r;` (the same lines at v263 and at main `d478e6a6fd`).
+  `unit_get_exec_quota_stats()` (`src/core/unit.c:7063-7109`, main
+  `:7058-7104`) opens the first directory of the list with `xopenat()` and
+  returns its error (`:7091-7093`, main `:7086-7088`).
+- **Input:** a service with `StateDirectory=acct` and
   `StateDirectoryAccounting=yes` (or `Cache`/`Logs`, or a `…DirectoryQuota=`)
-  that has not run, so `/var/lib/foo` is not there.
-- **Upstream:** `systemctl show foo.service` prints nothing and fails with
-  `Failed to get properties: No such file or directory`: one unreadable
-  property fails `GetAll` for the unit.
-- **Expected:** `StateDirectoryQuotaUsage` reads as unset (both values
-  `UINT64_MAX`), as it does when no directory is configured, and the other
-  properties are shown.
-- **Status:** confirmed against 263 (`systemctl` 263 talking to a 263 manager
-  over its private socket).
+  that has not run yet, so the directory is not there.
+- **Upstream:** `systemctl show acct.service`, `systemctl show -p LoadState
+  acct.service` and `systemctl status acct.service` all print only `Failed
+  to get properties: No such file or directory` and exit 1: one property
+  that cannot be read fails `GetAll` for the unit. Once the directory
+  exists the same commands work.
+- **Why it is a bug:** the sibling getters for values that may not be
+  available report "unset" instead of failing the call:
+  `property_get_current_tasks()` (`src/core/dbus-unit.c:1205-1209`, the
+  same at main) logs unless the error is `-ENODATA` and appends
+  `UINT64_MAX`; so do `property_get_available_memory()` (`:1161-1165`) and
+  `property_get_cpu_usage()` (`:1228-1232`) next to it. `unit_get_exec_quota_stats()`
+  itself returns `UINT64_MAX` for both values when no directory is
+  configured (`unit.c:7073-7077`). systemd.exec(5),
+  "StateDirectoryAccounting=" (`man/systemd.exec.xml:1805-1817`), says
+  nothing about the unit having to have run. `systemctl status` of a unit
+  that has not started is an ordinary thing to do.
+- **Impact:** whoever sets `StateDirectoryAccounting=yes` or a directory
+  quota (new in v258) cannot `systemctl status` or `show` the unit, nor read
+  any of its properties with `GetAll`, until its first start has made the
+  directory: right after installing it, after a failure before that point,
+  or after the directory is removed.
+- **Might be intended?** No. The getter came with `a89afe1948` (2025-07-01,
+  "Add quota support for DBus", part of PR #35892); the missing directory
+  was not thought of.
+- **Known upstream:** none found. Searched for `StateDirectoryAccounting`,
+  `StateDirectoryQuotaUsage`, `unit_get_exec_quota_stats`,
+  `property_get_quota_usage`, `"Failed to get properties" quota`,
+  `systemctl show "Failed to get properties" "No such file or directory"`
+  (only PR #35892, the feature itself).
+- **Reproducer:** `upstream-repro/16-show-quota-usage.sh`. Route: the small
+  C harness (`harness/user-manager.c`, a user manager in test mode serving
+  its private socket), read with the build's stock `systemctl --user`;
+  no stock command reaches a property getter without a running manager.
+  Transcripts: `results/16-show-quota-usage.v263.txt`,
+  `….main-d478e6a6.txt`. On a booted system (not run by us):
+  `printf '[Service]\nExecStart=/bin/true\nStateDirectory=acct\nStateDirectoryAccounting=yes\n'
+  > /run/systemd/system/acct.service; systemctl daemon-reload; systemctl
+  status acct.service`.
+- **Candidate fix:** `upstream-repro/patches/16-show-quota-usage.patch`
+  (report both values as unset when they cannot be read).
+- **Status:** reproduced; still present on main `d478e6a6fd` (2026-12-20).
+  Awaits Cole's review. The strongest of the eight.
 
 ## 17. `parse_size()` takes a minus sign after `\v` or `\f`
 
-- **Where:** `src/basic/parse-util.c`, `parse_size()`: it skips `WHITESPACE`
-  (space, tab, newline, carriage return), calls `strtoull()`, and then
-  refuses a negative number with `if (*p == '-') return -ERANGE`. `strtoull()`
+- **Where:** `src/basic/parse-util.c:225-234`, `parse_size()` (the same
+  lines at v263 and at main `d478e6a6fd`): `p += strspn(p, WHITESPACE);`,
+  then `l = strtoull(p, &e, 10);`, then `if (*p == '-') return -ERANGE;`.
+  `WHITESPACE` is space, tab, newline and carriage return; `strtoull()`
   skips everything `isspace()` accepts, so after a vertical tab or form feed
-  `p` does not point at the sign. v263.
-- **Input:** `MemoryMax=\v-18446744073709540000`, `MemoryLow=\f-18446744073709551611K`
-  (with the control characters themselves).
-- **Upstream:** `MemoryMax=11616` and `MemoryLow=5120`: the negated value
-  modulo 2^64.
-- **Expected:** refused like `MemoryHigh=-5` is.
-- **Status:** confirmed against 263. `safe_atou_full()` and friends check for
-  the sign after skipping the same characters `strtoull()` skips.
+  `p` does not point at the sign.
+- **Input:** `MemoryMax=\v-18446744073709540000`,
+  `MemoryLow=\f-18446744073709551611K` (with the control characters
+  themselves), next to `MemoryHigh=-5`.
+- **Upstream:** `MemoryMax: 11616` and `MemoryLow: 5120`, the negated value
+  modulo 2^64; `MemoryHigh=-5` is refused with "Invalid memory limit '-5',
+  ignoring: Numerical result out of range".
+- **Why it is a bug:** the check was added to do exactly this, `2d49a208f8`
+  (2015-11-10): "parse-util: really refuse parsing negative values as
+  positive ones". The siblings in the same file were given the fix this
+  month: `0768421bd7` (2026-12-03, merged with PR #45172, in v263),
+  "parse-util: handle all leading whitespace in unsigned parsing": "Vertical
+  tabs and form feeds … could bypass leading-whitespace rejection and the
+  check for a negative sign", changed `safe_atou_full()` and
+  `safe_atollu_full()` to `while (isspace((unsigned char) *s)) s++;`
+  (`parse-util.c:446-447`, `:535-536`) and left `parse_size()` as it was.
+- **Impact:** none known in practice: nobody writes a vertical tab before a
+  size, and the result is a wrong number where an error was due. It is a
+  hole in a check upstream has just closed elsewhere, so worth one small
+  patch together with #18, not an issue of its own.
+- **Might be intended?** No (see the two commits).
+- **Known upstream:** the class is, `parse_size()` is not:
+  https://github.com/systemd/systemd/pull/45172 fixed `safe_atou*()` only.
+  Searched for `parse_size`, `parse_size negative`, `parse_size strtoull`,
+  `vertical tab form feed whitespace`; no issue or open PR for
+  `parse_size()`.
+- **Reproducer:** `upstream-repro/17-parse-size-minus-after-vt.sh` (stock
+  binaries: `systemd --user --test` dumps what the manager parsed).
+  Transcripts: `results/17-parse-size-minus-after-vt.v263.txt`,
+  `….main-d478e6a6.txt`. A maintainer would rather add the two
+  `ASSERT_ERROR(parse_size("\v-1", …), ERANGE)` lines of the patch to
+  `src/test/test-parse-util.c`.
+- **Candidate fix:** `upstream-repro/patches/17-18-parse-size.patch`, with
+  test cases; `test-parse-util` passes with it.
+- **Status:** reproduced; still present on main `d478e6a6fd` (2026-12-20).
+  Low impact: batch with #18 as one patch. Awaits Cole's review.
 
 ## 18. `parse_size()`'s overflow check wraps for `18446744073709551615` with a fraction
 
-- **Where:** `src/basic/parse-util.c`, `parse_size()`:
+- **Where:** `src/basic/parse-util.c:263-264`, `parse_size()` (the same
+  lines at v263 and at main `d478e6a6fd`):
   `if (l + (frac > 0) > ULLONG_MAX / table[i].factor) return -ERANGE;`.
-  With `l == ULLONG_MAX` and a fraction the left side wraps to 0. v263.
-- **Input:** `MemorySwapMax=18446744073709551615.5K`.
-- **Upstream:** `MemorySwapMax=18446744073709551104` (`l * 1024` wrapped,
-  plus 512).
-- **Expected:** `-ERANGE`, as for `18446744073709551615K`.
-- **Status:** confirmed against 263.
+  With `l == ULLONG_MAX` and a fraction the left side wraps to 0.
+- **Input:** `MemorySwapMax=18446744073709551615.5K`, next to
+  `MemoryHigh=18446744073709551615K`.
+- **Upstream:** `MemorySwapMax: 18446744073709551104` (`l * 1024` wrapped,
+  plus 512); the same number without the fraction is refused with
+  "Numerical result out of range".
+- **Why it is a bug:** the line is the overflow check, and the sibling
+  input one character shorter is refused by it. `test-parse-util.c`
+  (`:169-175`) expects `-ERANGE` for `1024E` and the like.
+- **Impact:** none known in practice: the input has to start with exactly
+  2^64 - 1 and have a fraction. One line in the same patch as #17.
+- **Might be intended?** No.
+- **Known upstream:** none found. Searched for `parse_size overflow`,
+  `parse_size` (issues and PRs).
+- **Reproducer:** `upstream-repro/18-parse-size-overflow-fraction.sh` (stock
+  binaries, as #17). Transcripts:
+  `results/18-parse-size-overflow-fraction.v263.txt`,
+  `….main-d478e6a6.txt`.
+- **Candidate fix:** `upstream-repro/patches/17-18-parse-size.patch`.
+- **Status:** reproduced; still present on main `d478e6a6fd` (2026-12-20).
+  Low impact: batch with #17. Awaits Cole's review.
 
-## 19. `PIDFile=` with a refused path fails the whole unit
+## 19. `PIDFile=` with a refused path fails the whole unit while logging "ignoring"
 
-- **Where:** `src/core/load-fragment.c`, `config_parse_pid_file()`:
-  `r = path_simplify_and_warn(…); if (r < 0) return r;`. The other path
-  settings return 0 there, which ignores the line; a negative return from a
-  parser without `CONFIG_PARSE_RELAXED` ends the parse of the file. v263.
-- **Input:** `PIDFile=/proc/foo` (or `/sys/…`, `/dev/…`, or a path with `..`)
-  in a service.
-- **Upstream:** the unit's load state is `error` (`Invalid argument`), where
-  `ReadWritePaths=`, `WorkingDirectory=` and the rest log "ignoring" and
-  load the unit.
-- **Expected:** the line is ignored, as its log message says.
-- **Status:** confirmed against 263.
+- **Where:** `src/core/load-fragment.c:5862-5864`, `config_parse_pid_file()`
+  (the same lines at v263 and at main `d478e6a6fd`): `r =
+  path_simplify_and_warn(n, PATH_CHECK_ABSOLUTE|PATH_CHECK_NON_API_VFS, …);
+  if (r < 0) return r;`. A negative return from a parser ends the parse of
+  the file.
+- **Input:** `PIDFile=/proc/foo` (or `/sys/…`, `/dev/…`), or a path with
+  `..` such as `PIDFile=/run/a/../foo.pid`, in a service.
+- **Upstream:** logs `pid.service:4: PIDFile= path is below API VFS,
+  ignoring: /proc/foo` at warning level, then `Unit pid.service failed to
+  load properly, please adjust/correct and reload service manager: Invalid
+  argument`; the load state is `error`.
+- **Why it is a bug:** `path_simplify_and_warn()`
+  (`src/shared/parse-helpers.c:42-43`, `:78-84`) writes ", ignoring" and
+  logs a warning unless the caller passes `PATH_CHECK_FATAL`, which this
+  one does not. `load-fragment.c` calls it 28 times; the other 27 follow a
+  failure with `return 0` or `continue` (for example `ReadWritePaths=` at
+  `:5228-5230` and the settings of path units at `:2226-2228`), and the
+  ones that mean the unit to fail pass `PATH_CHECK_FATAL` and get the
+  message without "ignoring" and the load state `bad-setting`
+  (`WorkingDirectory=`, `:2719-2722`).
+- **Impact:** a service whose `PIDFile=` is not normalized or points below
+  `/proc`, `/sys` or `/dev` does not load at all, and the only log line
+  says the setting was ignored, which sends the admin looking elsewhere.
+- **Might be intended?** The `return r` is as old as the function
+  (`a9353a5c5b`, 2018-11-09, "core: log about /var/run/ prefix used in
+  PIDFile=…"), whose message is about something else; the API VFS check was
+  added in `8049bce619` (2024-02-05) without touching it. Refusing to load
+  a forking service with a broken `PIDFile=` could be wanted, but then
+  `PATH_CHECK_FATAL` is how the file says so. As it stands it is neither.
+- **Known upstream:** none found. Searched for `PIDFile "below API VFS"`,
+  `config_parse_pid_file`, `PIDFile "failed to load properly"`, `PIDFile
+  ignoring`, `PIDFile "Invalid argument" load`.
+- **Reproducer:** `upstream-repro/19-pidfile-refused-path.sh` (stock
+  binaries: `systemd-analyze --user verify`, `systemd --user --test`).
+  Transcripts: `results/19-pidfile-refused-path.v263.txt`,
+  `….main-d478e6a6.txt`. On a booted system (not run by us): the same
+  `pid.service` in `/run/systemd/system`, then `systemd-analyze verify
+  pid.service`.
+- **Candidate fix:** `upstream-repro/patches/19-pidfile-refused-path.patch`
+  (`return 0`).
+- **Status:** reproduced; still present on main `d478e6a6fd` (2026-12-20).
+  Awaits Cole's review. (An earlier version of this entry named
+  `WorkingDirectory=` among the settings that ignore the line; it does not,
+  it is fatal on purpose.)
 
 ## 20. `WatchdogUSec` reads as `infinity` until the service has been started
 
-- **Where:** `src/core/dbus-service.c`, `property_get_watchdog_usec()` →
-  `service_get_watchdog_usec()` (`src/core/service.h`) reads
-  `watchdog_original_usec`, which `service_init()` sets to `USEC_INFINITY`
-  and which is copied from `watchdog_usec` only when the service is started
-  (`src/core/service.c`). v263.
-- **Input:** a loaded, never started service with `WatchdogSec=30`.
-- **Upstream:** `systemctl show -p WatchdogUSec` says `infinity`; the
-  varlink description of the same unit reports `watchdog_usec` (30s).
-- **Expected:** the configured value, as for the other timeouts.
-- **Status:** confirmed against 263 for D-Bus; the varlink side is read in
-  the source.
+- **Where:** `src/core/dbus-service.c:46` and `:370` (the same at v263 and
+  at main `d478e6a6fd`): the property is served by
+  `service_get_watchdog_usec()` (`src/core/service.h:294-297`, main
+  `:300-303`), which returns `watchdog_override_usec` or
+  `watchdog_original_usec`. `service_init()` sets the latter to
+  `USEC_INFINITY` (`src/core/service.c:219`), and it is copied from
+  `watchdog_usec` only when the service is started (`service.c:3674`, main
+  `:3681`).
+- **Input:** a loaded, never started service with `WatchdogSec=30`, and one
+  without `WatchdogSec=`.
+- **Upstream:** `systemctl show -p WatchdogUSec` says `infinity` for both.
+  The manager's own dump of the first says `WatchdogSec: 30s`; once
+  started they would say `30s` and `0` (`service.c:3674` copies
+  `watchdog_usec`, whose default is 0; read in the source, the harness
+  starts nothing). The varlink description of the unit
+  reports `watchdog_usec` (`src/core/varlink-service.c:135`), the
+  configured value; that side is read in the source, not run.
+- **Why it is a bug:** until v245 the property was `bus_property_get_usec`
+  on `watchdog_usec`, the configured value. `4793c31083` (2020-05-26,
+  "service: Display updated WatchdogUSec from sd_notify", fixing #15726)
+  switched it to `service_get_watchdog_usec()` so that a running service
+  shows a `WATCHDOG_USEC=` override; that a service that has not started
+  now shows the initial `USEC_INFINITY` is a side effect the commit message
+  does not mention. The sibling properties `TimeoutStartUSec`,
+  `RuntimeMaxUSec` and the rest report what is configured before the first
+  start (the reproducer's control). `infinity` is also wrong as "no
+  watchdog": that is 0.
+- **Impact:** anything that reads a stopped service's watchdog setting over
+  D-Bus (`systemctl show`, monitoring, configuration checks) gets
+  `infinity` instead of what the unit file says; nothing misbehaves at run
+  time.
+- **Might be intended?** Showing the value in effect for a running service
+  is intended. `infinity` before the first start is not: it is the
+  initializer of a field that the comment in `service.h:172` describes as
+  "the watchdog timeout that was in effect when the unit was started".
+- **Known upstream:** none found for the not-started case. Searched for
+  `WatchdogUSec`, `WatchdogUSec infinity`, `WatchdogUSec never started`,
+  `WatchdogUSec inactive`, `watchdog_original_usec`. Related and closed:
+  https://github.com/systemd/systemd/issues/15726, the request that led to
+  the change.
+- **Reproducer:** `upstream-repro/20-watchdog-usec-before-start.sh`. Route:
+  the small C harness (`harness/user-manager.c`) read with the build's
+  stock `systemctl --user`, plus `systemd --user --test` for what was
+  parsed. Transcripts: `results/20-watchdog-usec-before-start.v263.txt`,
+  `….main-d478e6a6.txt`. On a booted system (not run by us):
+  `printf '[Service]\nExecStart=/bin/sleep 1d\nWatchdogSec=30\n' >
+  /run/systemd/system/wd.service; systemctl daemon-reload; systemctl show
+  -p WatchdogUSec wd.service`.
+- **Candidate fix:** `upstream-repro/patches/20-watchdog-usec-before-start.patch`
+  (report `watchdog_usec` while `watchdog_original_usec` is still the
+  initial value; a stopped service keeps showing the value of its last
+  start, which a fuller fix would also change).
+- **Status:** reproduced; still present on main `d478e6a6fd` (2026-12-20).
+  Low impact. Awaits Cole's review.
 
 ## 21. One argument with a colon makes `systemd-analyze verify` look at none of them
 
