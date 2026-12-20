@@ -63,7 +63,7 @@ fn gen_case(rng: &mut Rng) -> Vec<u8> {
             let reps = [1, 2, 15, 16, 17][rng.below(5)];
             for _ in 0..reps {
                 out.push(b'/');
-                out.extend(std::iter::repeat(b'a').take(comp));
+                out.extend(std::iter::repeat_n(b'a', comp));
             }
         }
         // Path shaped.
