@@ -154,7 +154,7 @@ to install with rustup), then:
 
     VERUS=/path/to/verus tools/verus.sh
 
-It takes about three seconds. A change to the code inside `verus!` must keep this
+It takes about six seconds. A change to the code inside `verus!` must keep this
 passing as well as `cargo test`.
 
 Licence: LGPL-2.1-or-later, see `LICENSE.LGPL2.1` at the repository root.

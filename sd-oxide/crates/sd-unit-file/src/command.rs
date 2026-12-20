@@ -19,11 +19,22 @@
 //! - [`implies_directory`] and [`filename_is_valid`] return exactly their
 //!   specifications.
 //!
+//! - of every result of [`parse_exec`], whatever the words and specifiers
+//!   are (`exec_line_wf()`): no command is without an `argv[0]`
+//!   (systemd.service(5): "the first item becomes the command to execute,
+//!   and the subsequent items the arguments"); a command has at most three
+//!   arguments more than the value has bytes, and a line at most one
+//!   command more; and a line that ended badly was logged about.
+//!
 //! Not proved:
 //!
-//! - what [`parse_exec`] returns. It has no specification of its own; the
+//! - what else [`parse_exec`] returns: which words, in which order. The
 //!   differential test (`tests/settings_differential.rs`) compares it with
 //!   v263;
+//! - that no argument holds a NUL byte, and that the path of a command is
+//!   not empty: both hang on what `words::extract()`, `specifier::printf()`
+//!   and `path::simplify()` return, which their own specifications do not
+//!   say in that form;
 //! - that its loops end for the reason upstream's do. Each is given one
 //!   round per byte of the value plus one, which is more than a loop that
 //!   takes at least a byte per round needs, and stops when that runs out.
@@ -250,7 +261,25 @@ fn next_word(s: &[u8], at: usize, logged: &mut bool) -> (r: Result<Word, ()>)
     }
 }
 
-fn failed(commands: Vec<Command>, ignore: bool) -> ExecLine {
+/// What holds of every command line that was read, for a value of `n`
+/// bytes:
+/// - no command is without arguments: there is an `argv[0]`, as `execve()`
+///   and upstream's `exec_command_dump()` expect;
+/// - a command has at most `n + 3` arguments and a line at most `n + 1`
+///   commands, so the result is no larger than the value warrants;
+/// - a line that did not end well was logged about.
+pub open spec fn exec_line_wf(r: ExecLine, n: int) -> bool {
+    &&& r.commands@.len() <= n + 1
+    &&& forall|k: int| 0 <= k < r.commands@.len() ==> 1 <= (#[trigger] r.commands@[k]).argv@.len() <= n + 3
+    &&& r.end != ExecEnd::Done ==> r.logged
+}
+
+fn failed(commands: Vec<Command>, ignore: bool) -> (r: ExecLine)
+    ensures
+        r.commands == commands,
+        r.logged,
+        r.end != ExecEnd::Done,
+{
     ExecLine { commands, end: if ignore {
         ExecEnd::Ignored
     } else {
@@ -260,7 +289,13 @@ fn failed(commands: Vec<Command>, ignore: bool) -> ExecLine {
 
 /// `config_parse_exec()` for a value that is not empty: the commands of
 /// `rvalue`, for the unit and the manager that `scope` and `facts` describe.
-pub fn parse_exec(rvalue: &[u8], scope: Scope, facts: &Facts) -> ExecLine {
+///
+/// Proved of the result, whatever the words and the specifiers are: see
+/// `exec_line_wf()`.
+pub fn parse_exec(rvalue: &[u8], scope: Scope, facts: &Facts) -> (r: ExecLine)
+    ensures
+        exec_line_wf(r, rvalue@.len() as int),
+{
     let mut commands: Vec<Command> = Vec::new();
     let mut logged = false;
     let mut p: Option<usize> = Some(0);
@@ -268,6 +303,9 @@ pub fn parse_exec(rvalue: &[u8], scope: Scope, facts: &Facts) -> ExecLine {
     loop
         invariant
             p matches Some(i) ==> i <= rvalue.len(),
+            commands@.len() + fuel <= rvalue@.len(),
+            forall|k: int|
+                0 <= k < commands@.len() ==> 1 <= (#[trigger] commands@[k]).argv@.len() <= rvalue@.len() + 3,
         decreases fuel,
     {
         let at = match p {
@@ -336,8 +374,16 @@ pub fn parse_exec(rvalue: &[u8], scope: Scope, facts: &Facts) -> ExecLine {
             }
             let mut inner = rvalue.len();
             loop
+                invariant_except_break
+                    args@.len() + inner <= rvalue@.len() + 2,
                 invariant
                     p matches Some(i) ==> i <= rvalue.len(),
+                    commands@.len() + fuel <= rvalue@.len(),
+                    forall|k: int|
+                        0 <= k < commands@.len() ==> 1 <= (#[trigger] commands@[k]).argv@.len() <= rvalue@.len()
+                            + 3,
+                ensures
+                    args@.len() <= rvalue@.len() + 3,
                 decreases inner,
             {
                 let i = match p {

@@ -360,3 +360,53 @@ entries at the end.
   whose name has a colon cannot be verified by name at all, and the message
   does not say which argument it is about.
 - **Status:** confirmed against 263.
+
+## 22. Booleans: `y`, `n`, `t` and `f` are accepted and not documented
+
+- **Where:** `src/basic/parse-util.c`, `parse_boolean()`, against
+  `man/systemd.syntax.xml`, "Boolean arguments used in configuration files
+  can be written in various formats": it names `1`, `yes`, `true`, `on` and
+  `0`, `no`, `false`, `off`. v263.
+- **Input:** `RemainAfterExit=T`, `GuessMainPID=F`, `PrivateNetwork=Y`,
+  `NoNewPrivileges=oN`.
+- **Upstream:** all four are taken (yes, no, yes, yes): the code also knows
+  `y`, `t`, `n` and `f`, and compares without regard to case, which the page
+  does not say either.
+- **Expected:** the page lists what is accepted, or says the list is not
+  complete.
+- **Status:** confirmed against 263. Documentation only; in `parse.rs` the
+  set of words is proved (`parse_boolean_spec()`, `lemma_boolean_case()`).
+
+## 23. Sizes: `P`, `E`, `B`, fractions and sums are accepted where the pages name `K`, `M`, `G`, `T`
+
+- **Where:** `src/basic/parse-util.c`, `parse_size()`, as
+  `config_parse_memory_limit()` uses it, against
+  `man/systemd.resource-control.xml`, `MemoryMin=` to `MemoryZSwapMax=`: "If
+  the value is suffixed with K, M, G or T, the specified memory size is
+  parsed as Kilobytes, Megabytes, Gigabytes, or Terabytes (with the base
+  1024)". (`man/systemd.exec.xml` does name P and E for `Limit*=`.) v263.
+- **Input:** `MemoryMax=1P`, `MemoryMin=2B`, `MemoryLow=1.5G`,
+  `MemoryHigh=1G 512M`, `MemorySwapMax=512M 1G`.
+- **Upstream:** 1125899906842624, 2, 1610612736 and 1610612736; the last is
+  refused with "Invalid argument", because the suffixes of a sum must come in
+  falling order. None of this is in the page.
+- **Expected:** the page describes the syntax `parse_size()` takes, as
+  `systemd.time(7)` does for time spans.
+- **Status:** confirmed against 263. Documentation only.
+
+## 24. Time spans: fractions, `µs` (U+00B5) and the `INT64_MAX` limit are not in `systemd.time(7)`
+
+- **Where:** `src/basic/time-util.c`, `parse_time()` and
+  `extract_multiplier()`, against `man/systemd.time.xml`, "Parsing Time
+  Spans". v263.
+- **Input:** `RestartSec=1.5h`; `RuntimeMaxSec=3µs` with the micro sign
+  U+00B5 (the page writes `μs` with the Greek letter U+03BC, the code takes
+  both); `TimeoutStartSec=9223372036854775808us`.
+- **Upstream:** 1h 30min; 3us; and "Numerical result out of range" for the
+  third, which is 2^63 microseconds, half of what the 64 bit result could
+  hold: the number is read with `strtoll()`. The page mentions neither
+  decimal fractions nor the second spelling nor a limit, and `infinity` is
+  described with the single settings only.
+- **Expected:** the page names fractions and `infinity`; the limit is
+  probably fine as it is, a number that large having no use.
+- **Status:** confirmed against 263. Documentation only.

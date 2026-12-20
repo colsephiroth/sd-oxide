@@ -50,8 +50,49 @@
 //! - [`exec_separator`] and [`condition_prefix`] return exactly their
 //!   specifications.
 //!
+//! Those specifications follow the C code step by step. Beside them stand
+//! properties that say what is true of the results, taken from the manual
+//! pages where they say something (`man/systemd.syntax.xml`,
+//! `man/systemd.time.xml`, `man/systemd.resource-control.xml`,
+//! `man/systemd.service.xml`) and proved of the specifications:
+//!
+//! - booleans (systemd.syntax(7)): a word that is taken has one to five
+//!   bytes and starts with one of `1 0 y n t f o`, so nothing is skipped or
+//!   trimmed; and case never matters (`lemma_boolean_length`,
+//!   `lemma_boolean_first_byte`, `lemma_boolean_case`). The page names
+//!   eight words, the code takes twelve (docs/upstream-issues.md, 22);
+//! - time spans (systemd.time(7), "the values are added up"): what a
+//!   successful parse returns is at least what the terms before came to and
+//!   less than `USEC_INFINITY`, so the word `infinity` is the only way to
+//!   infinity and nothing wraps around (`lemma_terms_bounds`,
+//!   `lemma_time_infinity`); and a plain number N is exactly N units, or
+//!   `-ERANGE` (`lemma_time_plain_number`; "a stand-alone number specifies
+//!   a time in seconds");
+//! - sizes (systemd.resource-control(5), "with the base 1024"): digits with
+//!   one suffix, or none, are the number times the suffix's factor exactly
+//!   when that fits 64 bits, and `-ERANGE` when it does not
+//!   (`lemma_size_plain`);
+//! - command prefixes (systemd.service(5), "Special executable prefixes"):
+//!   only prefix characters are taken, at most six, one per prefix that is
+//!   set; `+`, `!` and `!!` exclude each other; where the rest still starts
+//!   with a prefix character it is a repeated or excluded one
+//!   (`lemma_exec_prefix`); and the prefixes of a state, written out and
+//!   followed by a path, are read back as that state
+//!   (`lemma_exec_prefix_round_trip`);
+//! - conditions and separators: the parameter starts within the value
+//!   after at most `|` and `!` in that order (`lemma_condition_prefix`); a
+//!   separator is only found where the bytes `;` or `\;` are
+//!   (`lemma_exec_separator`).
+//!
 //! Not proved:
 //!
+//! - that a time span with several terms, or with a fraction, is the sum of
+//!   its terms' values, other than through `terms_spec()` itself; that
+//!   `format_timespan()` (in `settings.rs`, not verified) and `parse_time()`
+//!   are inverses; that the prefixes may come in any order, as the manual
+//!   page says, with the same result;
+//! - sizes with a fraction or a sign: there upstream does wrap around
+//!   (docs/upstream-issues.md, 17 and 18), and the specification says so;
 //! - `fraction()`, the floating point computation of `parse_size()`'s
 //!   fraction. It is plain Rust outside the proofs (`external_body`); the
 //!   specification only names its result;
@@ -1777,6 +1818,583 @@ pub fn condition_prefix(s: &[u8], blanks: bool) -> (r: (bool, bool, usize))
         i + 1
     };
     (trigger, negate, j)
+}
+
+// ---------------------------------------------------------------------------
+// Properties. What follows does not say how the parsers work but what is
+// true of their results; each lemma is about a specification above, which
+// the parser next to it is proved to return.
+// ---------------------------------------------------------------------------
+/// Booleans: a word that is taken has one to five bytes.
+pub proof fn lemma_boolean_length(s: Seq<u8>)
+    ensures
+        parse_boolean_spec(s).is_some() ==> 1 <= s.len() <= 5,
+{
+}
+
+proof fn lemma_eq_nocase_same(s: Seq<u8>, t: Seq<u8>, lit: Seq<u8>)
+    requires
+        s.len() == t.len(),
+        forall|i: int| 0 <= i < s.len() ==> lower_spec(s[i]) == lower_spec(t[i]),
+    ensures
+        eq_nocase_spec(s, lit) == eq_nocase_spec(t, lit),
+{
+}
+
+/// Booleans: ASCII case makes no difference. Two words that are the same
+/// once upper case letters are lowered are read the same.
+pub proof fn lemma_boolean_case(s: Seq<u8>, t: Seq<u8>)
+    requires
+        s.len() == t.len(),
+        forall|i: int| 0 <= i < s.len() ==> lower_spec(s[i]) == lower_spec(t[i]),
+    ensures
+        parse_boolean_spec(s) == parse_boolean_spec(t),
+{
+    lemma_eq_nocase_same(s, t, seq![b'1']);
+    lemma_eq_nocase_same(s, t, seq![b'y', b'e', b's']);
+    lemma_eq_nocase_same(s, t, seq![b'y']);
+    lemma_eq_nocase_same(s, t, seq![b't', b'r', b'u', b'e']);
+    lemma_eq_nocase_same(s, t, seq![b't']);
+    lemma_eq_nocase_same(s, t, seq![b'o', b'n']);
+    lemma_eq_nocase_same(s, t, seq![b'0']);
+    lemma_eq_nocase_same(s, t, seq![b'n', b'o']);
+    lemma_eq_nocase_same(s, t, seq![b'n']);
+    lemma_eq_nocase_same(s, t, seq![b'f', b'a', b'l', b's', b'e']);
+    lemma_eq_nocase_same(s, t, seq![b'f']);
+    lemma_eq_nocase_same(s, t, seq![b'o', b'f', b'f']);
+}
+
+/// Booleans: nothing but the listed words. A word that is taken starts
+/// with one of `1 0 y n t f o`, in either case, so white space around a
+/// word is not skipped; and a word for "yes" does not start like one for
+/// "no" unless it is `on`.
+pub proof fn lemma_boolean_first_byte(s: Seq<u8>)
+    ensures
+        parse_boolean_spec(s).is_some() ==> {
+            let c = lower_spec(s[0]);
+            c == b'1' || c == b'0' || c == b'y' || c == b'n' || c == b't' || c == b'f' || c == b'o'
+        },
+        parse_boolean_spec(s) == Some(true) ==> lower_spec(s[0]) != b'0' && lower_spec(s[0]) != b'n' && lower_spec(
+            s[0],
+        ) != b'f',
+        parse_boolean_spec(s) == Some(false) ==> lower_spec(s[0]) != b'1' && lower_spec(s[0]) != b'y'
+            && lower_spec(s[0]) != b't',
+{
+    lemma_eq_nocase_first(s, seq![b'1']);
+    lemma_eq_nocase_first(s, seq![b'y', b'e', b's']);
+    lemma_eq_nocase_first(s, seq![b'y']);
+    lemma_eq_nocase_first(s, seq![b't', b'r', b'u', b'e']);
+    lemma_eq_nocase_first(s, seq![b't']);
+    lemma_eq_nocase_first(s, seq![b'o', b'n']);
+    lemma_eq_nocase_first(s, seq![b'0']);
+    lemma_eq_nocase_first(s, seq![b'n', b'o']);
+    lemma_eq_nocase_first(s, seq![b'n']);
+    lemma_eq_nocase_first(s, seq![b'f', b'a', b'l', b's', b'e']);
+    lemma_eq_nocase_first(s, seq![b'f']);
+    lemma_eq_nocase_first(s, seq![b'o', b'f', b'f']);
+}
+
+proof fn lemma_eq_nocase_first(s: Seq<u8>, lit: Seq<u8>)
+    requires
+        lit.len() > 0,
+    ensures
+        eq_nocase_spec(s, lit) ==> lower_spec(s[0]) == lit[0],
+{
+}
+
+/// Time spans: a unit is worth at least a microsecond, and at the end of
+/// the string there is none.
+proof fn lemma_multiplier(s: Seq<u8>, p: int, unit: int)
+    requires
+        unit >= 1,
+    ensures
+        multiplier_spec(s, p, unit).1 >= 1,
+        p >= s.len() ==> multiplier_spec(s, p, unit) == (p, unit),
+{
+    reveal(multiplier_spec);
+}
+
+proof fn lemma_fraction_bounds(s: Seq<u8>, b: int, end: int, m: int, usec: int)
+    requires
+        m >= 0,
+        0 <= usec < u64::MAX,
+        forall|j: int| b <= j < end && 0 <= j < s.len() ==> s[j] >= b'0',
+    ensures
+        fraction_sum_spec(s, b, end, m, usec) matches Ok(v) ==> usec <= v < u64::MAX,
+    decreases end - b,
+{
+    if b >= end || b < 0 || b >= s.len() {
+    } else {
+        let d = (s[b] - b'0') as int;
+        let k = d * m;
+        assert(k >= 0) by (nonlinear_arith)
+            requires
+                d >= 0,
+                m >= 0,
+                k == d * m,
+        ;
+        if k < u64::MAX - usec {
+            lemma_fraction_bounds(s, b + 1, end, m / 10, usec + k);
+        }
+    }
+}
+
+proof fn lemma_digits_end_digits(s: Seq<u8>, i: int, base: int)
+    requires
+        0 <= i,
+    ensures
+        i <= digits_end(s, i, base),
+        digits_end(s, i, base) <= s.len() || digits_end(s, i, base) == i,
+        forall|j: int| i <= j < digits_end(s, i, base) ==> digit_spec(#[trigger] s[j]) < base,
+    decreases s.len() - i,
+{
+    if i < s.len() && digit_spec(s[i]) < base {
+        lemma_digits_end_digits(s, i + 1, base);
+    }
+}
+
+/// Time spans: the terms only add up. What a successful parse returns is
+/// at least what the terms before came to, and less than infinity.
+pub proof fn lemma_terms_bounds(s: Seq<u8>, p0: int, usec: int, something: bool, unit: int)
+    requires
+        unit >= 1,
+        0 <= usec < u64::MAX,
+        0 <= p0,
+    ensures
+        terms_spec(s, p0, usec, something, unit) matches Ok(v) ==> usec <= v < u64::MAX,
+    decreases s.len() - p0,
+{
+    let p = skip_blank(s, p0);
+    if p >= s.len() || p < 0 {
+    } else if s[p] == b'-' {
+    } else {
+        let (d, b, negative) = scan_spec(s, p, 10);
+        let de = digits_end(s, d, 10);
+        let l = digits_value(s, d, de, 10);
+        lemma_digits_value_nonneg(s, d, de, 10);
+        let e = if de == d {
+            p
+        } else {
+            de
+        };
+        let dot = e < s.len() && s[e] == b'.';
+        let p1 = if dot {
+            digits_end(s, e + 1, 10)
+        } else {
+            e
+        };
+        let (next, mult) = multiplier_spec(s, skip_blank(s, p1), unit);
+        lemma_multiplier(s, skip_blank(s, p1), unit);
+        if l > i64::MAX || (negative && l > 0) {
+        } else if !dot && e == p {
+        } else if next == p1 && next < s.len() {
+        } else if l >= u64::MAX as int / mult {
+        } else if l * mult >= u64::MAX - usec {
+        } else {
+            assert(l * mult >= 0) by (nonlinear_arith)
+                requires
+                    l >= 0,
+                    mult >= 1,
+            ;
+            if dot {
+                if e + 1 >= 0 {
+                    lemma_digits_end_digits(s, e + 1, 10);
+                }
+                lemma_fraction_bounds(s, e + 1, p1, mult / 10, usec + l * mult);
+            }
+            let sum = if dot {
+                fraction_sum_spec(s, e + 1, p1, mult / 10, usec + l * mult)
+            } else {
+                Ok(usec + l * mult)
+            };
+            match sum {
+                Err(_) => {},
+                Ok(u) => {
+                    if dot && p1 == e + 1 {
+                    } else if p0 < next <= s.len() {
+                        lemma_terms_bounds(s, next, u, true, unit);
+                    }
+                },
+            }
+        }
+    }
+}
+
+proof fn lemma_skip_blank_from(s: Seq<u8>, i: int)
+    requires
+        0 <= i,
+    ensures
+        i <= skip_blank(s, i),
+        i <= s.len() ==> skip_blank(s, i) <= s.len(),
+        i < s.len() && !blank_spec(s[i]) ==> skip_blank(s, i) == i,
+        i >= s.len() ==> skip_blank(s, i) == i,
+    decreases s.len() - i,
+{
+    if i < s.len() && blank_spec(s[i]) {
+        lemma_skip_blank_from(s, i + 1);
+    }
+}
+
+proof fn lemma_skip_space_from(s: Seq<u8>, i: int)
+    requires
+        0 <= i,
+    ensures
+        i < s.len() && !space_spec(s[i]) ==> skip_space(s, i) == i,
+        i >= s.len() ==> skip_space(s, i) == i,
+{
+}
+
+/// Time spans: the word `infinity` is the only way to infinity. Whatever
+/// else parses gives a finite number of microseconds, however large its
+/// numbers are; too large is `-ERANGE`, never a wrapped value and never
+/// `USEC_INFINITY`.
+pub proof fn lemma_time_infinity(s: Seq<u8>, unit: int)
+    requires
+        unit >= 1,
+    ensures
+        time_spec(s, unit) matches Ok(v) ==> 0 <= v <= u64::MAX,
+        time_spec(s, unit) == Ok::<int, i32>(u64::MAX as int) ==> has_prefix(
+            s,
+            skip_blank(s, 0),
+            seq![b'i', b'n', b'f', b'i', b'n', b'i', b't', b'y'],
+        ),
+{
+    lemma_skip_blank_from(s, 0);
+    lemma_terms_bounds(s, skip_blank(s, 0), 0, false, unit);
+}
+
+/// The first `n` bytes of `s` are decimal digits, and there is one at least.
+pub open spec fn all_digits(s: Seq<u8>, n: int) -> bool {
+    1 <= n <= s.len() && forall|j: int| 0 <= j < n ==> b'0' <= #[trigger] s[j] <= b'9'
+}
+
+/// Time spans: a plain decimal number N is N units, exactly. It is
+/// refused with `-ERANGE`, and not wrapped around, when N is at or beyond
+/// the largest multiple of the unit that 64 bits hold (or beyond
+/// `INT64_MAX`, which upstream's `strtoll()` cannot read).
+pub proof fn lemma_time_plain_number(s: Seq<u8>, unit: int)
+    requires
+        1 <= unit <= u64::MAX,
+        all_digits(s, s.len() as int),
+    ensures
+        ({
+            let n = digits_value(s, 0, s.len() as int, 10);
+            &&& time_spec(s, unit) == if n <= i64::MAX && n < u64::MAX as int / unit {
+                Ok::<int, i32>(n * unit)
+            } else {
+                Err::<int, i32>(ERANGE)
+            }
+            &&& n < u64::MAX as int / unit ==> n * unit < u64::MAX
+        }),
+{
+    let len = s.len() as int;
+    let n = digits_value(s, 0, len, 10);
+    lemma_digits_value_nonneg(s, 0, len, 10);
+    lemma_skip_blank_from(s, 0);
+    lemma_skip_blank_from(s, len);
+    lemma_skip_space_from(s, 0);
+    lemma_digits_end(s, 0, len, 10);
+    lemma_multiplier(s, len, unit);
+    assert(!has_prefix(s, 0, seq![b'i', b'n', b'f', b'i', b'n', b'i', b't', b'y'])) by {
+        if has_prefix(s, 0, seq![b'i', b'n', b'f', b'i', b'n', b'i', b't', b'y']) {
+            assert(s[0int + 0] == seq![b'i', b'n', b'f', b'i', b'n', b'i', b't', b'y'][0]);
+        }
+    }
+    assert(scan_spec(s, 0, 10) == (0int, 10int, false));
+    if n < u64::MAX as int / unit {
+        let q = u64::MAX as int / unit;
+        assert((n + 1) * unit <= u64::MAX) by (nonlinear_arith)
+            requires
+                unit >= 1,
+                0 <= n < q,
+                q == u64::MAX as int / unit,
+        ;
+        assert(n * unit < u64::MAX) by (nonlinear_arith)
+            requires
+                (n + 1) * unit <= u64::MAX,
+                unit >= 1,
+        ;
+        assert(terms_spec(s, len, n * unit, true, unit) == Ok::<int, i32>(n * unit));
+    }
+}
+
+/// Sizes: digits and one suffix are the number times the suffix's factor,
+/// exactly, when that fits 64 bits, and `-ERANGE` when it does not. There
+/// is no wrapping around. (`i` is the suffix: 0 to 6 for `E P T G M K B`,
+/// 7 for none.)
+pub proof fn lemma_size_plain(s: Seq<u8>, k: int, i: int, iec: bool)
+    requires
+        all_digits(s, k),
+        0 <= i <= 7,
+        i == 7 ==> s.len() == k,
+        i < 7 ==> s.len() == k + 1 && s[k] == suffix_letter(i),
+    ensures
+        ({
+            let n = digits_value(s, 0, k, 10);
+            let factor = factor_spec(i, iec) as int;
+            size_spec(s, iec) == if n * factor <= u64::MAX {
+                Ok::<int, i32>(n * factor)
+            } else {
+                Err::<int, i32>(ERANGE)
+            }
+        }),
+{
+    let n = digits_value(s, 0, k, 10);
+    let factor = factor_spec(i, iec) as int;
+    lemma_digits_value_nonneg(s, 0, k, 10);
+    lemma_skip_blank_from(s, 0);
+    lemma_skip_blank_from(s, k);
+    lemma_skip_space_from(s, 0);
+    lemma_digits_end(s, 0, k, 10);
+    assert(scan_spec(s, 0, 10) == (0int, 10int, false));
+    reveal_with_fuel(suffix_spec, 9);
+    assert(suffix_spec(s, k, 0) == Some((i, if i == 7 { 0int } else { 1int })));
+    assert(factor >= 1);
+    if n <= u64::MAX {
+        let q = u64::MAX as int / factor;
+        if n <= q {
+            assert(n * factor <= u64::MAX) by (nonlinear_arith)
+                requires
+                    0 <= n <= q,
+                    q == u64::MAX as int / factor,
+                    factor >= 1,
+            ;
+            assert((n as u64).wrapping_mul(factor as u64) == n * factor);
+        } else {
+            assert(n * factor > u64::MAX) by (nonlinear_arith)
+                requires
+                    n > q,
+                    q == u64::MAX as int / factor,
+                    factor >= 1,
+            ;
+        }
+    } else {
+        assert(n * factor > u64::MAX) by (nonlinear_arith)
+            requires
+                n > u64::MAX,
+                factor >= 1,
+        ;
+    }
+}
+
+/// How many prefix characters a state stands for: each of `-@:|` counts
+/// once, `+` or `!` once, the retired `!!` twice.
+pub open spec fn exec_prefix_count(st: ExecPrefix) -> int {
+    (if st.ignore_failure { 1int } else { 0 }) + (if st.separate_argv0 { 1int } else { 0 }) + (if st.no_env_expand { 1int } else { 0 }) + (if st.via_shell { 1int } else { 0 }) + (if st.ambient_hack { 2int } else if st.fully_privileged || st.no_setuid { 1 } else { 0 })
+}
+
+/// `+`, `!` and `!!` exclude each other.
+pub open spec fn exec_prefix_consistent(st: ExecPrefix) -> bool {
+    !(st.fully_privileged && st.no_setuid) && !(st.ambient_hack && (st.fully_privileged || st.no_setuid))
+}
+
+pub open spec fn exec_prefix_char(c: u8) -> bool {
+    c == b'-' || c == b'@' || c == b':' || c == b'|' || c == b'+' || c == b'!'
+}
+
+pub open spec fn exec_prefix_none() -> ExecPrefix {
+    ExecPrefix {
+        len: 0,
+        ignore_failure: false,
+        separate_argv0: false,
+        no_env_expand: false,
+        via_shell: false,
+        fully_privileged: false,
+        no_setuid: false,
+        ambient_hack: false,
+    }
+}
+
+proof fn lemma_exec_prefix_from(s: Seq<u8>, i: int, st: ExecPrefix)
+    requires
+        0 <= i <= s.len(),
+        exec_prefix_consistent(st),
+    ensures
+        ({
+            let (j, end) = exec_prefix_from(s, i, st);
+            &&& i <= j <= s.len()
+            &&& j - i == exec_prefix_count(end) - exec_prefix_count(st)
+            &&& exec_prefix_consistent(end)
+            &&& end.len == st.len
+            &&& forall|k: int| i <= k < j ==> exec_prefix_char(#[trigger] s[k])
+            &&& j < s.len() ==> exec_prefix_step(s[j], end).is_none()
+        }),
+    decreases s.len() - i,
+{
+    if i < s.len() {
+        match exec_prefix_step(s[i], st) {
+            Some(next) => {
+                lemma_exec_prefix_from(s, i + 1, next);
+            },
+            None => {},
+        }
+    }
+}
+
+/// Command prefixes: what is taken off the front of a command are prefix
+/// characters and nothing else, at most six of them, one for every prefix
+/// that is set (two for `!!`), so none is set twice; `+`, `!` and `!!`
+/// never come together; and where the rest starts with a prefix character
+/// at all, it is one that is set already or excluded by one that is.
+pub proof fn lemma_exec_prefix(s: Seq<u8>)
+    ensures
+        ({
+            let (j, st) = exec_prefix_spec(s);
+            &&& 0 <= j <= s.len()
+            &&& j == exec_prefix_count(st)
+            &&& j <= 6
+            &&& exec_prefix_consistent(st)
+            &&& forall|k: int| 0 <= k < j ==> exec_prefix_char(#[trigger] s[k])
+            &&& j < s.len() ==> exec_prefix_step(s[j], st).is_none()
+        }),
+{
+    lemma_exec_prefix_from(s, 0, exec_prefix_none());
+}
+
+/// A prefix character, or none, as a string.
+pub open spec fn opt_char(b: bool, c: u8) -> Seq<u8> {
+    if b {
+        seq![c]
+    } else {
+        Seq::empty()
+    }
+}
+
+/// `+`, `!` or `!!`, or nothing.
+pub open spec fn exec_privilege_string(st: ExecPrefix) -> Seq<u8> {
+    if st.ambient_hack {
+        seq![b'!', b'!']
+    } else if st.fully_privileged {
+        seq![b'+']
+    } else if st.no_setuid {
+        seq![b'!']
+    } else {
+        Seq::empty()
+    }
+}
+
+/// The prefixes of `st` written out in the order `-@:|` and then `+`, `!`
+/// or `!!`.
+pub open spec fn exec_prefix_string(st: ExecPrefix) -> Seq<u8> {
+    opt_char(st.ignore_failure, b'-') + opt_char(st.separate_argv0, b'@') + opt_char(st.no_env_expand, b':')
+        + opt_char(st.via_shell, b'|') + exec_privilege_string(st)
+}
+
+proof fn lemma_exec_prefix_opt(s: Seq<u8>, i: int, b: bool, c: u8, st: ExecPrefix, next: ExecPrefix)
+    requires
+        0 <= i,
+        b ==> i < s.len() && s[i] == c && exec_prefix_step(c, st) == Some(next),
+        !b ==> next == st,
+    ensures
+        exec_prefix_from(s, i, st) == exec_prefix_from(s, i + opt_char(b, c).len(), next),
+{
+}
+
+/// Command prefixes: reading back what was written. The prefixes of a
+/// consistent state, written out and followed by anything that does not
+/// start with a prefix character, are read as that state and that length.
+pub proof fn lemma_exec_prefix_round_trip(st: ExecPrefix, rest: Seq<u8>)
+    requires
+        exec_prefix_consistent(st),
+        st.len == 0,
+        rest.len() == 0 || !exec_prefix_char(rest[0]),
+    ensures
+        exec_prefix_spec(exec_prefix_string(st) + rest) == (exec_prefix_string(st).len() as int, st),
+{
+    let a = opt_char(st.ignore_failure, b'-');
+    let b = opt_char(st.separate_argv0, b'@');
+    let c = opt_char(st.no_env_expand, b':');
+    let d = opt_char(st.via_shell, b'|');
+    let e = exec_privilege_string(st);
+    let s = exec_prefix_string(st) + rest;
+    let s0 = exec_prefix_none();
+    let s1 = ExecPrefix { ignore_failure: st.ignore_failure, ..s0 };
+    let s2 = ExecPrefix { separate_argv0: st.separate_argv0, ..s1 };
+    let s3 = ExecPrefix { no_env_expand: st.no_env_expand, ..s2 };
+    let s4 = ExecPrefix { via_shell: st.via_shell, ..s3 };
+    let i1 = a.len() as int;
+    let i2 = i1 + b.len();
+    let i3 = i2 + c.len();
+    let i4 = i3 + d.len();
+    let i5 = i4 + e.len();
+    assert(s.len() == i5 + rest.len());
+    assert(forall|k: int| 0 <= k < i1 ==> s[k] == a[k]);
+    assert(forall|k: int| 0 <= k < b.len() ==> s[i1 + k] == b[k]);
+    assert(forall|k: int| 0 <= k < c.len() ==> s[i2 + k] == c[k]);
+    assert(forall|k: int| 0 <= k < d.len() ==> s[i3 + k] == d[k]);
+    assert(forall|k: int| 0 <= k < e.len() ==> s[i4 + k] == e[k]);
+    assert(forall|k: int| 0 <= k < rest.len() ==> s[i5 + k] == rest[k]);
+    if st.ignore_failure {
+        assert(s[0] == a[0]);
+    }
+    if st.separate_argv0 {
+        assert(s[i1 + 0int] == b[0]);
+    }
+    if st.no_env_expand {
+        assert(s[i2 + 0int] == c[0]);
+    }
+    if st.via_shell {
+        assert(s[i3 + 0int] == d[0]);
+    }
+    lemma_exec_prefix_opt(s, 0, st.ignore_failure, b'-', s0, s1);
+    lemma_exec_prefix_opt(s, i1, st.separate_argv0, b'@', s1, s2);
+    lemma_exec_prefix_opt(s, i2, st.no_env_expand, b':', s2, s3);
+    lemma_exec_prefix_opt(s, i3, st.via_shell, b'|', s3, s4);
+    assert(exec_prefix_spec(s) == exec_prefix_from(s, i4, s4));
+    if st.ambient_hack {
+        let s5 = ExecPrefix { no_setuid: true, ..s4 };
+        assert(s[i4 + 0int] == e[0] && s[i4 + 1] == e[1]);
+        lemma_exec_prefix_opt(s, i4, true, b'!', s4, s5);
+        lemma_exec_prefix_opt(s, i4 + 1, true, b'!', s5, st);
+    } else if st.fully_privileged {
+        assert(s[i4 + 0int] == e[0]);
+        lemma_exec_prefix_opt(s, i4, true, b'+', s4, st);
+    } else if st.no_setuid {
+        assert(s[i4 + 0int] == e[0]);
+        lemma_exec_prefix_opt(s, i4, true, b'!', s4, st);
+    } else {
+        assert(s4 == st);
+    }
+    assert(exec_prefix_spec(s) == exec_prefix_from(s, i5, st));
+    if i5 < s.len() {
+        assert(s[i5 + 0int] == rest[0]);
+        assert(exec_prefix_step(s[i5], st).is_none());
+    }
+}
+
+/// Conditions: the parameter starts within the value, after at most a `|`
+/// and a `!` in that order; without either, it is the whole value.
+pub proof fn lemma_condition_prefix(s: Seq<u8>, blanks: bool)
+    ensures
+        ({
+            let (trigger, negate, j) = condition_prefix_spec(s, blanks);
+            &&& 0 <= j <= s.len()
+            &&& !trigger && !negate ==> j == 0
+            &&& trigger ==> s[0] == b'|'
+            &&& !blanks ==> j == (if trigger { 1int } else { 0 }) + (if negate { 1int } else { 0 })
+            &&& !blanks && negate ==> s[j - 1] == b'!'
+        }),
+{
+    lemma_skip_blank_from(s, 1);
+    let trigger = s.len() > 0 && s[0] == b'|';
+    let i = if !trigger {
+        0
+    } else if blanks {
+        skip_blank(s, 1)
+    } else {
+        1
+    };
+    lemma_skip_blank_from(s, i + 1);
+}
+
+/// Separators: a `;` or `\;` counts only where the value has those bytes,
+/// and nothing that starts otherwise is taken for one.
+pub proof fn lemma_exec_separator(s: Seq<u8>, p: int)
+    ensures
+        exec_separator_spec(s, p) == Separator::Semicolon ==> s[p] == b';',
+        exec_separator_spec(s, p) == Separator::Escaped ==> s[p] == b'\\' && s[p + 1] == b';',
+        0 <= p < s.len() && s[p] != b';' && s[p] != b'\\' ==> exec_separator_spec(s, p) == Separator::No,
+{
 }
 
 } // verus!
