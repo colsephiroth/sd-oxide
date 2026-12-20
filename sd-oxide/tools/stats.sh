@@ -12,7 +12,7 @@
 #   SD_ORACLE_ESCAPE  systemd-escape to compare against (default: from $PATH)
 #   SD_ORACLE_CASES   cases per escape mode (default 5000)
 #   SD_REF            checkout of upstream systemd, for its unit corpora
-#                     (default: ./ref/systemd-v263, skipped if missing)
+#                     (default: the repository root, which is upstream at v263)
 set -u
 cd "$(dirname "$0")/.." || exit 1
 history=stats/history.jsonl
@@ -25,7 +25,7 @@ fi
 
 export SD_ORACLE_ESCAPE="${SD_ORACLE_ESCAPE:-systemd-escape}"
 export SD_ORACLE_CASES="${SD_ORACLE_CASES:-5000}"
-ref="${SD_REF:-ref/systemd-v263}"
+ref="${SD_REF:-..}"
 
 commit=$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 [ -n "$(git status --porcelain 2>/dev/null)" ] && commit="$commit-dirty"
@@ -68,7 +68,7 @@ lex_corpus() { # name, file list on stdin (NUL separated)
 
 [ -d /usr/lib/systemd/system ] && unit_files /usr/lib/systemd/system | lex_corpus "distro-units $host_os"
 if [ -d "$ref" ]; then
-    tag=$(git -C "$ref" describe --tags 2>/dev/null || echo unknown)
+    tag=$(cat "$ref/meson.version" 2>/dev/null || echo unknown); tag="v$tag"
     unit_files "$ref/units" "$ref/test" | lex_corpus "upstream-units-and-tests $tag"
     find "$ref/test/fuzz/fuzz-unit-file" -type f -print0 | lex_corpus "upstream-fuzz-unit-file $tag"
 fi

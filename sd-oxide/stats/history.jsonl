@@ -3,3 +3,7 @@
 {"time":"2026-12-20T10:00:07Z","commit":"08d73254d0d1-dirty","kind":"lex","corpus":"upstream-units-and-tests v263","oracle":"none","files":862,"entries":5895,"warnings":1007,"rejected":2,"unreadable":0}
 {"time":"2026-12-20T10:00:07Z","commit":"08d73254d0d1-dirty","kind":"lex","corpus":"upstream-fuzz-unit-file v263","oracle":"none","files":32,"entries":584,"warnings":1182,"rejected":5,"unreadable":0}
 {"time":"2026-12-20T10:00:16Z","commit":"08d73254d0d1-dirty","kind":"escape-diff","corpus":"generated seed=default","oracle":"systemd 255","cases":20000,"differences":153}
+{"time":"2026-12-20T10:04:33Z","commit":"85a6e7ecab37-dirty","kind":"escape-diff","corpus":"generated seed=default","oracle":"systemd 263","cases":20000,"differences":0}
+{"time":"2026-12-20T10:04:33Z","commit":"85a6e7ecab37-dirty","kind":"lex","corpus":"distro-units ubuntu-24.04","oracle":"none","files":319,"entries":3371,"warnings":0,"rejected":0,"unreadable":0}
+{"time":"2026-12-20T10:04:33Z","commit":"85a6e7ecab37-dirty","kind":"lex","corpus":"upstream-units-and-tests v263","oracle":"none","files":862,"entries":5895,"warnings":1007,"rejected":2,"unreadable":0}
+{"time":"2026-12-20T10:04:33Z","commit":"85a6e7ecab37-dirty","kind":"lex","corpus":"upstream-fuzz-unit-file v263","oracle":"none","files":32,"entries":584,"warnings":1182,"rejected":5,"unreadable":0}
