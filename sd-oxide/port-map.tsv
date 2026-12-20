@@ -4415,7 +4415,7 @@ src/core/load-fragment.c	parse_crash_chvt	14	not-started
 src/core/load-fragment.c	parse_socket_protocol	11	not-started
 src/core/load-fragment.c	patch_var_run	21	not-started
 src/core/load-fragment.c	unit_dump_config_items	131	not-started
-src/core/load-fragment.c	unit_is_likely_recursive_template_dependency	20	partial	sd_unit_file::settings::Loader::likely_recursive_template_dependency
+src/core/load-fragment.c	unit_is_likely_recursive_template_dependency	20	tested	sd_unit_file::settings::Loader::likely_recursive_template_dependency	settings_differential
 src/core/load-fragment.c	unit_load_fragment	106	not-started
 src/core/luo.c	luo_read_mapping	20	not-started
 src/core/luo.c	luo_session_finishp	6	not-started
