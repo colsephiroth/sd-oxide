@@ -19,7 +19,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 
 core=$(cd "$build" && echo src/core/libsystemd-core-*.so)
 shared=$(cd "$build" && echo src/shared/libsystemd-shared-*.so)
-ninja -C "$build" "$core" "$shared"
+# SD_ORACLE_NO_NINJA=1 links against the libraries as they are. Without it,
+# ninja relinks them when the version stamp is stale, under the feet of
+# whatever else is running binaries from BUILD_DIR.
+[ -n "${SD_ORACLE_NO_NINJA:-}" ] || ninja -C "$build" "$core" "$shared"
 
 # The compile command meson uses for analyze-verify.c, minus -o, -c, the
 # dependency file options and the source itself.
@@ -54,6 +57,7 @@ cd "$dir"
 # shellcheck disable=SC2086
 eval cc $cflags -c "$here/unit-oracle.c" -o "$out.o"
 cc "$out.o" "-Wl,-rpath,$build/src/core:$build/src/shared" \
-        "$build/$core" "$build/$shared" -o "$out"
+        "$build/$core" "$build/$shared" -o "$out.new"
+mv "$out.new" "$out"
 rm -f "$out.o"
 echo "$out"

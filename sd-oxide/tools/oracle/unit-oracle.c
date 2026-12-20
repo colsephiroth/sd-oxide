@@ -38,12 +38,29 @@
  *         root directory (or -).
  *     dump
  *         unit_dump() of the selected unit.
+ *     deps
+ *         What the unit's own files say it depends on: one line "TYPE NAME"
+ *         for every dependency whose origin mask has UNIT_DEPENDENCY_FILE,
+ *         and "RequiresMountsFor PATH" or "WantsMountsFor PATH" likewise.
+ *         NAME and PATH are hex encoded, the order is the hashmaps'.
+ *     conditions
+ *         The unit's conditions and asserts in the order of the unit
+ *         files: one line "Condition|Assert TYPE TRIGGER NEGATE PARAMETER",
+ *         where TYPE is the name without that prefix (PathExists),
+ *         TRIGGER and NEGATE are 0 or 1 and PARAMETER is hex encoded.
+ *     serve DIR
+ *         Listen on DIR/systemd/private the way the user manager listens
+ *         on $XDG_RUNTIME_DIR/systemd/private (bus_init_private()), answer
+ *         "ok -", and run the manager's event loop until the next line
+ *         arrives on stdin. Meanwhile `XDG_RUNTIME_DIR=DIR systemctl --user
+ *         show UNIT...` talks to this manager, the system one included.
+ *         DIR/systemd must exist. A second "serve" keeps the first socket.
  *
  * Output, one line per command: "ok HEX" ("ok -" for the empty string) or
  * "err ERRNO" with the positive errno value; "unit" and "load" answer
  * "ok -" or "err ERRNO". A command that needs a unit when none is selected
  * answers "nounit". "dump" prints the dump followed by a line holding only
- * ".". Anything malformed ends the program with a failure.
+ * ".", and so do "deps" and "conditions". Anything malformed ends the program with a failure.
  */
 
 #include <stdio.h>
@@ -53,7 +70,11 @@
 #include "sd-bus.h"
 
 #include "alloc-util.h"
+#include "condition.h"
+#include "dbus.h"
+#include "execute.h"
 #include "fileio.h"
+#include "hashmap.h"
 #include "install.h"
 #include "install-printf.h"
 #include "log.h"
@@ -78,6 +99,40 @@ static char *unhex(const char *s) {
                 out[i] = (char) v;
         }
         return out;
+}
+
+static void print_hex(const char *s) {
+        if (isempty(s))
+                printf("-");
+        else
+                for (const char *c = s; *c; c++)
+                        printf("%02x", (unsigned char) *c);
+}
+
+static void print_conditions(const char *prefix, Condition *list) {
+        size_t n = 0, i = 0;
+        Condition **v;
+
+        /* The list is built by prepending. */
+        LIST_FOREACH(conditions, c, list)
+                n++;
+        v = calloc(n + 1, sizeof(Condition*));
+        if (!v)
+                exit(EXIT_FAILURE);
+        LIST_FOREACH(conditions, c, list)
+                v[i++] = c;
+        while (i > 0) {
+                Condition *c = v[--i];
+                printf("%s %s %d %d ", prefix, condition_type_to_string(c->type), c->trigger, c->negate);
+                print_hex(c->parameter);
+                printf("\n");
+        }
+        free(v);
+}
+
+static int on_stdin(sd_event_source *s, int fd, uint32_t revents, void *userdata) {
+        *(bool*) userdata = true;
+        return 0;
 }
 
 static char *unhex_or_null(const char *s) {
@@ -243,6 +298,82 @@ int main(int argc, char *argv[]) {
                         unit_dump(u, stdout, "");
                         printf(".\n");
                         fflush(stdout);
+
+                } else if (streq(cmd, "deps")) {
+                        if (!u) {
+                                no_unit();
+                                continue;
+                        }
+                        for (UnitDependency d = 0; d < _UNIT_DEPENDENCY_MAX; d++) {
+                                UnitDependencyInfo di;
+                                Unit *other;
+
+                                HASHMAP_FOREACH_KEY(di.data, other, unit_get_dependencies(u, d))
+                                        if (di.origin_mask & UNIT_DEPENDENCY_FILE) {
+                                                printf("%s ", unit_dependency_to_string(d));
+                                                print_hex(other->id);
+                                                printf("\n");
+                                        }
+                        }
+                        for (UnitMountDependencyType t = 0; t < _UNIT_MOUNT_DEPENDENCY_TYPE_MAX; t++) {
+                                UnitDependencyInfo di;
+                                const char *path;
+
+                                HASHMAP_FOREACH_KEY(di.data, path, u->mounts_for[t])
+                                        if (di.origin_mask & UNIT_DEPENDENCY_FILE) {
+                                                printf("%s ", unit_mount_dependency_type_to_string(t));
+                                                print_hex(path);
+                                                printf("\n");
+                                        }
+                        }
+                        printf(".\n");
+                        fflush(stdout);
+
+                } else if (streq(cmd, "conditions")) {
+                        if (!u) {
+                                no_unit();
+                                continue;
+                        }
+                        print_conditions("Condition", u->conditions);
+                        print_conditions("Assert", u->asserts);
+                        printf(".\n");
+                        fflush(stdout);
+
+                } else if (streq(cmd, "serve")) {
+                        _cleanup_free_ char *dir = unhex(field(&p));
+                        sd_event_source *source = NULL;
+                        bool stop = false;
+
+                        if (m->private_listen_fd < 0) {
+                                /* bus_init_private() listens only as PID 1 or as a user
+                                 * manager, and then below the manager's runtime directory.
+                                 * Let it see both for the length of the call. */
+                                RuntimeScope saved_scope = m->runtime_scope;
+                                char *saved_prefix = m->prefix[EXEC_DIRECTORY_RUNTIME];
+
+                                m->runtime_scope = RUNTIME_SCOPE_USER;
+                                m->prefix[EXEC_DIRECTORY_RUNTIME] = dir;
+                                r = bus_init_private(m);
+                                m->runtime_scope = saved_scope;
+                                m->prefix[EXEC_DIRECTORY_RUNTIME] = saved_prefix;
+                                if (r >= 0 && m->private_listen_fd < 0)
+                                        r = -ENOTCONN;
+                                if (r < 0) {
+                                        answer(r, NULL);
+                                        continue;
+                                }
+                        }
+
+                        r = sd_event_add_io(m->event, &source, STDIN_FILENO, EPOLLIN, on_stdin, &stop);
+                        if (r < 0) {
+                                answer(r, NULL);
+                                continue;
+                        }
+                        answer(0, NULL);
+                        while (!stop)
+                                if (sd_event_run(m->event, UINT64_MAX) < 0)
+                                        return EXIT_FAILURE;
+                        sd_event_source_disable_unref(source);
 
                 } else
                         return EXIT_FAILURE;

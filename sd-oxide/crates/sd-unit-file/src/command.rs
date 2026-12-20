@@ -1,0 +1,410 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! Command lines: the value of `ExecStart=` and its relatives split into
+//! commands, each with its prefixes, executable and arguments. A port of
+//! `config_parse_exec()` in systemd v263's `src/core/load-fragment.c`, with
+//! `extract_first_word_and_warn()` from `src/shared/conf-parser.c`, and
+//! `path_implies_directory()`, `filename_is_valid()` and
+//! `filename_or_absolute_path_is_valid()` from `src/basic/path-util.c`.
+//!
+//! The work is done by code that is verified elsewhere: words are split by
+//! `words::extract()`, prefixes read by `parse::exec_prefix()`, separators
+//! found by `parse::exec_separator()`, and specifiers expanded by
+//! `specifier::printf()`. This file is the loop around them.
+//!
+//! The code sits in `verus!` and is checked by [Verus]. A plain build erases
+//! the specifications and proofs. Verus proves, for all inputs:
+//!
+//! - nothing here panics: every index is in bounds, no arithmetic
+//!   overflows, every loop ends;
+//! - [`implies_directory`] and [`filename_is_valid`] return exactly their
+//!   specifications.
+//!
+//! Not proved:
+//!
+//! - what [`parse_exec`] returns. It has no specification of its own; the
+//!   differential test (`tests/settings_differential.rs`) compares it with
+//!   v263;
+//! - that its loops end for the reason upstream's do. Each is given one
+//!   round per byte of the value plus one, which is more than a loop that
+//!   takes at least a byte per round needs, and stops when that runs out.
+//!   That `words::extract()` takes at least a byte whenever it returns a
+//!   word is not proved.
+//!
+//! To check: `tools/verus.sh`.
+//!
+//! [Verus]: https://github.com/verus-lang/verus
+#![allow(
+    clippy::indexing_slicing,
+    clippy::manual_range_contains,
+    clippy::byte_char_slices
+, clippy::manual_map, clippy::while_let_loop)]
+#![allow(
+    clippy::collapsible_else_if,
+    clippy::collapsible_if,
+    clippy::len_zero,
+    clippy::needless_return,
+    clippy::question_mark
+)]
+
+use crate::lexer;
+use crate::parse::{self, ExecPrefix, Separator};
+use crate::path;
+use crate::resolve::Scope;
+use crate::specifier::{self, Facts, Table};
+use crate::words::{self, Extracted, Opts};
+use vstd::prelude::*;
+use vstd::slice::slice_subrange;
+
+verus! {
+
+/// `NAME_MAX`
+pub const NAME_MAX: usize = 255;
+
+/// One command of a command line.
+pub struct Command {
+    /// The executable, simplified. `/bin/sh` with the `|` prefix.
+    pub path: Vec<u8>,
+    pub argv: Vec<Vec<u8>>,
+    /// The prefixes; `len` is of no further use.
+    pub prefix: ExecPrefix,
+}
+
+/// How reading a command line ended.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ExecEnd {
+    /// At its end.
+    Done,
+    /// At something wrong that upstream logs and passes over: the rest of
+    /// the line is ignored.
+    Ignored,
+    /// At something wrong in a command without the `-` prefix:
+    /// `-ENOEXEC`, the unit has a bad setting.
+    Fatal,
+}
+
+/// What `config_parse_exec()` makes of a value that is not empty.
+pub struct ExecLine {
+    /// The commands to add, also when the line ended badly.
+    pub commands: Vec<Command>,
+    pub end: ExecEnd,
+    /// Upstream logs something about this line, at notice level or above.
+    pub logged: bool,
+}
+
+pub open spec fn implies_directory_spec(p: Seq<u8>) -> bool {
+    let n = p.len() as int;
+    ||| (n == 1 && p[0] == b'.')
+    ||| (n == 2 && p[0] == b'.' && p[1] == b'.')
+    ||| (n >= 1 && p[n - 1] == b'/')
+    ||| (n >= 2 && p[n - 2] == b'/' && p[n - 1] == b'.')
+    ||| (n >= 3 && p[n - 3] == b'/' && p[n - 2] == b'.' && p[n - 1] == b'.')
+}
+
+/// `path_implies_directory()`: `.`, `..`, or ending in `/`, `/.` or `/..`.
+pub fn implies_directory(p: &[u8]) -> (r: bool)
+    ensures
+        r == implies_directory_spec(p@),
+{
+    let n = p.len();
+    (n == 1 && p[0] == b'.') || (n == 2 && p[0] == b'.' && p[1] == b'.') || (n >= 1 && p[n - 1] == b'/') || (n >= 2
+        && p[n - 2] == b'/' && p[n - 1] == b'.') || (n >= 3 && p[n - 3] == b'/' && p[n - 2] == b'.' && p[n - 1]
+        == b'.')
+}
+
+pub open spec fn filename_is_valid_spec(p: Seq<u8>) -> bool {
+    &&& 0 < p.len() <= NAME_MAX
+    &&& p != seq![b'.']
+    &&& p != seq![b'.', b'.']
+    &&& forall|i: int| 0 <= i < p.len() ==> p[i] != b'/'
+}
+
+/// `filename_is_valid()`: not empty, not `.` or `..`, no slash, at most
+/// `NAME_MAX` bytes.
+pub fn filename_is_valid(p: &[u8]) -> (r: bool)
+    ensures
+        r == filename_is_valid_spec(p@),
+{
+    let n = p.len();
+    if n == 0 || n > NAME_MAX {
+        return false;
+    }
+    if n == 1 && p[0] == b'.' {
+        assert(p@ =~= seq![b'.']);
+        return false;
+    }
+    if n == 2 && p[0] == b'.' && p[1] == b'.' {
+        assert(p@ =~= seq![b'.', b'.']);
+        return false;
+    }
+    let mut i = 0;
+    while i < n
+        invariant
+            i <= n,
+            n == p.len(),
+            forall|j: int| 0 <= j < i ==> p[j] != b'/',
+        decreases n - i,
+    {
+        if p[i] == b'/' {
+            return false;
+        }
+        i += 1;
+    }
+    assert(p@ != seq![b'.']) by {
+        if p@ == seq![b'.'] {
+            assert(p@.len() == 1 && p@[0] == b'.');
+        }
+    }
+    assert(p@ != seq![b'.', b'.']) by {
+        if p@ == seq![b'.', b'.'] {
+            assert(p@.len() == 2 && p@[0] == b'.' && p@[1] == b'.');
+        }
+    }
+    true
+}
+
+/// `filename_or_absolute_path_is_valid()`
+pub fn filename_or_absolute_path_is_valid(p: &[u8]) -> bool {
+    if p.len() > 0 && p[0] == b'/' {
+        path::is_valid(p)
+    } else {
+        filename_is_valid(p)
+    }
+}
+
+fn copy(s: &[u8]) -> (r: Vec<u8>)
+    ensures
+        r@ == s@,
+{
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < s.len()
+        invariant
+            i <= s.len(),
+            out@ == s@.subrange(0, i as int),
+        decreases s.len() - i,
+    {
+        out.push(s[i]);
+        i += 1;
+        assert(out@ =~= s@.subrange(0, i as int));
+    }
+    assert(s@.subrange(0, s.len() as int) =~= s@);
+    out
+}
+
+/// A word and where the cursor is left, `None` for upstream's `NULL`.
+struct Word {
+    word: Option<Vec<u8>>,
+    next: Option<usize>,
+}
+
+/// `extract_first_word_and_warn()` with `EXTRACT_UNQUOTE|EXTRACT_CUNESCAPE`
+/// at `s[at..]`. An escape sequence that is not known is kept as written,
+/// which sets `logged`; quotes that do not close are an error.
+fn next_word(s: &[u8], at: usize, logged: &mut bool) -> (r: Result<Word, ()>)
+    requires
+        at <= s.len(),
+    ensures
+        r matches Ok(w) ==> (w.next matches Some(j) ==> at <= j <= s.len()),
+{
+    let seps = [b' ', b'\t', b'\n', b'\r'];
+    let strict = Opts {
+        relax: false,
+        cunescape: true,
+        unescape_relax: false,
+        unescape_separators: false,
+        keep_quote: false,
+        unquote: true,
+        dont_coalesce_separators: false,
+        retain_escape: false,
+        retain_separators: false,
+    };
+    let rest = slice_subrange(s, at, s.len());
+    match words::extract(rest, &seps, &strict) {
+        Extracted::Done { word, next } => {
+            return Ok(
+                Word {
+                    word,
+                    next: match next {
+                        Some(j) => Some(at + j),
+                        None => None,
+                    },
+                },
+            );
+        },
+        Extracted::Failed { .. } => {},
+    }
+    // Retry it with EXTRACT_UNESCAPE_RELAX.
+    let relaxed = Opts { unescape_relax: true, ..strict };
+    *logged = true;
+    match words::extract(rest, &seps, &relaxed) {
+        Extracted::Done { word, next } => Ok(
+            Word {
+                word,
+                next: match next {
+                    Some(j) => Some(at + j),
+                    None => None,
+                },
+            },
+        ),
+        Extracted::Failed { .. } => Err(()),
+    }
+}
+
+fn failed(commands: Vec<Command>, ignore: bool) -> ExecLine {
+    ExecLine { commands, end: if ignore {
+        ExecEnd::Ignored
+    } else {
+        ExecEnd::Fatal
+    }, logged: true }
+}
+
+/// `config_parse_exec()` for a value that is not empty: the commands of
+/// `rvalue`, for the unit and the manager that `scope` and `facts` describe.
+pub fn parse_exec(rvalue: &[u8], scope: Scope, facts: &Facts) -> ExecLine {
+    let mut commands: Vec<Command> = Vec::new();
+    let mut logged = false;
+    let mut p: Option<usize> = Some(0);
+    let mut fuel = rvalue.len();
+    loop
+        invariant
+            p matches Some(i) ==> i <= rvalue.len(),
+        decreases fuel,
+    {
+        let at = match p {
+            Some(i) => i,
+            None => {
+                return ExecLine { commands, end: ExecEnd::Done, logged };
+            },
+        };
+        let first = match next_word(rvalue, at, &mut logged) {
+            Err(_) => {
+                return ExecLine { commands, end: ExecEnd::Ignored, logged: true };
+            },
+            Ok(w) => w,
+        };
+        p = first.next;
+        let firstword = match first.word {
+            None => {
+                return ExecLine { commands, end: ExecEnd::Done, logged };
+            },
+            Some(w) => w,
+        };
+        let mut semicolon = false;
+        // A lone ";" is a separator. Let's make sure we don't treat it as
+        // an executable name.
+        if firstword.len() == 1 && firstword[0] == b';' {
+            semicolon = true;
+        } else {
+            let prefix = parse::exec_prefix(firstword.as_slice());
+            let f = slice_subrange(firstword.as_slice(), prefix.len, firstword.len());
+            if prefix.ambient_hack {
+                // "The !! modifier ... is no longer supported and is now ignored."
+                logged = true;
+            }
+            let ignore = prefix.ignore_failure;
+            let mut args: Vec<Vec<u8>> = Vec::new();
+            let exe: Vec<u8>;
+            if prefix.via_shell {
+                // _PATH_BSHELL
+                exe = vec![b'/', b'b', b'i', b'n', b'/', b's', b'h'];
+                if prefix.separate_argv0 {
+                    args.push(vec![b'-', b's', b'h']);
+                } else {
+                    args.push(vec![b's', b'h']);
+                }
+                if f.len() > 0 {
+                    args.push(copy(f));
+                }
+            } else {
+                exe = match specifier::printf(f, specifier::PATH_PRINTF_MAX, Table::UnitFull, scope, facts) {
+                    Err(_) => {
+                        return failed(commands, ignore);
+                    },
+                    Ok(e) => e,
+                };
+                // Empty path, special characters, a directory, or neither
+                // a valid executable name nor an absolute path.
+                if exe.len() == 0 || !lexer::utf8_valid(exe.as_slice()) || !lexer::string_is_safe(exe.as_slice())
+                    || implies_directory(exe.as_slice()) || !filename_or_absolute_path_is_valid(
+                    exe.as_slice(),
+                ) {
+                    return failed(commands, ignore);
+                }
+                if !prefix.separate_argv0 {
+                    args.push(copy(exe.as_slice()));
+                }
+            }
+            let mut inner = rvalue.len();
+            loop
+                invariant
+                    p matches Some(i) ==> i <= rvalue.len(),
+                decreases inner,
+            {
+                let i = match p {
+                    Some(i) => i,
+                    None => {
+                        break ;
+                    },
+                };
+                if i >= rvalue.len() {
+                    break ;
+                }
+                match parse::exec_separator(rvalue, i) {
+                    Separator::Semicolon => {
+                        p = Some(parse::skip_blanks(rvalue, i + 1));
+                        semicolon = true;
+                        break ;
+                    },
+                    Separator::Escaped => {
+                        p = Some(parse::skip_blanks(rvalue, i + 2));
+                        args.push(vec![b';']);
+                    },
+                    Separator::No => {
+                        let w = match next_word(rvalue, i, &mut logged) {
+                            Err(_) => {
+                                return failed(commands, ignore);
+                            },
+                            Ok(w) => w,
+                        };
+                        p = w.next;
+                        let word = match w.word {
+                            None => {
+                                break ;
+                            },
+                            Some(word) => word,
+                        };
+                        match specifier::printf(
+                            word.as_slice(),
+                            specifier::LONG_LINE_MAX,
+                            Table::UnitFull,
+                            scope,
+                            facts,
+                        ) {
+                            Err(_) => {
+                                return failed(commands, ignore);
+                            },
+                            Ok(resolved) => {
+                                args.push(resolved);
+                            },
+                        }
+                    },
+                }
+                if inner == 0 {
+                    break ;
+                }
+                inner -= 1;
+            }
+            if args.len() == 0 {
+                // Empty executable name or zeroeth argument
+                return failed(commands, ignore);
+            }
+            commands.push(Command { path: path::simplify(exe.as_slice()), argv: args, prefix });
+        }
+        if !semicolon || fuel == 0 {
+            return ExecLine { commands, end: ExecEnd::Done, logged };
+        }
+        fuel -= 1;
+    }
+}
+
+} // verus!
