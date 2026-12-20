@@ -1,0 +1,9 @@
+[Unit]
+Description=drop base
+[Service]
+Type=oneshot
+Environment=A=base B=base
+ExecStart=/usr/bin/true
+
+[Install]
+WantedBy=sdo-none.target

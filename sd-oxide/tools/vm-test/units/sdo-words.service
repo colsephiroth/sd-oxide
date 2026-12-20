@@ -1,0 +1,8 @@
+[Unit]
+Description=words "quoted here"   and 'there'
+Wants="sdo-q1.target" 'sdo-q2.target'   sdo-q3.target
+After=sdo-q1.target sdo-q2.target
+[Service]
+Type=oneshot
+Environment="A=b c" 'D=e "f"' G=h\ i J="k\tl" "M=n\x41o" P='q\'
+ExecStart=/bin/sh -c 'printf "<%%s>" "$@" >> /run/sdo/words.log; echo >> /run/sdo/words.log' sh one "two words" 'three  "3"' four\ 4 "fi\"ve" six;semi ${A} $D "${G}" \x41 "tab\there"

@@ -1,0 +1,6 @@
+[Unit]
+Wants=bad//name.service "unterminated
+After=%z.target ok.target
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/true "oops

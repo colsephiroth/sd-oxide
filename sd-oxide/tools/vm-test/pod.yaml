@@ -1,0 +1,28 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sd-oxide-test
+  labels:
+    purpose: sd-oxide-vm-test
+    temporary: "true"
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: vm
+  namespace: sd-oxide-test
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  containers:
+  - name: arch
+    image: docker.io/library/archlinux:latest
+    command: ["sleep", "21600"]
+    resources:
+      requests: {cpu: "2", memory: 4Gi}
+      limits: {cpu: "10", memory: 12Gi}
+    volumeMounts:
+    - {name: work, mountPath: /work}
+  volumes:
+  - name: work
+    emptyDir: {sizeLimit: 40Gi}

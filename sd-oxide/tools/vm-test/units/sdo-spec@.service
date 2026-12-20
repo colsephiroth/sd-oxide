@@ -1,0 +1,9 @@
+[Unit]
+Description=spec n=%n N=%N p=%p P=%P i=%i I=%I j=%j J=%J
+Documentation=man:%p(8) https://example.org/%i/%I
+Wants=sdo-wanted-%i.target
+After=sdo-wanted-%i.target
+[Service]
+Type=oneshot
+Environment="FULL=%n" "INST=%I" PCT=%% RUNTIME=%t STATE=%S USER_=%u UID_=%U
+ExecStart=/bin/sh -c 'echo "$0" >> /run/sdo/spec.log' "n=%n N=%N p=%p P=%P i=%i I=%I j=%j J=%J f=%f t=%t S=%S C=%C L=%L u=%u U=%U g=%g G=%G h=%h s=%s y=%y Y=%Y pct=%%"

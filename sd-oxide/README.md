@@ -330,6 +330,24 @@ runs the tests of the swapped areas under AddressSanitizer. Do this in
 build directories of their own (`/build*` is ignored by git), not in the
 one that holds the oracles.
 
+Booting it: `tools/vm-test/` boots a systemd built with the option as
+PID 1 of a QEMU guest and runs a script of about 110 commands on it
+(`sdo-test.sh`: `systemd-escape` in every mode, template instances whose
+`ExecStart=`, `Environment=` and `Description=` print every unit
+specifier, drop-ins at the unit, template, instance, name-prefix and
+type level, quoted word lists, mangled names given to `systemctl`,
+nested slices made by `systemd-run`, `systemctl enable` with
+`DefaultInstance=` and `Alias=`, `systemd-analyze verify` on a broken
+unit, and the lists of all units and unit files). `build.sh` builds both
+variants from a clone of this branch, `image.sh` puts each over an Arch
+`base` tree and packs it as an initramfs, which is the root file system,
+`boot.sh` runs QEMU without KVM, and `normalize.py` prints the test's
+lines for comparison. It needs root in a container and nothing else;
+`pod.yaml` is the pod it was run in. `expected.txt` is the outcome on
+v263, the same with the option on and off. This is not upstream's
+`test/integration-tests`: those need mkosi with privileges this setup
+does not have.
+
 Limits to know: the Rust object carries the parts of Rust's `std` it
 needs, about 17 MB before the final link drops unused sections; a failed
 allocation inside a port stops the process where C returns `-ENOMEM`
