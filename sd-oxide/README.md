@@ -4,8 +4,10 @@ An independent, piece-by-piece reimplementation of the systemd service manager
 in Rust. Placeholder name. This is not an upstream effort.
 
 The branch this lives on is based on the upstream `v263` tag, which is the
-compatibility reference. Everything outside `sd-oxide/` is upstream's tree,
-unchanged, and serves as read-only reference: source, tests and fuzz corpora.
+compatibility reference. Everything outside `sd-oxide/` is upstream's tree
+and serves as read-only reference: source, tests and fuzz corpora. It is
+unchanged except for four files that carry the build option of "Swapping C
+for Rust" below.
 
 ## Layout
 
@@ -249,6 +251,90 @@ where it is allowed, `*ret` left alone on failure). `tools/miri.sh` runs
 all of them under Miri, which executes the unsafe code and checks for
 leaks.
 
+## Swapping C for Rust
+
+systemd's own build can take the functions that `sd-oxide-ffi` exports
+from Rust instead of C, so that upstream's programs and upstream's tests
+run on the ports. It is off by default; with the option off the build is
+upstream's.
+
+    meson setup build-oxide -Dsd-oxide=true -Dtests=true
+    ninja -C build-oxide
+    meson test -C build-oxide --no-rebuild
+
+How it works: `src/basic/meson.build` runs `tools/build-ffi-object.sh`,
+which builds the static library with cargo, links the members the exported
+functions need into one relocatable object (`ld -r`), and leaves only the
+exported functions global (`objcopy --keep-global-symbols`, the list is
+`tools/ffi-symbols.sh`: one name per `shim!`), so nothing of Rust's
+runtime shows in `libsystemd-shared`'s symbols. The object becomes part of
+`libbasic`, which is compiled with `-DSD_OXIDE=1`, and the C definitions of
+the same functions sit between `#ifndef SD_OXIDE` and `#endif`. The swap
+is function by function: the rest of a C file stays, and calls the Rust.
+
+Swapped (`swapped` in `port-map.tsv`; `tools/progress.py --check` fails
+unless the exported functions and the compiled-out ones are the same
+set):
+
+- `src/basic/unit-name.c`, 25 of its 29 public functions: validation
+  (`unit_name_is_valid()`, `unit_prefix_is_valid()`,
+  `unit_instance_is_valid()`, `unit_suffix_is_valid()`), taking names apart
+  and building them (`unit_name_to_prefix()`, `_to_instance()`,
+  `_to_prefix_and_instance()`, `_to_type()`, `_change_suffix()`,
+  `_build()`, `_build_from_type()`, `_replace_instance_full()`,
+  `_template()`, `_prefix_equal()`), escaping (`unit_name_escape()`,
+  `_unescape()`, `_path_escape()`, `_path_unescape()`), long names
+  (`unit_name_is_hashed()`, `_hash_long()`), paths
+  (`unit_name_from_path_instance()`, `unit_name_to_path()`) and slices
+  (`slice_build_parent_slice()`, `slice_build_subslice()`,
+  `slice_name_is_valid()`);
+- `src/basic/extract-word.c`: `extract_first_word()`.
+
+Ported but not swapped, and why:
+
+- `unit_name_from_path()` and `unit_name_mangle_with_suffix()` log
+  through upstream's variadic `log_internal()`; the ports return what to
+  log instead, and a shim would have to call back into C's logging. They
+  stay C and call the swapped functions.
+- `extract_first_word_and_warn()` logs as well, and
+  `extract_many_words_internal()` is variadic; both stay C on top of the
+  swapped `extract_first_word()`.
+- `specifier_printf()` (`src/shared/specifier.c`): its C interface is a
+  table of C callbacks called lazily with `void *userdata`; the verified
+  port is a closed function of a table of values. Swapping needs a
+  verified loop that drives C callbacks, which is not written.
+  `specifier_escape()` could be swapped and is not yet.
+- Drop-ins and `conf_files_list*()`: the C functions read directories and
+  order the result in one call; the port has the ordering as a verified
+  function of listings, with the reading outside it, so there is no C
+  function with the port's shape.
+- `unit_name_to_app_id()` and `xdg_app_id_is_valid()` have no port.
+
+Files of upstream's tree that differ from v263 for this, and nothing
+else outside `sd-oxide/` does:
+
+- `meson_options.txt`: the option `sd-oxide`;
+- `src/basic/meson.build`: the cargo step, the object and `-DSD_OXIDE=1`
+  for `libbasic`, all under the option;
+- `src/basic/unit-name.c`: four `#ifndef SD_OXIDE` ... `#endif` pairs;
+- `src/basic/extract-word.c`: one pair.
+
+What the swapped build was tested with, and how to repeat it: build two
+trees, `-Dsd-oxide=true` and without, both with `-Dtests=true`, run
+`meson test` in each and compare `meson-logs/testlog.json`;
+`SD_SWAP_BUILD_ON=... SD_SWAP_BUILD_OFF=... tools/stats.sh` records the
+counts as a `swap-tests` row. A third tree with `-Db_sanitize=address`
+runs the tests of the swapped areas under AddressSanitizer. Do this in
+build directories of their own (`/build*` is ignored by git), not in the
+one that holds the oracles.
+
+Limits to know: the Rust object carries the parts of Rust's `std` it
+needs, about 17 MB before the final link drops unused sections; a failed
+allocation inside a port stops the process where C returns `-ENOMEM`
+(only the allocation of the returned string is reported); the
+sanitizers do not instrument the Rust code, only the allocations it makes
+through `malloc()`.
+
 ## Progress numbers
 
 `tools/progress.py` prints two numbers, and `tools/stats.sh` appends them to
@@ -313,8 +399,10 @@ port, in lines of code per function.
   item, not one about a test that does not look at its result.
 - `port-map.tsv` is generated from the annotations and the upstream tree:
   one row per in-scope upstream function with its lines, status
-  (`not-started`, `partial`, `ported`, `tested`), the Rust items and the
-  tests. `--check` fails when an annotation names a function that is not
+  (`not-started`, `partial`, `ported`, `tested`, and `swapped` for a
+  ported function that the build with `-Dsd-oxide=true` takes from Rust:
+  exported by a `shim!` and compiled out of the C file), the Rust items
+  and the tests. `--check` fails when an annotation names a function that is not
   in that upstream file, does not sit on an item, claims a test that does
   not reach it, or when the committed map differs from a regeneration.
   The annotations are placed by hand: that a port is complete is a

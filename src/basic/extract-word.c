@@ -7,6 +7,7 @@
 #include "string-util.h"
 #include "utf8.h"
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/extract_word.rs */
 int extract_first_word(const char **p, char **ret, const char *separators, ExtractFlags flags) {
         _cleanup_free_ char *s = NULL;
         size_t sz = 0;
@@ -186,6 +187,7 @@ finish_force_next:
 
         return 1;
 }
+#endif /* SD_OXIDE */
 
 int extract_first_word_and_warn(
                 const char **p,

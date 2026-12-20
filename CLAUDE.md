@@ -7,7 +7,13 @@ is upstream systemd at v263, kept unchanged as the read-only reference.
 
 `AGENTS.md` is upstream's guidance for patches to upstream's C code. It does
 not apply to work in `sd-oxide/`. Do not edit files outside `sd-oxide/` other
-than this one.
+than this one, with one exception: the build option `-Dsd-oxide=true`, which
+links the Rust of `sd-oxide/crates/sd-oxide-ffi` in place of C functions. For
+it, and only as far as it needs, `meson_options.txt`, `meson.build` files and
+`#ifndef SD_OXIDE` guards around swapped C functions may change. Keep those
+changes minimal, never change what the build does with the option off, and
+list every changed upstream file in `sd-oxide/README.md` ("Swapping C for
+Rust").
 
 ## Scope
 
@@ -80,5 +86,13 @@ Run from `sd-oxide/`:
   `tools/progress.py --write` and commit `port-map.tsv`. A property proved
   in `verus!` that stands apart from the code goes into
   `docs/properties/<module>.md` (module names are unique across the crates). The README section "Progress numbers" has the rules.
+- The swap: `meson setup build-oxide -Dsd-oxide=true -Dtests=true`, then
+  `ninja -C build-oxide` and `meson test -C build-oxide --no-rebuild`, next
+  to the same in a tree without the option; `SD_SWAP_BUILD_ON` and
+  `SD_SWAP_BUILD_OFF` make `tools/stats.sh` record both. Use build
+  directories of their own. Never reconfigure or rebuild the one that holds
+  the 263 oracles. A function is swapped by a `shim!` in `sd-oxide-ffi` plus
+  an `#ifndef SD_OXIDE` guard around its C definition; `tools/progress.py
+  --check` fails unless the two sets agree.
 - `tools/stats.sh`: appends this run's numbers to `stats/history.jsonl`. Run it
   when a change affects results, and commit the new lines with the change.

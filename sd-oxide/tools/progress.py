@@ -1213,6 +1213,8 @@ def port_map(files, table):
     errors = []
     by_function = {}
     reach = {}
+    swapped, guarded = swapped_functions()
+    seen = set()
     for a in annotations(files):
         if not a.error and (a.file, a.function) not in table:
             a.error = "no function `%s` in %s" % (a.function, a.file) if any(f == a.file for f, _ in table) \
@@ -1235,9 +1237,51 @@ def port_map(files, table):
         full = [a for a in notes if not a.partial]
         tests = sorted({a.test for a in full if a.test})
         status = "tested" if tests else "ported" if full else "partial" if notes else "not-started"
+        if function in swapped and file in guarded and function in guarded[file]:
+            seen.add(function)
+            if status in ("tested", "ported"):
+                status = "swapped"
+            else:
+                errors.append("%s is exported by sd-oxide-ffi but %s has no full port annotation" % (function, file))
         items = sorted({a.item for a in (full or notes)})
         rows.append((file, function, lines, status, ",".join(items), ",".join(tests)))
+    for name in sorted(swapped - seen):
+        errors.append("sd-oxide-ffi exports `%s`, but no in-scope C function of that name is inside #ifndef SD_OXIDE" % name)
+    for file, names in sorted(guarded.items()):
+        for name in sorted(names - swapped):
+            if (file, name) in table:
+                errors.append("%s: `%s` is compiled out with SD_OXIDE but sd-oxide-ffi does not export it" % (file, name))
     return rows, errors
+
+
+def swapped_functions():
+    """What the build with -Dsd-oxide=true takes from Rust, read from both
+    sides: the functions that crates/sd-oxide-ffi exports (one per `shim!`,
+    as tools/ffi-symbols.sh lists them for the linker), and per upstream
+    file the functions defined between `#ifndef SD_OXIDE` and its `#endif`.
+    A function is swapped when it is in both; port_map() reports the rest."""
+    exported = set()
+    for path in sorted(glob.glob(os.path.join(OXIDE, "crates", "sd-oxide-ffi", "src", "*.rs"))):
+        with open(path, encoding="utf-8") as f:
+            inside = False
+            for line in f:
+                if line.startswith("shim! {"):
+                    inside = True
+                elif inside:
+                    m = re.match(r"    fn ([a-z0-9_]+)<", line)
+                    if m:
+                        exported.add(m.group(1))
+                        inside = False
+    guarded = {}
+    for file in scope_files():
+        with open(os.path.join(ROOT, file), encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        if "#ifndef SD_OXIDE" not in text:
+            continue
+        for block in re.findall(r"^#ifndef SD_OXIDE\b.*?^#endif /\* SD_OXIDE \*/", text, re.S | re.M):
+            for m in re.finditer(r"^(?!static\b)[A-Za-z_][^\n;{}#]*?\b([a-z_0-9]+)\(", block, re.M):
+                guarded.setdefault(file, set()).add(m.group(1))
+    return exported, guarded
 
 
 def render_map(rows):
@@ -1250,10 +1294,14 @@ def render_map(rows):
 
 def converted(rows):
     dirs = {}
-    for file, _, lines, status, _, _ in rows:
+    for file, _, lines, status, _, tests in rows:
+        swapped = status == "swapped"
+        if swapped:
+            status = "tested" if tests else "ported"
         for key in (scope_dir(file), "total"):
             d = dirs.setdefault(key, {"files": set(), "functions": 0, "lines": 0, "ported_functions": 0,
-                                      "ported_lines": 0, "tested_functions": 0, "tested_lines": 0, "partial_functions": 0})
+                                      "ported_lines": 0, "tested_functions": 0, "tested_lines": 0, "partial_functions": 0,
+                                      "swapped_functions": 0, "swapped_lines": 0})
             d["files"].add(file)
             d["functions"] += 1
             d["lines"] += lines
@@ -1265,6 +1313,9 @@ def converted(rows):
                 d["tested_lines"] += lines
             if status == "partial":
                 d["partial_functions"] += 1
+            if swapped:
+                d["swapped_functions"] += 1
+                d["swapped_lines"] += lines
     return dirs
 
 
@@ -1322,8 +1373,11 @@ def summary(as_json):
             ("tested_functions", total["tested_functions"]),
             ("tested_lines", total["tested_lines"]),
             ("partial_functions", total["partial_functions"]),
+            ("swapped_functions", total["swapped_functions"]),
+            ("swapped_lines", total["swapped_lines"]),
             ("ported_percent", percent(total["ported_lines"], total["lines"])),
             ("tested_percent", percent(total["tested_lines"], total["lines"])),
+            ("swapped_percent", percent(total["swapped_lines"], total["lines"])),
         )))
         print("verified " + ",".join('"%s":%s' % kv for kv in (
             ("exec_lines", count["exec"]),
@@ -1357,6 +1411,8 @@ def summary(as_json):
                 d["tested_functions"], d["tested_lines"], d["partial_functions"]))
     print("  ported: %.2f%% of the lines, tested against 263: %.2f%%" % (
         percent(total["ported_lines"], total["lines"]), percent(total["tested_lines"], total["lines"])))
+    print("  swapped: %d functions, %d lines, %.2f%% of the lines: linked into systemd's own build in place of the C with -Dsd-oxide=true" % (
+        total["swapped_functions"], total["swapped_lines"], percent(total["swapped_lines"], total["lines"])))
     print("  not rows: %d invocations of macros that define functions under names the scanner does not derive" % sum(other_macros.values()))
     print("Verified: lines of executable Rust functions that Verus checks")
     fn = count["functions"]

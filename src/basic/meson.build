@@ -211,10 +211,25 @@ test('kernel-filesystem-magics',
      filesystem_sets_py,
      args : ['check', cpp, system_include_args])
 
+# sd-oxide (not upstream): with -Dsd-oxide=true the functions that
+# sd-oxide/crates/sd-oxide-ffi exports come from Rust, as one object built
+# by cargo, and their C definitions are compiled out (#ifndef SD_OXIDE).
+sd_oxide_objects = []
+sd_oxide_c_args = []
+if get_option('sd-oxide')
+        sd_oxide_c_args += '-DSD_OXIDE=1'
+        sd_oxide_objects += custom_target(
+                output : 'sd-oxide-ffi.o',
+                depfile : 'sd-oxide-ffi.o.d',
+                console : true,
+                command : [meson.project_source_root() / 'sd-oxide/tools/build-ffi-object.sh', '@OUTPUT@', '@DEPFILE@', meson.current_build_dir() / 'sd-oxide-target'])
+endif
+
 libbasic_static = static_library(
         'basic',
         basic_sources,
         fundamental_sources,
+        objects : sd_oxide_objects,
         include_directories : basic_includes,
         implicit_include_directories : false,
         dependencies : [libbzip2_cflags,
@@ -223,5 +238,5 @@ libbasic_static = static_library(
                         libz_cflags,
                         libzstd_cflags,
                         userspace],
-        c_args : ['-fvisibility=default'],
+        c_args : ['-fvisibility=default'] + sd_oxide_c_args,
         build_by_default : false)
