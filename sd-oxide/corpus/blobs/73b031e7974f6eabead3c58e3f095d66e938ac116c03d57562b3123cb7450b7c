@@ -1,0 +1,13 @@
+# started via /usr/lib/udev/rules.d/hv_kvp_daemon.rules
+[Unit]
+Description=Hyper-V KVP Daemon
+After=local-fs.target
+ConditionVirtualization=microsoft
+
+[Service]
+Environment="PATH=/usr/lib/hyper-v/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+ExecStart=/usr/lib/hyper-v/bin/hv_kvp_daemon --no-daemon
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

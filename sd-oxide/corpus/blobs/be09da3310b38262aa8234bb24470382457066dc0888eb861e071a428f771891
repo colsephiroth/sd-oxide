@@ -1,0 +1,10 @@
+[Unit]
+Description=MediaServer UPnP Compatible Media Server
+After=network.target
+
+[Service]
+User=gmediaserver
+ExecStart=/usr/sbin/gmediaserver --output=/var/log/gmediaserver/gmediaserver.log --disable-tags --no-timestamp /var/lib/gmediaserver
+
+[Install]
+WantedBy=multi-user.target

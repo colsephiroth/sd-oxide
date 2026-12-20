@@ -1,0 +1,13 @@
+[Unit]
+Description=Ganglia Meta Daemon
+After=network-online.target
+
+[Service]
+Type=forking
+PIDFile=/run/gmetad.pid
+ExecStartPre=/usr/lib64/ganglia/btrfs-subvol-test.sh /var/lib
+ExecStart=/usr/sbin/gmetad --pid-file=/run/gmetad.pid
+EnvironmentFile=-/etc/ganglia/default/gmetad
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,8 @@
+[Unit]
+Description=Local network file caching management daemon
+
+[Service]
+ExecStart=/usr/sbin/cachefilesd -s -n
+
+[Install]
+WantedBy=multi-user.target

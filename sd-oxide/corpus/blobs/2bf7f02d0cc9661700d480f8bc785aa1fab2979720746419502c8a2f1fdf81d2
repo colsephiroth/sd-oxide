@@ -1,0 +1,5 @@
+[Unit]
+Description=systemd-cron yearly target
+Documentation=man:systemd.cron(7)
+Requires=cron-yearly.service
+StopWhenUnneeded=yes

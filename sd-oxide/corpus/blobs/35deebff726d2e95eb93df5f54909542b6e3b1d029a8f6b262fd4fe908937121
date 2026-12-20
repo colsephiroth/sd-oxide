@@ -1,0 +1,22 @@
+# Be sure to use `systemctl edit readarr` to modify this service with an override.conf because
+# direct changes will be overwritten by package updates.
+#
+# A user per service w/ shared group setup would have an override like:
+# [Service]
+# Group=sharedgroupname
+# UMask=002
+
+[Unit]
+Description=Readarr Service
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=readarr
+Group=readarr
+SyslogIdentifier=readarr
+ExecStart=/usr/lib/readarr/bin/Readarr -nobrowser -data=/var/lib/readarr
+Type=simple
+
+[Install]
+WantedBy=multi-user.target

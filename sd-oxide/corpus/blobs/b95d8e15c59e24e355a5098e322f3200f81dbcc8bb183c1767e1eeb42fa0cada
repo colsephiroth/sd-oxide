@@ -1,0 +1,13 @@
+[Unit]
+Description=Sonarr Service
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=sonarr
+Group=sonarr
+ExecStart=/usr/bin/mono --debug /usr/lib/sonarr/bin/Sonarr.exe -nobrowser -data=/var/lib/sonarr
+Type=simple
+
+[Install]
+WantedBy=multi-user.target

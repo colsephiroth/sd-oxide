@@ -1,0 +1,5 @@
+[Unit]
+Description="Weekly ZFS scrub"
+
+[Service]
+ExecStart=/usr/libexec/zfs-fuse-scrub

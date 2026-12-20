@@ -1,0 +1,12 @@
+[Unit]
+Description=Hard disk head parking inhibitor
+
+[Service]
+EnvironmentFile=/etc/sysconfig/parkverbot
+ExecStart=/usr/sbin/parkverbot $PARKVERBOT_DISKS
+Restart=on-abort
+RestartSec=3
+Nice=-5
+
+[Install]
+WantedBy=basic.target

@@ -1,0 +1,8 @@
+# systemd unit file
+# intended to be invoked by a corresponding timer file
+
+[Unit]
+Description=OLPC update query
+
+[Service]
+ExecStart=/usr/sbin/olpc-update-query --auto -s 10

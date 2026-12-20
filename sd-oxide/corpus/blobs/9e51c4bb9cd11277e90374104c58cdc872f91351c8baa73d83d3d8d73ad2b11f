@@ -1,0 +1,21 @@
+[Unit]
+Description=DDE File Manager Daemon
+
+[Service]
+# added automatically, for details please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+PrivateDevices=true
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+# end of automatic additions 
+Type=dbus
+BusName=com.deepin.filemanager.daemon
+ExecStart=/usr/bin/dde-file-manager-daemon
+
+[Install]
+WantedBy=multi-user.target

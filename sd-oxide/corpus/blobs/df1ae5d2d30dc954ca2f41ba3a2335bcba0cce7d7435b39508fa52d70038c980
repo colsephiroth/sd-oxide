@@ -1,0 +1,23 @@
+[Unit]
+Description=Performance Metrics Inference Engine
+Documentation=man:pmie(1)
+After=network-online.target pmcd.service
+Before=pmie_farm.service pmie_check.timer pmie_daily.timer
+BindsTo=pmie_farm.service pmie_check.timer pmie_daily.timer
+Wants=pmcd.service
+
+[Service]
+Type=notify
+NotifyAccess=all
+# The pmie service manages the primary pmie (only)
+Environment="PMIE_CHECK_PARAMS=--only-primary"
+EnvironmentFile=-/etc/sysconfig/pmie
+TimeoutStartSec=120
+TimeoutStopSec=120
+Restart=always
+ExecStart=/usr/libexec/pcp/lib/pmie start-systemd
+ExecStop=/usr/libexec/pcp/lib/pmie stop-systemd
+PIDFile=/run/pcp/pmie.pid
+
+[Install]
+WantedBy=multi-user.target

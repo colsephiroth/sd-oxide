@@ -1,0 +1,22 @@
+[Unit]
+Description=OpenStack Swift container server
+ConditionFileNotEmpty=/etc/swift/container-server.conf
+AssertFileNotEmpty=/etc/swift/account.ring.gz
+AssertFileNotEmpty=/etc/swift/container.ring.gz
+AssertPathExistsGlob=/etc/swift/object*.ring.gz
+Documentation=man:swift-container-server(1)
+
+
+[Service]
+User=swift
+Group=swift
+WorkingDirectory=~
+CacheDirectory=swift
+RuntimeDirectory=swift lock/swift
+ExecStart=/usr/bin/swift-container-server /etc/swift/container-server.conf
+Restart=on-failure
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target
+

@@ -1,0 +1,12 @@
+[Unit]
+Description=Builds and install new kmods from akmod packages
+ConditionPathExists=!/run/ostree-booted
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/akmods --from-init
+
+[Install]
+WantedBy=multi-user.target

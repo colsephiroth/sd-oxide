@@ -1,0 +1,12 @@
+[Unit]
+Description=ppc64 set SMT off
+Before=libvirtd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/usr/sbin/ppc64_cpu --smt=off
+ExecStop=/usr/sbin/ppc64_cpu --smt=on
+
+[Install]
+WantedBy=multi-user.target

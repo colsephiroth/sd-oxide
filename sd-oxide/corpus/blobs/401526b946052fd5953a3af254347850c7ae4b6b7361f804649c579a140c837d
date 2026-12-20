@@ -1,0 +1,14 @@
+[Unit]
+Description=Libvirt vbox admin socket
+Before=virtvboxd.service
+BindsTo=virtvboxd.socket
+After=virtvboxd.socket
+
+
+[Socket]
+ListenStream=/run/libvirt/virtvboxd-admin-sock
+Service=virtvboxd.service
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target

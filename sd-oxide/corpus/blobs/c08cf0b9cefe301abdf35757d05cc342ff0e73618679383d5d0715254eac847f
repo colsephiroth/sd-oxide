@@ -1,0 +1,27 @@
+[Unit]
+Description=DNSCrypt-proxy client
+Documentation=https://github.com/jedisct1/dnscrypt-proxy/wiki
+
+Requires=dnscrypt-proxy.socket
+
+After=network-online.target
+Wants=network-online.target
+
+Before=nss-lookup.target
+Wants=nss-lookup.target
+
+[Service]
+NonBlocking=true
+ExecStart=/usr/bin/dnscrypt-proxy --config /etc/dnscrypt-proxy/dnscrypt-proxy.toml
+
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+
+DynamicUser=yes
+CacheDirectory=dnscrypt-proxy
+LogsDirectory=dnscrypt-proxy
+RuntimeDirectory=dnscrypt-proxy
+
+[Install]
+Also=dnscrypt-proxy.socket
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=IP over ICMP tunneling solution. Server
+After=syslog.target network.target
+
+[Service]
+Type=idle
+EnvironmentFile=-/etc/sysconfig/hans-server
+ExecStartPre=/usr/bin/bash -c '[ -n "$PASSWORD" ] || ( echo "You do not provide password for your tunnels! Please set value for PASSWORD in file /etc/sysconfig/hans-server (it must be same for client and server)" 1>&2 && exit 1 )'
+ExecStart=/usr/sbin/hans -p $PASSWORD $OPTIONS
+
+[Install]
+WantedBy=multi-user.target

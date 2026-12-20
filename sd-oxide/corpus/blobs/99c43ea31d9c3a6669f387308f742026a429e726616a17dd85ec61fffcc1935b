@@ -1,0 +1,14 @@
+[Unit]
+Description=Display manager for automatic session logins
+Documentation=man:nodm(8) file:/usr/share/doc/nodm/README.md
+Conflicts=getty@tty1.service
+After=systemd-user-sessions.service getty@tty1.service plymouth-quit.service
+
+[Service]
+EnvironmentFile=/etc/nodm.conf
+ExecStart=/usr/sbin/nodm $NODM_OPTIONS
+Restart=always
+
+[Install]
+Alias=display-manager.service
+

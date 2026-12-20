@@ -1,0 +1,11 @@
+[Unit]
+Description=ccgfs process supervisor daemon
+After=network.target
+
+[Service]
+ExecStart=/usr/sbin/ccgfs-super -f /etc/ccgfs-super.xml -p /run/ccgfs-super.pid
+ExecReload=/bin/kill -HUP $MAINPID
+PIDFile=/run/ccgfs-super.pid
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=systemd-cron yearly timer
+Documentation=man:systemd.cron(7)
+PartOf=cron.target
+ConditionPathExists=/run/systemd/use_run_parts
+
+[Timer]
+Persistent=true
+OnCalendar=yearly
+Unit=cron-yearly.target

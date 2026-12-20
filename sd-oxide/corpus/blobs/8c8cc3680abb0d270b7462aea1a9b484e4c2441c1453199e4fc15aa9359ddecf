@@ -1,0 +1,11 @@
+[Unit]
+Description=Apmd Battery Monitoring
+After=syslog.target
+
+[Service]
+EnvironmentFile=-/etc/sysconfig/apmd
+ExecStart=/usr/sbin/apmd -p $LOGPERCENTCHANGE -w $WARNPERCENT $ADDPARAMS -P /etc/sysconfig/apm-scripts/apmscript
+RemainAfterExit=yes
+
+[Install]
+WantedBy=basic.target

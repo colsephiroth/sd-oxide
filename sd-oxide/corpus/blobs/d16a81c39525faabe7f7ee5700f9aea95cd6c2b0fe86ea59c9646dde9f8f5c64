@@ -1,0 +1,8 @@
+[Unit]
+Description=Solanum Inter Relay Chat server
+[Service]
+ExecStart=/usr/lib/solanum/solanum -foreground
+User=solanum
+Group=solanum
+[Install]
+WantedBy=multi-user.target

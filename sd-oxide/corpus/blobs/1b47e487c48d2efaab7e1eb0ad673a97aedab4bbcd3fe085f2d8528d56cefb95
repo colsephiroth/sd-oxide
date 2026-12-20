@@ -1,0 +1,53 @@
+[Unit]
+Description=Security Auditing Service
+DefaultDependencies=no
+## If auditd is sending or recieving remote logging, copy this file to
+## /etc/systemd/system/auditd.service and comment out the first After and
+## uncomment the second so that network-online.target is part of After.
+## then comment the first Before and uncomment the second Before to remove
+## sysinit.target from "Before".
+After=local-fs.target systemd-tmpfiles-setup.service
+##After=network-online.target local-fs.target systemd-tmpfiles-setup.service
+Before=sysinit.target shutdown.target
+##Before=shutdown.target
+Conflicts=shutdown.target
+ConditionKernelCommandLine=!audit=0
+Documentation=man:auditd(8) https://github.com/linux-audit/audit-documentation
+Requires=augenrules.service
+# This unit clears rules on stop, so make sure that augenrules runs again
+PropagatesStopTo=augenrules.service
+
+[Service]
+Type=forking
+PIDFile=/run/auditd.pid
+ExecStart=/sbin/auditd
+## To not use augenrules: copy this file to /etc/systemd/system/auditd.service,
+## uncomment the next line, and comment the Requires=augenrules.service above.
+#ExecStartPost=-/sbin/auditctl -R /etc/audit/audit.rules
+# By default we clear the rules on exit. To disable this, comment
+# the next line after copying the file to /etc/systemd/system/auditd.service
+ExecStopPost=/sbin/auditctl -R /etc/audit/audit-stop.rules
+Restart=on-failure
+# Do not restart for intentional exits. See EXIT CODES section in auditd(8).
+RestartPreventExitStatus=2 4 6
+KillMode=mixed
+
+### Security Settings ###
+MemoryDenyWriteExecute=true
+LockPersonality=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectHome=true
+RestrictRealtime=true
+# added automatically, for details please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+ProtectSystem=full
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelTunables=true
+ProtectKernelLogs=true
+# end of automatic additions 
+
+[Install]
+WantedBy=multi-user.target
+

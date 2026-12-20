@@ -1,0 +1,14 @@
+[Unit]
+Description=Libvirt network admin socket
+Before=virtnetworkd.service
+BindsTo=virtnetworkd.socket
+After=virtnetworkd.socket
+
+
+[Socket]
+ListenStream=/run/libvirt/virtnetworkd-admin-sock
+Service=virtnetworkd.service
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target

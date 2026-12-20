@@ -1,0 +1,27 @@
+[Unit]
+Description=Atop process accounting daemon
+Documentation=man:atopacctd(8)
+After=syslog.target
+Before=atop.service
+
+[Service]
+# added automatically, for details please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+ProtectSystem=full
+ProtectHome=true
+PrivateDevices=true
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+# end of automatic additions 
+Type=forking
+PIDFile=/var/run/atopacctd.pid
+ExecStartPre=/bin/sh -c 'if systemctl -q is-active acct psacct; then echo "Process accounting already in use by (ps)acct"; exit 1; fi'
+ExecStart=/usr/sbin/atopacctd
+
+[Install]
+WantedBy=multi-user.target

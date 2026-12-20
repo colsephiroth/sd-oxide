@@ -1,0 +1,13 @@
+[Unit]
+Description=opal_errd (PowerNV platform error handling) Service
+ConditionPathExists=/sys/firmware/opal/elog
+ConditionVirtualization=false
+After=syslog.target
+
+[Service]
+Type=forking
+ExecStart=/usr/sbin/opal_errd
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

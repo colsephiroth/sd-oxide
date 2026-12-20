@@ -1,0 +1,15 @@
+[Unit]
+Description=The Yaws Web Server instance
+After=network.target
+
+[Service]
+User=root
+Type=notify
+Environment="HOME=/var/lib/yaws"
+Type=simple
+ExecStart=/usr/bin/yaws --erlarg -noinput --id %i --conf /etc/yaws/%i.conf
+ExecReload=/usr/bin/yaws --hup --id %i
+ExecStop=/usr/bin/yaws --stop --id %i
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+[Unit]
+Description=Stall Monitor
+
+[Service]
+Type=simple
+# Type=forking
+EnvironmentFile=/etc/sysconfig/stalld
+ExecStartPre=/usr/bin/throttlectl off
+ExecStartPre=/usr/bin/mkdir -p /run/stalld
+
+# In case the regex passed to IT or IP includes C escape sequences,
+# use ${IT} or ${IP} instead of $IT or $IP
+ExecStart=/usr/bin/stalld --systemd $CLIST $AGGR $BP $BR $BD $THRESH $LOGGING $FG $PF $IT $IP $BE
+ExecStopPost=/usr/bin/throttlectl on
+CPUSchedulingPolicy=fifo
+CPUSchedulingPriority=10
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

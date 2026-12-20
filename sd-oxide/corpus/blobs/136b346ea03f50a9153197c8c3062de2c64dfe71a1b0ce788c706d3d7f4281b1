@@ -1,0 +1,11 @@
+[Unit]
+Description=vsomeip routing manager activation socket
+After=systemd-tmpfiles-setup.service
+
+[Socket]
+ListenStream=/run/vsomeip/vsomeip-0
+SocketUser=routingmanagerd
+SocketGroup=routingmanagerd
+
+[Install]
+WantedBy=sockets.target

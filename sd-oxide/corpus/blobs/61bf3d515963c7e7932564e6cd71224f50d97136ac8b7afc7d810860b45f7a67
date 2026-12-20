@@ -1,0 +1,13 @@
+[Unit]
+Description=Fleet Commander Client AD dbus service
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.FleetCommanderClientAD
+Environment=PYTHONPATH=/usr/share/fleet-commander-client/python
+ExecStart=/usr/bin/python3 -m fleetcommanderclient.fcclientad --configuration /etc/xdg/fleet-commander-client.conf
+StandardOutput=syslog
+StandardError=inherit
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=Libvirt nwfilter admin socket
+Before=virtnwfilterd.service
+BindsTo=virtnwfilterd.socket
+After=virtnwfilterd.socket
+
+
+[Socket]
+ListenStream=/run/libvirt/virtnwfilterd-admin-sock
+Service=virtnwfilterd.service
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target

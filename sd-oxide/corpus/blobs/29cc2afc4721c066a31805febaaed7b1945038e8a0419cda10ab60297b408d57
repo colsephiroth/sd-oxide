@@ -1,0 +1,19 @@
+[Unit]
+Description=XMPP Server
+After=network.target
+
+[Service]
+Type=forking
+User=jabber
+Group=jabber
+LimitNOFILE=65536
+Restart=on-failure
+RestartSec=5
+ExecStart=/bin/sh -c '/usr/bin/ejabberdctl start && /usr/bin/ejabberdctl started'
+ExecStop=/bin/sh -c '/usr/bin/ejabberdctl stop && /usr/bin/ejabberdctl stopped'
+ExecReload=/usr/bin/ejabberdctl reload_config
+PrivateDevices=true
+TimeoutSec=300
+
+[Install]
+WantedBy=multi-user.target

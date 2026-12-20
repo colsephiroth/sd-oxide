@@ -1,0 +1,17 @@
+[Unit]
+Description=Ez-ipupdate Check and update your IP to dynamic DNS Server
+After=network.target
+
+[Service]
+Type=forking
+Restart=always
+PIDFile=/run/ez-ipupdate/%i.pid
+ExecStart=/usr/sbin/ez-ipupdate --daemon --config-file /etc/ez-ipupdate/%i.conf --pid-file /run/ez-ipupdate/%i.pid --cache-file /var/cache/ez-ipupdate/%i.cache
+ExecReload=/bin/kill -HUP $MAINPID
+ExecStop=/bin/kill -QUIT $MAINPID
+User=ez-ipupd
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+[Unit]
+Description="Weekly ZFS scrub timer"
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=1w
+Unit=zfs-fuse-scrub.service
+
+[Install]
+WantedBy=zfs-fuse.service

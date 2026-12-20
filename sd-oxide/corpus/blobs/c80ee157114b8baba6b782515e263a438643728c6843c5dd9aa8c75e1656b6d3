@@ -1,0 +1,22 @@
+[Unit]
+Description=Openstack Neutron - TaaS Open vSwitch Agent
+After=mysql.service postgresql.service rabbitmq-server.service keystone.service neutron-openvswitch-agent.service 
+
+
+
+[Service]
+User=neutron
+Group=neutron
+Type=simple
+WorkingDirectory=~
+RuntimeDirectory=neutron lock/neutron
+CacheDirectory=neutron
+ExecStart=/etc/init.d/neutron-taas-openvswitch-agent systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+
+[Install]
+WantedBy=multi-user.target
+

@@ -1,0 +1,7 @@
+[Unit]
+Description=ACPI fakekey daemon
+Requires=acpi-fakekey.socket
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/acpi_fakekeyd -f

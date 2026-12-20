@@ -1,0 +1,19 @@
+[Unit]
+Description=File Transfer Service Messaging Daemon
+Documentation=man:fts_msg_bulk
+
+[Service]
+Type=forking
+EnvironmentFile=-/etc/sysconfig/fts-msg-bulk
+ExecStart=/usr/sbin/fts_msg_bulk
+KillMode=control-group
+PIDFile=/var/lib/fts3/fts-msg-bulk.pid
+TimeoutStopSec=5
+KillSignal=SIGTERM
+SendSIGHUP=no
+SendSIGKILL=yes
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+

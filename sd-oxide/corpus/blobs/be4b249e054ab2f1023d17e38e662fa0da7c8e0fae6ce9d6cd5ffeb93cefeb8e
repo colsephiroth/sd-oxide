@@ -1,0 +1,13 @@
+[Unit]
+Description=Flumotion Streaming Server
+After=network.target 
+
+[Service]
+User=flumotion
+Group=flumotion
+Type=oneshot
+ExecStart=/usr/sbin/flumotion -d 3 -l /var/log/flumotion/service.log start 
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

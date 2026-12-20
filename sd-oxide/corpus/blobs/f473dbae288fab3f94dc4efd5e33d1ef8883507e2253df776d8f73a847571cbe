@@ -1,0 +1,7 @@
+[Unit]
+Description=GPaste daemon
+
+[Service]
+Type=dbus
+BusName=org.gnome.GPaste
+ExecStart=/usr/libexec/gpaste/gpaste-daemon

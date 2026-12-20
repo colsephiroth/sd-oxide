@@ -1,0 +1,13 @@
+[Unit]
+Description=Clamav Smtpd Antivirus Daemon
+After=network.target
+After=clamsmtp-clamd.service
+Requires=clamsmtp-clamd.service
+
+[Service]
+Type=forking
+PIDFile=/run/clamsmtpd/clamsmtpd.pid
+ExecStart=/usr/sbin/clamsmtpd -f /etc/clamsmtpd.conf -p /run/clamsmtpd/clamsmtpd.pid
+
+[Install]
+WantedBy=multi-user.target

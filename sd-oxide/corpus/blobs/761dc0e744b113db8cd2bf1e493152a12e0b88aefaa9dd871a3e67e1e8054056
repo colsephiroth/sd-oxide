@@ -1,0 +1,14 @@
+[Unit]
+Description=Proxy for Performance Metrics Collector Daemon
+Documentation=man:pmproxy(8)
+After=network-online.target pmcd.service
+
+[Service]
+Type=forking
+Restart=always
+ExecStart=/usr/share/pcp/lib/pmproxy start
+ExecStop=/usr/share/pcp/lib/pmproxy stop
+PIDFile=/run/pcp/pmproxy.pid
+
+[Install]
+WantedBy=multi-user.target

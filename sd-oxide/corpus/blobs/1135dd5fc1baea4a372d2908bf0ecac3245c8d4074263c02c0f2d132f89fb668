@@ -1,0 +1,7 @@
+[Unit]
+Description=KDE Window Manager
+
+[Service]
+ExecStart=/usr/bin/kwin_wayland
+BusName=org.kde.KWin
+Slice=session.slice

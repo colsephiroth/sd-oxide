@@ -1,0 +1,14 @@
+[Unit]
+Description=Cassandra database server for high-scale application
+Documentation=http://cassandra.apache.org/doc/latest/
+After=syslog.target network.target
+
+[Service]
+Type=forking
+User=cassandra
+ExecStart=/usr/bin/cassandra
+TimeoutStopSec=25
+SuccessExitStatus=0 143
+
+[Install]
+WantedBy=multi-user.target

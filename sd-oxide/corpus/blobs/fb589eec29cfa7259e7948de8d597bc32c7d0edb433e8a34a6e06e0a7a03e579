@@ -1,0 +1,14 @@
+[Unit]
+Description=System Evaluation/Remediation Based on SCAP Security Guide Content
+Before=systemd-user-sessions.service
+Wants=network-online.target
+After=network-online.target
+ConditionPathExistsGlob=!/var/log/ssg-apply/*.out
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sh -c '/usr/sbin/ssg-apply'
+RemainAfterExit=no
+
+[Install]
+WantedBy=multi-user.target

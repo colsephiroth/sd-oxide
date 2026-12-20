@@ -1,0 +1,12 @@
+[Unit]
+Description=Fleet Commander Client Active Directory service
+
+[Service]
+Type=simple
+Environment=PYTHONPATH=/usr/share/fleet-commander-client/python
+ExecStart=/usr/bin/python3 -m fleetcommanderclient.fcadretriever --configuration /etc/xdg/fleet-commander-client.conf
+StandardOutput=syslog
+StandardError=inherit
+
+[Install]
+WantedBy=default.target

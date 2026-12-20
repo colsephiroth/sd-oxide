@@ -1,0 +1,15 @@
+# Based off of upstream contribution https://midas.psi.ch/elogs/Contributions/45
+# Modified by Ben Rosser for Fedora. <rosser.bjr@gmail.com
+
+[Unit]
+Description=ELOG Daemon
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=forking
+ExecStart=/usr/sbin/elogd -D -c /etc/elogd.cfg -s /usr/share/elog/ -d /var/lib/elog/logbooks/
+StandardOutput=null
+
+[Install]
+WantedBy=multi-user.target

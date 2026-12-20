@@ -1,0 +1,9 @@
+[Unit]
+Description=Munin FastCGI Graphs Service
+After=network.target
+Requires=munin-cgi-graph.socket
+
+[Service]
+User=munin
+ExecStart=/var/www/html/munin/cgi/munin-cgi-graph
+StandardInput=socket

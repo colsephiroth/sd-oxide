@@ -1,0 +1,16 @@
+[Unit]
+Description=Alignak Arbiter
+After=syslog.target
+
+[Service]
+Type=forking
+ExecStart=/usr/bin/alignak-arbiter -d -r -c /etc/alignak/daemons/arbiterd.ini -a /etc/alignak/alignak.cfg
+KillMode=mixed
+TimeoutStopSec=30
+PIDFile=/run/alignak/arbiterd.pid
+RuntimeDirectory=alignak
+RuntimeDirectoryMode=0755
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

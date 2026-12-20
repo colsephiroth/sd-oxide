@@ -1,0 +1,19 @@
+[Unit]
+Description=Amavisd-new is an interface between MTA and content checkers.
+Documentation=http://www.ijs.si/software/amavisd/#doc
+After=network.target
+Wants=clamd@amavisd.service
+
+[Service]
+Type=forking
+PIDFile=/var/run/amavisd/amavisd.pid
+ExecStart=/usr/sbin/amavisd -c /etc/amavisd/amavisd.conf
+ExecReload=/usr/sbin/amavisd -c /etc/amavisd/amavisd.conf reload
+Restart=on-failure
+PrivateTmp=true
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_SETGID CAP_SETUID
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

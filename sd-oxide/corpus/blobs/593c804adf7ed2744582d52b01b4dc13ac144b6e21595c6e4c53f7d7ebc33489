@@ -1,0 +1,24 @@
+[Unit]
+Description=Kerberos 5 Password-changing and Administration
+After=network.target slapd.service
+ConditionPathExists=!/var/lib/kerberos/krb5kdc/kpropd.acl
+
+[Service]
+ProtectSystem=full
+ProtectHome=true
+PrivateDevices=true
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+Type=forking
+PIDFile=/run/kadmind.pid
+EnvironmentFile=-/etc/sysconfig/kadmind
+ExecStart=/usr/lib/mit/sbin/kadmind -P /run/kadmind.pid $KADMIND_ARGS
+ExecReload=/bin/kill -HUP $MAINPID
+
+[Install]
+WantedBy=multi-user.target

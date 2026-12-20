@@ -1,0 +1,25 @@
+[Unit]
+Description=Brick Daemon (Resume)
+After=suspend.target
+Requisite=brickd.service
+
+[Service]
+# added automatically, for details please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+ProtectSystem=full
+ProtectHome=true
+ProtectHostname=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+# end of automatic additions 
+User=root
+Type=oneshot
+ExecStart=/usr/bin/pkill -F /var/run/brickd.pid -L -USR1
+TimeoutSec=0
+StandardOutput=syslog
+
+[Install]
+WantedBy=suspend.target

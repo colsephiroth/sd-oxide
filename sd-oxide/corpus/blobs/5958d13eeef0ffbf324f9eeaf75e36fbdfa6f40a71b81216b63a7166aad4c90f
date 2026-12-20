@@ -1,0 +1,10 @@
+[Unit]
+Description=Novacom server daemon
+After=syslog.target
+
+[Service]
+EnvironmentFile=-/etc/default/novacomd
+ExecStart=/usr/bin/novacomd $OPTIONS
+
+[Install]
+WantedBy=multi-user.target

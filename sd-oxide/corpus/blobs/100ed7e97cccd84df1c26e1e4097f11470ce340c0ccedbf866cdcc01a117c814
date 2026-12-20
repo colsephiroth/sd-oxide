@@ -1,0 +1,22 @@
+[Unit]
+Description=OpenStack Nova Cells (nova-cells)
+After=postgresql.service mysql.service keystone.service 
+
+
+
+[Service]
+User=nova
+Group=nova
+Type=notify
+WorkingDirectory=~
+RuntimeDirectory=nova lock/nova
+CacheDirectory=nova
+ExecStart=/etc/init.d/nova-cells systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+NotifyAccess=all
+
+[Install]
+WantedBy=multi-user.target
+

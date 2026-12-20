@@ -1,0 +1,13 @@
+[Unit]
+Description=BES Service
+After=network.target
+
+[Service]
+Type=forking
+ExecStart=/usr/bin/besctl start
+ExecStop=/usr/bin/besctl stop
+ExecReload=/usr/bin/besctl reload
+PIDFile=/var/run/bes/bes.pid
+
+[Install]
+WantedBy=multi-user.target

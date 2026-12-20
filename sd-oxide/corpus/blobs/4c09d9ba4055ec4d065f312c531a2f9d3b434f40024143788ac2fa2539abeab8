@@ -1,0 +1,19 @@
+[Unit]
+Description=User resource assignment daemon
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.UResourced
+ExecStart=/usr/libexec/uresourced
+
+ProtectSystem=strict
+
+# The daemon writes drop-in configurations for the user systemd instance
+ReadWritePaths=/run/systemd
+ReadOnlyPaths=/sys/fs/cgroup
+
+# We only need DBus access
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=user@.service

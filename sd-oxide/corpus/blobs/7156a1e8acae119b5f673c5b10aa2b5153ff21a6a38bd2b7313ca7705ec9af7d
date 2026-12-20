@@ -1,0 +1,11 @@
+[Unit]
+Description=numad - The NUMA daemon that manages application locality.
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/numad.conf
+ExecStart=/usr/sbin/numad -i $INTERVAL -F
+ExecStop=/usr/sbin/numad -i 0
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=SKS reconciliation service
+
+[Service]
+Type=simple
+ExecStart=/bin/bash -c "cd /srv/sks; /usr/bin/sks recon"
+User=sks
+BindTo=sks-db.service
+After=sks-db.service
+
+[Install]
+WantedBy=multi-user.target

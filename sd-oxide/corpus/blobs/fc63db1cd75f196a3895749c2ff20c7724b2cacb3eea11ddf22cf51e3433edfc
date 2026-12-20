@@ -1,0 +1,11 @@
+[Unit]
+Description=Network UPS Tools - power device monitor and shutdown controller
+After=local-fs.target network.target nut-server.service
+
+[Service]
+ExecStartPre=-/usr/bin/systemd-tmpfiles --create /usr/lib/tmpfiles.d/nut-client.conf
+ExecStart=/usr/sbin/upsmon -F
+Type=simple
+
+[Install]
+WantedBy=multi-user.target

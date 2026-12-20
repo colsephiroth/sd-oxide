@@ -1,0 +1,37 @@
+[Unit]
+Description=libvirt Xen daemon
+Documentation=man:virtxend(8)
+Documentation=https://libvirt.org/
+BindsTo=virtxend.socket
+Wants=virtxend-ro.socket
+Wants=virtxend-admin.socket
+After=virtxend.socket
+After=virtxend-ro.socket
+After=virtxend-admin.socket
+Conflicts=libvirtd.service
+After=libvirtd.service
+After=network.target
+After=dbus.service
+After=apparmor.service
+Wants=virtlockd.socket
+After=virtlockd.socket
+After=remote-fs.target
+After=xencommons.service
+Conflicts=xendomains.service
+ConditionPathExists=/proc/xen/capabilities
+
+[Service]
+Type=notify
+Environment=VIRTXEND_ARGS="--timeout 120"
+EnvironmentFile=-/etc/sysconfig/virtxend
+ExecStart=/usr/bin/virtxend $VIRTXEND_ARGS
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target
+Also=virtxend.socket
+Also=virtxend-ro.socket
+Also=virtxend-admin.socket
+Also=virtlockd.socket

@@ -1,0 +1,14 @@
+[Unit]
+Description=Commafeed
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=commafeed
+Group=commafeed
+WorkingDirectory=/var/lib/commafeed
+ExecStart=/usr/bin/commafeed
+SuccessExitStatus=143
+
+[Install]
+WantedBy=multi-user.target

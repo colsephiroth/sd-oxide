@@ -1,0 +1,15 @@
+[Unit]
+Description=Copr Backend service, Build Dispatcher component
+After=syslog.target network.target auditd.service
+Before=copr-backend.service
+PartOf=copr-backend.service
+
+[Service]
+Type=simple
+Environment="PYTHONPATH=/usr/share/copr/"
+User=copr
+Group=copr
+ExecStart=/usr/bin/copr_run_build_dispatcher.py
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=Sympa mailing list manager (bounce processing)
+After=syslog.target
+BindsTo=sympa.service
+ 
+[Service]
+Type=forking
+PIDFile=/run/sympa/bounced.pid
+ExecStart=/usr/sbin/bounced.pl

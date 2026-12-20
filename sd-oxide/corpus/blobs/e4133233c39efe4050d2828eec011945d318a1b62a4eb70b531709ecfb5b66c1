@@ -1,0 +1,12 @@
+[Unit]
+Description=RHEL-RT environment details setup
+After=syslog.target
+
+## Not a daemon
+[Service]
+Type=simple
+ExecStart=/usr/bin/rt-setup
+
+[Install]
+WantedBy=multi-user.target
+

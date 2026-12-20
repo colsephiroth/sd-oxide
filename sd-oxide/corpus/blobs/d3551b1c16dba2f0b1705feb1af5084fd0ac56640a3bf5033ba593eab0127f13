@@ -1,0 +1,15 @@
+[Unit]
+Description=Virtual Organization Membership Service
+Documentation=man:voms(8)
+After=remote_fs.target syslog.target
+ConditionPathExists=/etc/voms/%i/voms.conf
+
+[Service]
+Type=forking
+EnvironmentFile=-/etc/sysconfig/voms
+User=voms
+ExecStart=/bin/sh -c "[ -r /etc/voms/%i/tnsnames.ora ] && export TNS_ADMIN=/etc/voms/%i ; exec /usr/sbin/voms --conf /etc/voms/%i/voms.conf"
+ExecReload=kill -HUP $MAINPID
+
+[Install]
+WantedBy=multi-user.target

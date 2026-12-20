@@ -1,0 +1,15 @@
+[Unit]
+Description=Service that ping given ips each 60 seconds
+
+[Service]
+Type=simple
+LimitCORE=infinity
+ExecStart=/usr/libexec/vdsm/hooks/checkipsd
+Restart=on-failure
+RestartSec=10
+User=vdsm
+Group=kvm
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

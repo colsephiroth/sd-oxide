@@ -1,0 +1,14 @@
+[Unit]
+Description=Libvirt nodedev admin socket
+Before=virtnodedevd.service
+BindsTo=virtnodedevd.socket
+After=virtnodedevd.socket
+
+
+[Socket]
+ListenStream=/run/libvirt/virtnodedevd-admin-sock
+Service=virtnodedevd.service
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target

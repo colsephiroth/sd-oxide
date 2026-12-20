@@ -1,0 +1,13 @@
+[Unit]
+Description=Libvirt ch local socket
+Before=virtchd.service
+
+
+[Socket]
+ListenStream=/run/libvirt/virtchd-sock
+Service=virtchd.service
+SocketMode=0666
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,18 @@
+[Unit]
+Description=LCG Disk Pool Manager Remote File Access server daemon
+Wants=dpnsdaemon.service dpm.service
+After=network.target dpnsdaemon.service dpm.service
+
+[Service]
+User=dpmmgr
+Group=dpmmgr
+Type=forking
+EnvironmentFile=/etc/sysconfig/rfiod
+Environment=CSEC_MECH=ID
+Environment=CSEC_NOTHREAD=1
+Environment=GLOBUS_THREAD_MODEL=pthread
+ExecStart=/usr/sbin/rfiod $OPTIONS -f $RFIOLOGFILE
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

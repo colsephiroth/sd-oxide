@@ -1,0 +1,9 @@
+[Unit]
+Description=Crypto Bone fetchmail timer
+
+[Timer]
+OnActiveSec=20s
+OnUnitActiveSec=30s
+
+[Install]
+WantedBy=multi-user.target

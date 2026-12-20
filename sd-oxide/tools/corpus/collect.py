@@ -15,7 +15,8 @@ Output directory layout:
 Row fields: source, release, package, version, path, type (file|symlink),
 sha256 and size for files, target for symlinks, mode.
 
-Needs python3, curl, git, and the `zstandard` module (pip install zstandard).
+Needs python3, curl and git, and before Python 3.14 the `zstandard` module
+(pip install zstandard).
 Usage: collect.py OUT SOURCE [--limit N] [--jobs N] [--dry-run]
 Sources are listed in SOURCES below.
 """
@@ -43,8 +44,12 @@ def curl(url, dest=None, timeout=1800):
 
 
 def unzstd(fileobj):
-    import zstandard
-    return zstandard.ZstdDecompressor().stream_reader(fileobj)
+    try:
+        from compression import zstd  # Python 3.14 and later
+        return zstd.ZstdFile(fileobj)
+    except ImportError:
+        import zstandard
+        return zstandard.ZstdDecompressor().stream_reader(fileobj)
 
 
 def decompress(data, name):

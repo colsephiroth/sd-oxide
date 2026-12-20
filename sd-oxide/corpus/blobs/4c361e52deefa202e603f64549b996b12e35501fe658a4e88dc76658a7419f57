@@ -1,0 +1,18 @@
+[Unit]
+Description=SSL/SSH multiplexer
+After=network.target
+Documentation=man:sslh(8)
+
+[Service]
+EnvironmentFile=/etc/sysconfig/sslh
+ExecStart=/usr/sbin/sslh $DAEMON_OPTS
+KillMode=process
+#Hardening
+PrivateTmp=true
+CapabilityBoundingSet=CAP_SETGID CAP_SETUID CAP_NET_BIND_SERVICE CAP_NET_ADMIN
+ProtectSystem=full
+ProtectHome=true
+PrivateDevices=true
+
+[Install]
+WantedBy=multi-user.target

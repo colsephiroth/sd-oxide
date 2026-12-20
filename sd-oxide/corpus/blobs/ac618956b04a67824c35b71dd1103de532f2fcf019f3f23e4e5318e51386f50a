@@ -1,0 +1,17 @@
+[Unit]
+Description=Performance Metrics Collector Daemon
+Documentation=man:pmcd(1)
+Wants=avahi-daemon.service
+After=network-online.target avahi-daemon.service
+Before=zabbix-agent.service
+ 
+[Service]
+Type=notify
+NotifyAccess=all
+Restart=always
+ExecStart=/usr/libexec/pcp/lib/pmcd start-systemd
+ExecStop=/usr/libexec/pcp/lib/pmcd stop-systemd
+PIDFile=/run/pcp/pmcd.pid
+ 
+[Install]
+WantedBy=multi-user.target

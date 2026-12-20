@@ -1,0 +1,11 @@
+[Unit]
+Description=Ganglia monitoring for ARC services
+After=local_fs.target remote_fs.target
+
+[Service]
+Type=forking
+PIDFile=/var/run/gangliarc.pid
+ExecStart=/usr/share/arc/gangliarc-start
+
+[Install]
+WantedBy=multi-user.target

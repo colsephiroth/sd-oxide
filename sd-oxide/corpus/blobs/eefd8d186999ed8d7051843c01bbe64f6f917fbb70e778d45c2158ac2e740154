@@ -1,0 +1,13 @@
+[Unit]
+Description=ufdbGuard URL filter
+After=syslog.target network.target
+
+[Service]
+User=ufdb
+Type=forking
+EnvironmentFile=-/etc/sysconfig/ufdbguard
+ExecStart=/usr/sbin/ufdbguardd
+
+[Install]
+WantedBy=multi-user.target
+	

@@ -1,0 +1,12 @@
+[Unit]
+Description=Run parkverbot daemon on %I
+BindTo=%i.device
+
+[Service]
+ExecStart=/usr/sbin/parkverbot %f
+Restart=on-abort
+RestartSec=3
+Nice=-5
+
+[Install]
+WantedBy=basic.target

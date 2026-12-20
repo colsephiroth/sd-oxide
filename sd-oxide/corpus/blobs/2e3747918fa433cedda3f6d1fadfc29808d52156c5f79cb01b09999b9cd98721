@@ -1,0 +1,16 @@
+[Unit]
+Description=HAProxy Data Plane API
+After=network-online.target syslog.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+PIDFile=/run/dataplaneapi.pid
+KillMode=process
+EnvironmentFile=-/etc/sysconfig/dataplaneapi
+ExecStart=/usr/sbin/dataplaneapi -f $CONFIG $OPTIONS
+
+ExecReload=/bin/kill -HUP $MAINPID
+
+[Install]
+WantedBy=multi-user.target

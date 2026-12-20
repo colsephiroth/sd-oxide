@@ -1,0 +1,17 @@
+[Unit]
+Description=OpenAS2 Server
+After=network.target
+
+[Service]
+Type=simple
+User=openas2
+Group=openas2
+ProtectSystem=true
+SyslogIdentifier=openas2
+
+Environment=OPENAS2_BASE=/var/lib/openas2
+WorkingDirectory=/var/lib/openas2/db
+ExecStart=/usr/libexec/openas2/start-openas2.sh
+
+[Install]
+WantedBy=multi-user.target

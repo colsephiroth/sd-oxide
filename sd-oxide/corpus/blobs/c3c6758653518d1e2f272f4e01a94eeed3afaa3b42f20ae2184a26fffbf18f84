@@ -1,0 +1,18 @@
+[Unit]
+Description=wicked AutoIPv4 supplicant service
+Requisite=dbus.service
+After=local-fs.target dbus.service network-pre.target SuSEfirewall2_init.service
+Before=wickedd.service wicked.service network.target
+PartOf=wickedd.service
+
+[Service]
+Type=notify
+LimitCORE=infinity
+EnvironmentFile=-/etc/sysconfig/network/config
+ExecStart=/usr/lib/wicked/bin/wickedd-auto4 --systemd --foreground
+StandardError=null
+Restart=on-abort
+
+[Install]
+Alias=dbus-org.opensuse.Network.AUTO4.service
+

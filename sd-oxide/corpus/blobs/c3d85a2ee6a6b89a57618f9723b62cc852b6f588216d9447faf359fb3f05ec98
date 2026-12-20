@@ -1,0 +1,13 @@
+[Unit]
+Description=Jenkins continuous build server
+After=syslog.target network.target
+
+[Service]
+EnvironmentFile=-/etc/sysconfig/jenkins
+ExecStart=/usr/libexec/jenkins/jenkins start
+ExecStop=/usr/libexec/jenkins/jenkins stop
+Type=forking
+PIDFile=/var/run/jenkins.pid
+
+[Install]
+WantedBy=multi-user.target

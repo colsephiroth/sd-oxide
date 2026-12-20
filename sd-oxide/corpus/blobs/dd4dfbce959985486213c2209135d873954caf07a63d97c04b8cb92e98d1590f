@@ -1,0 +1,18 @@
+[Unit]
+Description=sysctl monitoring with BPF
+DefaultDependencies=no
+Wants=systemd-sysctl.service
+Before=systemd-sysctl.service
+RequiresMountsFor=/usr/sbin/sysctl-logger
+
+[Service]
+Type=exec
+ExecStart=/usr/sbin/sysctl-logger
+StandardError=journal
+StandardOutput=journal
+StandardInput=null
+# Raising the memlock limit might not be necessary
+LimitMEMLOCK=infinity
+
+[Install]
+WantedBy=sysinit.target

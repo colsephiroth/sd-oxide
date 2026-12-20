@@ -1,0 +1,10 @@
+[Unit]
+Description=Fsniper New Files in Directory Monitor And Script Runner 
+
+[Service]
+User=fsniper
+Type=forking
+ExecStart=/usr/bin/fsniper --daemon /etc/fsniper.conf
+
+[Install]
+WantedBy=multi-user.target

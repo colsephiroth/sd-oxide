@@ -1,0 +1,17 @@
+[Unit]
+Description=Gluster block storage utility
+Requisite=glusterd.service
+Requires=rpcbind.service
+BindsTo=gluster-block-target.service
+After=gluster-block-target.service
+
+[Service]
+Type=simple
+Environment="GB_GLFS_LRU_COUNT=5"
+Environment="GB_LOG_LEVEL=INFO"
+EnvironmentFile=-/etc/sysconfig/gluster-blockd
+ExecStart=/usr/sbin/gluster-blockd --glfs-lru-count $GB_GLFS_LRU_COUNT --log-level $GB_LOG_LEVEL $GB_EXTRA_ARGS
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

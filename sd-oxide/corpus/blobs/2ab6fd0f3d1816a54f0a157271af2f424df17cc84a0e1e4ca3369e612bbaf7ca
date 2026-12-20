@@ -1,0 +1,16 @@
+[Unit]
+Description=Alignak Broker
+After=syslog.target
+
+[Service]
+Type=forking
+ExecStart=/usr/bin/alignak-broker -d -c /etc/alignak/daemons/brokerd.ini
+KillMode=mixed
+TimeoutStopSec=30
+PIDFile=/run/alignak/brokerd.pid
+RuntimeDirectory=alignak
+RuntimeDirectoryMode=0755
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

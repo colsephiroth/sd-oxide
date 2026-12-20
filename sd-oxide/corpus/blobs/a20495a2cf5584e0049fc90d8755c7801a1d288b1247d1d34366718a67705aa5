@@ -1,0 +1,13 @@
+[Unit]
+Description=Libvirt lxc local socket
+Before=virtlxcd.service
+
+
+[Socket]
+ListenStream=/run/libvirt/virtlxcd-sock
+Service=virtlxcd.service
+SocketMode=0666
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
