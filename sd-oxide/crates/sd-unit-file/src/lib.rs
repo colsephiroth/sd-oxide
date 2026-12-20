@@ -12,6 +12,7 @@ pub mod lookup;
 pub mod resolve;
 pub mod specifier;
 pub mod name;
+pub mod parse;
 mod path;
 mod siphash;
 pub mod unit;
