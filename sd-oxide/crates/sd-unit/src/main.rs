@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! `sd-unit`: a small CLI over `sd-unit-file`, for differential testing.
 
-use sd_unit_file::{load_file, name, UnitView};
+use sd_unit_file::{load_file, name, NameKind, UnitName, UnitView};
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -14,6 +14,7 @@ Usage:
   sd-unit lex FILE...           Lex files, print diagnostics and a summary
   sd-unit escape [-p] [-u] [--] STRING...
                                 Like systemd-escape; -p for --path, -u for --unescape
+  sd-unit name NAME...          Parse unit names, print NAME<TAB>KIND<TAB>TYPE<TAB>PREFIX<TAB>INSTANCE
 ";
 
 fn main() -> ExitCode {
@@ -22,6 +23,7 @@ fn main() -> ExitCode {
         Some("show") => show(args.collect()),
         Some("lex") => lex(args.collect()),
         Some("escape") => escape(args.collect()),
+        Some("name") => names(args.collect()),
         _ => {
             eprint!("{USAGE}");
             return ExitCode::from(2);
@@ -132,4 +134,31 @@ fn escape(args: Vec<OsString>) -> io::Result<bool> {
     out.push(b'\n');
     io::stdout().lock().write_all(&out)?;
     Ok(true)
+}
+
+fn names(args: Vec<OsString>) -> io::Result<bool> {
+    let mut all_valid = true;
+    let mut out = io::stdout().lock();
+    for a in &args {
+        let shown = a.to_string_lossy();
+        match a.to_str().map(UnitName::parse) {
+            Some(Ok(n)) => {
+                let kind = match n.kind() {
+                    NameKind::Plain => "plain",
+                    NameKind::Template => "template",
+                    NameKind::Instance => "instance",
+                };
+                writeln!(out, "{n}\t{kind}\t{}\t{}\t{}", n.unit_type(), n.prefix(), n.instance().unwrap_or("-"))?;
+            }
+            Some(Err(e)) => {
+                all_valid = false;
+                writeln!(out, "{shown}\tinvalid\t{e}")?;
+            }
+            None => {
+                all_valid = false;
+                writeln!(out, "{shown}\tinvalid\tnot UTF-8")?;
+            }
+        }
+    }
+    Ok(all_valid)
 }
