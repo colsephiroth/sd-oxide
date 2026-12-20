@@ -6,6 +6,8 @@
 
 pub mod escape;
 pub mod lexer;
+pub mod lookup;
+pub mod resolve;
 pub mod name;
 mod path;
 mod siphash;
@@ -13,6 +15,7 @@ pub mod unit;
 pub mod unit_type;
 pub mod words;
 
+pub use lookup::{LookupError, LookupPaths, ResolvedUnit, UnitFiles};
 pub use lexer::{lex, Diagnostic, DiagnosticKind, Entry, Level, Lexed, Sections};
 pub use name::{escape, path_escape, path_unescape, unescape, NameError, NameFlags, NameKind, UnitName};
 pub use unit_type::UnitType;

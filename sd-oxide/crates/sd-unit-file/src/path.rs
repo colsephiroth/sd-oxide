@@ -204,6 +204,12 @@ fn contains_pair(p: &[u8], a: u8, b: u8) -> bool
     false
 }
 
+/// `path_is_valid()`.
+pub(crate) fn is_valid(p: &[u8]) -> bool
+{
+    is_valid_full(p, true)
+}
+
 /// `path_is_normalized()`.
 pub(crate) fn is_normalized(p: &[u8]) -> bool
 {
@@ -234,36 +240,77 @@ pub(crate) fn is_normalized(p: &[u8]) -> bool
     !contains_pair(p, b'/', b'/')
 }
 
-} // verus!
+/// Whether `a[i..i + len]` and `b[j..j + len]` are the same bytes.
+fn range_eq(a: &[u8], i: usize, b: &[u8], j: usize, len: usize) -> bool
+    requires
+        i + len <= a.len(),
+        j + len <= b.len(),
+{
+    let mut k = 0;
+    while k < len
+        invariant
+            k <= len,
+            i + len <= a.len(),
+            j + len <= b.len(),
+        decreases len - k,
+    {
+        if a[i + k] != b[j + k] {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
 
-/// `path_startswith()`: the rest of `path` after the components of
-/// `prefix`, or `None` when `prefix` doesn't match component by component.
-/// Both must be absolute or both relative. The rest is empty when the two
-/// are equivalent.
-pub(crate) fn startswith<'a>(path: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
-    if (path.first() == Some(&b'/')) != (prefix.first() == Some(&b'/')) {
+/// `path_startswith()`: where in `path` the rest after the components of
+/// `prefix` starts, or `None` when `prefix` doesn't match component by
+/// component. Both must be absolute or both relative. The rest is empty
+/// when the two are equivalent.
+pub(crate) fn startswith_at(path: &[u8], prefix: &[u8]) -> (r: Option<usize>)
+    ensures
+        r matches Some(i) ==> i <= path.len(),
+{
+    let path_abs = !path.is_empty() && path[0] == b'/';
+    let prefix_abs = !prefix.is_empty() && prefix[0] == b'/';
+    if path_abs != prefix_abs {
         return None;
     }
-    let (mut pp, mut qp) = (0, 0);
-    loop {
+    let mut pp = 0;
+    let mut qp = 0;
+    loop
+        invariant
+            pp <= path.len(),
+            qp <= prefix.len(),
+        decreases path.len() - pp,
+    {
         let m = find_first_component(path, pp, true);
         let n = find_first_component(prefix, qp, true);
-        match (m, n) {
-            (Component::Invalid, _) | (_, Component::Invalid) => return None,
-            (Component::Found { start, .. }, Component::End { .. }) => return path.get(start..),
-            (Component::End { next }, Component::End { .. }) => return path.get(next..),
-            (Component::End { .. }, Component::Found { .. }) => return None,
-            (
-                Component::Found { start: a, len: m, next: an },
-                Component::Found { start: b, len: n, next: bn },
-            ) => {
-                if m != n || path.get(a..a + m) != prefix.get(b..b + n) {
-                    return None;
-                }
-                (pp, qp) = (an, bn);
-            }
+        match n {
+            Component::Invalid => return None,
+            Component::End { .. } => match m {
+                Component::Invalid => return None,
+                Component::Found { start, .. } => return Some(start),
+                Component::End { next } => return Some(next),
+            },
+            Component::Found { start: b, len: bl, next: bn } => match m {
+                Component::Found { start: a, len: al, next: an } => {
+                    if al != bl || !range_eq(path, a, prefix, b, al) {
+                        return None;
+                    }
+                    pp = an;
+                    qp = bn;
+                },
+                _ => return None,
+            },
         }
     }
+}
+
+} // verus!
+
+/// `path_startswith()`, giving the rest of `path`.
+pub(crate) fn startswith<'a>(path: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
+    startswith_at(path, prefix).and_then(|i| path.get(i..))
 }
 
 /// `is_device_path()`: the path is below `/dev/` or `/sys/`, with something

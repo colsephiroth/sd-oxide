@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! `sd-unit`: a small CLI over `sd-unit-file`, for differential testing.
 
-use sd_unit_file::{load_file, name, NameKind, UnitName, UnitView};
+use sd_unit_file::resolve::{Scope, Target};
+use sd_unit_file::{load_file, name, LookupPaths, NameKind, UnitFiles, UnitName, UnitView};
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -15,6 +16,13 @@ Usage:
   sd-unit escape [-p] [-u] [--] STRING...
                                 Like systemd-escape; -p for --path, -u for --unescape
   sd-unit name NAME...          Parse unit names, print NAME<TAB>KIND<TAB>TYPE<TAB>PREFIX<TAB>INSTANCE
+  sd-unit unit-paths [--user|--global] [--root DIR]
+                                Print the unit search path, like systemd-analyze unit-paths
+  sd-unit unit-files [--user|--global] [--root DIR]
+                                Print the unit files and aliases found, like systemd-analyze unit-files
+  sd-unit resolve [--user|--global] [--root DIR] NAME...
+                                Find units, print NAME<TAB>fragment|dropin|name<TAB>VALUE,
+                                NAME<TAB>masked or NAME<TAB>error<TAB>REASON
 ";
 
 fn main() -> ExitCode {
@@ -24,6 +32,9 @@ fn main() -> ExitCode {
         Some("lex") => lex(args.collect()),
         Some("escape") => escape(args.collect()),
         Some("name") => names(args.collect()),
+        Some("unit-paths") => unit_paths(args.collect()),
+        Some("unit-files") => unit_files(args.collect()),
+        Some("resolve") => resolve(args.collect()),
         _ => {
             eprint!("{USAGE}");
             return ExitCode::from(2);
@@ -161,4 +172,111 @@ fn names(args: Vec<OsString>) -> io::Result<bool> {
         }
     }
     Ok(all_valid)
+}
+
+/// The options the lookup commands share, and what is left.
+fn lookup_paths(args: Vec<OsString>) -> io::Result<Option<(LookupPaths, Vec<OsString>)>> {
+    let mut scope = Scope::System;
+    let mut root: Option<OsString> = None;
+    let mut rest = Vec::new();
+    let mut args = args.into_iter();
+    while let Some(a) = args.next() {
+        match a.to_str() {
+            Some("--user") => scope = Scope::User,
+            Some("--global") => scope = Scope::Global,
+            Some("--system") => scope = Scope::System,
+            Some("--root") => root = args.next(),
+            _ => rest.push(a),
+        }
+    }
+    match LookupPaths::from_env(scope, root.as_deref().map(Path::new)) {
+        Ok(lp) => Ok(Some((lp, rest))),
+        Err(e) => {
+            eprintln!("sd-unit: {e}");
+            Ok(None)
+        }
+    }
+}
+
+fn unit_paths(args: Vec<OsString>) -> io::Result<bool> {
+    let Some((lp, _)) = lookup_paths(args)? else {
+        return Ok(false);
+    };
+    let mut out = Vec::new();
+    for dir in &lp.search_path {
+        out.extend_from_slice(dir);
+        out.push(b'\n');
+    }
+    io::stdout().lock().write_all(&out)?;
+    Ok(true)
+}
+
+fn unit_files(args: Vec<OsString>) -> io::Result<bool> {
+    let Some((lp, _)) = lookup_paths(args)? else {
+        return Ok(false);
+    };
+    let files = UnitFiles::load(&lp);
+    let mut out = Vec::new();
+    for e in files.ids() {
+        out.extend_from_slice(b"ids: ");
+        out.extend_from_slice(&e.name);
+        out.extend_from_slice(" \u{2192} ".as_bytes());
+        match &e.target {
+            Target::File { path, .. } => out.extend_from_slice(path),
+            Target::Alias { name } => out.extend_from_slice(name),
+        }
+        out.push(b'\n');
+    }
+    for e in files.names() {
+        out.extend_from_slice(b"aliases: ");
+        out.extend_from_slice(&e.name);
+        out.extend_from_slice(" \u{2190} ".as_bytes());
+        out.extend_from_slice(&e.aliases.join(&b", "[..]));
+        out.push(b'\n');
+    }
+    io::stdout().lock().write_all(&out)?;
+    Ok(true)
+}
+
+fn resolve(args: Vec<OsString>) -> io::Result<bool> {
+    let Some((lp, units)) = lookup_paths(args)? else {
+        return Ok(false);
+    };
+    let files = UnitFiles::load(&lp);
+    let mut all_found = true;
+    let mut out = Vec::new();
+    for unit in &units {
+        let unit = unit.as_bytes();
+        let mut line = |kind: &str, value: Option<&[u8]>| {
+            out.extend_from_slice(unit);
+            out.push(b'\t');
+            out.extend_from_slice(kind.as_bytes());
+            if let Some(v) = value {
+                out.push(b'\t');
+                out.extend_from_slice(v);
+            }
+            out.push(b'\n');
+        };
+        match files.find(unit) {
+            Ok(r) if r.masked => line("masked", None),
+            Ok(r) => {
+                all_found &= r.fragment.is_some() || !r.dropins.is_empty();
+                if let Some(f) = &r.fragment {
+                    line("fragment", Some(f.as_os_str().as_bytes()));
+                }
+                for d in &r.dropins {
+                    line("dropin", Some(d.as_os_str().as_bytes()));
+                }
+                for n in &r.names {
+                    line("name", Some(n));
+                }
+            }
+            Err(e) => {
+                all_found = false;
+                line("error", Some(e.to_string().as_bytes()));
+            }
+        }
+    }
+    io::stdout().lock().write_all(&out)?;
+    Ok(all_found)
 }

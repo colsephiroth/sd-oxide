@@ -18,6 +18,9 @@
 #   SD_CORPUS         unit file corpus (the directory holding
 #                     provenance.jsonl and blobs/); default: corpus/
 #   SD_STATS_LOG      file to append the full output of every test run to
+#   SD_ORACLE_ANALYZE, SD_ORACLE_SYSTEMCTL
+#                     systemd-analyze and systemctl for the unit file
+#                     resolution row, skipped if the first is unset
 #   SD_REF            checkout of upstream systemd, for its unit corpora
 #                     (default: the repository root, which is upstream at v263)
 set -u
@@ -83,6 +86,19 @@ if [ -n "${SD_ORACLE_EXTRACT:-}" ]; then
         record words-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} libbasic" "$counts${given:+,$given}"
     else
         echo "words differential test produced no result:" >&2
+        printf '%s\n' "$out" | tail -5 >&2
+    fi
+fi
+
+# 3b. Unit file resolution against systemd-analyze and systemctl.
+if [ -n "${SD_ORACLE_ANALYZE:-}" ]; then
+    out=$(cargo test --release --quiet --test resolve_differential -- --nocapture 2>&1)
+    printf '%s\n' "$out" >>"$log"
+    counts=$(printf '%s\n' "$out" | awk '/^compared [0-9]* cases, [0-9]* differences$/ { c += $2; d += $4; n++ } END { if (n) printf "\"cases\":%d,\"differences\":%d", c, d }')
+    if [ -n "$counts" ]; then
+        record resolve-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} analyze${SD_ORACLE_SYSTEMCTL:+ systemctl}" "$counts"
+    else
+        echo "resolve differential test produced no result:" >&2
         printf '%s\n' "$out" | tail -5 >&2
     fi
 fi
