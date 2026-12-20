@@ -6,9 +6,1248 @@
 //!
 //! Values are byte strings: a word can hold any byte that an escape such as
 //! `\xff` produces. As in C, a NUL byte ends the input.
+//!
+//! The logic sits in `verus!` and is checked by [Verus]. A plain build
+//! erases the specifications and proofs. Verus proves, for all inputs,
+//! separators and flags:
+//!
+//! - nothing in the `verus!` block panics: every index is in bounds, no
+//!   arithmetic overflows, every loop ends;
+//! - [`extract`] returns exactly `extract_spec()`: the word, where the
+//!   cursor is left, or the error and the byte it is reported at.
+//!   `extract_spec()` is `extract_first_word()` written as a state machine
+//!   that reads one byte per step, with each of the nine flags at the
+//!   transitions it changes: separators before and after the word
+//!   (`DONT_COALESCE_SEPARATORS`, `RETAIN_SEPARATORS`), quotes (`UNQUOTE`,
+//!   `KEEP_QUOTE`), backslashes (`RETAIN_ESCAPE`, `CUNESCAPE`,
+//!   `UNESCAPE_SEPARATORS`, `UNESCAPE_RELAX`) and the end of the input
+//!   inside a quote or after a backslash (`RELAX`);
+//! - escape sequences are decoded exactly as `cunescape_spec()` says, and
+//!   code points are written exactly as `utf8_spec()` says;
+//! - the cursor is always left inside the input or at its end, and each
+//!   error can only come up under the flags `step_ok()` lists; with `RELAX`
+//!   and `UNESCAPE_RELAX` together nothing fails (`lemma_extract`);
+//! - outside quotes, bytes that are not NUL, separators, or quotes and
+//!   backslashes with a meaning under the flags are copied to the word
+//!   unchanged (`lemma_plain_run`, `lemma_plain_word`);
+//! - [`split`] returns exactly `split_spec()`, the words that repeated
+//!   calls give, and always ends.
+//!
+//! Not verified: the functions after the `verus!` block. They are the
+//! interface with upstream's flag bits and a slice as the cursor:
+//! [`extract_first_word`] moves the cursor to where [`extract`] says,
+//! [`extract_first_word_and_warn`] and [`extract_many_words`] call it again.
+//! They index nothing. That `extract_spec()` is what upstream does is not
+//! proved either: `tests/words_differential.rs` compares the two.
+//!
+//! To check: `tools/verus.sh`.
+//!
+//! [Verus]: https://github.com/verus-lang/verus
+// Verus proves the indexing in bounds and has no specification for
+// `RangeInclusive::contains`. The chained `else { if .. }` mirrors the
+// three states of the machine.
+#![allow(clippy::indexing_slicing, clippy::manual_range_contains, clippy::collapsible_else_if)]
 
 use std::fmt;
 use std::ops::BitOr;
+use vstd::prelude::*;
+use vstd::slice::slice_subrange;
+
+verus! {
+
+/// Why a word could not be extracted. Upstream returns `-EINVAL` for all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtractError {
+    /// A backslash at the end of the input.
+    TrailingBackslash,
+    /// An escape sequence that is not allowed with the given flags.
+    BadEscape,
+    /// A quote that is not closed.
+    UnbalancedQuote,
+    /// Both `KEEP_QUOTE` and `UNQUOTE`.
+    BadFlags,
+}
+
+/// `ExtractFlags`, one field for each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Opts {
+    /// `EXTRACT_RELAX`
+    pub relax: bool,
+    /// `EXTRACT_CUNESCAPE`
+    pub cunescape: bool,
+    /// `EXTRACT_UNESCAPE_RELAX`
+    pub unescape_relax: bool,
+    /// `EXTRACT_UNESCAPE_SEPARATORS`
+    pub unescape_separators: bool,
+    /// `EXTRACT_KEEP_QUOTE`
+    pub keep_quote: bool,
+    /// `EXTRACT_UNQUOTE`
+    pub unquote: bool,
+    /// `EXTRACT_DONT_COALESCE_SEPARATORS`
+    pub dont_coalesce_separators: bool,
+    /// `EXTRACT_RETAIN_ESCAPE`
+    pub retain_escape: bool,
+    /// `EXTRACT_RETAIN_SEPARATORS`
+    pub retain_separators: bool,
+}
+
+// ---------------------------------------------------------------------------
+// Specification: escape sequences.
+// ---------------------------------------------------------------------------
+
+/// The byte at `i`, as C reads a string: NUL at the end and after it.
+pub open spec fn at(s: Seq<u8>, i: int) -> u8 {
+    if 0 <= i < s.len() {
+        s[i]
+    } else {
+        0
+    }
+}
+
+/// `unhexchar()`.
+pub open spec fn hex_spec(c: u8) -> Option<u32> {
+    if b'0' <= c <= b'9' {
+        Some((c - b'0') as u32)
+    } else if b'a' <= c <= b'f' {
+        Some((c - b'a' + 10) as u32)
+    } else if b'A' <= c <= b'F' {
+        Some((c - b'A' + 10) as u32)
+    } else {
+        None
+    }
+}
+
+/// `unoctchar()`.
+pub open spec fn oct_spec(c: u8) -> Option<u32> {
+    if b'0' <= c <= b'7' {
+        Some((c - b'0') as u32)
+    } else {
+        None
+    }
+}
+
+/// Two hex digits at `i`.
+pub open spec fn hex2_spec(s: Seq<u8>, i: int) -> Option<u32> {
+    match (hex_spec(at(s, i)), hex_spec(at(s, i + 1))) {
+        (Some(a), Some(b)) => Some(a << 4 | b),
+        _ => None,
+    }
+}
+
+/// Four hex digits at `i`.
+pub open spec fn hex4_spec(s: Seq<u8>, i: int) -> Option<u32> {
+    match (hex2_spec(s, i), hex2_spec(s, i + 2)) {
+        (Some(a), Some(b)) => Some(a << 8 | b),
+        _ => None,
+    }
+}
+
+/// Eight hex digits at `i`.
+pub open spec fn hex8_spec(s: Seq<u8>, i: int) -> Option<u32> {
+    match (hex4_spec(s, i), hex4_spec(s, i + 4)) {
+        (Some(a), Some(b)) => Some(a << 16 | b),
+        _ => None,
+    }
+}
+
+/// Three octal digits at `i`.
+pub open spec fn oct3_spec(s: Seq<u8>, i: int) -> Option<u32> {
+    match (oct_spec(at(s, i)), oct_spec(at(s, i + 1)), oct_spec(at(s, i + 2))) {
+        (Some(a), Some(b), Some(c)) => Some(a << 6 | b << 3 | c),
+        _ => None,
+    }
+}
+
+/// `unichar_is_valid()`.
+pub open spec fn unichar_valid_spec(ch: u32) -> bool {
+    ch < 0x11_0000 && (ch & 0xffff_f800) != 0xd800 && !(0xfdd0 <= ch <= 0xfdef) && (ch & 0xfffe) != 0xfffe
+}
+
+/// What `cunescape_one()` decoded.
+pub struct Unescaped {
+    /// The code point, or the byte when `eight_bit` is set.
+    pub value: u32,
+    /// Copy `value` as one byte instead of encoding it as UTF-8.
+    pub eight_bit: bool,
+    /// Bytes consumed after the backslash.
+    pub len: usize,
+}
+
+/// One of the single-character escapes of `cunescape_one()`.
+pub open spec fn simple_escape_spec(c: u8) -> Option<u8> {
+    if c == b'a' {
+        Some(0x07u8)
+    } else if c == b'b' {
+        Some(0x08u8)
+    } else if c == b'f' {
+        Some(0x0cu8)
+    } else if c == b'n' {
+        Some(b'\n')
+    } else if c == b'r' {
+        Some(b'\r')
+    } else if c == b't' {
+        Some(b'\t')
+    } else if c == b'v' {
+        Some(0x0bu8)
+    } else if c == b'\\' {
+        Some(b'\\')
+    } else if c == b'"' {
+        Some(b'"')
+    } else if c == b'\'' {
+        Some(b'\'')
+    } else if c == b's' {
+        // An extension of the XDG syntax files.
+        Some(b' ')
+    } else {
+        None
+    }
+}
+
+/// `cunescape_one()` with `accept_nul` false: the escape that starts at `i`,
+/// the byte after a backslash.
+pub open spec fn cunescape_spec(s: Seq<u8>, i: int) -> Option<Unescaped> {
+    let c = at(s, i);
+    if simple_escape_spec(c) is Some {
+        Some(Unescaped { value: simple_escape_spec(c)->0 as u32, eight_bit: false, len: 1 })
+    } else if c == b'x' {
+        // Two hex digits, a byte. Not NUL.
+        match hex2_spec(s, i + 1) {
+            Some(v) => if v != 0 {
+                Some(Unescaped { value: v, eight_bit: true, len: 3 })
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else if c == b'u' {
+        // Four hex digits, a code point. Not NUL and not a surrogate, but
+        // noncharacters such as U+FFFE are allowed here, unlike \U.
+        match hex4_spec(s, i + 1) {
+            Some(v) => if v != 0 && !(0xd800 <= v <= 0xdfff) {
+                Some(Unescaped { value: v, eight_bit: false, len: 5 })
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else if c == b'U' {
+        // Eight hex digits, a valid code point. Not NUL.
+        match hex8_spec(s, i + 1) {
+            Some(v) => if v != 0 && unichar_valid_spec(v) {
+                Some(Unescaped { value: v, eight_bit: false, len: 9 })
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else if b'0' <= c <= b'7' {
+        // Three octal digits, a byte. Not NUL, not above 255.
+        match oct3_spec(s, i) {
+            Some(v) => if v != 0 && v <= 255 {
+                Some(Unescaped { value: v, eight_bit: true, len: 3 })
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// `utf8_encode_unichar()`.
+pub open spec fn utf8_spec(g: u32) -> Seq<u8> {
+    if g < 0x80 {
+        seq![(g & 0x7f) as u8]
+    } else if g < 0x800 {
+        seq![(0xc0 | ((g >> 6) & 0x1f)) as u8, (0x80 | (g & 0x3f)) as u8]
+    } else if g < 0x1_0000 {
+        seq![(0xe0 | ((g >> 12) & 0x0f)) as u8, (0x80 | ((g >> 6) & 0x3f)) as u8, (0x80 | (g & 0x3f)) as u8]
+    } else if g < 0x20_0000 {
+        seq![
+            (0xf0 | ((g >> 18) & 0x07)) as u8,
+            (0x80 | ((g >> 12) & 0x3f)) as u8,
+            (0x80 | ((g >> 6) & 0x3f)) as u8,
+            (0x80 | (g & 0x3f)) as u8,
+        ]
+    } else {
+        Seq::empty()
+    }
+}
+
+/// The bytes an escape stands for.
+pub open spec fn unescaped_bytes(u: Unescaped) -> Seq<u8> {
+    if u.eight_bit {
+        seq![(u.value & 0xff) as u8]
+    } else {
+        utf8_spec(u.value)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Specification: `extract_first_word()` as a state machine that reads one
+// byte per step.
+//
+// The state is the position `i`, the open quote (`'`, `"` or 0 for none),
+// whether the byte before was an unquoted or quoted backslash that starts
+// an escape, and the word so far. A NUL byte ends the input, like the end
+// of the slice. Each flag appears exactly where it changes a transition.
+// ---------------------------------------------------------------------------
+
+/// What one call gives.
+pub enum Step {
+    /// The word, or `None` when there is no further word, and where the
+    /// cursor is left: at `next`, or `None` for upstream's `*p = NULL`.
+    Done { word: Option<Seq<u8>>, next: Option<int> },
+    /// `-EINVAL`, with the cursor left at the byte that failed.
+    Failed { error: ExtractError, at: int },
+}
+
+/// `strchr(separators, c)` for a `c` that is not NUL.
+pub open spec fn is_sep_spec(seps: Seq<u8>, c: u8) -> bool {
+    c != 0 && seps.contains(c)
+}
+
+/// The first loop: skip separators before the word. Without separators
+/// before the end there is no word, unless `DONT_COALESCE_SEPARATORS` is
+/// set: then every separator ends a word, and so does the end.
+pub open spec fn skip_spec(s: Seq<u8>, seps: Seq<u8>, o: Opts, i: int) -> Step
+    decreases s.len() - i,
+{
+    let c = at(s, i);
+    if c == 0 {
+        Step::Done { word: if o.dont_coalesce_separators {
+            Some(Seq::empty())
+        } else {
+            None
+        }, next: None }
+    } else if is_sep_spec(seps, c) {
+        if o.dont_coalesce_separators {
+            Step::Done { word: Some(Seq::empty()), next: Some(
+                if o.retain_separators {
+                    i
+                } else {
+                    i + 1
+                },
+            ) }
+        } else {
+            skip_spec(s, seps, o, i + 1)
+        }
+    } else {
+        word_spec(s, seps, o, i, 0, false, Seq::empty())
+    }
+}
+
+/// The separators after a word, when they are coalesced and not retained:
+/// the cursor goes to the next byte that is not one.
+pub open spec fn after_spec(s: Seq<u8>, seps: Seq<u8>, i: int, word: Seq<u8>) -> Step
+    decreases s.len() - i,
+{
+    let c = at(s, i);
+    if c == 0 {
+        Step::Done { word: Some(word), next: None }
+    } else if !is_sep_spec(seps, c) {
+        Step::Done { word: Some(word), next: Some(i) }
+    } else {
+        after_spec(s, seps, i + 1, word)
+    }
+}
+
+/// The second loop: the word.
+pub open spec fn word_spec(s: Seq<u8>, seps: Seq<u8>, o: Opts, i: int, quote: u8, backslash: bool, word: Seq<u8>) -> Step
+    decreases s.len() - i,
+{
+    let c = at(s, i);
+    if backslash {
+        // The byte after a backslash.
+        if c == 0 {
+            if o.unescape_relax && (quote == 0 || o.relax) {
+                // Keep an unquoted trailing backslash verbatim.
+                Step::Done { word: Some(word.push(b'\\')), next: None }
+            } else if o.relax {
+                Step::Done { word: Some(word), next: None }
+            } else {
+                Step::Failed { error: ExtractError::TrailingBackslash, at: i }
+            }
+        } else if o.cunescape || o.unescape_separators || o.unescape_relax {
+            if o.cunescape && cunescape_spec(s, i) is Some {
+                // A valid escape sequence.
+                let u = cunescape_spec(s, i)->0;
+                word_spec(s, seps, o, i + u.len, quote, false, word + unescaped_bytes(u))
+            } else if o.unescape_separators && (is_sep_spec(seps, c) || c == b'\\') {
+                // An escaped separator or the escape character itself.
+                word_spec(s, seps, o, i + 1, quote, false, word.push(c))
+            } else if o.unescape_relax {
+                // Anything else is kept with its backslash.
+                word_spec(s, seps, o, i + 1, quote, false, word.push(b'\\').push(c))
+            } else {
+                Step::Failed { error: ExtractError::BadEscape, at: i }
+            }
+        } else {
+            // No unescaping asked for: the backslash is dropped.
+            word_spec(s, seps, o, i + 1, quote, false, word.push(c))
+        }
+    } else if quote != 0 {
+        // Inside single or double quotes.
+        if c == 0 {
+            if o.relax {
+                Step::Done { word: Some(word), next: None }
+            } else {
+                Step::Failed { error: ExtractError::UnbalancedQuote, at: i }
+            }
+        } else if c == quote {
+            // The closing quote: dropped by UNQUOTE, kept by KEEP_QUOTE.
+            word_spec(s, seps, o, i + 1, 0, false, if o.unquote {
+                word
+            } else {
+                word.push(c)
+            })
+        } else if c == b'\\' && !o.retain_escape {
+            word_spec(s, seps, o, i + 1, quote, true, word)
+        } else {
+            word_spec(s, seps, o, i + 1, quote, false, word.push(c))
+        }
+    } else {
+        if c == 0 {
+            Step::Done { word: Some(word), next: None }
+        } else if (c == b'\'' || c == b'"') && (o.keep_quote || o.unquote) {
+            // An opening quote: dropped by UNQUOTE, kept by KEEP_QUOTE.
+            word_spec(s, seps, o, i + 1, c, false, if o.unquote {
+                word
+            } else {
+                word.push(c)
+            })
+        } else if c == b'\\' && !o.retain_escape {
+            word_spec(s, seps, o, i + 1, 0, true, word)
+        } else if is_sep_spec(seps, c) {
+            // The separator that ends the word.
+            if o.dont_coalesce_separators {
+                Step::Done { word: Some(word), next: Some(
+                    if o.retain_separators {
+                        i
+                    } else {
+                        i + 1
+                    },
+                ) }
+            } else if o.retain_separators {
+                Step::Done { word: Some(word), next: Some(i) }
+            } else {
+                after_spec(s, seps, i, word)
+            }
+        } else {
+            word_spec(s, seps, o, i + 1, 0, false, word.push(c))
+        }
+    }
+}
+
+/// `extract_first_word()` on the input `s`. Upstream asserts that
+/// `KEEP_QUOTE` and `UNQUOTE` are not both set; here that is an error.
+pub open spec fn extract_spec(s: Seq<u8>, seps: Seq<u8>, o: Opts) -> Step {
+    if o.keep_quote && o.unquote {
+        Step::Failed { error: ExtractError::BadFlags, at: 0 }
+    } else {
+        skip_spec(s, seps, o, 0)
+    }
+}
+
+pub open spec fn prepend(ws: Seq<Seq<u8>>, r: Result<Seq<Seq<u8>>, ExtractError>) -> Result<
+    Seq<Seq<u8>>,
+    ExtractError,
+> {
+    match r {
+        Ok(t) => Ok(ws + t),
+        Err(e) => Err(e),
+    }
+}
+
+/// All words of `s`, as repeated `extract_first_word()` calls give them,
+/// up to the first error. A call that returns a word without moving the
+/// cursor (`RETAIN_SEPARATORS` with `DONT_COALESCE_SEPARATORS`, at a
+/// separator) ends the list.
+pub open spec fn split_spec(s: Seq<u8>, seps: Seq<u8>, o: Opts) -> Result<Seq<Seq<u8>>, ExtractError>
+    decreases s.len(),
+{
+    match extract_spec(s, seps, o) {
+        Step::Failed { error, at } => Err(error),
+        Step::Done { word: None, next } => Ok(Seq::empty()),
+        Step::Done { word: Some(w), next: None } => Ok(seq![w]),
+        Step::Done { word: Some(w), next: Some(j) } => if 0 < j <= s.len() {
+            prepend(seq![w], split_spec(s.skip(j), seps, o))
+        } else {
+            Ok(seq![w])
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Theorems about the specification.
+// ---------------------------------------------------------------------------
+
+/// Where the machine may stop, and how it may fail, from any state it can
+/// be in. See `lemma_extract`.
+pub open spec fn step_ok(s: Seq<u8>, o: Opts, i: int, r: Step) -> bool {
+    match r {
+        Step::Done { word, next } => next matches Some(j) ==> i <= j <= s.len(),
+        Step::Failed { error, at } => {
+            &&& i <= at <= s.len()
+            &&& match error {
+                ExtractError::TrailingBackslash => !o.relax && !o.retain_escape,
+                ExtractError::BadEscape => !o.unescape_relax && !o.retain_escape && (o.cunescape
+                    || o.unescape_separators),
+                ExtractError::UnbalancedQuote => !o.relax && (o.keep_quote || o.unquote),
+                ExtractError::BadFlags => false,
+            }
+        },
+    }
+}
+
+proof fn lemma_after(s: Seq<u8>, seps: Seq<u8>, o: Opts, i: int, word: Seq<u8>)
+    requires
+        0 <= i <= s.len(),
+    ensures
+        step_ok(s, o, i, after_spec(s, seps, i, word)),
+    decreases s.len() - i,
+{
+    let c = at(s, i);
+    if c != 0 && is_sep_spec(seps, c) {
+        lemma_after(s, seps, o, i + 1, word);
+    }
+}
+
+proof fn lemma_word(s: Seq<u8>, seps: Seq<u8>, o: Opts, i: int, quote: u8, backslash: bool, word: Seq<u8>)
+    requires
+        0 <= i <= s.len(),
+        quote != 0 ==> o.keep_quote || o.unquote,
+        backslash ==> !o.retain_escape,
+    ensures
+        step_ok(s, o, i, word_spec(s, seps, o, i, quote, backslash, word)),
+    decreases s.len() - i,
+{
+    let c = at(s, i);
+    if c != 0 {
+        if backslash {
+            if o.cunescape || o.unescape_separators || o.unescape_relax {
+                if o.cunescape && cunescape_spec(s, i) is Some {
+                    let u = cunescape_spec(s, i)->0;
+                    lemma_cunescape_len(s, i);
+                    lemma_word(s, seps, o, i + u.len, quote, false, word + unescaped_bytes(u));
+                } else if o.unescape_separators && (is_sep_spec(seps, c) || c == b'\\') {
+                    lemma_word(s, seps, o, i + 1, quote, false, word.push(c));
+                } else if o.unescape_relax {
+                    lemma_word(s, seps, o, i + 1, quote, false, word.push(b'\\').push(c));
+                }
+            } else {
+                lemma_word(s, seps, o, i + 1, quote, false, word.push(c));
+            }
+        } else if quote != 0 {
+            if c == quote {
+                lemma_word(s, seps, o, i + 1, 0, false, if o.unquote {
+                    word
+                } else {
+                    word.push(c)
+                });
+            } else if c == b'\\' && !o.retain_escape {
+                lemma_word(s, seps, o, i + 1, quote, true, word);
+            } else {
+                lemma_word(s, seps, o, i + 1, quote, false, word.push(c));
+            }
+        } else {
+            if (c == b'\'' || c == b'"') && (o.keep_quote || o.unquote) {
+                lemma_word(s, seps, o, i + 1, c, false, if o.unquote {
+                    word
+                } else {
+                    word.push(c)
+                });
+            } else if c == b'\\' && !o.retain_escape {
+                lemma_word(s, seps, o, i + 1, 0, true, word);
+            } else if is_sep_spec(seps, c) {
+                lemma_after(s, seps, o, i, word);
+            } else {
+                lemma_word(s, seps, o, i + 1, 0, false, word.push(c));
+            }
+        }
+    }
+}
+
+proof fn lemma_skip(s: Seq<u8>, seps: Seq<u8>, o: Opts, i: int)
+    requires
+        0 <= i <= s.len(),
+    ensures
+        step_ok(s, o, i, skip_spec(s, seps, o, i)),
+    decreases s.len() - i,
+{
+    let c = at(s, i);
+    if c != 0 {
+        if is_sep_spec(seps, c) {
+            if !o.dont_coalesce_separators {
+                lemma_skip(s, seps, o, i + 1);
+            }
+        } else {
+            lemma_word(s, seps, o, i, 0, false, Seq::empty());
+        }
+    }
+}
+
+/// A byte that is copied to the word as it is: not NUL, not a separator,
+/// and neither a backslash nor a quote that the flags give a meaning to.
+pub open spec fn plain_byte(seps: Seq<u8>, o: Opts, c: u8) -> bool {
+    &&& c != 0
+    &&& !is_sep_spec(seps, c)
+    &&& !(c == b'\\' && !o.retain_escape)
+    &&& !((c == b'\'' || c == b'"') && (o.keep_quote || o.unquote))
+}
+
+/// Outside quotes, a run of plain bytes goes into the word unchanged,
+/// whatever the flags.
+pub proof fn lemma_plain_run(s: Seq<u8>, seps: Seq<u8>, o: Opts, i: int, j: int, word: Seq<u8>)
+    requires
+        0 <= i <= j <= s.len(),
+        forall|k: int| i <= k < j ==> plain_byte(seps, o, #[trigger] s[k]),
+    ensures
+        word_spec(s, seps, o, i, 0, false, word) == word_spec(s, seps, o, j, 0, false, word + s.subrange(i, j)),
+    decreases j - i,
+{
+    if i == j {
+        assert(word + s.subrange(i, j) =~= word);
+    } else {
+        assert(plain_byte(seps, o, s[i]));
+        lemma_plain_run(s, seps, o, i + 1, j, word.push(s[i]));
+        assert(word.push(s[i]) + s.subrange(i + 1, j) =~= word + s.subrange(i, j));
+    }
+}
+
+/// When separators are coalesced and not retained, a word without quotes
+/// and backslashes is the bytes up to the next separator: input that
+/// starts with plain bytes up to `j` and has a separator there (one that is
+/// not itself a quote or backslash with a meaning) gives these bytes, and
+/// leaves the cursor after the separators that follow.
+pub proof fn lemma_plain_word(s: Seq<u8>, seps: Seq<u8>, o: Opts, j: int)
+    requires
+        0 < j < s.len(),
+        forall|k: int| 0 <= k < j ==> plain_byte(seps, o, #[trigger] s[k]),
+        is_sep_spec(seps, s[j]),
+        !(s[j] == b'\\' && !o.retain_escape),
+        !((s[j] == b'\'' || s[j] == b'"') && (o.keep_quote || o.unquote)),
+        !o.keep_quote || !o.unquote,
+        !o.dont_coalesce_separators && !o.retain_separators,
+    ensures
+        extract_spec(s, seps, o) == after_spec(s, seps, j, s.subrange(0, j)),
+{
+    assert(plain_byte(seps, o, s[0]));
+    lemma_plain_run(s, seps, o, 0, j, Seq::empty());
+    assert(Seq::<u8>::empty() + s.subrange(0, j) =~= s.subrange(0, j));
+}
+
+/// An escape sequence lies inside the input: none of its bytes is NUL.
+pub proof fn lemma_cunescape_len(s: Seq<u8>, i: int)
+    requires
+        0 <= i,
+        cunescape_spec(s, i) is Some,
+    ensures
+        1 <= cunescape_spec(s, i)->0.len,
+        i + cunescape_spec(s, i)->0.len <= s.len(),
+{
+}
+
+/// What each flag rules out. For every input and every combination of
+/// flags other than `KEEP_QUOTE` with `UNQUOTE`:
+///
+/// - the cursor is left inside the input, or at its end;
+/// - a trailing backslash is an error only without `RELAX` and without
+///   `RETAIN_ESCAPE`;
+/// - an invalid escape is an error only when `CUNESCAPE` or
+///   `UNESCAPE_SEPARATORS` asks for unescaping and neither
+///   `UNESCAPE_RELAX` nor `RETAIN_ESCAPE` is set;
+/// - an open quote is an error only with `KEEP_QUOTE` or `UNQUOTE`, and
+///   without `RELAX`.
+///
+/// So with `RELAX` and `UNESCAPE_RELAX` together nothing fails.
+pub proof fn lemma_extract(s: Seq<u8>, seps: Seq<u8>, o: Opts)
+    requires
+        !(o.keep_quote && o.unquote),
+    ensures
+        step_ok(s, o, 0, extract_spec(s, seps, o)),
+        o.relax && o.unescape_relax ==> extract_spec(s, seps, o) is Done,
+{
+    lemma_skip(s, seps, o, 0);
+}
+
+// ---------------------------------------------------------------------------
+// The code.
+// ---------------------------------------------------------------------------
+
+/// What one call gives, see `Step`.
+pub enum Extracted {
+    Done { word: Option<Vec<u8>>, next: Option<usize> },
+    Failed { error: ExtractError, at: usize },
+}
+
+impl Extracted {
+    pub open spec fn view(self) -> Step {
+        match self {
+            Extracted::Done { word, next } => Step::Done {
+                word: match word {
+                    Some(w) => Some(w@),
+                    None => None,
+                },
+                next: match next {
+                    Some(j) => Some(j as int),
+                    None => None,
+                },
+            },
+            Extracted::Failed { error, at } => Step::Failed { error, at: at as int },
+        }
+    }
+
+    /// The cursor is left inside an input of `len` bytes, or at its end.
+    pub open spec fn within(self, len: usize) -> bool {
+        match self {
+            Extracted::Done { word, next } => next matches Some(j) ==> j <= len,
+            Extracted::Failed { error, at } => at <= len,
+        }
+    }
+}
+
+fn byte_at(s: &[u8], i: usize) -> (c: u8)
+    ensures
+        c == at(s@, i as int),
+{
+    if i < s.len() {
+        s[i]
+    } else {
+        0
+    }
+}
+
+fn is_sep(seps: &[u8], c: u8) -> (r: bool)
+    ensures
+        r == is_sep_spec(seps@, c),
+{
+    if c == 0 {
+        return false;
+    }
+    let mut k = 0;
+    while k < seps.len()
+        invariant
+            k <= seps.len(),
+            c != 0,
+            forall|j: int| 0 <= j < k ==> seps[j] != c,
+        decreases seps.len() - k,
+    {
+        if seps[k] == c {
+            assert(seps@[k as int] == c);
+            assert(seps@.contains(c));
+            return true;
+        }
+        k += 1;
+    }
+    false
+}
+
+fn unhexchar(c: u8) -> (r: Option<u32>)
+    ensures
+        r == hex_spec(c),
+{
+    if b'0' <= c && c <= b'9' {
+        Some((c - b'0') as u32)
+    } else if b'a' <= c && c <= b'f' {
+        Some((c - b'a' + 10) as u32)
+    } else if b'A' <= c && c <= b'F' {
+        Some((c - b'A' + 10) as u32)
+    } else {
+        None
+    }
+}
+
+fn unoctchar(c: u8) -> (r: Option<u32>)
+    ensures
+        r == oct_spec(c),
+{
+    if b'0' <= c && c <= b'7' {
+        Some((c - b'0') as u32)
+    } else {
+        None
+    }
+}
+
+fn hex2(s: &[u8], i: usize) -> (r: Option<u32>)
+    requires
+        i <= s.len(),
+    ensures
+        r == hex2_spec(s@, i as int),
+        r is Some ==> i + 2 <= s.len(),
+{
+    let a = unhexchar(byte_at(s, i))?;
+    let b = unhexchar(byte_at(s, i + 1))?;
+    Some(a << 4 | b)
+}
+
+fn hex4(s: &[u8], i: usize) -> (r: Option<u32>)
+    requires
+        i <= s.len(),
+    ensures
+        r == hex4_spec(s@, i as int),
+        r is Some ==> i + 4 <= s.len(),
+{
+    let a = hex2(s, i)?;
+    let b = hex2(s, i + 2)?;
+    Some(a << 8 | b)
+}
+
+fn hex8(s: &[u8], i: usize) -> (r: Option<u32>)
+    requires
+        i <= s.len(),
+    ensures
+        r == hex8_spec(s@, i as int),
+        r is Some ==> i + 8 <= s.len(),
+{
+    let a = hex4(s, i)?;
+    let b = hex4(s, i + 4)?;
+    Some(a << 16 | b)
+}
+
+fn oct3(s: &[u8], i: usize) -> (r: Option<u32>)
+    requires
+        i <= s.len(),
+    ensures
+        r == oct3_spec(s@, i as int),
+        r is Some ==> i + 3 <= s.len(),
+{
+    let a = unoctchar(byte_at(s, i))?;
+    let b = unoctchar(byte_at(s, i + 1))?;
+    let c = unoctchar(byte_at(s, i + 2))?;
+    Some(a << 6 | b << 3 | c)
+}
+
+/// `unichar_is_valid()`.
+pub(crate) fn unichar_is_valid(ch: u32) -> (r: bool)
+    ensures
+        r == unichar_valid_spec(ch),
+{
+    ch < 0x11_0000 && (ch & 0xffff_f800) != 0xd800 && !(0xfdd0 <= ch && ch <= 0xfdef) && (ch & 0xfffe) != 0xfffe
+}
+
+fn simple_escape(c: u8) -> (r: Option<u8>)
+    ensures
+        r == simple_escape_spec(c),
+{
+    if c == b'a' {
+        Some(0x07u8)
+    } else if c == b'b' {
+        Some(0x08u8)
+    } else if c == b'f' {
+        Some(0x0cu8)
+    } else if c == b'n' {
+        Some(b'\n')
+    } else if c == b'r' {
+        Some(b'\r')
+    } else if c == b't' {
+        Some(b'\t')
+    } else if c == b'v' {
+        Some(0x0bu8)
+    } else if c == b'\\' {
+        Some(b'\\')
+    } else if c == b'"' {
+        Some(b'"')
+    } else if c == b'\'' {
+        Some(b'\'')
+    } else if c == b's' {
+        Some(b' ')
+    } else {
+        None
+    }
+}
+
+/// `cunescape_one()` with `accept_nul` false: the escape that starts at
+/// `s[i]`, the byte after a backslash.
+fn cunescape_one(s: &[u8], i: usize) -> (r: Option<Unescaped>)
+    requires
+        i < s.len(),
+    ensures
+        r == cunescape_spec(s@, i as int),
+        r matches Some(u) ==> 1 <= u.len && i + u.len <= s.len(),
+{
+    let c = s[i];
+    if let Some(v) = simple_escape(c) {
+        return Some(Unescaped { value: v as u32, eight_bit: false, len: 1 });
+    }
+    if c == b'x' {
+        match hex2(s, i + 1) {
+            Some(v) => if v != 0 {
+                Some(Unescaped { value: v, eight_bit: true, len: 3 })
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else if c == b'u' {
+        match hex4(s, i + 1) {
+            Some(v) => if v != 0 && !(0xd800 <= v && v <= 0xdfff) {
+                Some(Unescaped { value: v, eight_bit: false, len: 5 })
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else if c == b'U' {
+        match hex8(s, i + 1) {
+            Some(v) => if v != 0 && unichar_is_valid(v) {
+                Some(Unescaped { value: v, eight_bit: false, len: 9 })
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else if b'0' <= c && c <= b'7' {
+        match oct3(s, i) {
+            Some(v) => if v != 0 && v <= 255 {
+                Some(Unescaped { value: v, eight_bit: true, len: 3 })
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// `utf8_encode_unichar()`.
+fn push_utf8(out: &mut Vec<u8>, g: u32)
+    ensures
+        final(out)@ == old(out)@ + utf8_spec(g),
+{
+    // The casts keep the low bits, as upstream's char assignments do.
+    if g < 0x80 {
+        out.push((g & 0x7f) as u8);
+        assert(out@ =~= old(out)@ + utf8_spec(g));
+    } else if g < 0x800 {
+        out.push((0xc0 | ((g >> 6) & 0x1f)) as u8);
+        out.push((0x80 | (g & 0x3f)) as u8);
+        assert(out@ =~= old(out)@ + utf8_spec(g));
+    } else if g < 0x1_0000 {
+        out.push((0xe0 | ((g >> 12) & 0x0f)) as u8);
+        out.push((0x80 | ((g >> 6) & 0x3f)) as u8);
+        out.push((0x80 | (g & 0x3f)) as u8);
+        assert(out@ =~= old(out)@ + utf8_spec(g));
+    } else if g < 0x20_0000 {
+        out.push((0xf0 | ((g >> 18) & 0x07)) as u8);
+        out.push((0x80 | ((g >> 12) & 0x3f)) as u8);
+        out.push((0x80 | ((g >> 6) & 0x3f)) as u8);
+        out.push((0x80 | (g & 0x3f)) as u8);
+        assert(out@ =~= old(out)@ + utf8_spec(g));
+    } else {
+        assert(out@ =~= old(out)@ + utf8_spec(g));
+    }
+}
+
+/// The first loop of `extract_first_word()`: the result if there is no
+/// word to read, else where the word starts.
+fn skip(input: &[u8], seps: &[u8], o: &Opts) -> (r: Result<usize, Extracted>)
+    ensures
+        match r {
+            Ok(i) => i < input.len() && skip_spec(input@, seps@, *o, 0) == word_spec(
+                input@,
+                seps@,
+                *o,
+                i as int,
+                0,
+                false,
+                Seq::empty(),
+            ),
+            Err(e) => e@ == skip_spec(input@, seps@, *o, 0) && e.within(input.len()),
+        },
+{
+    let mut i: usize = 0;
+    loop
+        invariant
+            i <= input.len(),
+            skip_spec(input@, seps@, *o, 0) == skip_spec(input@, seps@, *o, i as int),
+        decreases input.len() - i,
+    {
+        let c = byte_at(input, i);
+        if c == 0 {
+            return Err(
+                Extracted::Done { word: if o.dont_coalesce_separators {
+                    Some(Vec::new())
+                } else {
+                    None
+                }, next: None },
+            );
+        } else if is_sep(seps, c) {
+            if o.dont_coalesce_separators {
+                return Err(
+                    Extracted::Done { word: Some(Vec::new()), next: Some(
+                        if o.retain_separators {
+                            i
+                        } else {
+                            i + 1
+                        },
+                    ) },
+                );
+            }
+        } else {
+            // A non-separator: there will be a word, even if empty.
+            return Ok(i);
+        }
+        i += 1;
+    }
+}
+
+/// Skip the coalesced separators after a word.
+fn after(input: &[u8], seps: &[u8], from: usize, word: Vec<u8>) -> (r: Extracted)
+    requires
+        from <= input.len(),
+    ensures
+        r@ == after_spec(input@, seps@, from as int, word@),
+        r.within(input.len()),
+{
+    let mut i = from;
+    loop
+        invariant
+            i <= input.len(),
+            after_spec(input@, seps@, from as int, word@) == after_spec(input@, seps@, i as int, word@),
+        decreases input.len() - i,
+    {
+        let c = byte_at(input, i);
+        if c == 0 {
+            return Extracted::Done { word: Some(word), next: None };
+        }
+        if !is_sep(seps, c) {
+            return Extracted::Done { word: Some(word), next: Some(i) };
+        }
+        i += 1;
+    }
+}
+
+/// `extract_first_word()` on `input`, the rest of the string from the
+/// cursor on. Returns the word and where the cursor goes.
+pub fn extract(input: &[u8], seps: &[u8], o: &Opts) -> (r: Extracted)
+    ensures
+        r@ == extract_spec(input@, seps@, *o),
+        r.within(input.len()),
+{
+    if o.keep_quote && o.unquote {
+        return Extracted::Failed { error: ExtractError::BadFlags, at: 0 };
+    }
+    let mut i = match skip(input, seps, o) {
+        Ok(i) => i,
+        Err(e) => return e,
+    };
+    let mut word: Vec<u8> = Vec::new();
+    let mut quote: u8 = 0;
+    let mut backslash = false;
+    loop
+        invariant
+            i <= input.len(),
+            extract_spec(input@, seps@, *o) == word_spec(input@, seps@, *o, i as int, quote, backslash, word@),
+        decreases input.len() - i,
+    {
+        let c = byte_at(input, i);
+        if backslash {
+            if c == 0 {
+                if o.unescape_relax && (quote == 0 || o.relax) {
+                    // Keep an unquoted trailing backslash verbatim.
+                    word.push(b'\\');
+                    return Extracted::Done { word: Some(word), next: None };
+                }
+                if o.relax {
+                    return Extracted::Done { word: Some(word), next: None };
+                }
+                return Extracted::Failed { error: ExtractError::TrailingBackslash, at: i };
+            }
+            if o.cunescape || o.unescape_separators || o.unescape_relax {
+                let decoded = if o.cunescape {
+                    cunescape_one(input, i)
+                } else {
+                    None
+                };
+                match decoded {
+                    Some(u) => {
+                        // A valid escape sequence.
+                        let ghost before = word@;
+                        if u.eight_bit {
+                            let v = u.value;
+                            let b = v & 0xff;
+                            assert(b < 256) by (bit_vector)
+                                requires
+                                    b == v & 0xff,
+                            ;
+                            word.push(b as u8);
+                        } else {
+                            push_utf8(&mut word, u.value);
+                        }
+                        assert(word@ =~= before + unescaped_bytes(u));
+                        i += u.len;
+                    },
+                    None => {
+                        if o.unescape_separators && (is_sep(seps, c) || c == b'\\') {
+                            // An escaped separator or the escape character itself.
+                            word.push(c);
+                        } else if o.unescape_relax {
+                            word.push(b'\\');
+                            word.push(c);
+                        } else {
+                            return Extracted::Failed { error: ExtractError::BadEscape, at: i };
+                        }
+                        i += 1;
+                    },
+                }
+            } else {
+                word.push(c);
+                i += 1;
+            }
+            backslash = false;
+        } else if quote != 0 {
+            // Inside single or double quotes.
+            if c == 0 {
+                if o.relax {
+                    return Extracted::Done { word: Some(word), next: None };
+                }
+                return Extracted::Failed { error: ExtractError::UnbalancedQuote, at: i };
+            } else if c == quote {
+                // Found the end quote.
+                quote = 0;
+                if !o.unquote {
+                    word.push(c);
+                }
+            } else if c == b'\\' && !o.retain_escape {
+                backslash = true;
+            } else {
+                word.push(c);
+            }
+            i += 1;
+        } else {
+            if c == 0 {
+                return Extracted::Done { word: Some(word), next: None };
+            } else if (c == b'\'' || c == b'"') && (o.keep_quote || o.unquote) {
+                quote = c;
+                if !o.unquote {
+                    word.push(c);
+                }
+            } else if c == b'\\' && !o.retain_escape {
+                backslash = true;
+            } else if is_sep(seps, c) {
+                if o.dont_coalesce_separators {
+                    return Extracted::Done { word: Some(word), next: Some(
+                        if o.retain_separators {
+                            i
+                        } else {
+                            i + 1
+                        },
+                    ) };
+                }
+                if o.retain_separators {
+                    return Extracted::Done { word: Some(word), next: Some(i) };
+                }
+                // Skip additional coalesced separators.
+                return after(input, seps, i, word);
+            } else {
+                word.push(c);
+            }
+            i += 1;
+        }
+    }
+}
+
+pub open spec fn words_view(s: Seq<Vec<u8>>) -> Seq<Seq<u8>> {
+    Seq::new(s.len(), |i: int| s[i]@)
+}
+
+pub open spec fn split_view(r: Result<Vec<Vec<u8>>, ExtractError>) -> Result<Seq<Seq<u8>>, ExtractError> {
+    match r {
+        Ok(v) => Ok(words_view(v@)),
+        Err(e) => Err(e),
+    }
+}
+
+/// All words of `input`, see `split_spec()`.
+pub fn split(input: &[u8], seps: &[u8], o: &Opts) -> (r: Result<Vec<Vec<u8>>, ExtractError>)
+    ensures
+        split_view(r) == split_spec(input@, seps@, *o),
+{
+    let mut words: Vec<Vec<u8>> = Vec::new();
+    let mut pos: usize = 0;
+    assert(input@.skip(0) =~= input@);
+    assert(words_view(words@) =~= Seq::<Seq<u8>>::empty());
+    assert(forall|t: Seq<Seq<u8>>| Seq::<Seq<u8>>::empty() + t =~= t);
+    loop
+        invariant
+            pos <= input.len(),
+            split_spec(input@, seps@, *o) == prepend(
+                words_view(words@),
+                split_spec(input@.skip(pos as int), seps@, *o),
+            ),
+        decreases input.len() - pos,
+    {
+        let rest = slice_subrange(input, pos, input.len());
+        assert(rest@ =~= input@.skip(pos as int));
+        let ghost before = words_view(words@);
+        match extract(rest, seps, o) {
+            Extracted::Failed { error, .. } => return Err(error),
+            Extracted::Done { word: None, .. } => {
+                assert(before + Seq::<Seq<u8>>::empty() =~= before);
+                return Ok(words);
+            },
+            Extracted::Done { word: Some(w), next } => {
+                let ghost wv = w@;
+                words.push(w);
+                assert(words_view(words@) =~= before + seq![wv]);
+                match next {
+                    None => return Ok(words),
+                    Some(j) => {
+                        if j == 0 {
+                            return Ok(words);
+                        }
+                        assert(rest@.skip(j as int) =~= input@.skip(pos + j));
+                        assert(forall|t: Seq<Seq<u8>>| #![auto] (before + seq![wv]) + t =~= before + (seq![wv] + t));
+                        pos += j;
+                    },
+                }
+            },
+        }
+    }
+}
+
+/// `ExtractFlags` from upstream's bit values.
+pub open spec fn opts_spec(bits: u16) -> Opts {
+    Opts {
+        relax: bits & 1 != 0,
+        cunescape: bits & 2 != 0,
+        unescape_relax: bits & 4 != 0,
+        unescape_separators: bits & 8 != 0,
+        keep_quote: bits & 16 != 0,
+        unquote: bits & 32 != 0,
+        dont_coalesce_separators: bits & 64 != 0,
+        retain_escape: bits & 128 != 0,
+        retain_separators: bits & 256 != 0,
+    }
+}
+
+pub fn opts(bits: u16) -> (o: Opts)
+    ensures
+        o == opts_spec(bits),
+{
+    Opts {
+        relax: bits & 1 != 0,
+        cunescape: bits & 2 != 0,
+        unescape_relax: bits & 4 != 0,
+        unescape_separators: bits & 8 != 0,
+        keep_quote: bits & 16 != 0,
+        unquote: bits & 32 != 0,
+        dont_coalesce_separators: bits & 64 != 0,
+        retain_escape: bits & 128 != 0,
+        retain_separators: bits & 256 != 0,
+    }
+}
+
+} // verus!
+
+// ---------------------------------------------------------------------------
+// The interface with flags as bits and the cursor as a slice. Not verified:
+// it moves the cursor where the verified functions say and strings their
+// calls together.
+// ---------------------------------------------------------------------------
 
 /// `ExtractFlags`. Combine with `|`. `KEEP_QUOTE` and `UNQUOTE` exclude each
 /// other; upstream asserts that, here the call fails.
@@ -40,10 +1279,6 @@ impl ExtractFlags {
         self.0 & other.0 == other.0
     }
 
-    fn any(self, other: ExtractFlags) -> bool {
-        self.0 & other.0 != 0
-    }
-
     /// The raw bits, as upstream numbers them.
     pub fn bits(self) -> u16 {
         self.0
@@ -52,6 +1287,11 @@ impl ExtractFlags {
     /// Flags from upstream's bit values; unknown bits are dropped.
     pub fn from_bits_truncate(bits: u16) -> ExtractFlags {
         ExtractFlags(bits & 0x1ff)
+    }
+
+    /// One field for each flag, as the verified code takes them.
+    pub fn opts(self) -> Opts {
+        opts(self.0)
     }
 }
 
@@ -64,19 +1304,6 @@ impl BitOr for ExtractFlags {
 
 /// `WHITESPACE`: the default separators.
 pub const WHITESPACE: &[u8] = b" \t\n\r";
-
-/// Why a word could not be extracted. Upstream returns `-EINVAL` for all.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExtractError {
-    /// A backslash at the end of the input.
-    TrailingBackslash,
-    /// An escape sequence that is not allowed with the given flags.
-    BadEscape,
-    /// A quote that is not closed.
-    UnbalancedQuote,
-    /// Both `KEEP_QUOTE` and `UNQUOTE`.
-    BadFlags,
-}
 
 impl fmt::Display for ExtractError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -91,94 +1318,6 @@ impl fmt::Display for ExtractError {
 
 impl std::error::Error for ExtractError {}
 
-fn unhexchar(c: u8) -> Option<u32> {
-    char::from(c).to_digit(16)
-}
-
-fn unoctchar(c: u8) -> Option<u32> {
-    char::from(c).to_digit(8)
-}
-
-/// `unichar_is_valid()`.
-fn unichar_is_valid(ch: u32) -> bool {
-    ch < 0x11_0000 && (ch & 0xffff_f800) != 0xd800 && !(0xfdd0..=0xfdef).contains(&ch) && (ch & 0xfffe) != 0xfffe
-}
-
-/// What `cunescape_one()` decoded.
-struct Unescaped {
-    /// The code point, or the byte when `eight_bit` is set.
-    value: u32,
-    /// Copy `value` as one byte instead of encoding it as UTF-8.
-    eight_bit: bool,
-    /// Bytes consumed after the backslash.
-    len: usize,
-}
-
-/// `cunescape_one()` with `accept_nul` false: the escape after a backslash
-/// at the start of `p`.
-fn cunescape_one(p: &[u8]) -> Option<Unescaped> {
-    let at = |i: usize| p.get(i).copied().unwrap_or(0);
-    let simple = |value: u8| Some(Unescaped { value: u32::from(value), eight_bit: false, len: 1 });
-    let hex = |from: usize, n: usize| -> Option<u32> {
-        (from..from + n).try_fold(0u32, |acc, i| Some(acc << 4 | unhexchar(at(i))?))
-    };
-    match at(0) {
-        b'a' => simple(0x07),
-        b'b' => simple(0x08),
-        b'f' => simple(0x0c),
-        b'n' => simple(b'\n'),
-        b'r' => simple(b'\r'),
-        b't' => simple(b'\t'),
-        b'v' => simple(0x0b),
-        b'\\' => simple(b'\\'),
-        b'"' => simple(b'"'),
-        b'\'' => simple(b'\''),
-        // An extension of the XDG syntax files.
-        b's' => simple(b' '),
-        b'x' => {
-            let v = hex(1, 2)?;
-            (v != 0).then_some(Unescaped { value: v, eight_bit: true, len: 3 })
-        }
-        b'u' => {
-            // Noncharacters such as U+FFFE are allowed here, unlike \U.
-            let v = hex(1, 4)?;
-            (v != 0 && !(0xd800..=0xdfff).contains(&v)).then_some(Unescaped { value: v, eight_bit: false, len: 5 })
-        }
-        b'U' => {
-            let v = hex(1, 8)?;
-            (v != 0 && unichar_is_valid(v)).then_some(Unescaped { value: v, eight_bit: false, len: 9 })
-        }
-        b'0'..=b'7' => {
-            let v = (0..3).try_fold(0u32, |acc, i| Some(acc << 3 | unoctchar(at(i))?))?;
-            (v != 0 && v <= 255).then_some(Unescaped { value: v, eight_bit: true, len: 3 })
-        }
-        _ => None,
-    }
-}
-
-/// `utf8_encode_unichar()`.
-fn push_utf8(out: &mut Vec<u8>, g: u32) {
-    // The casts keep the low bits, as upstream's char assignments do.
-    if g < 1 << 7 {
-        out.push((g & 0x7f) as u8);
-    } else if g < 1 << 11 {
-        out.extend_from_slice(&[0xc0 | ((g >> 6) & 0x1f) as u8, 0x80 | (g & 0x3f) as u8]);
-    } else if g < 1 << 16 {
-        out.extend_from_slice(&[
-            0xe0 | ((g >> 12) & 0x0f) as u8,
-            0x80 | ((g >> 6) & 0x3f) as u8,
-            0x80 | (g & 0x3f) as u8,
-        ]);
-    } else if g < 1 << 21 {
-        out.extend_from_slice(&[
-            0xf0 | ((g >> 18) & 0x07) as u8,
-            0x80 | ((g >> 12) & 0x3f) as u8,
-            0x80 | ((g >> 6) & 0x3f) as u8,
-            0x80 | (g & 0x3f) as u8,
-        ]);
-    }
-}
-
 /// `extract_first_word()`. `p` is the cursor: the rest of the input, or
 /// `None` once the input is used up (upstream's `*p = NULL`). Returns the
 /// word, or `None` when there is no further word. On error the cursor is
@@ -190,185 +1329,20 @@ pub fn extract_first_word(
     separators: Option<&[u8]>,
     flags: ExtractFlags,
 ) -> Result<Option<Vec<u8>>, ExtractError> {
-    use ExtractFlags as F;
-
-    if flags.contains(F::KEEP_QUOTE | F::UNQUOTE) {
+    if flags.contains(ExtractFlags::KEEP_QUOTE | ExtractFlags::UNQUOTE) {
         return Err(ExtractError::BadFlags);
     }
     let Some(input) = *p else {
         return Ok(None);
     };
-    let seps = separators.unwrap_or(WHITESPACE);
-    // strchr(separators, c) for c != NUL.
-    let is_sep = |c: u8| c != 0 && seps.contains(&c);
-    let at = |i: usize| input.get(i).copied().unwrap_or(0);
-    let rest = |i: usize| Some(input.get(i..).unwrap_or_default());
-
-    enum End {
-        /// `finish_force_terminate`: the cursor becomes NULL.
-        Terminate,
-        /// `finish`: the cursor stays at `i`.
-        Finish,
-        /// `finish_force_next`: return the word even if empty, cursor at `i`.
-        Next,
-    }
-
-    let mut i = 0;
-    let mut s: Option<Vec<u8>> = None;
-    if flags.contains(F::DONT_COALESCE_SEPARATORS) {
-        s = Some(Vec::new());
-    }
-
-    // Skip leading separators.
-    let end = 'outer: {
-        loop {
-            let c = at(i);
-            if c == 0 {
-                break 'outer End::Terminate;
-            } else if is_sep(c) {
-                if flags.contains(F::DONT_COALESCE_SEPARATORS) {
-                    if !flags.contains(F::RETAIN_SEPARATORS) {
-                        i += 1;
-                    }
-                    break 'outer End::Next;
-                }
-            } else {
-                // A non-separator: there will be a word, even if empty.
-                if s.is_none() {
-                    s = Some(Vec::new());
-                }
-                break;
-            }
-            i += 1;
+    match extract(input, separators.unwrap_or(WHITESPACE), &flags.opts()) {
+        Extracted::Done { word, next } => {
+            *p = next.map(|i| input.get(i..).unwrap_or_default());
+            Ok(word)
         }
-
-        let word = s.get_or_insert_with(Vec::new);
-        let mut quote: u8 = 0;
-        let mut backslash = false;
-        loop {
-            let c = at(i);
-            if backslash {
-                if c == 0 {
-                    if flags.contains(F::UNESCAPE_RELAX) && (quote == 0 || flags.contains(F::RELAX)) {
-                        // Keep an unquoted trailing backslash verbatim.
-                        word.push(b'\\');
-                        break 'outer End::Terminate;
-                    }
-                    if flags.contains(F::RELAX) {
-                        break 'outer End::Terminate;
-                    }
-                    *p = rest(i);
-                    return Err(ExtractError::TrailingBackslash);
-                }
-
-                if flags.any(F::CUNESCAPE | F::UNESCAPE_SEPARATORS | F::UNESCAPE_RELAX) {
-                    let decoded = if flags.contains(F::CUNESCAPE) {
-                        cunescape_one(input.get(i..).unwrap_or_default())
-                    } else {
-                        None
-                    };
-                    if let Some(u) = decoded {
-                        i += u.len - 1;
-                        if u.eight_bit {
-                            word.push((u.value & 0xff) as u8);
-                        } else {
-                            push_utf8(word, u.value);
-                        }
-                    } else if flags.contains(F::UNESCAPE_SEPARATORS) && (is_sep(c) || c == b'\\') {
-                        word.push(c);
-                    } else if flags.contains(F::UNESCAPE_RELAX) {
-                        word.extend_from_slice(&[b'\\', c]);
-                    } else {
-                        *p = rest(i);
-                        return Err(ExtractError::BadEscape);
-                    }
-                } else {
-                    word.push(c);
-                }
-                backslash = false;
-            } else if quote != 0 {
-                // Inside single or double quotes.
-                loop {
-                    let c = at(i);
-                    if c == 0 {
-                        if flags.contains(F::RELAX) {
-                            break 'outer End::Terminate;
-                        }
-                        *p = rest(i);
-                        return Err(ExtractError::UnbalancedQuote);
-                    } else if c == quote {
-                        quote = 0;
-                        if flags.contains(F::UNQUOTE) {
-                            break;
-                        }
-                    } else if c == b'\\' && !flags.contains(F::RETAIN_ESCAPE) {
-                        backslash = true;
-                        break;
-                    }
-                    word.push(c);
-                    if quote == 0 {
-                        break;
-                    }
-                    i += 1;
-                }
-            } else {
-                loop {
-                    let c = at(i);
-                    if c == 0 {
-                        break 'outer End::Terminate;
-                    } else if (c == b'\'' || c == b'"') && flags.any(F::KEEP_QUOTE | F::UNQUOTE) {
-                        quote = c;
-                        if flags.contains(F::UNQUOTE) {
-                            break;
-                        }
-                    } else if c == b'\\' && !flags.contains(F::RETAIN_ESCAPE) {
-                        backslash = true;
-                        break;
-                    } else if is_sep(c) {
-                        if flags.contains(F::DONT_COALESCE_SEPARATORS) {
-                            if !flags.contains(F::RETAIN_SEPARATORS) {
-                                i += 1;
-                            }
-                            break 'outer End::Next;
-                        }
-                        if !flags.contains(F::RETAIN_SEPARATORS) {
-                            // Skip coalesced separators.
-                            loop {
-                                let c = at(i);
-                                if c == 0 {
-                                    break 'outer End::Terminate;
-                                }
-                                if !is_sep(c) {
-                                    break;
-                                }
-                                i += 1;
-                            }
-                        }
-                        break 'outer End::Finish;
-                    }
-                    word.push(c);
-                    if quote != 0 {
-                        break;
-                    }
-                    i += 1;
-                }
-            }
-            i += 1;
-        }
-    };
-
-    match end {
-        End::Terminate => {
-            *p = None;
-            Ok(s)
-        }
-        End::Finish => {
-            *p = if s.is_some() { rest(i) } else { None };
-            Ok(s)
-        }
-        End::Next => {
-            *p = rest(i);
-            Ok(Some(s.unwrap_or_default()))
+        Extracted::Failed { error, at } => {
+            *p = Some(input.get(at..).unwrap_or_default());
+            Err(error)
         }
     }
 }
@@ -430,19 +1404,7 @@ pub fn extract_many_words(
 /// `DONT_COALESCE_SEPARATORS` together the cursor never moves past a
 /// separator, so splitting stops there instead of looping.
 pub fn split_words(input: &[u8], separators: Option<&[u8]>, flags: ExtractFlags) -> Result<Vec<Vec<u8>>, ExtractError> {
-    let mut p = Some(input);
-    let mut words = Vec::new();
-    loop {
-        let before = p.map(|r| r.len());
-        match extract_first_word(&mut p, separators, flags)? {
-            Some(w) => words.push(w),
-            None => break,
-        }
-        if p.map(|r| r.len()) == before {
-            break;
-        }
-    }
-    Ok(words)
+    split(input, separators.unwrap_or(WHITESPACE), &flags.opts())
 }
 
 #[cfg(test)]
@@ -551,6 +1513,40 @@ mod tests {
         let f = F::DONT_COALESCE_SEPARATORS | F::RETAIN_SEPARATORS;
         assert_eq!(split_words(b"a:b", Some(b":"), f).unwrap(), vec![b"a".to_vec(), Vec::new()]);
         assert_eq!(split_words(b"a::b", Some(b":"), F::DONT_COALESCE_SEPARATORS).unwrap().len(), 3);
+    }
+
+    /// `split_words()` is the verified `split()`; it has to give what
+    /// repeated `extract_first_word()` calls give.
+    #[test]
+    fn split_is_repeated_extraction() {
+        fn by_calls(input: &[u8], sep: Option<&[u8]>, flags: ExtractFlags) -> Result<Vec<Vec<u8>>, ExtractError> {
+            let mut p = Some(input);
+            let mut words = Vec::new();
+            loop {
+                let before = p.map(<[u8]>::len);
+                match extract_first_word(&mut p, sep, flags)? {
+                    Some(w) => words.push(w),
+                    None => break,
+                }
+                if p.map(<[u8]>::len) == before {
+                    break;
+                }
+            }
+            Ok(words)
+        }
+        let alphabet = b"ab  \t::'\"\\\\x41n\0";
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = |n: u64| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (state >> 33) % n
+        };
+        for _ in 0..50_000 {
+            let len = next(12) as usize;
+            let input: Vec<u8> = (0..len).map(|_| alphabet[next(alphabet.len() as u64) as usize]).collect();
+            let flags = ExtractFlags::from_bits_truncate(next(512) as u16);
+            let sep = if next(2) == 0 { None } else { Some(&b": "[..]) };
+            assert_eq!(split_words(&input, sep, flags), by_calls(&input, sep, flags), "{input:?} {flags:?}");
+        }
     }
 
     #[test]

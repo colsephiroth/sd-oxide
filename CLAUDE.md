@@ -45,9 +45,9 @@ Run from `sd-oxide/`:
   `SD_ORACLE_SYSTEMCTL`, `SD_ORACLE_UNIT` (see the README).
 - `cargo clippy --all-targets`: must be clean.
 - `tools/verus.sh`: checks the proofs in the `verus!` blocks (`escape.rs`,
-  `path.rs`, `resolve.rs`, `specifier.rs`, `env_file.rs`). Must pass when
-  that code changes. `VERUS` names the `verus` binary; see the README for
-  the version.
+  `path.rs`, `resolve.rs`, `specifier.rs`, `env_file.rs`, `name.rs`,
+  `words.rs`, `lexer.rs`, `siphash.rs`). Must pass when that code changes.
+  `VERUS` names the `verus` binary; see the README for the version.
 - `tools/oracle/build-unit-oracle.sh BUILD_DIR`: builds
   `sd-oxide-unit-oracle`, a 263 manager in test mode that expands specifiers
   and dumps units on request, for `SD_ORACLE_UNIT`.
