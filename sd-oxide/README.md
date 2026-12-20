@@ -21,15 +21,28 @@ unchanged, and serves as read-only reference: source, tests and fuzz corpora.
   the order they apply (`resolve.rs` for the decisions, verified with Verus;
   `lookup.rs` for the file system access around them; follows
   `src/libsystemd/sd-path/path-lookup.c`, `src/shared/unit-file.c`,
-  `src/shared/dropin.c` and `src/basic/conf-files.c`). One dependency,
-  `vstd`, which erases the Verus annotations in a plain build.
+  `src/shared/dropin.c` and `src/basic/conf-files.c`). Specifier
+  expansion, `%n`, `%i`, `%h` and the rest, for unit settings, unit names,
+  `[Install]` and the generic table (`specifier.rs`, verified with Verus;
+  `facts.rs` for reading what the host, the user and the manager look like;
+  follows `src/shared/specifier.c`, `src/core/unit-printf.c` and
+  `src/shared/install-printf.c`), with the parser for os-release style
+  files that needs (`env_file.rs`, follows `src/basic/env-file.c`). One
+  dependency, `vstd`, which erases the Verus annotations in a plain build.
 - `crates/sd-unit`: CLI. `sd-unit show FILE`, `sd-unit lex FILE...`,
   `sd-unit escape [-p] [-u] STRING...`, `sd-unit name NAME...`,
-  `sd-unit unit-paths`, `sd-unit unit-files` and `sd-unit resolve NAME...`,
-  each with `[--user|--global] [--root DIR]`.
-- `tools/oracle/`: a small C program that runs upstream's
-  `extract_first_word()` from a v263 build, for the word splitting
-  differential test. `build-extract-word-oracle.sh BUILD_DIR` builds it.
+  `sd-unit unit-paths`, `sd-unit unit-files`, `sd-unit resolve NAME...`
+  and `sd-unit printf UNIT STRING...`, each with
+  `[--user|--global] [--root DIR]`.
+- `tools/oracle/`: small C programs linked against a v263 build.
+  `extract-word-oracle.c` runs upstream's `extract_first_word()` for the
+  word splitting differential test; `build-extract-word-oracle.sh BUILD_DIR`
+  builds it. `unit-oracle.c` is a v263 manager in test mode, as the system
+  or the user manager, that takes commands on stdin: make or load a unit,
+  expand a string for it (`unit_full_printf()`, `unit_name_printf()`,
+  `install_name_printf()`, `specifier_printf()`), dump it (`unit_dump()`).
+  It needs neither root nor a booted systemd; `build-unit-oracle.sh
+  BUILD_DIR` builds it. The file's header has the protocol.
 - `tools/convert-extract-word-test.py`: turns upstream's
   `src/test/test-extract-word.c` into `tests/extract_word_upstream.rs`.
 - `docs/upstream-issues.md`: things in upstream that look like bugs, for
@@ -49,6 +62,9 @@ unchanged, and serves as read-only reference: source, tests and fuzz corpora.
     SD_ORACLE_EXTRACT=build/sd-oxide-extract-word-oracle cargo test --test words_differential
     SD_ORACLE_ANALYZE=build/systemd-analyze SD_ORACLE_SYSTEMCTL=build/systemctl \
         cargo test --test resolve_differential
+    SD_ORACLE_UNIT=build/sd-oxide-unit-oracle SD_CORPUS=/path/to/corpus \
+        cargo test --test specifier_differential
+                                                # SD_CORPUS is optional
     tools/stats.sh && tools/stats.sh --show
 
 The oracle should be systemd 263. Older versions differ: 255 accepts `\x00`
@@ -58,6 +74,7 @@ tree:
     meson setup build -Dmode=release -Dtests=false
     ninja -C build systemd-escape systemd-analyze systemctl
     sd-oxide/tools/oracle/build-extract-word-oracle.sh build
+    sd-oxide/tools/oracle/build-unit-oracle.sh build
 
 ## Verified code
 
@@ -73,6 +90,16 @@ specification, and nothing panics. Its header lists what is proved and what
 is only compared with upstream by the differential test. The file system
 access in `lookup.rs`, which includes following symlinks below a root
 directory, is not verified.
+
+`specifier.rs` is written the same way: expansion matches a written
+specification of `specifier_printf()` (what `%%`, a known, an unknown and a
+trailing `%` do, and when the length limit strikes), each table has exactly
+its specifiers, the system and the user manager differ where the
+specification says, the name specifiers are the pieces of the unit name the
+specification names, and expanding an escaped string gives it back. The
+facts about the host, the user and the manager are inputs to all of that;
+`facts.rs`, which reads them, is not verified. `env_file.rs` is only proved
+not to panic.
 
 `cargo build` does not need Verus: the `vstd` crate's macro drops
 specifications and proofs.
