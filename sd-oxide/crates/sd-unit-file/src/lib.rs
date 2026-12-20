@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! Syntax layer for systemd unit files.
+//!
+//! Compatibility reference: systemd v263. Each module names the upstream
+//! source file it follows.
+
+pub mod lexer;
+pub mod name;
+mod path;
+pub mod unit;
+
+pub use lexer::{lex, Diagnostic, DiagnosticKind, Entry, Level, Lexed, Sections};
+pub use name::{escape, path_escape, path_unescape, unescape, NameError};
+pub use unit::{load_file, sections_for_unit_type, SourcedDiagnostic, SourcedEntry, UnitView};

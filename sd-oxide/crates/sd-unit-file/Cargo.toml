@@ -1,0 +1,10 @@
+[package]
+name = "sd-unit-file"
+description = "Syntax layer for systemd unit files: lexing, unit names, merged views"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
