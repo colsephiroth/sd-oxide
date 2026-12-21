@@ -1,0 +1,13 @@
+[package]
+name = "sd-unit"
+description = "CLI for inspecting unit files with sd-unit-file"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sd-unit-file = { path = "../sd-unit-file" }
+
+[lints]
+workspace = true

@@ -1,0 +1,159 @@
+# Possible upstream issues
+
+Things in upstream systemd that look like bugs, inconsistencies or
+undocumented oddities, found while porting. Nothing here has been reported
+upstream; Cole verifies each one first.
+
+Each entry names the upstream file and function, the input that shows it,
+what upstream does against what its docs or the rest of its code lead one to
+expect, the version, and a status:
+
+- **suspected**: read in the source or seen in a port, not yet run against 263
+- **confirmed against 263**: reproduced with a v263 build
+- **filed**: reported upstream (with a link)
+
+Entries that are probably intentional are kept too, marked as such, so they
+can be checked once and then dropped.
+
+Several threads append to this file. Re-read it before each edit and add new
+entries at the end.
+
+---
+
+## 1. `slice_build_subslice()` does not check the length of the name it builds
+
+- **Where:** `src/basic/unit-name.c`, `slice_build_subslice()`, v263.
+- **Input:** a valid slice whose name is close to the limit, such as
+  `aaaa….slice` with 244 `a` (250 bytes), and the subslice name `bbbbbbbbbb`.
+- **Upstream:** returns `aaaa…-bbbbbbbbbb.slice`, 261 bytes, with success.
+  That is not a valid unit name (`unit_name_is_valid()` refuses 256 bytes or
+  more), so the caller gets an invalid name and fails later, if at all.
+- **Expected:** an error, as every other builder in the same file gives:
+  `unit_name_build_from_type()`, `unit_name_change_suffix()` and
+  `unit_name_replace_instance_full()` each re-check the result with the
+  comment "Verify that this didn't grow too large".
+- **Status:** suspected (read in the source; sd-oxide's port keeps the same
+  behavior on purpose). Not reachable through `systemd-escape`, so it needs a
+  small C test against 263 to confirm.
+
+## 2. Long unit names are hashed together with their terminating NUL
+
+- **Where:** `src/basic/unit-name.c`, `unit_name_hash_long()`, which calls
+  `siphash24_string()` in `src/basic/siphash24.c`; v263.
+- **Input:** any path whose escaped name is 256 bytes or more, for example
+  `/waldo` followed by 246 `a`, with suffix `.mount`.
+- **Upstream:** `siphash24_string(s)` hashes `strlen(s) + 1` bytes, so the
+  hash in the shortened name (`…_7736d9ed33c2ec55.mount`) covers the NUL.
+  A reimplementation that hashes just the name gets `4ae6b8654966f881`.
+- **Expected:** nothing documents the exact hash, so this is only a trap for
+  reimplementations. Upstream's own test pins the value, so it must not change.
+- **Status:** probably intentional; confirmed against 263 indirectly (sd-oxide
+  matches upstream's test value only when the NUL is hashed). Not worth filing
+  unless the hashed name format is documented somewhere as plain SipHash.
+
+## 3. Mangling a path that is not a valid mount or device escapes the raw input
+
+- **Where:** `src/basic/unit-name.c`, `unit_name_mangle_with_suffix()`, v263.
+- **Input:** `/.././dev/..` (for example `systemctl status /.././dev/..`).
+- **Upstream:** the path is simplified to `/dev/..` to try `.device` and
+  `.mount`; both fail because of the `..`, and the fallback then escapes the
+  original, unsimplified input: `-..-.-dev-...service`.
+- **Expected:** either the simplified path or a refusal; turning a path into
+  a `.service` name is surprising.
+- **Status:** probably intentional: upstream's test-unit-name.c asserts this
+  exact output, with the comment "We don't skip the last '..', and it makes
+  this an invalid device or mount name". Confirmed against 263 (part of the
+  unit name differential test, whose path list includes this input; 0
+  differences).
+
+## 4. A path of `PATH_MAX - 1` bytes escapes to a name that does not unescape
+
+- **Where:** `src/basic/unit-name.c`, `unit_name_path_escape()` and
+  `unit_name_path_unescape()`, with `path_is_valid_full()` in
+  `src/basic/path-util.c`; v263.
+- **Input:** a relative, normalized path of exactly 4095 bytes, such as 16
+  components of 255 `a` joined by `/`.
+- **Upstream:** `systemd-escape -p` accepts it (the path is under
+  `PATH_MAX`) and drops nothing, since there is no leading slash.
+  `systemd-escape -p -u` on the result fails with `-EINVAL`: it puts a slash
+  in front, which makes 4096 bytes, and `path_is_normalized()` refuses that.
+  With the slash already there (`/aaa…`, 4096 bytes) escaping fails too.
+- **Expected:** unescaping accepts everything escaping produces. Found while
+  trying to prove just that with Verus: the round trip only holds up to the
+  final `path_is_normalized()` check.
+- **Status:** confirmed against 263. Harmless in practice: a unit name is at
+  most 255 bytes. Probably not worth filing.
+
+## 5. Unescaping accepts spellings that escaping never produces
+
+- **Where:** `src/basic/unit-name.c`, `unit_name_unescape()`, v263.
+- **Input:** `a\x2fb`, `\x41`, `\x2d`, `\x2F`.
+- **Upstream:** `systemd-escape -u` prints `a/b`, `A`, `-`, `/`. Any byte may
+  be written as `\xNN`, in either case of hex digit, so several names
+  unescape to the same string and `escape(unescape(e)) == e` does not hold.
+  `\x2f` gives a slash without going through `-`; with `-p`, `a\x2fb`
+  becomes `/a/b`.
+- **Expected:** nothing documents unescaping as strict, and
+  `unit_name_path_unescape()` re-checks its result with
+  `path_is_normalized()`, so `\x2f` cannot smuggle in `//` or `..`. Only
+  `unescape(escape(x)) == x` can be specified, not the other direction.
+- **Status:** probably intentional. Confirmed against 263.
+
+## 6. Which drop-in wins between a unit's names depends on hash order
+
+- **Where:** `src/shared/dropin.c`, `unit_file_find_dropin_dirs()`, which
+  walks the `aliases` set with `SET_FOREACH`; the set comes from
+  `unit_file_find_fragment()` and `add_names()` in `src/shared/unit-file.c`
+  through `unit_find_paths()` in `src/systemctl/systemctl-util.c`; v263.
+- **Input:** two drop-ins with the same file name in the `.d` directories of
+  two names of one unit. With aliases: `a.service`, symlinks `b.service` and
+  `c.service` to it, and `a.service.d/10-x.conf`, `b.service.d/10-x.conf`,
+  `c.service.d/10-x.conf`. Without any symlink: `a-b@.service`,
+  `etc/a-@.service.d/50-z.conf` and `run/a-.service.d/50-z.conf`, asking for
+  `a-b@zz.service`; here the second name is the template `a-b@.service`,
+  which `add_names()` adds to the names of every instance.
+- **Upstream:** `conf_files_list_strv()` keeps the first directory that has a
+  file name, and the directories are ordered by the set's iteration order,
+  which follows a per-process random hash seed. 30 runs of
+  `systemctl cat b.service` printed the drop-in of `a`, `b` and `c` 9, 14 and
+  7 times; 30 runs of `systemctl --global cat a-b@zz.service` printed the
+  one below `etc` 21 times and the one below `run` 9 times.
+- **Expected:** the same answer on every run. In the second case also `etc`
+  before `run`, as the search path has it: the template's directories are
+  searched as a separate name, so a directory later in the path can win.
+  PID 1 passes the unit's id as `name`, which is searched first, so there
+  only the order among the other aliases is random.
+- **Status:** confirmed against 263. sd-oxide searches the name asked for
+  first and the other names sorted.
+
+## 7. The comment in `unit_file_find_fragment()` names the wrong unit file
+
+- **Where:** `src/shared/unit-file.c`, `unit_file_find_fragment()`, the
+  comment with the examples; v263.
+- **Input:** `foo@.service`, `foo@inst.service`, and a symlink
+  `foo-alias@.service` to `foo@.service`; ask for `foo-alias@inst.service`.
+- **Upstream:** the comment says `foo-alias@inst.service → …/foo@inst.service,
+  {foo@inst.service, foo-alias@inst.service}`. `systemctl cat` and
+  `systemd-analyze unit-files` in 263 give `…/foo@.service`: the instance has
+  no entry of its own, the lookup falls back to the template
+  `foo-alias@.service`, and the alias found there leads to `foo@.service`
+  without looking for `foo@inst.service`. The two lines above it also leave
+  out the template name, which is in the set for every instance.
+- **Expected:** comment and code agree. If the comment is right, an instance
+  reached through a template alias misses its own unit file.
+- **Status:** confirmed against 263.
+
+## 8. `unit_file_build_name_map()` resolves the search directories outside the root
+
+- **Where:** `src/shared/unit-file.c`, `unit_file_build_name_map()`:
+  `chase(*dir, /* root= */ NULL, 0, &resolved_dir, NULL)`; v263.
+- **Input:** a root directory (`--root=`) in which a search directory, or a
+  directory above it, is an absolute symlink, such as
+  `ROOT/etc/systemd/system → /srv/units`.
+- **Upstream:** the search path already has the root in front, and it is
+  followed without a root, so the symlink leads to `/srv/units` on the host
+  and not to `ROOT/srv/units`. Symlinks of unit files are resolved with
+  `lp->root_dir` a few lines below.
+- **Expected:** symlinks stay below the root, as for the unit files.
+- **Status:** suspected. Read in the source; not run, since `systemctl cat`
+  refuses `--root=` and `systemd-analyze unit-files` has no such option.

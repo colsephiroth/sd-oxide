@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: LGPL-2.1-or-later
+#
+# Run the differential tests, then the lexer and the unit name comparison over
+# each corpus, and append one JSON line per measurement to
+# stats/history.jsonl, so results can be compared from one iteration to the
+# next.
+#
+#   tools/stats.sh            run and append
+#   tools/stats.sh --show     print the history as a table
+#
+# Environment:
+#   SD_ORACLE_ESCAPE  systemd-escape to compare against (default: from $PATH)
+#   SD_ORACLE_CASES   cases per escape mode (default 5000)
+#   SD_ORACLE_EXTRACT extract_first_word() oracle from
+#                     tools/oracle/build-extract-word-oracle.sh; the word
+#                     splitting row is skipped if unset
+#   SD_CORPUS         unpacked unit file corpus (the directory holding
+#                     provenance.jsonl and blobs/); skipped if unset
+#   SD_ORACLE_ANALYZE, SD_ORACLE_SYSTEMCTL
+#                     systemd-analyze and systemctl for the unit file
+#                     resolution row, skipped if the first is unset
+#   SD_REF            checkout of upstream systemd, for its unit corpora
+#                     (default: the repository root, which is upstream at v263)
+set -u
+cd "$(dirname "$0")/.." || exit 1
+history=stats/history.jsonl
+
+if [ "${1:-}" = "--show" ]; then
+    # Flatten each record to "key=value" columns; needs nothing but sed.
+    sed -e 's/^{//' -e 's/}$//' -e 's/"\([a-z_]*\)":/\1=/g' -e 's/,\([a-z_]*=\)/  \1/g' "$history"
+    exit 0
+fi
+
+export SD_ORACLE_ESCAPE="${SD_ORACLE_ESCAPE:-systemd-escape}"
+export SD_ORACLE_CASES="${SD_ORACLE_CASES:-5000}"
+ref="${SD_REF:-..}"
+
+commit=$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
+[ -n "$(git status --porcelain 2>/dev/null)" ] && commit="$commit-dirty"
+now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+host_os=$(. /etc/os-release 2>/dev/null; echo "${ID:-unknown}-${VERSION_ID:-rolling}")
+
+record() { # kind corpus oracle rest-of-json
+    printf '{"time":"%s","commit":"%s","kind":"%s","corpus":"%s","oracle":"%s",%s}\n' \
+        "$now" "$commit" "$1" "$2" "$3" "$4" | tee -a "$history"
+}
+
+cargo build --release --quiet || exit 1
+
+# 1. Unit name escaping against systemd-escape.
+out=$(cargo test --release --quiet --test escape_differential -- --nocapture 2>&1)
+oracle=$(printf '%s\n' "$out" | sed -n 's/^oracle: .*: \(systemd [0-9][^ ]*\).*/\1/p' | head -1)
+counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+if [ -n "$counts" ]; then
+    record escape-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown}" "$counts"
+else
+    echo "escape differential test produced no result:" >&2
+    printf '%s\n' "$out" | tail -5 >&2
+fi
+
+# 2. Unit name parsing against systemd-escape, on generated names.
+out=$(cargo test --release --quiet --test name_differential matches_systemd_escape_on_generated_names -- --nocapture 2>&1)
+counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+accepted=$(printf '%s\n' "$out" | sed -n 's/^upstream accepted \([0-9]*\) of .*/"accepted":\1/p' | head -1)
+if [ -n "$counts" ]; then
+    record name-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown}" "$counts${accepted:+,$accepted}"
+else
+    echo "name differential test produced no result:" >&2
+    printf '%s\n' "$out" | tail -5 >&2
+fi
+
+# 3. Word splitting against upstream's extract_first_word(), through the
+#    oracle built by tools/oracle/build-extract-word-oracle.sh.
+if [ -n "${SD_ORACLE_EXTRACT:-}" ]; then
+    out=$(cargo test --release --quiet --test words_differential -- --nocapture 2>&1)
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    given=$(printf '%s\n' "$out" | sed -n 's/^upstream gave \([0-9]*\) words and \([0-9]*\) errors$/"words":\1,"errors":\2/p' | head -1)
+    if [ -n "$counts" ]; then
+        record words-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} libbasic" "$counts${given:+,$given}"
+    else
+        echo "words differential test produced no result:" >&2
+        printf '%s\n' "$out" | tail -5 >&2
+    fi
+fi
+
+# 3b. Unit file resolution against systemd-analyze and systemctl.
+if [ -n "${SD_ORACLE_ANALYZE:-}" ]; then
+    out=$(cargo test --release --quiet --test resolve_differential -- --nocapture 2>&1)
+    counts=$(printf '%s\n' "$out" | awk '/^compared [0-9]* cases, [0-9]* differences$/ { c += $2; d += $4; n++ } END { if (n) printf "\"cases\":%d,\"differences\":%d", c, d }')
+    if [ -n "$counts" ]; then
+        record resolve-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} analyze${SD_ORACLE_SYSTEMCTL:+ systemctl}" "$counts"
+    else
+        echo "resolve differential test produced no result:" >&2
+        printf '%s\n' "$out" | tail -5 >&2
+    fi
+fi
+
+# 4. Lexer and unit names over each corpus. There is no automated upstream comparison for
+#    the lexer yet, so the oracle is "none" and only our own counts are kept.
+unit_files() { # dir...
+    local types='service\|socket\|target\|mount\|automount\|swap\|timer\|path\|slice\|scope'
+    # Unit files, plus drop-ins that sit in a unit's own .d directory.
+    find "$@" \( -type f -o -type l \) \
+        \( -regex ".*\.\($types\)" -o -regex ".*\.\($types\)\.d/[^/]*\.conf" \) -print0 2>/dev/null
+}
+lex_corpus() { # name, file list on stdin (NUL separated)
+    local name=$1 summary
+    summary=$(xargs -0 -r ./target/release/sd-unit lex 2>/dev/null | awk '
+        { f+=$1; e+=$3; w+=$5; r+=$7; u+=$9 }
+        END { if (NR) printf "\"files\":%d,\"entries\":%d,\"warnings\":%d,\"rejected\":%d,\"unreadable\":%d", f, e, w, r, u }')
+    [ -n "$summary" ] && record lex "$name" none "$summary"
+}
+# Unit names in a corpus: each unit file's name, and the unit a drop-in
+# directory belongs to. Mangled and split by systemd-escape and by us.
+names_corpus() { # name, file list on stdin (NUL separated)
+    local name=$1 list out counts kinds
+    list=$(mktemp)
+    xargs -0 -r -n1 printf '%s\n' | sed -e 's|\.d/[^/]*\.conf$||' -e 's|.*/||' | sort -u >"$list"
+    if [ -s "$list" ]; then
+        out=$(SD_ORACLE_NAMES="$list" cargo test --release --quiet --test name_differential matches_systemd_escape_on_names -- --nocapture 2>&1)
+        counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+        kinds=$(printf '%s\n' "$out" | sed -n 's/^names: \([0-9]*\) plain, \([0-9]*\) template, \([0-9]*\) instance, \([0-9]*\) invalid$/"plain":\1,"template":\2,"instance":\3,"invalid":\4/p' | head -1)
+        if [ -n "$counts" ]; then
+            record name-corpus-diff "$name" "${oracle:-unknown}" "$counts${kinds:+,$kinds}"
+        else
+            echo "name corpus test produced no result for $name:" >&2
+            printf '%s\n' "$out" | tail -5 >&2
+        fi
+    fi
+    rm -f "$list"
+}
+each_corpus() { # name, file list on stdin: run every per-corpus measurement
+    local files
+    files=$(mktemp)
+    cat >"$files"
+    lex_corpus "$1" <"$files"
+    names_corpus "$1" <"$files"
+    rm -f "$files"
+}
+
+[ -d /usr/lib/systemd/system ] && unit_files /usr/lib/systemd/system | each_corpus "distro-units $host_os"
+if [ -d "$ref" ]; then
+    tag=$(cat "$ref/meson.version" 2>/dev/null || echo unknown); tag="v$tag"
+    unit_files "$ref/units" "$ref/test" | each_corpus "upstream-units-and-tests $tag"
+    find "$ref/test/fuzz/fuzz-unit-file" -type f -print0 | lex_corpus "upstream-fuzz-unit-file $tag"
+fi
+
+# 5. Lexer and unit names over the collected distro corpus, one row per source and release.
+#    The corpus stores contents by hash, so lay each source out as a tree of
+#    symlinks first: the lexer takes the unit type from the file name.
+if [ -n "${SD_CORPUS:-}" ] && [ -f "$SD_CORPUS/provenance.jsonl" ]; then
+    tree=$(mktemp -d)
+    trap 'rm -rf "$tree"' EXIT
+    corpus_id=$(basename "$(cd "$SD_CORPUS" && pwd -P)")
+    [ -f "$SD_CORPUS/ID" ] && corpus_id=$(cat "$SD_CORPUS/ID")
+    python3 - "$SD_CORPUS" "$tree" <<'PY'
+import json, os, sys
+corpus, tree = os.path.abspath(sys.argv[1]), sys.argv[2]
+for line in open(os.path.join(corpus, "provenance.jsonl")):
+    row = json.loads(line)
+    if row.get("type") != "file":
+        continue  # symlink rows are aliases and .wants links, not content
+    rel = os.path.normpath("/" + row["path"]).lstrip("/")
+    dest = os.path.join(tree, "%s-%s" % (row["source"], row["release"]), row["package"], rel)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    if not os.path.lexists(dest):
+        os.symlink(os.path.join(corpus, "blobs", row["sha256"]), dest)
+PY
+    for dir in "$tree"/*/; do
+        unit_files "$dir" | each_corpus "$corpus_id $(basename "$dir")"
+    done
+fi

@@ -1,0 +1,368 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! The parts of systemd v263's `src/basic/path-util.c` that unit name path
+//! escaping depends on. Paths are byte strings without NUL.
+//!
+//! The functions inside `verus!` are checked by Verus not to panic: every
+//! index is in bounds, no arithmetic overflows and every loop ends. That
+//! proof is why indexing is allowed here.
+#![allow(clippy::indexing_slicing)]
+
+use vstd::prelude::*;
+
+
+verus! {
+
+pub(crate) const NAME_MAX: usize = 255;
+
+const PATH_MAX: usize = 4096;
+
+/// `skip_slash_or_dot()`: index of the first byte at or after `from` that is
+/// not part of a run of `/` and `./`.
+fn skip_slash_or_dot(p: &[u8], from: usize) -> (i: usize)
+    ensures
+        from <= i,
+        from <= p.len() ==> i <= p.len(),
+        i < p.len() ==> p[i as int] != b'/',
+{
+    let mut i = from;
+    while i < p.len() && (p[i] == b'/' || (p[i] == b'.' && p.len() - i > 1 && p[i + 1] == b'/'))
+        invariant
+            from <= i,
+            from <= p.len() ==> i <= p.len(),
+        decreases p.len() - i,
+    {
+        i += 1;
+    }
+    i
+}
+
+pub(crate) enum Component {
+    /// No more components. `next` is where upstream leaves the cursor.
+    End { next: usize },
+    Found { start: usize, len: usize, next: usize },
+    Invalid,
+}
+
+/// `path_find_first_component()`.
+pub(crate) fn find_first_component(p: &[u8], from: usize, accept_dot_dot: bool) -> (r: Component)
+    ensures
+        match r {
+            Component::End { next } => from <= next && (from <= p.len() ==> next == p.len()),
+            Component::Found { start, len, next } => {
+                &&& from <= start
+                &&& 1 <= len <= NAME_MAX
+                &&& start + len <= next <= p.len()
+            },
+            Component::Invalid => true,
+        },
+{
+    let n = p.len();
+    let first = skip_slash_or_dot(p, from);
+    if first >= n {
+        return Component::End { next: first };
+    }
+    if n - first == 1 && p[first] == b'.' {
+        return Component::End { next: n };
+    }
+
+    let mut end = first;
+    while end < n && p[end] != b'/'
+        invariant
+            first <= end <= n,
+            n == p.len(),
+        decreases n - end,
+    {
+        end += 1;
+    }
+    let len = end - first;
+    if len > NAME_MAX {
+        return Component::Invalid;
+    }
+    if !accept_dot_dot && len == 2 && p[first] == b'.' && p[first + 1] == b'.' {
+        return Component::Invalid;
+    }
+
+    let mut next = skip_slash_or_dot(p, end);
+    if n - next == 1 && p[next] == b'.' {
+        next = n;
+    }
+    Component::Found { start: first, len, next }
+}
+
+/// Appends `p[start..end]` to `out`.
+fn push_range(out: &mut Vec<u8>, p: &[u8], start: usize, end: usize)
+    requires
+        start <= end <= p.len(),
+    ensures
+        final(out)@ == old(out)@ + p@.subrange(start as int, end as int),
+{
+    let mut i = start;
+    while i < end
+        invariant
+            start <= i <= end <= p.len(),
+            out@ == old(out)@ + p@.subrange(start as int, i as int),
+        decreases end - i,
+    {
+        out.push(p[i]);
+        i += 1;
+    }
+}
+
+/// `path_simplify()`: drop redundant slashes and `.` components. An absolute
+/// path also loses leading `..` components.
+pub(crate) fn simplify(path: &[u8]) -> (out: Vec<u8>)
+{
+    let mut out = Vec::new();
+    if path.is_empty() {
+        return out;
+    }
+
+    let absolute = path[0] == b'/';
+    if absolute {
+        out.push(b'/');
+    }
+    let base = out.len();
+    let mut beginning = true;
+    let mut pos = base;
+
+    loop
+        invariant
+            pos <= path.len(),
+        decreases path.len() - pos,
+    {
+        match find_first_component(path, pos, true) {
+            Component::End { .. } => break,
+            Component::Found { start, len, next } => {
+                pos = next;
+                let dot_dot = len == 2 && path[start] == b'.' && path[start + 1] == b'.';
+                if absolute && beginning && dot_dot {
+                    continue;
+                }
+                beginning = false;
+                if out.len() > base {
+                    out.push(b'/');
+                }
+                push_range(&mut out, path, start, start + len);
+            },
+            Component::Invalid => {
+                // Upstream refuses to simplify the rest and copies it as is.
+                if out.len() > base {
+                    out.push(b'/');
+                }
+                push_range(&mut out, path, pos, path.len());
+                return out;
+            },
+        }
+    }
+
+    if out.is_empty() {
+        out.push(b'.');
+    }
+    out
+}
+
+/// `path_is_valid_full()`.
+fn is_valid_full(p: &[u8], accept_dot_dot: bool) -> bool
+{
+    if p.is_empty() {
+        return false;
+    }
+    let mut pos = 0;
+    loop
+        invariant
+            pos < p.len(),
+        decreases p.len() - pos,
+    {
+        match find_first_component(p, pos, accept_dot_dot) {
+            Component::Invalid => return false,
+            Component::End { next } => pos = next,
+            Component::Found { next, .. } => pos = next,
+        }
+        if pos >= PATH_MAX {
+            return false;
+        }
+        if pos >= p.len() {
+            return true;
+        }
+    }
+}
+
+/// Whether `a` directly followed by `b` occurs in `p`.
+fn contains_pair(p: &[u8], a: u8, b: u8) -> bool
+{
+    let mut i = 1;
+    while i < p.len()
+        invariant
+            1 <= i,
+        decreases p.len() - i,
+    {
+        if p[i - 1] == a && p[i] == b {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// `path_is_valid()`.
+pub(crate) fn is_valid(p: &[u8]) -> bool
+{
+    is_valid_full(p, true)
+}
+
+/// `path_is_normalized()`.
+pub(crate) fn is_normalized(p: &[u8]) -> bool
+{
+    let n = p.len();
+    if !is_valid_full(p, false) {
+        return false;
+    }
+    // ".", a leading "./" and a trailing "/."
+    if n == 1 && p[0] == b'.' {
+        return false;
+    }
+    if n >= 2 && ((p[0] == b'.' && p[1] == b'/') || (p[n - 2] == b'/' && p[n - 1] == b'.')) {
+        return false;
+    }
+    // "/./" and "//"
+    let mut i = 2;
+    while i < n
+        invariant
+            2 <= i,
+            n == p.len(),
+        decreases n - i,
+    {
+        if p[i - 2] == b'/' && p[i - 1] == b'.' && p[i] == b'/' {
+            return false;
+        }
+        i += 1;
+    }
+    !contains_pair(p, b'/', b'/')
+}
+
+/// Whether `a[i..i + len]` and `b[j..j + len]` are the same bytes.
+fn range_eq(a: &[u8], i: usize, b: &[u8], j: usize, len: usize) -> bool
+    requires
+        i + len <= a.len(),
+        j + len <= b.len(),
+{
+    let mut k = 0;
+    while k < len
+        invariant
+            k <= len,
+            i + len <= a.len(),
+            j + len <= b.len(),
+        decreases len - k,
+    {
+        if a[i + k] != b[j + k] {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// `path_startswith()`: where in `path` the rest after the components of
+/// `prefix` starts, or `None` when `prefix` doesn't match component by
+/// component. Both must be absolute or both relative. The rest is empty
+/// when the two are equivalent.
+pub(crate) fn startswith_at(path: &[u8], prefix: &[u8]) -> (r: Option<usize>)
+    ensures
+        r matches Some(i) ==> i <= path.len(),
+{
+    let path_abs = !path.is_empty() && path[0] == b'/';
+    let prefix_abs = !prefix.is_empty() && prefix[0] == b'/';
+    if path_abs != prefix_abs {
+        return None;
+    }
+    let mut pp = 0;
+    let mut qp = 0;
+    loop
+        invariant
+            pp <= path.len(),
+            qp <= prefix.len(),
+        decreases path.len() - pp,
+    {
+        let m = find_first_component(path, pp, true);
+        let n = find_first_component(prefix, qp, true);
+        match n {
+            Component::Invalid => return None,
+            Component::End { .. } => match m {
+                Component::Invalid => return None,
+                Component::Found { start, .. } => return Some(start),
+                Component::End { next } => return Some(next),
+            },
+            Component::Found { start: b, len: bl, next: bn } => match m {
+                Component::Found { start: a, len: al, next: an } => {
+                    if al != bl || !range_eq(path, a, prefix, b, al) {
+                        return None;
+                    }
+                    pp = an;
+                    qp = bn;
+                },
+                _ => return None,
+            },
+        }
+    }
+}
+
+} // verus!
+
+/// `path_startswith()`, giving the rest of `path`.
+pub(crate) fn startswith<'a>(path: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
+    startswith_at(path, prefix).and_then(|i| path.get(i..))
+}
+
+/// `is_device_path()`: the path is below `/dev/` or `/sys/`, with something
+/// after the prefix. Nothing is resolved.
+pub(crate) fn is_device_path(path: &[u8]) -> bool {
+    [b"/dev/", b"/sys/"]
+        .into_iter()
+        .find_map(|prefix| startswith(path, prefix))
+        .is_some_and(|rest| !rest.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_paths() {
+        // The examples from upstream's comment on is_device_path().
+        for p in ["/dev/sda", "/dev/sda/foo", "/sys/class", "/dev/..", "/sys/..", "/./dev/foo"] {
+            assert!(is_device_path(p.as_bytes()), "{p}");
+        }
+        for p in ["/../dev/sda", "/dev", "/sys", "/usr/path", "/usr/../dev/sda", "/dev/", "dev/sda"] {
+            assert!(!is_device_path(p.as_bytes()), "{p}");
+        }
+    }
+
+    #[test]
+    fn startswith_examples() {
+        assert_eq!(startswith(b"/foo/bar", b"/foo"), Some(&b"bar"[..]));
+        assert_eq!(startswith(b"//foo//bar/", b"/foo/"), Some(&b"bar/"[..]));
+        assert_eq!(startswith(b"/foo", b"/foo"), Some(&b""[..]));
+        assert_eq!(startswith(b"/foobar", b"/foo"), None);
+        assert_eq!(startswith(b"foo/bar", b"/foo"), None);
+    }
+
+    #[test]
+    fn simplify_matches_upstream_examples() {
+        assert_eq!(simplify(b"///foo//./bar/."), b"/foo/bar");
+        assert_eq!(simplify(b".//./foo//./bar/."), b"foo/bar");
+        assert_eq!(simplify(b"/../foo/bar"), b"/foo/bar");
+        assert_eq!(simplify(b"/../foo/bar/.."), b"/foo/bar/..");
+        assert_eq!(simplify(b"./"), b".");
+        assert_eq!(simplify(b"/"), b"/");
+        assert_eq!(simplify(b"/.."), b"/");
+    }
+
+    #[test]
+    fn normalized() {
+        assert!(is_normalized(b"/foo/bar"));
+        assert!(is_normalized(b"/foo/bar/"));
+        assert!(!is_normalized(b"/foo/../bar"));
+        assert!(!is_normalized(b"/foo//bar"));
+        assert!(!is_normalized(b"."));
+    }
+}

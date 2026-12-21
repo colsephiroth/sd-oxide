@@ -1,1 +1,49 @@
-AGENTS.md
+# sd-oxide
+
+This branch holds sd-oxide, an independent reimplementation of the systemd
+service manager in Rust. It is not an upstream effort and nothing here is sent
+to systemd/systemd. The work lives in `sd-oxide/`. Everything else in the tree
+is upstream systemd at v263, kept unchanged as the read-only reference.
+
+`AGENTS.md` is upstream's guidance for patches to upstream's C code. It does
+not apply to work in `sd-oxide/`. Do not edit files outside `sd-oxide/` other
+than this one.
+
+## Scope
+
+- Replace the service manager only: `systemd` (PID 1 and `--user`),
+  `systemctl`, `systemd-run`, `systemd-analyze`.
+- Compatibility reference: systemd 263. Where the docs and the implementation
+  disagree, upstream's behavior wins.
+
+## Working rules
+
+- Build one piece at a time. Each piece must be testable against real systemd
+  before the next one starts.
+- Differential testing is the main method: same input into upstream and into
+  ours, diff the output. Correctness means matching upstream, including its
+  tolerance for typos and unknown keys in real unit files.
+- Verify behavior against upstream's source in this tree and a running
+  systemd. Never rely on memory for how systemd behaves. Name the upstream
+  file and function a port follows.
+- The oracle must be systemd 263. Older versions differ in ways the tests
+  catch (255 accepts `\x00` in `systemd-escape --unescape`).
+- Licence: LGPL-2.1-or-later.
+- Dependencies: keep them few. Every crate that ends up in PID 1 has to be
+  audited and packaged by distros. `rustix` and `zbus` are acceptable; justify
+  anything else.
+- Manager code must not panic. Return errors, log, and carry on. The workspace
+  lints deny `unwrap`, `expect` and `panic!` outside tests.
+
+## Commands
+
+Run from `sd-oxide/`:
+
+- `cargo test`: unit tests plus the differential test against `systemd-escape`.
+  Set `SD_ORACLE_ESCAPE` to a 263 binary.
+- `cargo clippy --all-targets`: must be clean.
+- `tools/verus.sh`: checks the proofs in the `verus!` blocks (`escape.rs`,
+  `path.rs`). Must pass when that code changes. `VERUS` names the `verus`
+  binary; see the README for the version.
+- `tools/stats.sh`: appends this run's numbers to `stats/history.jsonl`. Run it
+  when a change affects results, and commit the new lines with the change.

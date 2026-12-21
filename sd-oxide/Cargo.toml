@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["crates/sd-unit-file", "crates/sd-unit"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2021"
+license = "LGPL-2.1-or-later"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "warn"
