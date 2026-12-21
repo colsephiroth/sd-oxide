@@ -24,6 +24,8 @@
 #                     the specifier rows are skipped if unset
 #                     (the settings rows need it, SD_ORACLE_ANALYZE and
 #                     SD_ORACLE_SYSTEMCTL)
+#   VERUS             the verus binary; without it the "verified" row says
+#                     that the proofs were not checked
 #   SD_REF            checkout of upstream systemd, for its unit corpora
 #                     (default: the repository root, which is upstream at v263)
 set -u
@@ -220,3 +222,15 @@ PY
         unit_files "$dir" | each_corpus "$corpus_id $(basename "$dir")"
     done
 fi
+
+# 6. Progress: how much of upstream has a port, and how much of our Rust
+#    Verus checks. tools/progress.py counts both; the README section
+#    "Progress numbers" says how.
+tools/progress.py --check ||
+    echo "tools/progress.py --check failed: fix that, the converted row below is not to be trusted" >&2
+tools/progress.py --json | while read -r kind rest; do
+    case "$kind" in
+        converted) record converted "upstream ${tag:-v263} basic core fundamental shared libsystemd-for-pid1" "port annotations" "$rest" ;;
+        verified) record verified "sd-oxide crates" "verus" "$rest" ;;
+    esac
+done

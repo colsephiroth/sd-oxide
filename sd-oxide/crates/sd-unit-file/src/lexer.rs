@@ -22,6 +22,7 @@
 //!   forward;
 //! - [`strip`] returns exactly `strip_spec()`, which takes off whitespace
 //!   and nothing else, and leaves none at either end (`lemma_strip`);
+//!   stripping twice is stripping once (`lemma_strip_idempotent`);
 //! - [`is_comment`] returns exactly `is_comment_spec()`;
 //! - [`ends_escaped`] returns exactly `escaped_spec()`, and a line
 //!   continues exactly when it ends in an odd number of backslashes
@@ -167,6 +168,14 @@ pub open spec fn drop_ws(s: Seq<u8>) -> Seq<u8>
 /// `strstrip()`.
 pub open spec fn strip_spec(s: Seq<u8>) -> Seq<u8> {
     drop_ws(skip_ws(s))
+}
+
+/// Stripping twice is stripping once.
+pub proof fn lemma_strip_idempotent(s: Seq<u8>)
+    ensures
+        strip_spec(strip_spec(s)) == strip_spec(s),
+{
+    lemma_strip(s);
 }
 
 /// A stripped string neither starts nor ends with whitespace, and what was
@@ -450,6 +459,7 @@ pub struct TooLong;
 /// all end a line, alone or in the combinations `\r\n`, `\n\r`, and any of
 /// those followed by one NUL. `None` at the end of the input. A line of
 /// `limit` bytes or more is too long.
+// port: src/basic/fileio.c read_line_full partial
 pub fn read_line(input: &[u8], pos: usize, limit: usize) -> (r: Result<Option<(Vec<u8>, usize)>, TooLong>)
     requires
         pos <= input.len(),
@@ -538,6 +548,7 @@ fn is_ws(c: u8) -> (r: bool)
 
 /// `strstrip()`: where `s` without leading and trailing whitespace starts
 /// and ends.
+// port: src/basic/string-util.c strstrip tested=settings_differential
 pub fn strip(s: &[u8]) -> (r: (usize, usize))
     ensures
         r.0 <= r.1 <= s.len(),
@@ -707,6 +718,8 @@ proof fn lemma_four(b0: u8, b1: u8, b2: u8, b3: u8)
 /// `utf8_encoded_valid_unichar()`: the length of the character at `s[i]`,
 /// or 0 if it is not valid. Like upstream, this decodes the character and
 /// then checks that it needed that many bytes and is a valid code point.
+// port: src/basic/utf8.h utf8_encoded_valid_unichar
+// port: src/basic/utf8.c utf8_encoded_valid_unichar_full
 fn char_len(s: &[u8], i: usize) -> (n: usize)
     requires
         i < s.len(),
@@ -784,6 +797,8 @@ fn char_len(s: &[u8], i: usize) -> (n: usize)
 }
 
 /// `utf8_is_valid()`.
+// port: src/basic/utf8.h utf8_is_valid
+// port: src/basic/utf8.c utf8_is_valid_n partial
 pub fn utf8_valid(s: &[u8]) -> (r: bool)
     ensures
         r == utf8_valid_spec(s@, 0),
@@ -806,6 +821,7 @@ pub fn utf8_valid(s: &[u8]) -> (r: bool)
 
 /// `string_is_safe(p, 0)` for a string that is valid UTF-8: non-empty, no
 /// control characters, no backslash, no quotes, no glob characters.
+// port: src/basic/string-util.c string_is_safe partial
 pub fn string_is_safe(s: &[u8]) -> (r: bool)
     ensures
         r == safe_spec(s@),
@@ -1006,6 +1022,7 @@ fn warning(line: u32, kind: RawKind) -> Outcome {
 
 /// `parse_line()`: one logical line. `known` is the list of sections that
 /// are accepted, `None` for all.
+// port: src/shared/conf-parser.c parse_line partial
 fn parse_line(st: Section, known: Option<&[&[u8]]>, line: u32, raw: &[u8]) -> (Section, Outcome) {
     let (a, b) = strip(raw);
     if a == b {
@@ -1083,6 +1100,7 @@ fn parse_line(st: Section, known: Option<&[&[u8]]>, line: u32, raw: &[u8]) -> (S
 
 /// `config_parse()`: lex the contents of one unit file or drop-in. `known`
 /// is the list of sections that are accepted, `None` for all.
+// port: src/shared/conf-parser.c config_parse partial
 pub fn lex_bytes(input: &[u8], known: Option<&[&[u8]]>) -> RawLexed {
     let mut entries: Vec<RawEntry> = Vec::new();
     let mut diagnostics: Vec<RawDiagnostic> = Vec::new();

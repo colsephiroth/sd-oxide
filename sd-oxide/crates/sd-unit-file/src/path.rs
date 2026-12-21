@@ -18,6 +18,7 @@ const PATH_MAX: usize = 4096;
 
 /// `skip_slash_or_dot()`: index of the first byte at or after `from` that is
 /// not part of a run of `/` and `./`.
+// port: src/basic/path-util.c skip_slash_or_dot tested=escape_differential
 fn skip_slash_or_dot(p: &[u8], from: usize) -> (i: usize)
     ensures
         from <= i,
@@ -44,6 +45,7 @@ pub(crate) enum Component {
 }
 
 /// `path_find_first_component()`.
+// port: src/basic/path-util.c path_find_first_component tested=escape_differential
 pub(crate) fn find_first_component(p: &[u8], from: usize, accept_dot_dot: bool) -> (r: Component)
     ensures
         match r {
@@ -110,6 +112,8 @@ fn push_range(out: &mut Vec<u8>, p: &[u8], start: usize, end: usize)
 
 /// `path_simplify()`: drop redundant slashes and `.` components. An absolute
 /// path also loses leading `..` components.
+// port: src/basic/path-util.h path_simplify tested=escape_differential
+// port: src/basic/path-util.c path_simplify_full partial
 pub(crate) fn simplify(path: &[u8]) -> (out: Vec<u8>)
 {
     let mut out = Vec::new();
@@ -162,6 +166,7 @@ pub(crate) fn simplify(path: &[u8]) -> (out: Vec<u8>)
 }
 
 /// `path_is_valid_full()`.
+// port: src/basic/path-util.c path_is_valid_full tested=escape_differential
 fn is_valid_full(p: &[u8], accept_dot_dot: bool) -> bool
 {
     if p.is_empty() {
@@ -205,12 +210,15 @@ fn contains_pair(p: &[u8], a: u8, b: u8) -> bool
 }
 
 /// `path_is_valid()`.
+// port: src/basic/path-util.h path_is_valid
 pub(crate) fn is_valid(p: &[u8]) -> bool
 {
     is_valid_full(p, true)
 }
 
 /// `path_is_normalized()`.
+// port: src/basic/path-util.c path_is_normalized tested=escape_differential
+// port: src/basic/path-util.h path_is_safe tested=escape_differential
 pub(crate) fn is_normalized(p: &[u8]) -> bool
 {
     let n = p.len();
@@ -266,6 +274,8 @@ fn range_eq(a: &[u8], i: usize, b: &[u8], j: usize, len: usize) -> bool
 /// `prefix` starts, or `None` when `prefix` doesn't match component by
 /// component. Both must be absolute or both relative. The rest is empty
 /// when the two are equivalent.
+// port: src/basic/path-util.h path_startswith tested=resolve_differential
+// port: src/basic/path-util.c path_startswith_full partial
 pub(crate) fn startswith_at(path: &[u8], prefix: &[u8]) -> (r: Option<usize>)
     ensures
         r matches Some(i) ==> i <= path.len(),
@@ -308,6 +318,7 @@ pub(crate) fn startswith_at(path: &[u8], prefix: &[u8]) -> (r: Option<usize>)
 
 /// `is_device_path()`: the path is below `/dev/` or `/sys/`, with something
 /// after the prefix. Nothing is resolved.
+// port: src/basic/path-util.c is_device_path tested=name_differential
 pub(crate) fn is_device_path(path: &[u8]) -> bool {
     let dev: [u8; 5] = [b'/', b'd', b'e', b'v', b'/'];
     let sys: [u8; 5] = [b'/', b's', b'y', b's', b'/'];

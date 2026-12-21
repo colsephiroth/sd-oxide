@@ -55,7 +55,9 @@
 //!   for a hashed name without instance. [`install_names`] likewise for
 //!   `%n %N %p %i %j` in `[Install]`;
 //! - `lemma_escape_roundtrip`: expanding an escaped string gives the string
-//!   back, whatever the table and the facts, when it fits the limit.
+//!   back, whatever the table and the facts, when it fits the limit;
+//! - `lemma_printf_len`: a successful expansion is never longer than the
+//!   limit.
 //!
 //! Not proved:
 //!
@@ -788,6 +790,36 @@ pub open spec fn escape_spec(s: Seq<u8>) -> Seq<u8>
 // Theorems about the specification.
 // ---------------------------------------------------------------------------
 
+/// A successful expansion is never longer than the limit, whatever the
+/// specifiers stand for.
+pub proof fn lemma_printf_len(
+    text: Seq<u8>,
+    acc: Seq<u8>,
+    percent: bool,
+    max: int,
+    table: Table,
+    scope: Scope,
+    f: Facts,
+)
+    requires
+        acc.len() <= max,
+    ensures
+        printf_spec(text, acc, percent, max, table, scope, f) matches Ok(v) ==> v.len() <= max,
+    decreases text.len(),
+{
+    if text.len() > 0 {
+        match round_spec(text[0], acc, percent, table, scope, f) {
+            Err(_) => {},
+            Ok((acc2, percent2, check)) => {
+                // A round without the length check leaves the result as it is.
+                if !(check && acc2.len() > max) {
+                    lemma_printf_len(text.skip(1), acc2, percent2, max, table, scope, f);
+                }
+            },
+        }
+    }
+}
+
 /// Expanding an escaped string gives the string back, whatever the table
 /// and the facts say, as long as it fits the limit.
 pub proof fn lemma_escape_roundtrip(s: Seq<u8>, acc: Seq<u8>, max: int, table: Table, scope: Scope, f: Facts)
@@ -1107,6 +1139,13 @@ fn is_hashed(n: &[u8], p: &Parts) -> (r: bool)
 /// What the name specifiers of `unit_full_printf_full()` and
 /// `unit_name_printf()` stand for in the unit called `id`. `None` when
 /// that is no valid unit name; upstream's units always have one.
+// port: src/core/unit-printf.c specifier_prefix_and_instance tested=specifier_differential
+// port: src/core/unit-printf.c specifier_prefix tested=specifier_differential
+// port: src/core/unit-printf.c specifier_prefix_unescaped tested=specifier_differential
+// port: src/core/unit-printf.c specifier_instance_unescaped tested=specifier_differential
+// port: src/core/unit-printf.c specifier_last_component tested=specifier_differential
+// port: src/core/unit-printf.c specifier_last_component_unescaped tested=specifier_differential
+// port: src/core/unit-printf.c specifier_filename tested=specifier_differential
 pub fn unit_names(id: &[u8]) -> (r: Option<Names>)
     ensures
         match r {
@@ -1157,6 +1196,11 @@ pub fn unit_names(id: &[u8]) -> (r: Option<Names>)
 /// What `%n %N %p %i %j` stand for in `install_name_printf()`, for a unit
 /// file called `name` with the `DefaultInstance=` `default_instance`. The
 /// other fields are `-EINVAL`; no install table has their specifiers.
+// port: src/shared/install-printf.c specifier_name tested=specifier_differential
+// port: src/shared/install-printf.c specifier_prefix tested=specifier_differential
+// port: src/shared/install-printf.c specifier_prefix_and_instance tested=specifier_differential
+// port: src/shared/install-printf.c specifier_instance tested=specifier_differential
+// port: src/shared/install-printf.c specifier_last_component tested=specifier_differential
 pub fn install_names(name: &[u8], default_instance: Option<&[u8]>) -> (v: Names)
     ensures
         install_names_ok(
@@ -1325,6 +1369,19 @@ pub open spec fn ofv(r: Option<Fact>) -> Option<Result<Seq<u8>, i32>> {
     }
 }
 
+// port: src/shared/specifier.c specifier_machine_id tested=specifier_differential
+// port: src/shared/specifier.c specifier_boot_id tested=specifier_differential
+// port: src/shared/specifier.c specifier_hostname tested=specifier_differential
+// port: src/shared/specifier.c specifier_short_hostname tested=specifier_differential
+// port: src/shared/specifier.c specifier_pretty_hostname tested=specifier_differential
+// port: src/shared/specifier.c specifier_kernel_release tested=specifier_differential
+// port: src/shared/specifier.c specifier_architecture tested=specifier_differential
+// port: src/shared/specifier.c specifier_os_id tested=specifier_differential
+// port: src/shared/specifier.c specifier_os_version_id tested=specifier_differential
+// port: src/shared/specifier.c specifier_os_build_id tested=specifier_differential
+// port: src/shared/specifier.c specifier_os_variant_id tested=specifier_differential
+// port: src/shared/specifier.c specifier_os_image_id tested=specifier_differential
+// port: src/shared/specifier.c specifier_os_image_version tested=specifier_differential
 fn system(f: &Facts, c: u8) -> (r: Option<Fact>)
     ensures
         ofv(r) == system_spec(*f, c),
@@ -1360,6 +1417,12 @@ fn system(f: &Facts, c: u8) -> (r: Option<Fact>)
     }
 }
 
+// port: src/shared/specifier.c specifier_group_name tested=specifier_differential
+// port: src/shared/specifier.c specifier_group_id tested=specifier_differential
+// port: src/shared/specifier.c specifier_user_name tested=specifier_differential
+// port: src/shared/specifier.c specifier_user_id tested=specifier_differential
+// port: src/shared/specifier.c specifier_user_home tested=specifier_differential
+// port: src/shared/specifier.c specifier_user_shell tested=specifier_differential
 fn creds(scope: Scope, f: &Facts, c: u8) -> (r: Option<Fact>)
     ensures
         ofv(r) == creds_spec(scope, *f, c),
@@ -1389,6 +1452,8 @@ fn creds(scope: Scope, f: &Facts, c: u8) -> (r: Option<Fact>)
     }
 }
 
+// port: src/shared/specifier.c specifier_tmp_dir tested=specifier_differential
+// port: src/shared/specifier.c specifier_var_tmp_dir tested=specifier_differential
 fn tmp(f: &Facts, c: u8) -> (r: Option<Fact>)
     ensures
         ofv(r) == tmp_spec(*f, c),
@@ -1442,6 +1507,10 @@ fn runtime(scope: Scope, f: &Facts) -> (v: Vec<u8>)
     }
 }
 
+// port: src/core/unit-printf.c specifier_special_directory tested=specifier_differential
+// port: src/core/unit-printf.c specifier_credentials_dir tested=specifier_differential
+// port: src/core/unit-printf.c specifier_shared_data_dir tested=specifier_differential
+// port: src/core/unit-printf.c bad_specifier tested=specifier_differential
 fn full(scope: Scope, f: &Facts, c: u8) -> (r: Option<Fact>)
     ensures
         ofv(r) == full_spec(scope, *f, c),
@@ -1502,6 +1571,10 @@ fn full(scope: Scope, f: &Facts, c: u8) -> (r: Option<Fact>)
 /// The value of specifier `c`: the search through the table in
 /// `specifier_printf()` and the call of the callback found. `None` when the
 /// table has no such specifier.
+// port: src/core/unit-printf.c unit_full_printf_full tested=specifier_differential
+// port: src/core/unit-printf.c unit_full_printf tested=specifier_differential
+// port: src/core/unit-printf.c unit_name_printf tested=specifier_differential
+// port: src/shared/install-printf.c install_name_printf tested=specifier_differential
 pub fn lookup(table: Table, scope: Scope, f: &Facts, c: u8) -> (r: Option<Fact>)
     ensures
         ofv(r) == lookup_spec(table, scope, *f, c),
@@ -1560,6 +1633,7 @@ fn possible(c: u8) -> (r: bool)
 
 /// `specifier_printf()`: `text` with its specifiers replaced, at most
 /// `max_length` bytes long.
+// port: src/shared/specifier.c specifier_printf tested=specifier_differential
 pub fn printf(text: &[u8], max_length: usize, table: Table, scope: Scope, facts: &Facts) -> (r: Result<
     Vec<u8>,
     PrintfError,
@@ -1644,6 +1718,7 @@ pub fn printf(text: &[u8], max_length: usize, table: Table, scope: Scope, facts:
 
 /// `specifier_escape()`: every `%` doubled, so that expansion gives the
 /// string back.
+// port: src/shared/specifier.c specifier_escape
 pub fn escape(s: &[u8]) -> (v: Vec<u8>)
     ensures
         v@ == escape_spec(s@),

@@ -17,7 +17,9 @@
 //! - `unescape(escape(x)) == x` for every `x` without a NUL byte
 //!   (`lemma_roundtrip`);
 //! - escaped strings consist of `[A-Za-z0-9:_.\\-]` only and never start
-//!   with a dot (`lemma_escape_charset`, `lemma_escape_first`);
+//!   with a dot (`lemma_escape_charset`, `lemma_escape_first`); they hold
+//!   no `/` (`lemma_escape_no_slash`) and are as long as the input up to
+//!   four times as long (`lemma_escape_len`);
 //! - path unescaping gives back a path-escaped simplified path with one
 //!   leading slash in place of its outer slashes, unless its final
 //!   `path_is_normalized()` check refuses (`lemma_path_roundtrip`).
@@ -259,6 +261,30 @@ pub proof fn lemma_escape_charset(s: Seq<u8>, first: bool)
     }
 }
 
+/// An escaped string holds no slash, so it is one file name.
+pub proof fn lemma_escape_no_slash(s: Seq<u8>, first: bool)
+    ensures
+        forall|j: int| 0 <= j < escape_spec(s, first).len() ==> #[trigger] escape_spec(s, first)[j] != b'/',
+{
+    lemma_escape_charset(s, first);
+    assert forall|j: int| 0 <= j < escape_spec(s, first).len() implies #[trigger] escape_spec(s, first)[j]
+        != b'/' by {
+        assert(allowed(escape_spec(s, first)[j]));
+    }
+}
+
+/// Escaping never shortens a string and makes it at most four times as
+/// long.
+pub proof fn lemma_escape_len(s: Seq<u8>, first: bool)
+    ensures
+        s.len() <= escape_spec(s, first).len() <= 4 * s.len(),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        lemma_escape_len(s.skip(1), false);
+    }
+}
+
 /// An escaped string never starts with a dot, and starts with `-` only when
 /// the input starts with a slash.
 pub proof fn lemma_escape_first(s: Seq<u8>)
@@ -350,6 +376,7 @@ fn passes_through(c: u8) -> (r: bool)
 }
 
 /// `hexchar()` for a value below 16.
+// port: src/basic/hexdecoct.c hexchar tested=escape_differential
 pub(crate) fn hexchar(n: u8) -> (r: u8)
     requires
         n < 16,
@@ -364,6 +391,7 @@ pub(crate) fn hexchar(n: u8) -> (r: u8)
 }
 
 /// `unhexchar()`.
+// port: src/basic/hexdecoct.c unhexchar tested=escape_differential
 fn unhexchar(c: u8) -> (r: Option<u8>)
     ensures
         r == unhexchar_spec(c),
@@ -381,6 +409,9 @@ fn unhexchar(c: u8) -> (r: Option<u8>)
 
 /// `unit_name_escape()`: `/` becomes `-`, a leading `.` and everything
 /// outside `[A-Za-z0-9:_.]` becomes `\xNN`.
+// port: src/basic/unit-name.c unit_name_escape tested=escape_differential
+// port: src/basic/unit-name.c do_escape tested=escape_differential
+// port: src/basic/unit-name.c do_escape_char tested=escape_differential
 pub fn escape(input: &[u8]) -> (out: Vec<u8>)
     ensures
         out@ == escape_spec(input@, true),
@@ -427,6 +458,7 @@ pub fn escape(input: &[u8]) -> (out: Vec<u8>)
 }
 
 /// `unit_name_unescape()`: `-` becomes `/`, `\xNN` becomes that byte.
+// port: src/basic/unit-name.c unit_name_unescape tested=escape_differential
 pub fn unescape(input: &[u8]) -> (r: Result<Vec<u8>, EscapeError>)
     ensures
         match r {
@@ -492,6 +524,7 @@ pub fn unescape(input: &[u8]) -> (r: Result<Vec<u8>, EscapeError>)
 /// `unit_name_path_escape()`: simplify the path, then escape it without its
 /// leading and trailing slashes. The root directory and the empty string
 /// both become `-`.
+// port: src/basic/unit-name.c unit_name_path_escape tested=escape_differential
 pub fn path_escape(input: &[u8]) -> (r: Result<Vec<u8>, EscapeError>)
     ensures
         match r {
@@ -554,6 +587,7 @@ pub fn path_escape_simplified(p: &[u8]) -> (r: Result<Vec<u8>, EscapeError>)
 }
 
 /// `unit_name_path_unescape()`. The result always starts with `/`.
+// port: src/basic/unit-name.c unit_name_path_unescape tested=escape_differential
 pub fn path_unescape(input: &[u8]) -> (r: Result<Vec<u8>, EscapeError>)
     ensures
         match r {

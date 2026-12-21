@@ -744,6 +744,7 @@ fn is_sep(seps: &[u8], c: u8) -> (r: bool)
     false
 }
 
+// port: src/basic/hexdecoct.c unhexchar tested=words_differential
 fn unhexchar(c: u8) -> (r: Option<u32>)
     ensures
         r == hex_spec(c),
@@ -759,6 +760,7 @@ fn unhexchar(c: u8) -> (r: Option<u32>)
     }
 }
 
+// port: src/basic/hexdecoct.c unoctchar tested=words_differential
 fn unoctchar(c: u8) -> (r: Option<u32>)
     ensures
         r == oct_spec(c),
@@ -820,6 +822,7 @@ fn oct3(s: &[u8], i: usize) -> (r: Option<u32>)
 }
 
 /// `unichar_is_valid()`.
+// port: src/basic/utf8.c unichar_is_valid tested=words_differential
 pub(crate) fn unichar_is_valid(ch: u32) -> (r: bool)
     ensures
         r == unichar_valid_spec(ch),
@@ -860,6 +863,7 @@ fn simple_escape(c: u8) -> (r: Option<u8>)
 
 /// `cunescape_one()` with `accept_nul` false: the escape that starts at
 /// `s[i]`, the byte after a backslash.
+// port: src/basic/escape.c cunescape_one partial
 fn cunescape_one(s: &[u8], i: usize) -> (r: Option<Unescaped>)
     requires
         i < s.len(),
@@ -913,6 +917,7 @@ fn cunescape_one(s: &[u8], i: usize) -> (r: Option<Unescaped>)
 }
 
 /// `utf8_encode_unichar()`.
+// port: src/basic/utf8.c utf8_encode_unichar tested=words_differential
 fn push_utf8(out: &mut Vec<u8>, g: u32)
     ensures
         final(out)@ == old(out)@ + utf8_spec(g),
@@ -1022,6 +1027,7 @@ fn after(input: &[u8], seps: &[u8], from: usize, word: Vec<u8>) -> (r: Extracted
 
 /// `extract_first_word()` on `input`, the rest of the string from the
 /// cursor on. Returns the word and where the cursor goes.
+// port: src/basic/extract-word.c extract_first_word tested=words_differential
 pub fn extract(input: &[u8], seps: &[u8], o: &Opts) -> (r: Extracted)
     ensures
         r@ == extract_spec(input@, seps@, *o),
@@ -1358,6 +1364,7 @@ pub enum ExtractWarning {
 /// `extract_first_word_and_warn()`: on an invalid escape, retry with
 /// `UNESCAPE_RELAX` and report a warning instead of failing. Upstream logs
 /// the warning or error; here it is returned.
+// port: src/basic/extract-word.c extract_first_word_and_warn tested=words_differential
 #[allow(clippy::type_complexity)]
 pub fn extract_first_word_and_warn(
     p: &mut Option<&[u8]>,
@@ -1383,6 +1390,7 @@ pub fn extract_first_word_and_warn(
 /// `extract_many_words()`: up to `n` words. Returns the words found,
 /// fewer than `n` when the input runs out. On error nothing is returned and
 /// the cursor stays where the failing call left it.
+// port: src/basic/extract-word.c extract_many_words_internal
 pub fn extract_many_words(
     p: &mut Option<&[u8]>,
     separators: Option<&[u8]>,

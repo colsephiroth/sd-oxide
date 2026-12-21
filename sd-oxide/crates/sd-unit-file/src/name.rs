@@ -31,7 +31,14 @@
 //!   [`slice_build_parent_bytes`], [`slice_build_subslice_bytes`] and
 //!   [`prefix_equal_bytes`] each return exactly their `*_spec()`;
 //! - `unit_name_build()` with valid parts fails exactly when the name would
-//!   be 256 bytes or longer (`lemma_build`);
+//!   be 256 bytes or longer (`lemma_build`), and a built name comes apart
+//!   into the prefix, instance and suffix it was built from
+//!   (`lemma_build_parts`);
+//! - the escape of a string that is not empty is a valid prefix
+//!   (`lemma_escape_is_prefix`); putting an instance name's own instance
+//!   back changes nothing (`lemma_replace_own_instance`); the template of
+//!   an instance name, with the instance put in, is the name again
+//!   (`lemma_template_instance`);
 //! - [`escape_mangle`] returns exactly `escape_mangle_spec()`, and
 //!   [`mangle_bytes`] returns exactly `mangle_head_spec()` or, when that
 //!   leaves the question open, `mangle_rest_spec()`; the one exception is
@@ -816,6 +823,109 @@ pub proof fn lemma_grammar_complete(n: Seq<u8>)
     }
 }
 
+/// Taking apart a name that `unit_name_build()` made gives back the parts
+/// it was made of: the prefix, the instance if there was one, and the
+/// suffix at its end.
+pub proof fn lemma_build_parts(prefix: Seq<u8>, instance: Option<Seq<u8>>, suffix: Seq<u8>)
+    requires
+        build_spec(prefix, instance, suffix) is Ok,
+    ensures
+        ({
+            let n = build_spec(prefix, instance, suffix)->Ok_0;
+            &&& to_prefix_spec(n) == Some(prefix)
+            &&& to_instance_spec(n) == Some(instance)
+            &&& suffix_type_spec(suffix) == to_type_spec(n)
+            &&& n.len() >= suffix.len()
+            &&& n.subrange(n.len() - suffix.len(), n.len() as int) == suffix
+        }),
+{
+    let n = build_spec(prefix, instance, suffix)->Ok_0;
+    let ty = suffix.subrange(1, suffix.len() as int);
+    assert(suffix =~= seq![b'.'] + ty);
+    lemma_grammar_complete(n);
+    match instance {
+        Some(i) => {
+            assert(n =~= prefix + seq![b'@'] + i + seq![b'.'] + ty);
+            lemma_grammar_at(prefix, i, ty);
+            let p = crate::resolve::parse_spec(n)->0;
+            assert(n.subrange(0, prefix.len() as int) =~= prefix);
+            assert(n.subrange(prefix.len() as int + 1, p.dot as int) =~= i);
+        },
+        None => {
+            assert(n =~= prefix + seq![b'.'] + ty);
+            lemma_grammar_plain(prefix, ty);
+            assert(n.subrange(0, prefix.len() as int) =~= prefix);
+        },
+    }
+    assert(n.subrange(n.len() - suffix.len(), n.len() as int) =~= suffix);
+}
+
+/// Putting an instance name's own instance back into it changes nothing.
+pub proof fn lemma_replace_own_instance(n: Seq<u8>)
+    requires
+        classify_spec(n) == Some(NameKind::Instance),
+    ensures
+        to_instance_spec(n) matches Some(Some(i)) && replace_instance_spec(n, i, false) == Ok::<
+            Seq<u8>,
+            NameError,
+        >(n),
+{
+    lemma_grammar_complete(n);
+    let p = crate::resolve::parse_spec(n)->0;
+    let a = p.at->0 as int;
+    lemma_rindex(n, b'.');
+    lemma_index(n.subrange(0, p.dot as int), b'@');
+    let i = n.subrange(a + 1, p.dot as int);
+    assert(i.len() > 0);
+    assert(n.subrange(0, a + 1) + i + n.subrange(p.dot as int, n.len() as int) =~= n);
+}
+
+/// An instance name is its template with its instance put in.
+pub proof fn lemma_template_instance(n: Seq<u8>)
+    requires
+        classify_spec(n) == Some(NameKind::Instance),
+    ensures
+        crate::resolve::template_spec(n) is Some,
+        classify_spec(crate::resolve::template_spec(n)->0) == Some(NameKind::Template),
+        to_instance_spec(n) matches Some(Some(i)) && replace_instance_spec(
+            crate::resolve::template_spec(n)->0,
+            i,
+            false,
+        ) == Ok::<Seq<u8>, NameError>(n),
+{
+    lemma_grammar_complete(n);
+    let p = crate::resolve::parse_spec(n)->0;
+    let a = p.at->0 as int;
+    lemma_rindex(n, b'.');
+    lemma_index(n.subrange(0, p.dot as int), b'@');
+    let prefix = n.subrange(0, a);
+    let i = n.subrange(a + 1, p.dot as int);
+    let ty = n.subrange(p.dot + 1, n.len() as int);
+    let t = crate::resolve::template_spec(n)->0;
+    let none = Seq::<u8>::empty();
+    assert(t =~= prefix + seq![b'@'] + none + seq![b'.'] + ty);
+    lemma_grammar_at(prefix, none, ty);
+    assert(t.subrange(0, a + 1) + i + t.subrange(a + 1, t.len() as int) =~= n);
+}
+
+/// Escaping maps every string but the empty one to a valid unit name
+/// prefix: systemd.unit(5) says it maps arbitrary strings "into valid unit
+/// names and their restricted character set". Only the length limit of the
+/// whole name can still be in the way.
+pub proof fn lemma_escape_is_prefix(s: Seq<u8>)
+    requires
+        s.len() > 0,
+    ensures
+        prefix_valid_spec(escape::escape_spec(s, true)),
+{
+    let e = escape::escape_spec(s, true);
+    escape::lemma_escape_charset(s, true);
+    escape::lemma_escape_len(s, true);
+    assert forall|j: int| 0 <= j < e.len() implies in_charset_spec(Charset::Plain, #[trigger] e[j]) by {
+        assert(escape::allowed(e[j]));
+    }
+}
+
 /// `unit_name_build()` with valid parts fails exactly when the name would
 /// be 256 bytes or longer.
 pub proof fn lemma_build(prefix: Seq<u8>, instance: Option<Seq<u8>>, suffix: Seq<u8>)
@@ -868,6 +978,7 @@ fn in_charset(set: Charset, c: u8) -> (r: bool)
 }
 
 /// `in_charset()`.
+// port: src/basic/string-util.h in_charset tested=name_differential
 fn all_in(set: Charset, s: &[u8]) -> (r: bool)
     ensures
         r == all_in_spec(set, s@),
@@ -888,6 +999,7 @@ fn all_in(set: Charset, s: &[u8]) -> (r: bool)
 }
 
 /// `string_is_glob()`.
+// port: src/basic/glob-util.c string_is_glob tested=name_differential
 fn is_glob(s: &[u8]) -> (r: bool)
     ensures
         r == is_glob_spec(s@),
@@ -930,6 +1042,7 @@ pub fn kind_of(p: &Parts) -> (k: NameKind)
 }
 
 /// `unit_name_classify()`.
+// port: src/basic/unit-name.h unit_name_classify tested=name_differential
 pub fn classify(n: &[u8]) -> (r: Option<NameKind>)
     ensures
         r == classify_spec(n@),
@@ -941,6 +1054,7 @@ pub fn classify(n: &[u8]) -> (r: Option<NameKind>)
 }
 
 /// `unit_name_is_valid()`.
+// port: src/basic/unit-name.c unit_name_is_valid tested=name_differential
 pub fn is_valid_bytes(n: &[u8], flags: NameFlags) -> (r: bool)
     ensures
         r == valid_spec(n@, flags),
@@ -986,6 +1100,7 @@ fn checked(s: Vec<u8>, k: NameKind) -> (r: Result<Vec<u8>, NameError>)
 }
 
 /// `unit_prefix_is_valid()`.
+// port: src/basic/unit-name.c unit_prefix_is_valid
 pub fn prefix_is_valid_bytes(p: &[u8]) -> (r: bool)
     ensures
         r == prefix_valid_spec(p@),
@@ -995,6 +1110,7 @@ pub fn prefix_is_valid_bytes(p: &[u8]) -> (r: bool)
 
 /// `unit_instance_is_valid()`. The length is not checked, since it depends
 /// on the rest of the name.
+// port: src/basic/unit-name.c unit_instance_is_valid
 pub fn instance_is_valid_bytes(i: &[u8]) -> (r: bool)
     ensures
         r == instance_valid_spec(i@),
@@ -1015,6 +1131,7 @@ pub fn suffix_type(s: &[u8]) -> (r: Option<Ty>)
 }
 
 /// `unit_suffix_is_valid()`.
+// port: src/basic/unit-name.c unit_suffix_is_valid
 pub fn suffix_is_valid_bytes(s: &[u8]) -> (r: bool)
     ensures
         r == suffix_valid_spec(s@),
@@ -1023,6 +1140,7 @@ pub fn suffix_is_valid_bytes(s: &[u8]) -> (r: bool)
 }
 
 /// `unit_name_to_prefix()`: where the prefix of `n` ends.
+// port: src/basic/unit-name.c unit_name_to_prefix
 pub fn prefix_end(n: &[u8]) -> (r: Option<usize>)
     ensures
         match r {
@@ -1037,6 +1155,7 @@ pub fn prefix_end(n: &[u8]) -> (r: Option<usize>)
 }
 
 /// `unit_name_to_instance()`: the kind of `n` and where its instance is.
+// port: src/basic/unit-name.c unit_name_to_instance tested=name_differential
 pub fn instance_range(n: &[u8]) -> (r: Option<(NameKind, Option<(usize, usize)>)>)
     ensures
         match r {
@@ -1065,6 +1184,7 @@ pub fn instance_range(n: &[u8]) -> (r: Option<(NameKind, Option<(usize, usize)>)
 }
 
 /// `unit_name_to_prefix_and_instance()`: where the type of `n` starts.
+// port: src/basic/unit-name.c unit_name_to_prefix_and_instance
 pub fn prefix_and_instance_end(n: &[u8]) -> (r: Option<usize>)
     ensures
         match r {
@@ -1079,6 +1199,7 @@ pub fn prefix_and_instance_end(n: &[u8]) -> (r: Option<usize>)
 }
 
 /// `unit_name_to_type()`.
+// port: src/basic/unit-name.c unit_name_to_type
 pub fn type_of_name(n: &[u8]) -> (r: Option<Ty>)
     ensures
         r == to_type_spec(n@),
@@ -1091,6 +1212,7 @@ pub fn type_of_name(n: &[u8]) -> (r: Option<Ty>)
 
 /// `unit_name_change_suffix()`: replace the type. Fails if the result
 /// would be too long.
+// port: src/basic/unit-name.c unit_name_change_suffix
 pub fn change_suffix_bytes(n: &[u8], suffix: &[u8]) -> (r: Result<Vec<u8>, NameError>)
     ensures
         rview(r) == change_suffix_spec(n@, suffix@),
@@ -1115,6 +1237,7 @@ pub fn change_suffix_bytes(n: &[u8], suffix: &[u8]) -> (r: Result<Vec<u8>, NameE
 
 /// `unit_name_build()`: `prefix[@instance]suffix`, where `suffix` starts
 /// with a dot.
+// port: src/basic/unit-name.c unit_name_build
 pub fn build_bytes(prefix: &[u8], instance: Option<&[u8]>, suffix: &[u8]) -> (r: Result<Vec<u8>, NameError>)
     ensures
         rview(r) == build_spec(prefix@, oview(instance), suffix@),
@@ -1149,6 +1272,7 @@ pub fn build_bytes(prefix: &[u8], instance: Option<&[u8]>, suffix: &[u8]) -> (r:
 /// `unit_name_replace_instance_full()`: put `instance` into a template or
 /// instance name. With `accept_glob`, the instance may be a glob, and the
 /// result is not checked.
+// port: src/basic/unit-name.c unit_name_replace_instance_full tested=name_differential
 pub fn replace_instance_bytes(original: &[u8], instance: &[u8], accept_glob: bool) -> (r: Result<
     Vec<u8>,
     NameError,
@@ -1184,6 +1308,7 @@ pub fn replace_instance_bytes(original: &[u8], instance: &[u8], accept_glob: boo
 
 /// `unit_name_template()`: the name without its instance. Fails for a plain
 /// name.
+// port: src/basic/unit-name.c unit_name_template tested=name_differential
 pub fn template_bytes(n: &[u8]) -> (r: Result<Vec<u8>, NameError>)
     ensures
         match r {
@@ -1205,6 +1330,7 @@ fn lower_hex(c: u8) -> (r: bool)
 }
 
 /// `unit_name_is_hashed()`.
+// port: src/basic/unit-name.c unit_name_is_hashed
 pub fn is_hashed_bytes(n: &[u8]) -> (r: bool)
     ensures
         r == is_hashed_spec(n@),
@@ -1323,6 +1449,7 @@ pub fn hash_long_with(n: &[u8], h: u64) -> (r: Result<Vec<u8>, NameError>)
 /// `unit_name_hash_long()`: shorten a name of `UNIT_NAME_MAX` bytes or more
 /// to the longest name that fits, by cutting it and appending `_`, a hash
 /// of the whole name, and the type.
+// port: src/basic/unit-name.c unit_name_hash_long tested=name_differential
 pub fn hash_long_bytes(n: &[u8]) -> (r: Result<Vec<u8>, NameError>)
     ensures
         r matches Ok(v) ==> classify_spec(v@) == Some(NameKind::Plain),
@@ -1338,6 +1465,7 @@ pub fn hash_long_bytes(n: &[u8]) -> (r: Result<Vec<u8>, NameError>)
 /// `unit_name_from_path()`: escape a path and append `suffix`, hashing the
 /// name if it gets too long. `/dev/sda` and `.device` give
 /// `dev-sda.device`.
+// port: src/basic/unit-name.c unit_name_from_path tested=name_differential
 pub fn from_path_bytes(path: &[u8], suffix: &[u8]) -> (r: Result<Vec<u8>, NameError>)
     ensures
         r matches Ok(v) ==> classify_spec(v@) == Some(NameKind::Plain) && suffix_valid_spec(suffix@),
@@ -1362,6 +1490,7 @@ pub fn from_path_bytes(path: &[u8], suffix: &[u8]) -> (r: Result<Vec<u8>, NameEr
 
 /// `unit_name_from_path_instance()`: `prefix@escaped-path.suffix`. No
 /// hashing here: a name that gets too long is refused.
+// port: src/basic/unit-name.c unit_name_from_path_instance
 pub fn from_path_instance_bytes(prefix: &[u8], path: &[u8], suffix: &[u8]) -> (r: Result<Vec<u8>, NameError>)
     ensures
         r matches Ok(v) ==> classify_spec(v@) == Some(NameKind::Instance) && prefix_valid_spec(prefix@)
@@ -1390,6 +1519,7 @@ pub fn from_path_instance_bytes(prefix: &[u8], path: &[u8], suffix: &[u8]) -> (r
 
 /// `unit_name_to_path()`: the path a name stands for. Hashed names cannot
 /// be turned back.
+// port: src/basic/unit-name.c unit_name_to_path
 pub fn to_path_bytes(n: &[u8]) -> (r: Result<Vec<u8>, NameError>)
     ensures
         match r {
@@ -1416,6 +1546,7 @@ pub fn to_path_bytes(n: &[u8]) -> (r: Result<Vec<u8>, NameError>)
 
 /// `do_escape_mangle()`: escape only what can't be in a name (or glob).
 /// Unlike `escape()`, `-`, `\`, `@` and a leading `.` are kept.
+// port: src/basic/unit-name.c do_escape_mangle tested=name_differential
 pub fn escape_mangle(f: &[u8], allow_globs: bool) -> (out: Vec<u8>)
     ensures
         out@ == escape_mangle_spec(f@, allow_globs),
@@ -1510,6 +1641,7 @@ fn mangle_path(name: &[u8], strict: bool, suffix: &[u8]) -> (r: Option<Result<Ve
 /// Anything else gets its invalid characters escaped and `suffix`
 /// appended if it has no valid type. The flag in the result says that the
 /// input was changed.
+// port: src/basic/unit-name.c unit_name_mangle_with_suffix tested=name_differential
 pub fn mangle_bytes(name: &[u8], glob: bool, strict: bool, suffix: &[u8]) -> (r: Result<(Vec<u8>, bool), NameError>)
     ensures
         match mangle_head_spec(name@, glob, strict, suffix@) {
@@ -1568,6 +1700,7 @@ pub fn mangle_bytes(name: &[u8], glob: bool, strict: bool, suffix: &[u8]) -> (r:
 }
 
 /// `slice_name_is_valid()`.
+// port: src/basic/unit-name.c slice_name_is_valid
 pub fn slice_name_is_valid_bytes(n: &[u8]) -> (r: bool)
     ensures
         r == slice_valid_spec(n@),
@@ -1628,6 +1761,7 @@ pub fn slice_name_is_valid_bytes(n: &[u8]) -> (r: bool)
 }
 
 /// `slice_build_parent_slice()`: `None` for the root slice.
+// port: src/basic/unit-name.c slice_build_parent_slice
 pub fn slice_build_parent_bytes(slice: &[u8]) -> (r: Result<Option<Vec<u8>>, NameError>)
     ensures
         pview(r) == slice_parent_spec(slice@),
@@ -1657,6 +1791,7 @@ pub fn slice_build_parent_bytes(slice: &[u8]) -> (r: Result<Option<Vec<u8>>, Nam
 
 /// `slice_build_subslice()`. Like upstream, the result's length is not
 /// checked.
+// port: src/basic/unit-name.c slice_build_subslice
 pub fn slice_build_subslice_bytes(slice: &[u8], name: &[u8]) -> (r: Result<Vec<u8>, NameError>)
     ensures
         rview(r) == subslice_spec(slice@, name@),
@@ -1687,6 +1822,7 @@ pub fn slice_build_subslice_bytes(slice: &[u8], name: &[u8]) -> (r: Result<Vec<u
 }
 
 /// `unit_name_prefix_equal()`.
+// port: src/basic/unit-name.c unit_name_prefix_equal
 pub fn prefix_equal_bytes(a: &[u8], b: &[u8]) -> (r: bool)
     ensures
         r == prefix_equal_spec(a@, b@),
@@ -1964,11 +2100,13 @@ pub fn build(prefix: &str, instance: Option<&str>, suffix: &str) -> Result<Strin
 }
 
 /// `unit_name_build_from_type()`.
+// port: src/basic/unit-name.c unit_name_build_from_type
 pub fn build_from_type(prefix: &str, instance: Option<&str>, t: UnitType) -> Result<String, NameError> {
     build(prefix, instance, t.suffix())
 }
 
 /// `unit_name_replace_instance()`.
+// port: src/basic/unit-name.h unit_name_replace_instance tested=name_differential
 pub fn replace_instance(original: &str, instance: &str) -> Result<String, NameError> {
     replace_instance_full(original, instance, false)
 }
@@ -2038,6 +2176,7 @@ pub struct Mangled {
 }
 
 /// `unit_name_mangle()`: `unit_name_mangle_with_suffix()` with `.service`.
+// port: src/basic/unit-name.h unit_name_mangle tested=name_differential
 pub fn mangle(name: &[u8], flags: MangleFlags) -> Result<Mangled, NameError> {
     mangle_with_suffix(name, flags, ".service")
 }

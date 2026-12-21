@@ -417,6 +417,7 @@ fn skip_spaces(s: &[u8], i: usize) -> (r: usize)
 }
 
 /// `parse_boolean()`
+// port: src/basic/parse-util.c parse_boolean tested=settings_differential
 pub fn parse_boolean(s: &[u8]) -> (r: Option<bool>)
     ensures
         r == parse_boolean_spec(s@),
@@ -677,6 +678,7 @@ pub open spec fn multiplier_spec(s: Seq<u8>, p: int, unit: int) -> (int, int) {
 }
 
 /// `extract_multiplier()`
+// port: src/basic/time-util.c extract_multiplier tested=settings_differential
 pub fn multiplier(s: &[u8], p: usize, unit: u64) -> (r: (usize, u64))
     requires
         p <= s.len(),
@@ -989,6 +991,7 @@ proof fn lemma_fits(l: int, m: int)
 }
 
 /// `parse_time()`
+// port: src/basic/time-util.c parse_time tested=settings_differential
 pub fn parse_time(s: &[u8], unit: u64) -> (r: Result<u64, i32>)
     requires
         unit > 0,
@@ -1107,6 +1110,7 @@ pub fn parse_time(s: &[u8], unit: u64) -> (r: Result<u64, i32>)
 }
 
 /// `parse_sec()`
+// port: src/basic/time-util.c parse_sec tested=settings_differential
 pub fn parse_sec(s: &[u8]) -> (r: Result<u64, i32>)
     ensures
         number_view(r) == time_spec(s@, USEC_PER_SEC as int),
@@ -1115,6 +1119,7 @@ pub fn parse_sec(s: &[u8]) -> (r: Result<u64, i32>)
 }
 
 /// `parse_sec_fix_0()`: 0 means no limit.
+// port: src/basic/time-util.c parse_sec_fix_0 tested=settings_differential
 pub fn parse_sec_fix_0(s: &[u8]) -> (r: Result<u64, i32>)
     ensures
         number_view(r) == match time_spec(s@, USEC_PER_SEC as int) {
@@ -1394,6 +1399,7 @@ fn fraction(l2: u64, digits: usize, factor: u64) -> (r: (bool, u64))
 }
 
 /// `parse_size()` with base 1024 (`iec`) or 1000.
+// port: src/basic/parse-util.c parse_size tested=settings_differential
 pub fn parse_size(s: &[u8], iec: bool) -> (r: Result<u64, i32>)
     ensures
         number_view(r) == size_spec(s@, iec),
@@ -1487,6 +1493,7 @@ pub struct AtoFlags {
 }
 
 /// `mangle_base()`: Python's `0b` and `0o` prefixes, when the base is open.
+// port: src/basic/parse-util.c mangle_base tested=settings_differential
 fn mangle_base(s: &[u8], i: usize, base: u64) -> (r: (usize, u64))
     requires
         i <= s.len(),
@@ -1509,6 +1516,8 @@ fn mangle_base(s: &[u8], i: usize, base: u64) -> (r: (usize, u64))
 /// `safe_atou_full()`, `safe_atollu_full()` and the variants for narrower
 /// types: an unsigned number of at most `max`, in `base` (0 for C's
 /// guess).
+// port: src/basic/parse-util.c safe_atou_full tested=settings_differential
+// port: src/basic/parse-util.c safe_atollu_full tested=settings_differential
 pub fn safe_atou(s: &[u8], base: u64, flags: &AtoFlags, max: u64) -> (r: Result<u64, i32>)
     requires
         base == 0 || base == 2 || base == 8 || base == 10 || base == 16,
@@ -1543,6 +1552,7 @@ pub fn safe_atou(s: &[u8], base: u64, flags: &AtoFlags, max: u64) -> (r: Result<
 }
 
 /// `safe_atoi()` and its variants: a signed number from `min` to `max`.
+// port: src/basic/parse-util.c safe_atoi tested=settings_differential
 pub fn safe_atoi(s: &[u8], min: i64, max: i64) -> (r: Result<i64, i32>)
     requires
         min <= 0 <= max,
@@ -1575,6 +1585,7 @@ pub fn safe_atoi(s: &[u8], min: i64, max: i64) -> (r: Result<i64, i32>)
 }
 
 /// `parse_mode()`: an octal access mode.
+// port: src/basic/parse-util.c parse_mode tested=settings_differential
 pub fn parse_mode(s: &[u8]) -> (r: Result<u32, i32>)
     ensures
         r matches Ok(v) ==> v <= 0o7777,
