@@ -26,7 +26,7 @@ against, always from the 263 build.
 
 | # | Task | Size | Oracle | Depends on | Claimed by |
 |---|---|---|---|---|---|
-| U1 | **Remaining `[Service]` settings.** 209 of 304 parse today; add the other 95 and `Tags=` in `[Unit]`, with their parsers in `parse.rs` or new verified modules. | rest of `load-fragment.c` (169 fn, 5587 lines; 68 ported) | `systemctl show` through `sd-oxide-unit-oracle`, as `settings_differential.rs` does | none | |
+| U1 | **Remaining `[Service]` settings.** 209 of 304 parse today; add the other 95 and `Tags=` in `[Unit]`, with their parsers in `parse.rs` or new verified modules. | rest of `load-fragment.c` (169 fn, 5587 lines; 68 ported) | `systemctl show` through `sd-oxide-unit-oracle`, as `settings_differential.rs` does | none | Cole's sessions (branch `settings/service-remaining`; the settings with one number, word or flag as their value first) |
 | U2 | **Other unit types' sections:** `[Socket]`, `[Timer]`, `[Mount]`, `[Automount]`, `[Swap]`, `[Path]`, `[Slice]`, `[Scope]`. Extend the generated settings table and the typed settings. | same table; shares parsers with U1 | same as U1 | coordinate with U1 on shared parsers | |
 | U3 | **Calendar and time expressions:** `OnCalendar=` parsing, normalisation and next-elapse; time spans and timestamps. | `calendarspec.c` (34 fn, 1098), `time-util.c` (56 fn, 1345; 5 ported) | `systemd-analyze calendar`, `timespan`, `timestamp` | none | |
 | U4 | **Conditions and asserts:** parsing every `Condition*=`/`Assert*=`, and evaluating the ones that are pure or read only files. | `condition.c` (64 fn, 1123) | `systemd-analyze condition`, `systemctl show` | none | |
