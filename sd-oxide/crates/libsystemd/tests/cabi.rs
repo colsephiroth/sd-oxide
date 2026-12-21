@@ -176,3 +176,32 @@ fn the_path_of_sd_is_socket_unix() {
     let (p, len) = PathPtr::from_slice(b"\0name");
     assert!(matches!(p.with_len(len), UnixPath::Abstract(b) if b == b"\0name"));
 }
+
+#[test]
+fn bus_signatures_and_names_through_their_entry_points() {
+    use sd_libsystemd::sd_bus::{
+        bus_type_get_alignment, bus_type_get_size, bus_type_is_container, sd_bus_member_name_is_valid,
+        sd_bus_object_path_is_valid, signature_element_length, signature_is_pair, signature_is_single, signature_is_valid,
+    };
+    let c = |s: &str| CString::new(s).unwrap();
+    let sig = c("a{sv}(ii)");
+    let mut l = 4242usize;
+    assert_eq!(signature_element_length(OptStr::from_cstr(Some(&sig)), Out::from_mut(Some(&mut l))), 0);
+    assert_eq!(l, 5);
+    // A result with nowhere to go, an invalid signature and NULL.
+    assert_eq!(signature_element_length(OptStr::from_cstr(Some(&sig)), Out::from_mut(None)), 0);
+    let mut l = 4242usize;
+    assert_eq!(signature_element_length(OptStr::from_cstr(Some(&c("a"))), Out::from_mut(Some(&mut l))), -EINVAL);
+    assert_eq!(signature_element_length(OptStr::from_cstr(None), Out::from_mut(Some(&mut l))), -EINVAL);
+    assert_eq!(l, 4242);
+    assert!(signature_is_valid(OptStr::from_cstr(Some(&sig)), false));
+    assert!(!signature_is_single(OptStr::from_cstr(Some(&sig)), false));
+    assert!(signature_is_pair(OptStr::from_cstr(Some(&c("sv")))));
+    assert!(!signature_is_valid(OptStr::from_cstr(None), true));
+    assert_eq!(bus_type_get_alignment(b'x' as _), 8);
+    assert_eq!(bus_type_get_size(b's' as _), -EINVAL);
+    assert!(bus_type_is_container(b'a' as _));
+    assert_eq!(sd_bus_object_path_is_valid(OptStr::from_cstr(Some(&c("/org/freedesktop")))), 1);
+    assert_eq!(sd_bus_object_path_is_valid(OptStr::from_cstr(Some(&c("/org/")))), 0);
+    assert_eq!(sd_bus_member_name_is_valid(OptStr::from_cstr(None)), -EINVAL);
+}
