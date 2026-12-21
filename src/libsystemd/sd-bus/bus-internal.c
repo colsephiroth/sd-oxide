@@ -11,6 +11,7 @@
 #include "log.h"
 #include "string-util.h"
 
+#ifndef SD_OXIDE /* sd-oxide: with -Dsd-oxide=true these come from sd-oxide/crates/libsystemd */
 bool object_path_is_valid(const char *p) {
         const char *q;
         bool slash;
@@ -49,6 +50,8 @@ bool object_path_is_valid(const char *p) {
         return (q - p) <= BUS_PATH_SIZE_MAX;
 }
 
+#endif /* SD_OXIDE */
+
 char* object_path_startswith(const char *a, const char *b) {
         const char *p;
 
@@ -72,6 +75,7 @@ char* object_path_startswith(const char *a, const char *b) {
         return NULL;
 }
 
+#ifndef SD_OXIDE /* sd-oxide: with -Dsd-oxide=true these come from sd-oxide/crates/libsystemd */
 bool interface_name_is_valid(const char *p) {
         const char *q;
         bool dot, found_dot = false;
@@ -180,6 +184,8 @@ bool member_name_is_valid(const char *p) {
 
         return true;
 }
+
+#endif /* SD_OXIDE */
 
 /*
  * Complex pattern match

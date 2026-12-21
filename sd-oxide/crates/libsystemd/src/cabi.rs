@@ -346,6 +346,21 @@ impl<'a> Arg<'a> for c_uint {
         self
     }
 }
+/// A C `bool` (`_Bool`): the C ABI passes 0 or 1 and nothing else, which
+/// is part of the one assumption.
+impl<'a> Arg<'a> for bool {
+    type Safe = bool;
+    fn take(self) -> bool {
+        self
+    }
+}
+/// A C `char`, as the byte it is.
+impl<'a> Arg<'a> for c_char {
+    type Safe = u8;
+    fn take(self) -> u8 {
+        self as u8
+    }
+}
 impl<'a> Arg<'a> for u16 {
     type Safe = u16;
     fn take(self) -> u16 {

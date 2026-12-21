@@ -6,8 +6,8 @@ in Rust. Placeholder name. This is not an upstream effort.
 The branch this lives on is based on the upstream `v263` tag, which is the
 compatibility reference. Everything outside `sd-oxide/` is upstream's tree
 and serves as read-only reference: source, tests and fuzz corpora. It is
-unchanged except for four files that carry the build option of "Swapping C
-for Rust" below.
+unchanged except for the files listed under "Swapping C for Rust" below,
+which carry its build option.
 
 ## Layout
 
@@ -17,8 +17,14 @@ for Rust" below.
   digits (`hex.rs`), `strtoull()` (`num.rs`) and UTF-8 (`utf8.rs`); and
   for the public library SHA-256 (`sha256.rs`, follows
   `src/fundamental/sha256.c`), HMAC-SHA256 (`hmac.rs`, follows
-  `src/basic/hmac.c`) and the pure part of sd-id128 (`id128.rs`). Each
-  is written in `verus!` and proved once; each header says what is proved.
+  `src/basic/hmac.c`) and the pure part of sd-id128 (`id128.rs`); and of
+  D-Bus the signatures and type codes (`bus_signature.rs`, follows
+  `src/libsystemd/sd-bus/bus-signature.c` and `bus-type.c`), the names
+  (`bus_names.rs`, the validators of `bus-internal.c`) and reading and
+  writing aligned values, strings and signatures in a block of bytes
+  (`bus_wire.rs`, the `message_peek_*()` and `validate_*()` of
+  `bus-message.c`). Each is written in `verus!` and proved once; each
+  header says what is proved.
 - `crates/sd-unit-file`: library for the unit file syntax layer. Lexer
   (`lexer.rs`, follows `src/shared/conf-parser.c`), unit names: validation,
   templates and instances, names from paths, mangling, slices (`name.rs`,
@@ -55,9 +61,10 @@ for Rust" below.
   `src/basic/extract-word.c`). `cmem.rs` is its only module with
   `unsafe` code; see "The C interface" below.
 - `crates/libsystemd`: the start of a replacement for the public library
-  `libsystemd.so.0`: sd-daemon and sd-id128, under upstream's names,
-  prototypes and symbol versions. `daemon.rs` has the decisions, in
-  `verus!`; `sd_daemon.rs` and `sd_id128.rs` the exported functions;
+  `libsystemd.so.0`: sd-daemon, sd-id128 and the first four functions
+  of sd-bus, under upstream's names, prototypes and symbol versions.
+  `daemon.rs` has the decisions, in `verus!`; `sd_daemon.rs`,
+  `sd_id128.rs` and `sd_bus.rs` the exported functions;
   `cabi.rs` and `sys.rs` are the two modules with `unsafe`, towards the C
   caller and towards the C library; `variadic.c` has the three
   printf-style functions. See "The public library" below.
@@ -325,7 +332,24 @@ set):
   `id128_get_boot()` stay C and call the swapped
   `sd_id128_get_machine()`. `sd_notifyf()`, `sd_pid_notifyf()` and
   `sd_pid_notifyf_with_fds()` are `variadic.c`: `vasprintf()` in C, the
-  rest in Rust.
+  rest in Rust;
+- of sd-bus, the functions that look at a string or a type code and
+  nothing else: all 10 of `src/libsystemd/sd-bus/bus-type.c`
+  (`bus_type_is_valid()`, `_is_basic()`, `_is_trivial()`,
+  `_is_container()`, `_get_alignment()`, `_get_size()`, and the exported
+  `sd_bus_interface_name_is_valid()`, `sd_bus_service_name_is_valid()`,
+  `sd_bus_member_name_is_valid()`, `sd_bus_object_path_is_valid()`), the
+  four of `bus-signature.c` (`signature_element_length()`,
+  `signature_is_single()`, `signature_is_pair()`,
+  `signature_is_valid()`) and the four name validators of
+  `bus-internal.c` (`object_path_is_valid()`,
+  `interface_name_is_valid()`, `service_name_is_valid()`,
+  `member_name_is_valid()`). Only the four `sd_bus_*` are symbols of
+  `libsystemd.so.0`; the others are internal to systemd, and its
+  sd-bus, PID 1 and `busctl` call the Rust for them. The message code
+  itself (`bus-message.c`) stays C: it reaches into `struct
+  sd_bus_message` from many files, so it cannot be swapped function by
+  function.
 
 Ported but not swapped, and why:
 
@@ -362,7 +386,12 @@ else outside `sd-oxide/` does:
 - `src/libsystemd/sd-daemon/sd-daemon.c`: one pair around all of its
   functions;
 - `src/libsystemd/sd-id128/sd-id128.c`: three pairs around its public
-  functions and the two static helpers of `sd_id128_get_invocation()`.
+  functions and the two static helpers of `sd_id128_get_invocation()`;
+- `src/libsystemd/sd-bus/bus-type.c` and
+  `src/libsystemd/sd-bus/bus-signature.c`: one pair each around all of
+  their functions;
+- `src/libsystemd/sd-bus/bus-internal.c`: two pairs, around
+  `object_path_is_valid()` and around the three name validators.
 
 What the swapped build was tested with, and how to repeat it: build two
 trees, `-Dsd-oxide=true` and without, both with `-Dtests=true`, run
@@ -514,14 +543,17 @@ port, in lines of code per function.
 replacement for the public library `libsystemd.so.0` of v263, API by API.
 It has sd-daemon and sd-id128: the 20 and the 12 functions that
 `src/libsystemd/libsystemd.sym` exports for them, each with upstream's
-name, prototype, behaviour and symbol version. The other 878 symbols
-(sd-bus, sd-event, sd-journal, sd-device, sd-login, sd-json, sd-varlink,
-sd-hwdb, sd-path) are not there.
+name, prototype, behaviour and symbol version; and of the 308 functions
+of sd-bus the four that validate a name
+(`sd_bus_interface_name_is_valid()`, `sd_bus_service_name_is_valid()`,
+`sd_bus_member_name_is_valid()`, `sd_bus_object_path_is_valid()`). The
+other 874 symbols (the rest of sd-bus, sd-event, sd-journal, sd-device,
+sd-login, sd-json, sd-varlink, sd-hwdb, sd-path) are not there.
 
 **The library is partial.** A program that needs any symbol outside
-sd-daemon and sd-id128 does not start with it, and it must not be
+these does not start with it, and it must not be
 installed in place of the real one. It is useful in two ways, and both
-are tested: programs that use only these two APIs run on it through
+are tested: programs that use only these functions run on it through
 `LD_LIBRARY_PATH`, and systemd's own build links the same Rust in place
 of its C functions (`-Dsd-oxide=true`, "Swapping C for Rust" above), in
 which case the library stays complete.
@@ -556,6 +588,12 @@ How it is built up:
   the values are tested (FIPS 180-4, RFC 4231, upstream's `test-sha256.c`
   and `test-hmac.c`, and against v263 through the application-specific
   IDs).
+- `sd_bus.rs` has the sd-bus functions that are swapped so far (see
+  "Swapping C for Rust"): each is one call into `sd_verified`'s
+  `bus_signature` or `bus_names`, where Verus proves that a signature or
+  a name is accepted exactly when the grammar of the D-Bus specification
+  with v263's limits accepts it (`docs/properties/bus_signature.md`,
+  `bus_names.md`, with the places where v263 is not the specification).
 - `sd_daemon.rs` and `sd_id128.rs` are the exported functions: `shim!`s
   with safe bodies, outside `verus!`, that read the environment and
   files, make the system calls and call the verified code. They are
@@ -615,6 +653,18 @@ another version answers differently):
   environments, NULL where it may be passed. They build the library and
   the driver themselves (`SD_OXIDE_LIBSYSTEMD` names a directory that has
   both instead).
+- `tests/bus_names_differential.rs`: generated and mutated signatures
+  (nesting and length around the limits, dict entries in and out of
+  arrays), names and paths (lengths around 255 and 65536 bytes) and all
+  256 type codes, through v263's own functions and through ours. The
+  internal functions are not symbols of `libsystemd.so.0`, so the
+  oracle is `tools/oracle/bus-oracle.c`, compiled with the flags of the
+  reference build's `test-bus-signature` and linked against that
+  build's `libsystemd-shared` (`tools/oracle/build-bus-oracle.sh`; it
+  builds nothing inside the build directory). The second test plants
+  five bugs in our answers, three of them rules of the D-Bus
+  specification that v263 does not follow, and fails unless the
+  comparison notices each.
 - `tests/cabi.rs`: the argument types and the functions that make no
   system call, from Rust. `tools/miri.sh` runs it under Miri. Miri cannot
   run `sys.rs` (calls into the C library), so the system call wrappers
@@ -625,7 +675,10 @@ another version answers differently):
   `test-libsystemd-sym` and everything that calls `sd_notify()` or reads
   the machine ID. (`test-hmac` and `test-sha256` test upstream's C, which
   is not swapped: other C code still calls it.) A build with
-  `-Db_sanitize=address` runs `test-daemon` and `test-id128`; in a
+  `-Db_sanitize=address` runs `test-daemon`, `test-id128`, the
+  `test-bus-*` that need no bus (`-signature`, `-marshal`, `-address`,
+  `-match`, `-objects`, `-vtable`, `-introspect`) and `fuzz-bus-message`
+  on the 20 files of `test/fuzz/fuzz-bus-message/`; in a
   container without ptrace the leak checker has to be off
   (`ASAN_OPTIONS=detect_leaks=0`).
 - `tools/libsystemd-programs.py REF_BUILD SWAPPED_BUILD`: real programs.
@@ -676,9 +729,11 @@ hangs. What else was looked at, in all of the crate and what it calls of
   (`panic = "abort"`); nothing formats or prints;
 - `unsetenv()` takes glibc's own lock of the environment, in upstream's C
   as here: a child forked while another thread is inside `setenv()` waits
-  on it in both.
+  on it in both;
+- the sd-bus functions of `sd_bus.rs` read their argument and nothing
+  else: no environment, no allocation, no lock.
 
-So all 32 functions are as safe after `fork()` as upstream's with glibc,
+So all 32 functions of sd-daemon and sd-id128 are as safe after `fork()` as upstream's with glibc,
 with the one difference in the use of `malloc()` named above.
 
 Not covered: `sd_id128_get_machine()` with a machine ID present (the

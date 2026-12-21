@@ -5,6 +5,7 @@
 #include "bus-signature.h"
 #include "bus-type.h"
 
+#ifndef SD_OXIDE /* sd-oxide: with -Dsd-oxide=true these come from sd-oxide/crates/libsystemd */
 static int signature_element_length_internal(
                 const char *s,
                 bool allow_dict_entry,
@@ -144,3 +145,4 @@ bool signature_is_valid(const char *s, bool allow_dict_entry) {
 
         return p - s <= SD_BUS_MAXIMUM_SIGNATURE_LENGTH;
 }
+#endif /* SD_OXIDE */

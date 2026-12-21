@@ -5,6 +5,7 @@
 #include "bus-internal.h"
 #include "bus-type.h"
 
+#ifndef SD_OXIDE /* sd-oxide: with -Dsd-oxide=true these come from sd-oxide/crates/libsystemd */
 bool bus_type_is_valid(char c) {
         static const char valid[] = {
                 SD_BUS_TYPE_BYTE,
@@ -158,3 +159,4 @@ _public_ int sd_bus_object_path_is_valid(const char *p) {
 
         return object_path_is_valid(p);
 }
+#endif /* SD_OXIDE */
