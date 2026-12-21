@@ -1,0 +1,15 @@
+[Unit]
+Description=Harmonic tide clock and tide predictor (web server)
+Documentation=man:xttpd(8)
+Wants=xttpd.socket
+
+[Service]
+User=xttpd
+Group=xttpd
+Type=simple
+EnvironmentFile=-/etc/sysconfig/xttpd.service.conf
+ExecStart=/usr/sbin/xttpd
+NotifyAccess=main
+
+[Install]
+WantedBy=multi-user.target

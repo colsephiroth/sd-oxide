@@ -1,0 +1,18 @@
+[Unit]
+Description=Thermal Daemon Service
+ConditionVirtualization=no
+
+[Service]
+Type=dbus
+SuccessExitStatus=2
+BusName=org.freedesktop.thermald
+Environment=THERMALD_CONFIG="/etc/thermald/thermal-conf.xml"
+Environment=THERMALD_POLL="4"
+EnvironmentFile=-/etc/sysconfig/thermald
+ExecStart=/usr/sbin/thermald --systemd --dbus-enable --adaptive --config-file ${THERMALD_CONFIG} --poll-interval $THERMALD_POLL $THERMALD_OPTS
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+Alias=dbus-org.freedesktop.thermald.service
+

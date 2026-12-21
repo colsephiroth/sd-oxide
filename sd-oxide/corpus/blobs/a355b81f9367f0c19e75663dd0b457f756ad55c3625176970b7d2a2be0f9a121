@@ -1,0 +1,9 @@
+[Unit]
+Description=Hold until boot process finishes up
+After=rc-local.service plymouth-start.service systemd-user-sessions.service
+
+[Service]
+ExecStart=-/nix/store/f2slhi9bpzbykc4w6khywzxym3b26hzw-plymouth-26.134.222/bin/plymouth --wait
+Type=oneshot
+RemainAfterExit=yes
+TimeoutSec=0

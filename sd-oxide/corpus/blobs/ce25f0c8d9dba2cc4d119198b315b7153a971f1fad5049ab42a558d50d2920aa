@@ -1,0 +1,21 @@
+[Unit]
+After=network.target karakeep-init.service
+Description=Karakeep Workers
+PartOf=karakeep.service
+
+[Service]
+Environment="BROWSER_WEB_URL=http://127.0.0.1:9222"
+Environment="DATA_DIR=/var/lib/karakeep"
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="MEILI_ADDR=http://127.0.0.1:7700"
+Environment="PATH=/nix/store/583zlam262lfbhs9226jxlhsrswx33jd-monolith-2.12.0/bin:/nix/store/rphmrrn084v4fqgalyjjwj5r8wzag4s1-yt-dlp-2026.12.12/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/583zlam262lfbhs9226jxlhsrswx33jd-monolith-2.12.0/sbin:/nix/store/rphmrrn084v4fqgalyjjwj5r8wzag4s1-yt-dlp-2026.12.12/sbin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+EnvironmentFile=/var/lib/karakeep/settings.env
+ExecStart=/nix/store/4mwipmprr5sr13j69ip0w5bl4srr4z9y-karakeep-0.36.0/lib/karakeep/start-workers
+Group=karakeep
+PrivateTmp=yes
+StateDirectory=karakeep
+User=karakeep
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,6 @@
+# Keep the PCRs of the current policy (empty: the default PCRs).
+# sdbootutil copies the new policy to the ESP afterwards
+[Service]
+ExecStart=
+ExecStart=/usr/bin/sh -c 'exec /usr/lib/systemd/systemd-pcrlock --location=770 --pcr="$$(jq -r "[.pcrValues[].pcr] | unique | @csv" /var/lib/systemd/pcrlock.json 2>/dev/null)"'
+ExecStopPost=-/usr/bin/sdbootutil sync-pcrlock-policy

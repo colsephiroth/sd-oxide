@@ -1,0 +1,13 @@
+[Unit]
+Description=Routing Protocol Daemon, xorp
+After=network.target
+
+[Service]
+Type=notify
+EnvironmentFile=-/etc/default/xorp
+ExecStart=/usr/sbin/xorp_rtrmgr $DAEMON_OPTS
+TimeoutStopSec=233
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

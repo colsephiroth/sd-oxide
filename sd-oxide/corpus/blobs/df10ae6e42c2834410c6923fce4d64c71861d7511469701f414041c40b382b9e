@@ -1,0 +1,14 @@
+[Unit]
+Description=Libvirt libxl local read-only socket
+Before=virtxend.service
+BindsTo=virtxend.socket
+After=virtxend.socket
+ConditionPathExists=/proc/xen/capabilities
+
+[Socket]
+ListenStream=/run/libvirt/virtxend-sock-ro
+Service=virtxend.service
+SocketMode=0666
+
+[Install]
+WantedBy=sockets.target

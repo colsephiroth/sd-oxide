@@ -1,0 +1,14 @@
+[Unit]
+Description=dmucs, a TCP/IP connection monitor
+
+[Service]
+Environment=SERVER_DAEMON_OPTS=""
+Environment=DAEMON_OPTS="-s $USE_SERVER"
+EnvironmentFile=-/etc/default/dmucs
+Type=simple
+ExecStart=-/bin/sh -c 'if [ "$SERVER" = "yes" ]; then /usr/sbin/dmucs&  $SERVER_DAEMON_OPTS; else echo "Not a server."; fi; if [ -n "$USE_SERVER" ]; then /usr/sbin/loadavg -s $USE_SERVER; fi'
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+

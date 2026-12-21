@@ -1,0 +1,15 @@
+[Unit]
+Documentation=man:tetrinetx(6)
+Description=TetriNET server
+After=network.target systemd-resolved.service
+
+[Service]
+User=games
+Type=forking
+EnvironmentFile=-/etc/default/tetrinetx
+ExecCondition=/bin/sh -c 'printf "%%s\n" "$RUN_AT_STARTUP" | grep -qi "^yes$"'
+ExecStart=/usr/games/tetrinetx
+
+[Install]
+WantedBy=multi-user.target
+

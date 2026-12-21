@@ -1,0 +1,9 @@
+[Unit]
+Description=BitlBee IRC/IM gateway
+
+[Service]
+ExecStart=bitlbee -F -n
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

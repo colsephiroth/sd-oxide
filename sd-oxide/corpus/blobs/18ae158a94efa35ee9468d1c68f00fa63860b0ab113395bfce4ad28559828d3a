@@ -1,0 +1,11 @@
+[Unit]
+Description=Triggerhappy Socket
+
+[Socket]
+ListenDatagram=/run/thd.socket
+
+
+
+
+[Install]
+WantedBy=sockets.target

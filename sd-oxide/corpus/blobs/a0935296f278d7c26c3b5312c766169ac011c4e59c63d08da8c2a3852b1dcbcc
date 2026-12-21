@@ -1,0 +1,14 @@
+[Unit]
+Description=Tinyproxy lightweight HTTP Proxy
+After=network.target
+Documentation=man:tinyproxy(8) man:tinyproxy.conf(5)
+
+[Service]
+EnvironmentFile=-/etc/default/tinyproxy
+Type=forking
+ExecStart=/usr/bin/tinyproxy $FLAGS
+PIDFile=/run/tinyproxy/tinyproxy.pid
+PrivateDevices=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,16 @@
+[Unit]
+Description=Knot DNS Resolver daemon
+Documentation=man:kresd(8)
+## This is a socket-activated service:
+RefuseManualStart=true
+
+[Service]
+Type=notify
+WorkingDirectory=/run/knot-resolver/cache
+EnvironmentFile=-/etc/default/kresd
+ExecStart=/usr/sbin/kresd $KRESD_ARGS
+User=knot-resolver
+Restart=on-failure
+
+[Install]
+WantedBy=sockets.target

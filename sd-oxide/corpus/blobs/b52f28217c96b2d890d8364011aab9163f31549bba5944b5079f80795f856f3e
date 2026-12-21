@@ -1,0 +1,11 @@
+[Unit]
+Description=The PHP 8.5 LiteSpeed
+After=network.target
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/lsphp8.5 -b /run/php/lsphp8.5.sock
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

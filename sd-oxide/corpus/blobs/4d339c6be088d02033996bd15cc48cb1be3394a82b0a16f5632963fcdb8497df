@@ -1,0 +1,13 @@
+[Unit]
+Description=radsecproxy
+ConditionPathExists=/etc/radsecproxy.conf
+After=network.target
+Documentation=man:radsecproxy(1)
+
+[Service]
+Type=forking
+ExecStart=/usr/sbin/radsecproxy -i /run/radsecproxy.pid
+PIDFile=/run/radsecproxy.pid
+
+[Install]
+WantedBy=multi-user.target

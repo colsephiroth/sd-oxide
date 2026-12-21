@@ -1,0 +1,38 @@
+# Systemd Bacula service file
+#
+# Copyright (C) 2000-2016 Kern Sibbald
+# License: BSD 2-Clause; see file LICENSE-FOSS
+#
+# /lib/systemd/system/bacula-sd.service
+#
+# Description:
+#    Used to start the bacula storage daemon service (bacula-sd)
+#    enable : systemctl enable bacula-sd
+#    start : systemctl start bacula-sd
+#
+#
+
+# from http://www.freedesktop.org/software/systemd/man/systemd.unit.html
+[Unit]
+Description=Bacula Storage Daemon service
+Requires=network.target
+After=network.target
+RequiresMountsFor=/var/lib/bacula /etc/bacula /usr/sbin /run/bacula
+
+# from http://www.freedesktop.org/software/systemd/man/systemd.service.html
+[Service]
+Type=simple
+User=bacula
+Group=tape
+Environment="CONFIG=/etc/bacula/bacula-sd.conf"
+EnvironmentFile=-/etc/default/bacula-sd
+ExecStartPre=/usr/sbin/bacula-sd -t -c $CONFIG
+ExecStart=/usr/sbin/bacula-sd -f -c $CONFIG
+ExecReload=/bin/kill -HUP $MAINPID
+SuccessExitStatus=15
+StandardError=syslog
+#LimitMEMLOCK=infinity
+TimeoutStopSec=3min
+
+[Install]
+WantedBy=multi-user.target

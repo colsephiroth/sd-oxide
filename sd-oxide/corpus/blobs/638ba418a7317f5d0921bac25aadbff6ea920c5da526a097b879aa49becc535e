@@ -1,0 +1,28 @@
+[Unit]
+Description=OpenFortiVPN for %I
+After=network-online.target
+Wants=network-online.target systemd-networkd-wait-online.service
+Documentation=man:openfortivpn(1)
+Documentation=https://github.com/adrienverge/openfortivpn#readme
+Documentation=https://github.com/adrienverge/openfortivpn/wiki
+
+[Service]
+Type=notify
+PrivateTmp=true
+# added automatically, for details please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+ProtectSystem=full
+ProtectHome=true
+ProtectHostname=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+# end of automatic additions 
+ExecStart=/usr/bin/openfortivpn -c /etc/openfortivpn/%I.conf
+Restart=on-failure
+OOMScoreAdjust=-100
+
+[Install]
+WantedBy=multi-user.target

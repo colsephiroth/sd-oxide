@@ -1,0 +1,23 @@
+[Unit]
+Description=Vinyl HTTP accelerator log daemon
+Documentation=https://www.vinyl-cache.org/docs/ man:vinylncsa
+After=vinyl-cache.service
+
+[Service]
+Type=forking
+User=vinyllog
+Group=vinyl
+ExecStart=/usr/bin/vinylncsa -a -w /var/log/vinyl-cache/vinylncsa.log -D -P /run/vinylncsa/vinylncsa.pid
+PIDFile=/run/vinylncsa/vinylncsa.pid
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-abnormal
+RuntimeDirectory=vinylncsa
+LogsDirectory=vinyl-cache
+LogsDirectoryMode=0750
+PrivateDevices=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

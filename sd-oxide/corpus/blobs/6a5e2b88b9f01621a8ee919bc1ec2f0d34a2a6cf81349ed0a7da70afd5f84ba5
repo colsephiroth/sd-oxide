@@ -1,0 +1,15 @@
+[Unit]
+Description=Feed Forward Time Synchronization Client
+After=ntpdate.service sntp.service ntpd.service chronyd.service
+Conflicts=ntpd.service systemd-timesyncd.service chronyd.service
+
+[Service]
+Type=exec
+# Make the vmclock readable by clients
+ExecStartPre=-/usr/bin/chmod a+r /dev/vmclock0
+ExecStart=/usr/bin/clockbound -c /etc/clockbound.toml
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

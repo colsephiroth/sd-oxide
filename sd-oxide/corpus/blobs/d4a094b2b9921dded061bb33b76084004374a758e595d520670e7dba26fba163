@@ -1,0 +1,8 @@
+[Unit]
+Description=Shutdown PC at Night if unused
+Documentation=file:/usr/share/doc/shutdown-at-night/README
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/shutdown-at-night/shutdown-at-night
+User=root

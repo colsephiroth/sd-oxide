@@ -1,0 +1,3 @@
+# Verbatim third-party files, named by their hash: no end-of-line conversion,
+# and no whitespace complaints from `git diff --check`.
+blobs/* -text -whitespace

@@ -1,0 +1,15 @@
+[Unit]
+Description=Set kernel thread priority for realtime
+ConditionFileIsExecutable=/etc/init.d/set_kthread_prio
+Wants=basic.target
+After=sysinit.target
+
+[Service]
+Type=forking
+ExecStart=/etc/init.d/set_kthread_prio start
+TimeoutSec=0
+RemainAfterExit=yes
+SysVStartPriority=1
+
+[Install]
+WantedBy=sysinit.target

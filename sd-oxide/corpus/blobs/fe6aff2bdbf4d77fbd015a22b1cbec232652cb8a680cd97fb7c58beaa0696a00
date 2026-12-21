@@ -1,0 +1,14 @@
+[Unit]
+Description=Libvirt interface local socket
+Before=virtinterfaced.service
+
+
+[Socket]
+# The directory must match the /etc/libvirt/virtinterfaced.conf unix_sock_dir setting
+# when using systemd version < 227
+ListenStream=/run/libvirt/virtinterfaced-sock
+Service=virtinterfaced.service
+SocketMode=0666
+
+[Install]
+WantedBy=sockets.target

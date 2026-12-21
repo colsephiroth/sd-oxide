@@ -1,0 +1,12 @@
+[Unit]
+Description=External Cryptobone Daemon for Message Encryption Keys
+After=network.target
+
+[Service]
+TimeoutStartSec=180
+Type=forking
+ExecStart=/usr/lib/cryptobone/ext/init.d/cryptoboneexternd start
+ExecStop=/usr/lib/cryptobone/ext/init.d/cryptoboneexternd stop
+
+[Install]
+WantedBy=multi-user.target

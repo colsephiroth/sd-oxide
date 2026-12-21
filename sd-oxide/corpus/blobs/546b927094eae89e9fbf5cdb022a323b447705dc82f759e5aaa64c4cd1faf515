@@ -1,0 +1,13 @@
+[Unit]
+Description=simple event correlator
+Documentation=man:sec(1) http://simple-evcorr.sourceforge.net
+
+[Service]
+Type=forking
+PIDFile=/var/run/sec.pid
+EnvironmentFile=-/etc/default/sec
+EnvironmentFile=-/etc/default/sec.d/*
+ExecStart=/usr/bin/sec $DAEMON_ARGS
+
+[Install]
+WantedBy=default.target

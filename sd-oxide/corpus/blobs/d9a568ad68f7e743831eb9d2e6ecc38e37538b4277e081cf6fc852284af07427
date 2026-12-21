@@ -1,0 +1,47 @@
+[Unit]
+After=hydra-init.service network.target
+Description=Hydra WebSocket server
+Requires=hydra-ws.socket
+X-Reload-Triggers=/nix/store/h3nwxhn4yy1mnlbw6p1mnflrhhj2dlyb-X-Reload-Triggers-hydra-ws
+
+[Service]
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+CapabilityBoundingSet=
+ExecStart=/nix/store/1a8l83gipwa5rhszkkjf5bbh9pzp3bcn-hydra-ws-0-unstable-2026-12-16/bin/hydra-ws --bind - --config-path /etc/hydra/ws.toml
+Group=hydra
+LockPersonality=true
+MemoryDenyWriteExecute=true
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateMounts=true
+PrivateTmp=true
+PrivateUsers=true
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHome=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectSystem=strict
+ReadOnlyPaths=/var/lib/hydra/build-logs/
+ReadWritePaths=/run/postgresql/.s.PGSQL.5432
+RemoveIPC=true
+Restart=always
+RestartSec=5s
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RuntimeDirectory=hydra-ws
+Slice=system-hydra.slice
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallFilter=~@resources
+Type=notify
+UMask=0022
+User=hydra-ws
+
+[Install]
+WantedBy=multi-user.target

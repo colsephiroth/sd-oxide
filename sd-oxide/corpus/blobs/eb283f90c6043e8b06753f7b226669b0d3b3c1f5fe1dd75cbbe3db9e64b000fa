@@ -1,0 +1,15 @@
+[Unit]
+Description=Xen-watchdog - run xen watchdog daemon
+Requires=proc-xen.mount
+After=proc-xen.mount xendomains.service
+ConditionPathExists=/proc/xen/capabilities
+
+[Service]
+Type=forking
+Environment="XENWATCHDOGD_ARGS=30 15"
+EnvironmentFile=-/etc/default/xencommons
+ExecStart=/nix/store/dcqhjar4vqsjw9z7qcmgjxab61slyjx3-xen-4.22.1/sbin/xenwatchdogd $XENWATCHDOGD_ARGS
+KillSignal=USR1
+
+[Install]
+WantedBy=multi-user.target

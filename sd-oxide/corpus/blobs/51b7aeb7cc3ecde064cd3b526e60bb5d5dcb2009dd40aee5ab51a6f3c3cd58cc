@@ -1,0 +1,13 @@
+[Unit]
+Description=Libvirt vbox local socket
+Before=virtvboxd.service
+
+
+[Socket]
+ListenStream=/run/libvirt/virtvboxd-sock
+Service=virtvboxd.service
+SocketMode=0666
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=TermySequence Terminal Emulator Server
+Documentation=man:termy-server(1) https://termysequence.io/doc
+Requires=termy-server.socket
+
+[Service]
+ExecStart=/usr/bin/termy-server --activated
+PIDFile=%t/termy-server/pid
+NonBlocking=true
+ExecReload=/bin/kill -USR1 $MAINPID
+
+[Install]
+Also=termy-server.socket
+WantedBy=default.target

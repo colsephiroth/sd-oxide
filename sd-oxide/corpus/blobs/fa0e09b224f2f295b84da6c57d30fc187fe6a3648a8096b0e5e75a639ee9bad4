@@ -1,0 +1,22 @@
+[Unit]
+Description=OpenStack Designate DNSaaS Sink
+After=postgresql.service mysql.service keystone.service rabbitmq-server.service ntp.service 
+
+
+
+[Service]
+User=designate
+Group=designate
+Type=simple
+WorkingDirectory=~
+RuntimeDirectory=designate lock/designate
+CacheDirectory=designate
+ExecStart=/etc/init.d/designate-sink systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+
+[Install]
+WantedBy=multi-user.target
+

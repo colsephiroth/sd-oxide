@@ -1,0 +1,19 @@
+[Unit]
+Description=Opentelemetry Collector Service Daemon
+
+[Service]
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+DevicePolicy=closed
+DynamicUser=true
+ExecStart=/nix/store/4nv5qnxv5cy1cfjv8s8y1jwgbr575mib-otelcol-0.166.0/bin/otelcol --config=file:/nix/store/nj0hwizyb2vhbch3fbbb1pf6ss8hrw75-config.yaml
+NoNewPrivileges=true
+ProtectSystem=full
+Restart=always
+StateDirectory=opentelemetry-collector
+SupplementaryGroups=systemd-journal
+WorkingDirectory=%S/opentelemetry-collector
+
+[Install]
+WantedBy=multi-user.target

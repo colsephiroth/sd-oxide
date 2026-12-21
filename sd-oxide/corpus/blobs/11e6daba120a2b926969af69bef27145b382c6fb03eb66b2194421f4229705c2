@@ -1,0 +1,23 @@
+[Unit]
+Description=OpenStack Aodh Expirer
+After=mongodb.service rabbitmq-server.service 
+
+
+
+[Service]
+User=aodh
+Group=aodh
+Type=simple
+WorkingDirectory=/var/lib/aodh
+PermissionsStartOnly=true
+ExecStartPre=/bin/mkdir -p /var/lock/aodh /var/log/aodh /var/lib/aodh
+ExecStartPre=/bin/chown aodh:aodh /var/lock/aodh /var/lib/aodh
+ExecStartPre=/bin/chown aodh:adm /var/log/aodh
+ExecStart=/etc/init.d/aodh-expirer systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
+

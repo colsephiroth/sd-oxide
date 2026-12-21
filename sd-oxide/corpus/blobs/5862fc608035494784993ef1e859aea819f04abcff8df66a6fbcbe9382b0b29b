@@ -1,0 +1,5 @@
+[Unit]
+After=home-assistant.service
+Description=Home Assistant
+Wants=home-assistant.service
+

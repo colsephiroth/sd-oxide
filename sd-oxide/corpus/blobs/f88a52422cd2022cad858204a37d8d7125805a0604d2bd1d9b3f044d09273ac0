@@ -1,0 +1,21 @@
+[Unit]
+Description=Fuel-Agent fix configs on startup
+After=ntp.service fuel-agent.service 
+
+
+[Service]
+User=root
+Group=root
+Type=oneshot
+WorkingDirectory=/var/lib/fuel-nailgun-agent
+PermissionsStartOnly=true
+ExecStartPre=/bin/mkdir -p /var/lock/fuel-nailgun-agent /var/log/fuel-nailgun-agent /var/lib/fuel-nailgun-agent
+ExecStartPre=/bin/chown root:root /var/lock/fuel-nailgun-agent /var/log/fuel-nailgun-agent /var/lib/fuel-nailgun-agent
+ExecStart=/etc/init.d/fuel-nailgun-agent systemd-start
+Restart=no
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
+

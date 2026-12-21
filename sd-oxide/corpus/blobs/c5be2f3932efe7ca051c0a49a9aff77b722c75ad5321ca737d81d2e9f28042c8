@@ -1,0 +1,9 @@
+[Unit]
+Description=Service to import new GPG Keys into RPM database
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/import-openSUSE-build-key
+
+[Install]
+WantedBy=multi-user.target

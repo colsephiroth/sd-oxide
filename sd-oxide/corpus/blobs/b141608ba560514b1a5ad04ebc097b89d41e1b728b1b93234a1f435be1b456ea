@@ -1,0 +1,10 @@
+[Unit]
+Description=A small HTTP/1 proxy
+After=network.target named.service nss-lookup.service
+[Service]
+Type=simple
+User=tinyproxy
+Group=tinyproxy
+ExecStart=/usr/bin/tinyproxy -d
+[Install]
+WantedBy=multi-user.target

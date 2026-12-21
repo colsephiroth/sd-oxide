@@ -1,0 +1,15 @@
+[Unit]
+Description=Sets irq affinity to all cpus
+ConditionFileIsExecutable=/etc/init.d/irqbindall
+Wants=basic.target
+After=sysinit.target
+
+[Service]
+Type=forking
+ExecStart=/etc/init.d/irqbindall start
+TimeoutSec=0
+RemainAfterExit=yes
+SysVStartPriority=1
+
+[Install]
+WantedBy=sysinit.target

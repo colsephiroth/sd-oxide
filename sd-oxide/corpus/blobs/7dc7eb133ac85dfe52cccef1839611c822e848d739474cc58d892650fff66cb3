@@ -1,0 +1,22 @@
+[Unit]
+Description=OpenStack Aodh Expirer
+After=rabbitmq-server.service network-online.target local-fs.target remote-fs.target 
+Wants=rabbitmq-server.service network-online.target 
+
+Documentation=man:aodh-expirer(1)
+
+[Service]
+User=aodh
+Group=aodh
+Type=simple
+WorkingDirectory=~
+RuntimeDirectory=aodh lock/aodh
+CacheDirectory=aodh
+ExecStart=/etc/init.d/aodh-expirer systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=
+TimeoutStartSec=
+
+[Install]
+WantedBy=multi-user.target

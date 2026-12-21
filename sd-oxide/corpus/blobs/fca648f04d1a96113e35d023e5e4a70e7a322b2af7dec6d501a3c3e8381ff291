@@ -1,0 +1,12 @@
+[Unit]
+Description=Small Footprint CIM Broker Service
+After=syslog.target
+
+[Service]
+ExecStartPre=/usr/share/sfcb/gen_ssl_certs.sh
+ExecStart=/usr/sbin/sfcbd
+
+[Install]
+WantedBy=multi-user.target
+Alias=sfcbd.service
+Alias=sfcb.service

@@ -1,0 +1,14 @@
+[Unit]
+Description=Libvirt secret local read-only socket
+Before=virtsecretd.service
+BindsTo=virtsecretd.socket
+After=virtsecretd.socket
+
+
+[Socket]
+ListenStream=/run/libvirt/virtsecretd-sock-ro
+Service=virtsecretd.service
+SocketMode=0666
+
+[Install]
+WantedBy=sockets.target

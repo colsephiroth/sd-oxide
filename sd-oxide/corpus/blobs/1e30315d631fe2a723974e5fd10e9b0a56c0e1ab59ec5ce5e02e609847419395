@@ -1,0 +1,14 @@
+[Unit]
+Description=Afterburn (Check In)
+ConditionKernelCommandLine=|ignition.platform.id=azure
+After=network.target
+After=boot-complete.target
+
+[Service]
+Environment=AFTERBURN_OPT_PROVIDER=--cmdline
+ExecStart=/usr/bin/afterburn ${AFTERBURN_OPT_PROVIDER} --check-in
+Type=oneshot
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

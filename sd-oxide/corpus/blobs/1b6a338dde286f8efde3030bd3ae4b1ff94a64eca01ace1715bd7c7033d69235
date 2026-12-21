@@ -1,0 +1,26 @@
+[Unit]
+Description=PostSRSd Daemon
+
+[Service]
+Type=simple
+Restart=always
+
+# Fallback defaults.
+Environment=SRS_DOMAIN=localhost.localdomain
+Environment=SRS_EXCLUDE_DOMAINS=
+
+# Fill in a default value for SRS_DOMAIN using postconf.
+RuntimeDirectory=postsrsd
+ExecStartPre=/bin/sh -c '{ echo -n SRS_DOMAIN= ; postconf -h mydomain ; } >/run/postsrsd.default'
+EnvironmentFile=-/run/postsrsd.default
+
+# Load the real configuration.
+EnvironmentFile=/etc/default/postsrsd
+
+ExecStart=/usr/sbin/postsrsd -f "${SRS_FORWARD_PORT}" -r "${SRS_REVERSE_PORT}" -d "${SRS_DOMAIN}" -s "${SRS_SECRET}" -a "${SRS_SEPARATOR}" -n "${SRS_HASHLENGTH}" -N "${SRS_HASHMIN}" -u "${RUN_AS}" -c "${CHROOT}" -X"${SRS_EXCLUDE_DOMAINS}"
+
+RuntimeDirectory=postsrsd
+RuntimeDirectoryMode=0750
+
+[Install]
+WantedBy=multi-user.target

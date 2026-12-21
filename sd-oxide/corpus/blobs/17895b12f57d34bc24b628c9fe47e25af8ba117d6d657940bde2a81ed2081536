@@ -1,0 +1,17 @@
+[Unit]
+Description=libvirt storage daemon read-only socket
+BindsTo=virtstoraged.socket
+After=virtstoraged.socket
+Conflicts=libvirtd-ro.socket
+After=libvirtd-ro.socket
+
+[Socket]
+ListenStream=/run/libvirt/virtstoraged-sock-ro
+Service=virtstoraged.service
+SocketMode=0666
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+Also=virtstoraged.socket
+Also=virtstoraged-admin.socket

@@ -1,0 +1,17 @@
+[Unit]
+Description=libvirt network daemon admin socket
+BindsTo=virtnetworkd.socket
+After=virtnetworkd.socket
+Conflicts=libvirtd-admin.socket
+After=libvirtd-admin.socket
+
+[Socket]
+ListenStream=/run/libvirt/virtnetworkd-admin-sock
+Service=virtnetworkd.service
+SocketMode=0600
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+Also=virtnetworkd.socket
+Also=virtnetworkd-ro.socket

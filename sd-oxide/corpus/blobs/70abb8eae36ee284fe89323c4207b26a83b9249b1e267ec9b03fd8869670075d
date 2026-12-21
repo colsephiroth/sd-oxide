@@ -1,0 +1,18 @@
+[Unit]
+Description=Xenconsoled - handles logging from guest consoles and hypervisor
+Requires=proc-xen.mount xenstored.service
+After=proc-xen.mount xenstored.service
+ConditionPathExists=/proc/xen/capabilities
+
+[Service]
+Type=simple
+Environment=XENCONSOLED_ARGS=
+Environment=XENCONSOLED_TRACE=none
+Environment=XENCONSOLED_LOG_DIR=/var/log/xen/console
+EnvironmentFile=-/etc/default/xencommons
+ExecStartPre=/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin/grep -q control_d /proc/xen/capabilities
+ExecStartPre=/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin/mkdir -p ${XENCONSOLED_LOG_DIR} /var/run/xen
+ExecStart=/nix/store/dcqhjar4vqsjw9z7qcmgjxab61slyjx3-xen-4.22.1/sbin/xenconsoled -i --log=${XENCONSOLED_TRACE} --log-dir=${XENCONSOLED_LOG_DIR} $XENCONSOLED_ARGS
+
+[Install]
+WantedBy=multi-user.target

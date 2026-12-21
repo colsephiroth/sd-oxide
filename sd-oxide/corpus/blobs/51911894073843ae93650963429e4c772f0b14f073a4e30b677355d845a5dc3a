@@ -1,0 +1,10 @@
+[Unit]
+Description=Contacts daemon
+Requires=dbus.socket
+
+[Service]
+ExecStart=/usr/bin/contactsd
+Restart=always
+
+[Install]
+WantedBy=lomiri.service ubuntu-touch-session.target

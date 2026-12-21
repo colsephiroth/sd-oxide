@@ -1,0 +1,15 @@
+[Unit]
+Description=pySPF Milter
+Documentation=man:pyspf-milter(8) man:pyspf-milter.conf(5) 
+After=network.target nss-lookup.target syslog.target
+
+[Service]
+Type=simple
+PIDFile=/run/pyspf-milter/pyspf-milter.pid
+EnvironmentFile=-/etc/sysconfig/pyspf-milter
+ExecStart=/usr/bin/pyspf-milter /etc/python-policyd-spf/pyspf-milter.conf 
+User=pyspf-milter
+Group=pyspf-milter
+
+[Install]
+WantedBy=multi-user.target

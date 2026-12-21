@@ -1,0 +1,23 @@
+[Unit]
+Description=Cockpit Web Service https instance %I
+Documentation=man:cockpit-ws(8)
+BindsTo=cockpit.service
+Requires=cockpit-session.socket
+After=cockpit-session.socket
+
+[Service]
+Slice=system-cockpithttps.slice
+ExecStart=/usr/libexec/cockpit-ws --for-tls-proxy --port=0
+DynamicUser=yes
+Group=cockpit-session-socket
+
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectSystem=strict
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+
+# cockpit-tls does all our outside web related networking, but ws also calls ssh
+PrivateIPC=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

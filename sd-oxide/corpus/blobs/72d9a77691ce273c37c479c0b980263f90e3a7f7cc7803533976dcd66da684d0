@@ -1,0 +1,10 @@
+[Unit]
+Description=Nvidia GPU persistenced enabler
+
+[Service]
+ExecStart=
+ExecStart=/usr/bin/nvidia-persistenced --persistence-mode --verbose
+
+[Install]
+WantedBy=
+WantedBy=basic.target

@@ -1,0 +1,16 @@
+[Unit]
+Description=Daemonized version of aMule
+Documentation=man:amuled(1)
+Documentation=file:/usr/share/doc/amule-daemon/README.Debian
+After=local-fs.target network-online.target
+Requires=local-fs.target network-online.target
+
+[Service]
+Type=forking
+ExecStart=/usr/share/amule/amuled_user_wrapper.sh
+ProtectSystem=true
+ProtectHome=false
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

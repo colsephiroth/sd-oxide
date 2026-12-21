@@ -1,0 +1,9 @@
+[Unit]
+Description=Intel MPA Registration
+Wants=network-online.target
+After=network.target auditd.service network-online.target
+
+[Service]
+ExecStart=/usr/libexec/mpa_registration
+[Install]
+WantedBy=multi-user.target

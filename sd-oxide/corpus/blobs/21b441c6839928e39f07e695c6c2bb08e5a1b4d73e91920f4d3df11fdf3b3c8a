@@ -1,0 +1,20 @@
+[Unit]
+Description=Greenbone Vulnerability Manager daemon (gvmd)
+After=network.target networking.service postgresql.service ospd-openvas.service
+Wants=postgresql.service ospd-openvas.service
+Documentation=man:gvmd(8)
+ConditionKernelCommandLine=!recovery
+
+[Service]
+Type=forking
+User=_gvm
+Group=_gvm
+PIDFile=/run/gvm/gvmd.pid
+RuntimeDirectory=gvm
+RuntimeDirectoryMode=2775
+ExecStart=/usr/sbin/gvmd --osp-vt-update=/run/ospd/ospd.sock
+Restart=always
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

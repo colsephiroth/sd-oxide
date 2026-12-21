@@ -1,0 +1,10 @@
+[Unit]
+Description=Heimdal Kerberos password-changing server (kpasswdd)
+Documentation=man:kpasswdd(8)
+After=network.target heimdal-kdc.service
+
+[Service]
+ExecStart=/usr/lib/heimdal-servers/kpasswdd
+
+[Install]
+WantedBy=multi-user.target

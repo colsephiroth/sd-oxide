@@ -1,0 +1,6 @@
+[Unit]
+Description=Daily get articles using slrnpull
+Documentation=man:slrnpull(1)
+
+[Timer]
+OnUnitActiveSec=1d

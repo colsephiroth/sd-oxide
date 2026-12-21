@@ -1,0 +1,10 @@
+# This file is taken from https://github.com/openpubkey/opkssh/blob/main/scripts/install-linux.sh
+[Unit]
+Description=Periodically clean stale opkssh JWKS cache entries
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+
+[Install]
+WantedBy=timers.target

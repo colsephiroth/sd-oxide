@@ -1,0 +1,11 @@
+[Unit]
+Description=Upgrade legacy-printer-app.conf with new default options
+ConditionPathExists=/etc/legacy-printer-app.conf
+
+[Service]
+Type=oneshot
+ExecCondition=bash -c '! grep -q "^# added in version" /etc/legacy-printer-app.conf'
+ExecStart=bash -c /usr/libexec/legacy-printer-app/posttrans.sh
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+[Unit]
+Description=P2Pool Command Socket
+
+[Socket]
+DirectoryMode=0755
+ListenFIFO=/run/p2pool/p2pool.control
+RemoveOnStop=true
+SocketGroup=p2pool
+SocketMode=0666
+SocketUser=p2pool
+
+
+

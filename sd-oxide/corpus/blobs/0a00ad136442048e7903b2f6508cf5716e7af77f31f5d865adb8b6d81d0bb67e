@@ -1,0 +1,14 @@
+# started via /usr/lib/udev/rules.d/hyper-v.rules
+[Unit]
+Description=Hyper-V host to guest UIO file copy daemon
+ConditionVirtualization=microsoft
+ConditionPathExists=/sys/bus/vmbus/drivers/uio_hv_generic/new_id
+ConditionPathExists=!/dev/vmbus/hv_fcopy
+
+[Service]
+ExecStartPre=/bin/sh -c 'set -e;echo 34d14be3-dee4-41c8-9ae7-6b174977c192 > /sys/bus/vmbus/drivers/uio_hv_generic/new_id'
+ExecStart=/usr/lib/hyper-v/bin/hv_fcopy_uio_daemon --no-daemon
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

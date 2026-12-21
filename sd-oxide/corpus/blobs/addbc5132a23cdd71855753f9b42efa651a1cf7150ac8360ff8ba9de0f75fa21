@@ -1,0 +1,10 @@
+[Unit]
+Description=Festival Speech Synthesis Server Socket
+Documentation=man:festival(1)
+
+[Socket]
+ListenStream=127.0.0.1:1314
+Service=festival.service
+
+[Install]
+WantedBy=sockets.target

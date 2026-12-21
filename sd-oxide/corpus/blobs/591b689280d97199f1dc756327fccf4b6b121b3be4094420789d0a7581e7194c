@@ -1,0 +1,13 @@
+[Unit]
+Description=Hydra queue runner REST socket
+
+[Socket]
+FileDescriptorName=rest
+ListenStream=[::1]:8080
+Service=hydra-queue-runner.service
+
+
+
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=Certificate Master for Fedora Unified Network Control
+After=syslog.target network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/certmaster --daemon
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

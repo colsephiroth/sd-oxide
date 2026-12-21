@@ -1,0 +1,16 @@
+[Unit]
+Description=Stomp messaging server
+Documentation=man:stompserver(1)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=forking
+PIDFile=/run/stompserver/pid
+User=stompserver
+Group=stompserver
+ExecStart=/usr/bin/stompserver -C /etc/stompserver/stompserver.conf
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

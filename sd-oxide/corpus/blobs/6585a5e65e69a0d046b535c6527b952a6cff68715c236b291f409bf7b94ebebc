@@ -1,0 +1,13 @@
+[Unit]
+Description=Osmocom Gb proxy
+Documentation=https://projects.osmocom.org/projects/osmosgsn/wiki/Osmo-gbproxy
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/osmo-gbproxy -c /etc/osmocom/osmo-gbproxy.cfg
+Restart=always
+RestartSec=2
+RestartPreventExitStatus=1
+
+[Install]
+WantedBy=multi-user.target

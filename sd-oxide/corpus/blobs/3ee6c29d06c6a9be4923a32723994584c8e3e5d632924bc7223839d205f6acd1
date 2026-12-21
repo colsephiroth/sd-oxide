@@ -1,0 +1,13 @@
+[Unit]
+Description=SASL Authentication Daemon
+Documentation=man:saslauthd(8)
+
+[Service]
+Type=forking
+Group=sasl
+ExecStart=/bin/bash -c '. /etc/default/saslauthd; exec /usr/sbin/saslauthd -a $MECHANISMS $MECH_OPTIONS $OPTIONS -n $THREADS'
+RuntimeDirectory=saslauthd
+RuntimeDirectoryMode=0710
+
+[Install]
+WantedBy=multi-user.target

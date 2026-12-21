@@ -1,0 +1,7 @@
+[Unit]
+Description=Flush the dma mail transfer agent's queue
+Documentation=man:dma(8)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/dma -q

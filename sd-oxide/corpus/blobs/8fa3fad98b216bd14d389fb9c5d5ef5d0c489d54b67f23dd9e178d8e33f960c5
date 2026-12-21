@@ -1,0 +1,25 @@
+[Unit]
+Description=OpenStack Swift proxy server (swift-proxy)
+After=ntp.service network-online.target local-fs.target remote-fs.target 
+Wants=network-online.target 
+
+Documentation=man:swift-proxy(1)
+ConditionFileNotEmpty=/etc/swift/proxy-server.conf
+AssertFileNotEmpty=/etc/swift/account.ring.gz
+AssertFileNotEmpty=/etc/swift/container.ring.gz
+AssertPathExistsGlob=/etc/swift/object*.ring.gz
+
+[Service]
+User=swift
+Group=swift
+Type=simple
+WorkingDirectory=~
+RuntimeDirectory=swift lock/swift
+CacheDirectory=swift
+ExecStart=/etc/init.d/swift-proxy systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

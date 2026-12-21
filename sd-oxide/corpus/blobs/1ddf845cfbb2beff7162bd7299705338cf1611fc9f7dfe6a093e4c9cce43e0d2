@@ -1,0 +1,11 @@
+[Unit]
+Description=Nomad cluster scheduling agent
+Documentation=https://www.nomadproject.io/docs/agent/
+Requires=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/nomad agent -client -config /etc/nomad/client.conf
+
+[Install]
+WantedBy=multi-user.target

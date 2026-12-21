@@ -1,0 +1,18 @@
+[Unit]
+Description=WIDE DHCPv6 server
+Documentation=man:dhcp6s(8)
+ConditionFileIsExecutable=/usr/sbin/dhcp6s
+After=network.target remote-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+KillMode=control-group
+EnvironmentFile=-/etc/default/wide-dhcpv6-server
+ExecCondition=/bin/sh -ec '[ -n "$${INTERFACES:-}" ]'
+ExecStart=/usr/libexec/wide-dhcpv6-server/wide-dhcpv6-server-systemd-helper
+TimeoutStopSec=30s
+ExecStopPost=/bin/sh -c 'rm -f /run/dhcp6s.*.pid'
+
+[Install]
+WantedBy=multi-user.target

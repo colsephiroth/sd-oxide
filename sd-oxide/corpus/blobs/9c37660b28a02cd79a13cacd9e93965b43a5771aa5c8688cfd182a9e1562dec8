@@ -1,0 +1,9 @@
+[Unit]
+Description=leafnode: Expire old news articles
+
+[Timer]
+OnCalendar=*-*-* 5:00
+RandomizedDelaySec=60m
+
+[Install]
+WantedBy=timers.target

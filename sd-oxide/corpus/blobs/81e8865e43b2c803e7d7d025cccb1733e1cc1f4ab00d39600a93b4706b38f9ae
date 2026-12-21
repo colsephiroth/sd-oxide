@@ -1,0 +1,8 @@
+[Unit]
+Description=DDE Control Center background service
+
+[Service]
+ExecStart=/usr/bin/dde-control-center -d
+Type=dbus
+BusName=org.deepin.dde.ControlCenter1
+Slice=app.slice

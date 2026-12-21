@@ -1,0 +1,7 @@
+[Unit]
+Description=cpupower-gui system helper
+
+[Service]
+Type=dbus
+BusName=org.rnd2.cpupower_gui.helper
+ExecStart=/usr/lib/x86_64-linux-gnu/cpupower-gui/cpupower-gui-helper

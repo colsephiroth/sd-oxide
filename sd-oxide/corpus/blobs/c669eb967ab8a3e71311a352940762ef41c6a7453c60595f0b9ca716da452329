@@ -1,0 +1,16 @@
+[Unit]
+Description=Libvirt vbox admin socket
+Before=virtvboxd.service
+BindsTo=virtvboxd.socket
+After=virtvboxd.socket
+
+
+[Socket]
+# The directory must match the /etc/libvirt/virtvboxd.conf unix_sock_dir setting
+# when using systemd version < 227
+ListenStream=/run/libvirt/virtvboxd-admin-sock
+Service=virtvboxd.service
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target

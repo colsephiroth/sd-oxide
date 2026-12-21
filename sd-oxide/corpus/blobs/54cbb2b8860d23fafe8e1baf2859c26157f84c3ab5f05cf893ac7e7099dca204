@@ -1,0 +1,16 @@
+[Unit]
+Description=POP-3 per connection server
+Documentation=man:popa3d(8)
+Documentation=file:/usr/share/doc/popa3d/README.Debian
+Requires=popa3d.socket
+
+[Service]
+ExecStart=/usr/sbin/popa3d
+CapabilityBoundingSet=CAP_SETGID CAP_SETUID CAP_SYS_CHROOT CAP_AUDIT_WRITE
+StateDirectory=popa3d
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

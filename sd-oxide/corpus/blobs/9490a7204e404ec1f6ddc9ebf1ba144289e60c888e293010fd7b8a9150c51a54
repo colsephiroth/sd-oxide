@@ -1,0 +1,7 @@
+[Unit]
+Description=Koji garbage collection
+Documentation=https://koji.readthedocs.io/en/latest/utils.html
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/koji-gc --lock-file=/var/lock/koji-gc.lock --exit-on-lock

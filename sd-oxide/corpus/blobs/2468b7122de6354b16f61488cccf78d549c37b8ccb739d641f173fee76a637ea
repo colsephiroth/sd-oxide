@@ -1,0 +1,8 @@
+[Unit]
+Description=XSETTINGS-protocol daemon
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/xsettingsd
+ExecReload=kill -HUP $MAINPID
+Slice=session.slice

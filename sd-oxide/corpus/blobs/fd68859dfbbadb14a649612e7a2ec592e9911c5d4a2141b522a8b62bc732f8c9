@@ -1,0 +1,21 @@
+[Unit]
+Description=Kerberos 5 Propagation
+After=network.target
+ConditionPathExists=/var/lib/kerberos/krb5kdc/kpropd.acl
+
+[Service]
+ProtectSystem=full
+ProtectHome=true
+PrivateDevices=true
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+Type=forking
+ExecStart=/usr/lib/mit/sbin/kpropd -S
+
+[Install]
+WantedBy=multi-user.target

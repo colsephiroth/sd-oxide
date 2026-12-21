@@ -1,0 +1,13 @@
+[Unit]
+Description=MaraDNS secure Domain Name Server (DNS) 
+Documentation=man:maradns(8)
+Requires=network-online.target
+After=network-online.target
+After=network.service
+
+[Service]
+ExecStart=/usr/sbin/maradns -f /etc/mararc
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

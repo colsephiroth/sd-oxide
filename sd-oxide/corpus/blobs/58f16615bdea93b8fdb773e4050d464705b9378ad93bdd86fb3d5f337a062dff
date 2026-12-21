@@ -1,0 +1,6 @@
+[Unit]
+Description=Graphite Graphing System Slice
+Documentation=https://graphite.readthedocs.io/en/latest/overview.html
+
+[Slice]
+

@@ -1,0 +1,27 @@
+[Unit]
+Description=Osmocom STP (Signal Transfer Point)
+Documentation=https://osmocom.org/projects/osmo-stp/wiki
+
+[Service]
+# added automatically, for details please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+ProtectSystem=full
+ProtectHome=true
+PrivateDevices=true
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+# end of automatic additions 
+Type=simple
+Restart=always
+StateDirectory=osmocom
+WorkingDirectory=%S/osmocom
+ExecStart=/usr/bin/osmo-stp -c /etc/osmocom/osmo-stp.cfg
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

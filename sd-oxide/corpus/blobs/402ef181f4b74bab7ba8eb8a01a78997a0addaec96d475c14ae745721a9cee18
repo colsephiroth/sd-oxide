@@ -1,0 +1,12 @@
+[Unit]
+Description=Oraculum worker for backend git interaction
+After=redis.target
+Documentation=https://pagure.io/fedora-qa/oraculum
+
+[Service]
+ExecStart=/usr/bin/celery -A oraculum.celery_app beat --loglevel=INFO
+Type=simple
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

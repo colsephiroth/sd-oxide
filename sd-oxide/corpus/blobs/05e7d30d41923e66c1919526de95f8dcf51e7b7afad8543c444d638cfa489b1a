@@ -1,0 +1,30 @@
+[Unit]
+Description=UPnP Renderer front-end to MPD
+After=network-online.target mpd.service
+Wants=network-online.target
+
+[Service]
+# added automatically, for details please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+ProtectSystem=full
+ProtectHome=true
+PrivateDevices=true
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+# end of automatic additions 
+Type=simple
+# Note: if start fails check with "systemctl status upmpdcli"
+ExecStart=/usr/bin/upmpdcli -c /etc/upmpdcli.conf
+# For some reason, it happens the first start of libupnp fails. Probably
+# this should be started later in the start sequence, but I don't know
+# how. Retry a bit later.
+Restart=always
+RestartSec=1min
+
+[Install]
+WantedBy=multi-user.target

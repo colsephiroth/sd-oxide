@@ -1,0 +1,37 @@
+[Unit]
+Description=expose ASN counters as Prometheus metrics
+Documentation=man:asncounter(1)
+After=network.target
+
+[Service]
+CacheDirectory=asncounter
+DynamicUser=yes
+Environment=XDG_CACHE_HOME=/var/cache/asncounter
+# ExecStart=sh -c "tcpdump -i eth0 -n -Q in 'tcp and (port 80 or port 443)' | grep 'Flags \\[S\\]' | asncounter --input-format=tcpdump --port --output-format prometheus"
+ExecStart=asncounter --interface --port --output-format prometheus
+ExecReload=kill -HUP $MAINPID
+#PrivateNetwork=yes
+#PrivateUsers=yes
+AmbientCapabilities=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_RAW
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=noaccess
+ProtectSystem=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=default.target

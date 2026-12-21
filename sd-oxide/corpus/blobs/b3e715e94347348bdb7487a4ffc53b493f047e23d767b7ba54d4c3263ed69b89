@@ -1,0 +1,14 @@
+[Unit]
+Description=Deferred execution scheduler
+Documentation=man:atd(8)
+After=remote-fs.target nss-user-lookup.target
+
+[Service]
+ExecStartPre=-find /var/spool/atd -type f -name "=*" -not -newercc /run/systemd -delete
+ExecStart=/usr/bin/atd -f
+IgnoreSIGPIPE=false
+KillMode=process
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

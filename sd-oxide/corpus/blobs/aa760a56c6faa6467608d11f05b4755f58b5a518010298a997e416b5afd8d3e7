@@ -1,0 +1,13 @@
+[Unit]
+Description=LIRC daemon socket
+
+[Socket]
+ListenStream=/run/lirc/lircd
+SocketMode=0660
+SocketUser=lirc
+
+
+
+
+[Install]
+WantedBy=sockets.target

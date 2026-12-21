@@ -1,0 +1,7 @@
+# Trigger restart of nut-driver-enumerator.service whenever ups.conf is edited
+
+[Path]
+PathModified=/etc/nut/ups.conf
+
+[Install]
+WantedBy=nut.target

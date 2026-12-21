@@ -1,0 +1,8 @@
+[Unit]
+Description=Ayatana Indicator Session Service
+PartOf=graphical-session.target
+After=ayatana-indicators-pre.target
+
+[Service]
+ExecStart=/usr/lib/x86_64-linux-gnu/ayatana-indicator-session/ayatana-indicator-session-service
+Restart=on-failure

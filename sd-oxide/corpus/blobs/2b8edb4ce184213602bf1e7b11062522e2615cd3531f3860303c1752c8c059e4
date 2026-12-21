@@ -1,0 +1,12 @@
+[Unit]
+Description=dde window manager
+
+Requires=plasma-kglobalaccel.service
+After=plasma-kglobalaccel.service
+
+[Service]
+Type=dbus
+BusName=com.deepin.wm
+ExecCondition=/bin/sh -c 'test "$XDG_SESSION_TYPE" != "wayland" || exit 2'
+ExecStart=/usr/bin/dde-fakewm
+Slice=session.slice

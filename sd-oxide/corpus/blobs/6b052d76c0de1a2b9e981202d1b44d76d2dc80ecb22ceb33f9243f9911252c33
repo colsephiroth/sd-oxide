@@ -1,0 +1,20 @@
+[Unit]
+Description=LCG Data Location Interface Server
+Wants=lfcdaemon.service
+After=network.target lfcdaemon.service
+
+[Service]
+User=lfcmgr
+Group=lfcmgr
+Type=forking
+Environment=LFC_HOST=localhost
+Environment=CSEC_MECH=ID
+Environment=GRIDMAP=/etc/grid-security/grid-mapfile
+Environment=GRIDMAPDIR=/etc/grid-security/gridmapdir
+Environment=X509_USER_CERT=/etc/grid-security/lfcmgr/lfccert.pem
+Environment=X509_USER_KEY=/etc/grid-security/lfcmgr/lfckey.pem
+ExecStart=/usr/sbin/lfc-dli -l /var/log/lfc-dli/log
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=Sympa mailing list manager (archiving)
+After=syslog.target
+BindsTo=sympa.service
+ 
+[Service]
+Type=forking
+PIDFile=/run/sympa/archived.pid
+ExecStart=/usr/sbin/archived.pl

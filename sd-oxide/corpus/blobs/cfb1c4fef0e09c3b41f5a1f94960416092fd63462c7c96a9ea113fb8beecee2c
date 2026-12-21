@@ -1,0 +1,13 @@
+[Unit]
+Description=X2Go Session Broker Load Checker Service
+Documentation=man:x2gobroker-loadchecker(8)
+
+[Service]
+User=x2gobroker
+Group=x2gobroker
+Type=forking
+ExecStart=/usr/sbin/x2gobroker-loadchecker --socket-file=/run/x2gobroker/x2gobroker-loadchecker.socket --daemonize -o x2gobroker -g x2gobroker -p 0660 --pidfile=/run/x2gobroker/x2gobroker-loadchecker.pid
+PIDFile=/run/x2gobroker/x2gobroker-loadchecker.pid
+
+[Install]
+WantedBy=multi-user.target

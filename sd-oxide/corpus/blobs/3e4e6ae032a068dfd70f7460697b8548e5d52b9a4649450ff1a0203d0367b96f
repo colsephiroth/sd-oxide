@@ -1,0 +1,48 @@
+[Unit]
+Description=fireperf Server
+Documentation=man:fireperf(8) https://man-pages.ipfire.org/fireperf/fireperf.html
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# The server listens on port 5001. To change that, or to add any other options,
+# run "systemctl edit fireperf" and replace the command, for example:
+#
+#   [Service]
+#   ExecStart=
+#   ExecStart=/usr/bin/fireperf --server --quiet --port 6000
+#
+# The server logs every test that a client has run to the journal, which
+# "journalctl -u fireperf" shows.
+ExecStart=/usr/bin/fireperf --server --quiet
+Restart=on-failure
+
+# Allow many connections, and let io_uring lock as much memory as it needs
+LimitNOFILE=1048576
+LimitMEMLOCK=infinity
+
+# Run as an unprivileged user that only exists while the server is running
+DynamicUser=yes
+
+# The server only needs the network
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

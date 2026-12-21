@@ -1,0 +1,11 @@
+[Unit]
+Description=SpoofDPI Service
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+EnvironmentFile=/etc/conf.d/spoof-dpi
+ExecStart=/usr/bin/spoof-dpi -banner="false" -addr $LISTEN_ADDR -port $PORT -window-size $WINDOW_SIZE
+
+[Install]
+WantedBy=default.target

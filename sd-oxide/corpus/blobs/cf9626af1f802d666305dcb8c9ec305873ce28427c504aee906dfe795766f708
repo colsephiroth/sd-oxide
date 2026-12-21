@@ -1,0 +1,7 @@
+[Unit]
+Documentation=file:///usr/share/doc/ntpsec/README.Debian.gz#DHCP
+ConditionPathExists=/etc/dhcp/dhclient-exit-hooks.d/ntpsec
+
+[Service]
+Environment=reason=BOUND
+ExecStart=/bin/sh /etc/dhcp/dhclient-exit-hooks.d/ntpsec

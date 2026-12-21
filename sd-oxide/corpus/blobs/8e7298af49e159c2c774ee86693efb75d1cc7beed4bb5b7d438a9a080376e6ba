@@ -1,0 +1,42 @@
+[Unit]
+Description=Early Firewall configuration with ferm
+Documentation=man:ferm(1)
+Documentation=https://systemd.io/NETWORK_ONLINE/
+After=local-fs.target
+Before=network-pre.target
+Wants=network-pre.target
+ConditionFileIsExecutable=/usr/sbin/ferm
+ConditionPathExists=/etc/ferm/ferm-early.conf
+ConditionPathExists=!/run/ferm/inhibit-early
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+
+EnvironmentFile=-/etc/default/ferm
+
+# Set defaults for variables not in environment file
+# (EnvironmentFile takes precedence, see systemd.exec(5)
+Environment="CACHE_EARLY=no"
+Environment="OPTIONS_EARLY="
+
+# Execute wrapper
+ExecStart=/usr/libexec/ferm/ferm-systemd activate_early
+ExecReload=/usr/libexec/ferm/ferm-systemd activate_early
+ExecStop=/usr/libexec/ferm/ferm-systemd deactivate_early
+
+UMask=0077
+
+# Security hardening
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/cache/ferm /run
+NoNewPrivileges=no
+
+# Required capabilities for firewall management
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_SYS_MODULE
+
+[Install]
+WantedBy=multi-user.target

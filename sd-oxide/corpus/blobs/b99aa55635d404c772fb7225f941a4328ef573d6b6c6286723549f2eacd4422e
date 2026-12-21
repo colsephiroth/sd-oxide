@@ -1,0 +1,22 @@
+[Unit]
+Description=Lomiri Shell
+BindsTo=graphical-session.target
+Before=graphical-session.target
+Requires=dbus.socket
+After=dbus.socket
+Before=lomiri-indicators.target
+Wants=lomiri-indicators.target
+Requires=lomiri-keyboard.service
+Before=lomiri-keyboard.service
+
+[Service]
+Type=notify
+SyslogIdentifier=lomiri
+ExecStart=/usr/bin/lomiri-session
+ExecStopPost=/usr/bin/dbus-update-activation-environment --systemd WAYLAND_DISPLAY=
+
+# Start this target on stop to ends all applications launched through LAL,
+# including those that are SIGSTOP'ed by us. Don't care about the failure
+# as it's not that important. Also no need to block as we only want the apps
+# to stop sometime before we come back up fully again.
+ExecStopPost=-systemctl --user start --no-block lal-application-end.target

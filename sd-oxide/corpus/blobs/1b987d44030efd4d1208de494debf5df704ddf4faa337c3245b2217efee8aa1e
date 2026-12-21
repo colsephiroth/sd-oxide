@@ -1,0 +1,26 @@
+[Unit]
+Description=nagzilla client
+Documentation=man:nagzillac(8)
+After=network.target nagzillad.service
+Wants=network-online.target
+ConditionPathExists=/etc/nagzillac/nagzillac.cfg
+
+[Service]
+Type=simple
+User=nagzilla
+Group=nagzilla
+RuntimeDirectory=nagzillac
+ExecStart=/usr/bin/nagzillac
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=10
+
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

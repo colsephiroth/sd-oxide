@@ -1,0 +1,10 @@
+[Unit]
+Description=Squeezelite headless streaming music client
+Documentation=man:squeezelite.service(7)
+
+[Service]
+ExecStartPre=/usr/bin/mkdir -p .local/share/squeezelite
+ExecStart=/usr/bin/squeezelite -N .local/share/squeezelite/player-name
+
+[Install]
+WantedBy=default.target

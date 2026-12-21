@@ -1,0 +1,9 @@
+[Unit]
+Description=Regular btrfs scrub on %f
+Documentation=man:btrfs-scrub(8)
+
+[Timer]
+AccuracySec=1d
+OnCalendar=monthly
+Persistent=true
+

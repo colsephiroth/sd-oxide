@@ -1,0 +1,10 @@
+[Unit]
+Description=Wake-up PC on Weekdays in the Morning
+
+[Timer]
+Unit=wakeupclients.service
+OnCalendar=Mon..Fri *-*-* 06:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

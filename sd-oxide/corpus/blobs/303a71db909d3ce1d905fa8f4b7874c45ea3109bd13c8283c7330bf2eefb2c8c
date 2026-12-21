@@ -1,0 +1,13 @@
+[Unit]
+Description=Wireless service
+Before=network.target
+Wants=network.target
+
+[Service]
+Type=dbus
+BusName=net.connman.iwd
+ExecStart=/usr/lib/x86_64-linux-gnu/iwd/iwd
+LimitNPROC=1
+
+[Install]
+WantedBy=multi-user.target

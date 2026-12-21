@@ -1,0 +1,12 @@
+[Unit]
+Description=kylin process manager daemon
+After=display-manager.service
+
+[Service]
+Type=dbus
+BusName=com.kylin.ProcessManagerDaemon
+ExecStart=/usr/bin/kylin-process-manager-daemon
+ExecStopPost=/usr/bin/kylin-process-manager-thawer
+
+[Install]
+WantedBy=multi-user.target

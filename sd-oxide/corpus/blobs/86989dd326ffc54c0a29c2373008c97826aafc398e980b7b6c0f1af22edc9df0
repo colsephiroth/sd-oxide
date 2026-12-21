@@ -1,0 +1,12 @@
+[Unit]
+Description=A D-Bus server for Syncthing.
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionEnvironment=WAYLAND_DISPLAY
+ConditionUser=!@system
+After=gnome-session-initialized.target
+
+[Service]
+Type=dbus
+BusName=mobi.phosh.syncbus
+ExecStart=/usr/libexec/phosh-syncbus

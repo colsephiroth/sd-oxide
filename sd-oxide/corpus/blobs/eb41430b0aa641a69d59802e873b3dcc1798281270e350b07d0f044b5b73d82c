@@ -1,0 +1,12 @@
+[Unit]
+Description=Set up hybrid flash root
+DefaultDependencies=no
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/etc/init.d/flashybrid start
+
+[Install]
+WantedBy=sysinit.target

@@ -1,0 +1,16 @@
+[Unit]
+Description=Grow the root file-system, leaving 16MB space for LUKS headers
+DefaultDependencies=no
+Requires=local-fs.target
+After=local-fs.target
+Before=mkswap.service
+ConditionPathExists=!/etc/growroot-grown
+
+[Service]
+Type=oneshot
+# 32768 512-sectors is 16MB
+ExecStart=-/usr/sbin/growroot-almost --unused 32768 /
+ExecStartPost=touch /etc/growroot-grown
+
+[Install]
+WantedBy=swap.target

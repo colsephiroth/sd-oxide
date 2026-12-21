@@ -1,0 +1,31 @@
+[Unit]
+After=hydra-init.service network.target network-online.target
+Requires=hydra-init.service
+Wants=network-online.target
+X-Restart-Triggers=/nix/store/l5c9kycpvrh2x8i7ybcd041lig7j5r8l-X-Restart-Triggers-hydra-evaluator
+
+[Service]
+Environment="HYDRA_CONFIG=/var/lib/hydra/hydra.conf"
+Environment="HYDRA_DATA=/var/lib/hydra"
+Environment="HYDRA_DATABASE_URL=postgres://hydra@%%2Frun%%2Fpostgresql:5432/hydra?application_name=hydra-evaluator"
+Environment="HYDRA_PLUGIN_PATH="
+Environment="HYDRA_PROGRAM_HYDRA_FETCH_INPUT=/nix/store/azfgl0vk7mnz9gx6wynbb30xrh7fc6v1-hydra-env/bin/hydra-fetch-input"
+Environment="HYDRA_PROGRAM_HYDRA_PREPARE_DECLARATIVE_JOBSET=/nix/store/azfgl0vk7mnz9gx6wynbb30xrh7fc6v1-hydra-env/bin/hydra-prepare-declarative-jobset"
+Environment="HYDRA_PROGRAM_NIX=/nix/store/p07jmsy872xlppipmmbr85aayc51rani-nix-2.35.6/bin/nix"
+Environment="HYDRA_PROGRAM_NIX_EVAL_JOBS=/nix/store/s6aw49f60rjm3d3h3c3afglyj176631f-nix-eval-jobs-2.35.4/bin/nix-eval-jobs"
+Environment="HYDRA_PROGRAM_NIX_STORE=/nix/store/p07jmsy872xlppipmmbr85aayc51rani-nix-2.35.6/bin/nix-store"
+Environment="HYDRA_PROGRAM_SENDMAIL=/run/wrappers/bin/sendmail"
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="NIX_REMOTE=daemon"
+Environment="PATH=/nix/store/ms53k7z85zlaa29firfhh81sxyr5haz3-git-minimal-2.56.1/bin:/nix/store/fhydhyv46w7dz1m0jm3bnvbxyim32xh0-openssh-10.6p2/bin:/nix/store/7ghrgm9gywbhp0xpfb90fli3bmhxixwy-hostname-debian-3.25/bin:/nix/store/ms53k7z85zlaa29firfhh81sxyr5haz3-git-minimal-2.56.1/sbin:/nix/store/fhydhyv46w7dz1m0jm3bnvbxyim32xh0-openssh-10.6p2/sbin:/nix/store/7ghrgm9gywbhp0xpfb90fli3bmhxixwy-hostname-debian-3.25/sbin"
+Environment="PGPASSFILE=/var/lib/hydra/pgpass"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+ExecStart=@/nix/store/a70swzswanj3a4sxmxxalc8xm9b8ldrs-hydra-evaluator-0-unstable-2026-12-16/bin/hydra-evaluator hydra-evaluator --config-path /etc/hydra/evaluator.toml
+ExecStopPost=/nix/store/a70swzswanj3a4sxmxxalc8xm9b8ldrs-hydra-evaluator-0-unstable-2026-12-16/bin/hydra-evaluator --config-path /etc/hydra/evaluator.toml --unlock
+Restart=always
+Slice=system-hydra.slice
+User=hydra
+WorkingDirectory=/var/lib/hydra
+
+[Install]
+WantedBy=multi-user.target

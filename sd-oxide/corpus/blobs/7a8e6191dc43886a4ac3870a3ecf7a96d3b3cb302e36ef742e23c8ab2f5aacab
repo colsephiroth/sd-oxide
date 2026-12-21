@@ -1,0 +1,14 @@
+[Unit]
+Description=MPT hardware RAID status monitor
+Documentation=man:mpt-status(8)
+After=local-fs.target
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/mpt-statusd
+ExecStartPre=/bin/sh -c '[ "$RUN_DAEMON" != "no" ]'
+ExecStart=/usr/sbin/mpt-statusd
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=multi-user.target

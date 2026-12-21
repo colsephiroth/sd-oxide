@@ -1,0 +1,21 @@
+[Unit]
+Description=Universal Internet Firewall
+Documentation=man:uif(8) file:///usr/share/doc/uif/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Does not work, since conf files contain 'export ...'
+# We should move to a more systemd-like config file in the future (when dropping SysV-init?)
+#EnvironmentFile=/etc/default/uif
+#EnvironmentFile=/etc/default/uif.d/*
+ExecStart=/bin/sh -c 'if [ -f /etc/default/uif ]; then . /etc/default/uif; fi; if [ -d /etc/default/uif.d/ ]; then for f in `/etc/default/uif.d/*.conf`; do source $f; done; fi; /usr/sbin/uif'
+ExecReload=/bin/sh -c 'if [ -f /etc/default/uif ]; then . /etc/default/uif; fi; if [ -d /etc/default/uif.d/ ]; then for f in `/etc/default/uif.d/*.conf`; do source $f; done; fi; /usr/sbin/uif'
+ExecStop=/bin/sh -c 'if [ -f /etc/default/uif ]; then . /etc/default/uif; fi; if [ -d /etc/default/uif.d/ ]; then for f in `/etc/default/uif.d/*.conf`; do source $f; done; fi; /usr/sbin/uif -d'
+# Do a little bit of security hardening - Suggest improvements.
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

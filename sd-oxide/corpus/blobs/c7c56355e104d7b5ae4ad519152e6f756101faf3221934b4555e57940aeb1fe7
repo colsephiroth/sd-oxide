@@ -1,0 +1,17 @@
+[Unit]
+Description=Open Source Routing Machine (OSRM) routing server
+Documentation=man:osrm-routed(1)
+After=network.target
+
+[Service]
+Type=simple
+User=osrm
+Group=osrm
+EnvironmentFile=-/etc/default/osrm-backend-service
+StateDirectory=osrm
+ExecStart=/usr/bin/osrm-routed $OSRM_DATA_FILE $OSRM_OPTIONS
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

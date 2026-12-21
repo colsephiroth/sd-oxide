@@ -1,0 +1,15 @@
+[Unit]
+Description=monitor and control system power state
+Requires=lxc-android-config.service
+After=lxc-android-config.service
+
+[Service]
+Type=dbus
+BusName=com.canonical.powerd
+Environment="ANDROID_ROOT=/system"
+#uncomment the line below to enable debugging
+#Environment=POWERD_DEBUG=1
+ExecStart=/usr/bin/powerd
+
+[Install]
+WantedBy=multi-user.target

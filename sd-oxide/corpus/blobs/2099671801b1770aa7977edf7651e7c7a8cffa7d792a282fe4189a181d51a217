@@ -1,0 +1,19 @@
+i[Unit]
+Description=Zephyr Host Manager
+Documentation=man:zhm(8)
+After=network.target remote-fs.target
+
+[Service]
+Type=forking
+PIDFile=/run/zhm.pid
+EnvironmentFile=-/etc/default/zephyr-clients
+ExecStart=/usr/sbin/zhm $zhm_args
+Restart=on-failure
+RestartSec=5s
+
+User=root
+Group=root
+
+[Install]
+WantedBy=multi-user.target
+

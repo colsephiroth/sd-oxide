@@ -1,0 +1,18 @@
+# /usr/lib/systemd/system/stansoft.service
+[Unit]
+Description=PostgreSQL database server
+After=network.target
+
+[Service]
+# postgres needs Type=simple and pg_ctl needs Type=forking
+Type=forking
+User=stansoft
+Group=stansoft
+# EnvironmentFile was not working and also doesn't work if any bash
+# commands are in the file so instead using 'bash -c'.
+# Using the -D option so PGDATA is shown by /bin/ps
+ExecStart=/bin/bash -c ". /usr/lib64/stansoft/etc/postgres.sh; pg_ctl start -D$PGDATA -o -k$PGHOST"
+
+[Install]
+WantedBy=multi-user.target
+

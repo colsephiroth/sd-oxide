@@ -1,0 +1,8 @@
+[Unit]
+Description=BitlBee Per-Connection Server
+
+[Service]
+ExecStart=bitlbee -I
+StandardInput=socket
+StandardError=syslog
+User=bitlbee

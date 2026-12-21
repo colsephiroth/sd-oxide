@@ -1,0 +1,13 @@
+# workaround LP: #1460152
+# 
+[Unit]
+Description=Workaround apparmor cacheing
+After=etc-writable.mount
+Before=ubuntu-snappy.frameworks-pre.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/snappy-apparmor-lp1460152
+
+[Install]
+WantedBy=multi-user.target

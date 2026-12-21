@@ -1,0 +1,60 @@
+# Systemd configuration file
+#
+# Notify the ESDM server about resume from suspend/sleep operation
+#
+
+[Unit]
+Description=Entropy Source and DRNG Manager Daemon Resume Trigger
+After=esdm-server.service
+Wants=esdm-server.service
+After=systemd-suspend.service systemd-hybrid-sleep.service systemd-hibernate.service
+
+[Service]
+Type=oneshot
+ExecStart=/nix/store/5v0b3l9fmmh3hsnijavq6avv4bww1qxp-esdm-1.2.3/bin/esdm-server-signal-helper --resume
+TimeoutSec=0
+
+# Filesystem
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadOnlyPaths=-/
+
+# Network
+IPAddressDeny=any
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+
+# Process isolation
+ProtectProc=invisible
+ProcSubset=pid
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+
+# Privilege hardening
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+LimitMEMLOCK=0
+
+# Syscall filtering
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@aio @chown @clock @cpu-emulation @debug @keyring @memlock @module @mount @obsolete @pkey @privileged @raw-io @reboot @resources @sandbox @setuid @swap
+
+# Misc hardening
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+UMask=0077
+
+[Install]
+WantedBy=sleep.target

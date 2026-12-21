@@ -1,0 +1,11 @@
+[Unit]
+Description=Storage Instantiation Daemon
+DefaultDependencies=no
+After=systemd-udevd.service
+Before=sysinit.target
+
+[Service]
+Type=notify
+EnvironmentFile=/etc/sysconfig/sid.sysconfig
+Environment=SERVICE_ACTIVATION_TYPE=FD_PRELOAD
+ExecStart=/usr/sbin/sid -f

@@ -1,0 +1,8 @@
+[Unit]
+Description=Listen to CPU online/offline events from dom0 toolstack
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/xen-tools-domU/xen-vcpu-watch.sh
+Restart=always
+RestartSec=2

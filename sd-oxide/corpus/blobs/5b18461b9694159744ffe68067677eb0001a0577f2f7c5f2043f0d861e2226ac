@@ -1,0 +1,14 @@
+[Unit]
+Description=HylaFAX queue manager process for outbound facsimile jobs
+Documentation=man:faxq
+After=hylafax.service
+PartOf=hylafax.service
+
+[Install]
+WantedBy=hylafax.service
+
+[Service]
+Type=forking
+ExecStart=/usr/sbin/faxq
+BindPaths=/etc/hylafax:/var/spool/hylafax/etc
+WorkingDirectory=/var/spool/hylafax

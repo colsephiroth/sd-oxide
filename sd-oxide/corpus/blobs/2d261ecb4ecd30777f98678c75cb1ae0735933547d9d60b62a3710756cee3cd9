@@ -1,0 +1,25 @@
+[Unit]
+After=acpid.service systemd-logind.service systemd-user-sessions.service autovt@tty1.service rc-local.service systemd-machined.service systemd-user-sessions.service user.slice
+Conflicts=autovt@tty1.service
+Description=Display Manager
+OnFailure=plymouth-quit.service
+Requires=user.slice
+StartLimitBurst=3
+StartLimitIntervalSec=30
+Wants=accounts-daemon.service
+
+[Service]
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+Environment="XDG_DATA_DIRS=/nix/store/pd1js8zliz4m5snr0jlxk16pyr1ap45n-desktops/share/"
+X-RestartIfChanged=false
+BusName=org.freedesktop.DisplayManager
+ExecStart=/nix/store/z5c3vabdpw4pd26a1f2q9lsfgifldaqg-unit-script-display-manager-start/bin/display-manager-start 
+IgnoreSIGPIPE=no
+KeyringMode=shared
+KillMode=mixed
+Restart=always
+RestartSec=200ms
+StandardError=inherit
+SyslogIdentifier=display-manager

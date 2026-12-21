@@ -1,0 +1,13 @@
+[Unit]
+After=local-fs.target
+ConditionPathExists=/etc/grpc-as.json
+Description=Confidential Containers Attestation Service (gRPC)
+[Service]
+Environment=GRPC_AS_OPTIONS="--config /etc/grpc-as.json"
+Environment=OPENSSL_CONF=/etc/ssl/openssl.cnf
+ExecStart=/usr/libexec/grpc-as 
+RemainAfterExit=true
+User=coco_as
+WorkingDirectory=~
+[Install]
+WantedBy=multi-user.target

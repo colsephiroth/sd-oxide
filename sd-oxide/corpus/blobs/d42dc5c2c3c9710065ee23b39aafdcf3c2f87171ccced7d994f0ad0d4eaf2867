@@ -1,0 +1,11 @@
+[Unit]
+Description=Run FlexGet every 10m
+
+[Timer]
+OnBootSec=5m
+OnUnitInactiveSec=10m
+Unit=flexget-runner.service
+
+
+[Install]
+WantedBy=timers.target

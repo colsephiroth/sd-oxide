@@ -1,0 +1,15 @@
+[Unit]
+Description=FidoTech TCP/IP mailer
+Documentation=man:binkd(8)
+After=network.target
+
+[Service]
+Restart=on-failure
+ExecStart=/usr/sbin/binkd /etc/binkd/binkd.cfg -q -C
+ExecReload=/bin/kill -HUP $MAINPID
+User=ftn
+Group=ftn
+
+[Install]
+WantedBy=multi-user.target
+

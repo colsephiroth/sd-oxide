@@ -1,0 +1,13 @@
+[Unit]
+Description=freesmartphone.org Device API daemon
+Documentation=man:fso-deviced(1)
+
+[Service]
+Type=dbus
+BusName=org.freesmartphone.odeviced
+ExecStart=/usr/sbin/fsodeviced
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

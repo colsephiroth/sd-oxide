@@ -1,0 +1,13 @@
+[Unit]
+Description=NNTP Server allowing newsreaders to access a JAM messagebase
+After=network.target remote-fs.target
+Wants=network.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/default/jamnntpd
+ExecStart=/usr/sbin/jamnntpd $DAEMON_ARGS
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

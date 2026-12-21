@@ -1,0 +1,21 @@
+[Unit]
+Description=USB Relay MQTT service
+Documentation=man:usbrelayd(8)
+After=network.target
+StartLimitIntervalSec=10
+
+[Service]
+Type=simple
+# Daemon exits with EX_UNAVAILABLE (69) when there is no compatible hardware plugged in 
+Restart=on-failure
+RestartPreventExitStatus=69 
+RestartSec=1
+DynamicUser=yes
+# SupplementaryGroups should match the group used in udev rules
+SupplementaryGroups=usbrelay
+ExecStart=/nix/store/88dxqfbn9zkljrrqjvccfpn3wiyamzka-python3-3.14.10-env/bin/python3 /nix/store/apxrnjhpyjav4xccz1m4952vb68357r1-usbrelayd-1.2.1/bin/usbrelayd
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target

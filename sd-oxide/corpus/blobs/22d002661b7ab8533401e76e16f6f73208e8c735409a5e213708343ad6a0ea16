@@ -1,0 +1,7 @@
+[Unit]
+
+[Path]
+
+
+[Install]
+WantedBy=default.target multi-user.target rescue.target emergency.target

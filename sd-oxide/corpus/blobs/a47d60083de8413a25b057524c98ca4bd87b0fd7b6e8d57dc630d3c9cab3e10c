@@ -1,0 +1,11 @@
+[Unit]
+Description=LACT GPU Control Daemon
+After=multi-user.target
+
+[Service]
+ExecStart=/nix/store/lf4f04c53kjasmyrh4sn3w9pa2akw6rr-lact-0.10.1/bin/lact daemon
+Nice=-10
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

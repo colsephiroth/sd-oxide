@@ -1,0 +1,21 @@
+[Unit]
+Description=Open Vulnerability Assessment System Manager Daemon
+Documentation=man:gvmd(8) https://www.greenbone.net
+Wants=postgresql.service ospd-openvas.service
+After=postgresql.service ospd-openvas.service
+
+[Service]
+Type=forking
+PIDFile=/run/gvm/gvmd.pid
+User=_gvm
+Group=_gvm
+RuntimeDirectory=gvm
+RuntimeDirectoryMode=2775
+ExecStart=/usr/sbin/gvmd --osp-vt-update=/run/ospd/ospd.sock
+ExecReload=/bin/kill -HUP $MAINPID
+# Kill the main process with SIGTERM and after TimeoutStopSec (defaults to
+# 1m30) kill remaining processes with SIGKILL
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target

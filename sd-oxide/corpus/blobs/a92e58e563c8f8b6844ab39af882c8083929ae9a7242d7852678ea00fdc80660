@@ -1,0 +1,25 @@
+[Unit]
+Description=ufdbGuard for Squid
+After=network-online.target named.service
+# Before=squid.service
+
+[Service]
+Type=forking
+
+Environment=RUNAS=ufdb
+EnvironmentFile=-/etc/sysconfig/ufdbguard
+PassEnvironment=DOWNLOAD_USER DOWNLOAD_PASSWORD LANG
+PassEnvironment=PROXY_USER PROXY_PASSWORD http_proxy https_proxy
+# do not pass MALLOC_ARENA_MAX
+
+ExecStart=/usr/bin/ufdbguardd -U $RUNAS -c /etc/ufdbguard/ufdbGuard.conf $UFDB_OPTIONS
+ExecReload=/bin/kill -HUP $MAINPID
+ExecStop=/bin/kill -TERM $MAINPID
+
+# do not use TimeoutStartSec=20
+Restart=on-failure
+RestartSec=60
+
+[Install]
+WantedBy=multi-user.target 
+

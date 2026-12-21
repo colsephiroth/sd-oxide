@@ -1,0 +1,12 @@
+[Unit]
+Description=Osmocom Home Nodeb Gateway (OsmoHNBGW)
+Documentation=https://projects.osmocom.org/projects/osmohnbgw
+
+[Service]
+Type=simple
+Restart=always
+ExecStart=/usr/bin/osmo-hnbgw -c /etc/osmocom/osmo-hnbgw.cfg
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

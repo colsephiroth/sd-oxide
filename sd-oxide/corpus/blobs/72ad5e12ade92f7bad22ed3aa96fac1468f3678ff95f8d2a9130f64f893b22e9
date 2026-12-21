@@ -1,0 +1,13 @@
+[Unit]
+Description=NCID client using the YAC Module
+Documentation=man:ncid-yac(1)
+Wants=network-online.target
+After=network.target network-online.target ncidd.service
+
+[Service]
+Type=simple
+PIDFile=/run/ncid-yac.pid
+ExecStart=/usr/bin/ncid --no-gui --pidfile /run/ncid-yac.pid -m ncid-yac
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=pacemaker monitor
+Documentation=man:crm_mon
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/default/crm_mon
+ExecStart=/usr/sbin/crm_mon $OPTIONS
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

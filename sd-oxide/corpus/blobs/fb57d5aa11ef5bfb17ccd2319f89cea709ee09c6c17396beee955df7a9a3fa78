@@ -1,0 +1,12 @@
+[Unit]
+Description=Check pmlogger instances are running
+Documentation=man:pmlogger_check(1)
+ConditionPathExists=!/etc/cron.d/pcp-pmlogger
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/pcp/bin/pmlogger_check -C
+User=pcp
+
+[Install]
+RequiredBy=pmlogger.service

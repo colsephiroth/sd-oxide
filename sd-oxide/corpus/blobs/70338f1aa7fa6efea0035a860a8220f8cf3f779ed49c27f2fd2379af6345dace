@@ -1,0 +1,21 @@
+[Unit]
+Description=nftables static rule set
+Documentation=man:nftables.service(8)
+Wants=network-pre.target
+Before=network-pre.target shutdown.target
+Conflicts=shutdown.target firewalld.service
+DefaultDependencies=no
+ConditionPathExists=/etc/nftables/rules/main.nft
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+StandardInput=null
+ProtectSystem=full
+ProtectHome=true
+ExecStart=/usr/sbin/nft 'flush ruleset; include "/etc/nftables/rules/main.nft"'
+ExecReload=/usr/sbin/nft 'flush ruleset; include "/etc/nftables/rules/main.nft"'
+ExecStop=/usr/sbin/nft flush ruleset
+
+[Install]
+WantedBy=sysinit.target

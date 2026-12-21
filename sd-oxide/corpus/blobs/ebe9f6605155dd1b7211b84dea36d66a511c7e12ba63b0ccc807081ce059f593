@@ -1,0 +1,10 @@
+[Unit]
+Description=recap
+Documentation=man:recap.conf(5) man:recap(8)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Environment=BINDIR=/usr/sbin
+Type=oneshot
+ExecStart=/bin/sh -c "${BINDIR}/recap"

@@ -1,0 +1,12 @@
+[Unit]
+Description=DKIM Milter Python
+Documentation=man:dkim-milter(1)
+After=network.target
+
+[Service]
+Type=simple
+PIDFile=/var/run/dkim-milter-python/dkim-milter.pid
+ExecStart=/usr/bin/dkim-milter
+
+[Install]
+WantedBy=multi-user.target

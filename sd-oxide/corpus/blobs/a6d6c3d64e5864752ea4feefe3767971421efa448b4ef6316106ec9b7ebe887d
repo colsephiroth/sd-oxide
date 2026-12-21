@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: None
+# SPDX-License-Identifier: CC0-1.0
+
+[Unit]
+Description=Akonadi Control
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/akonadi_control
+Type=dbus
+BusName=org.freedesktop.Akonadi.Control
+Slice=background.slice
+# Disable restart as we're dbus activated anyway
+Restart=no

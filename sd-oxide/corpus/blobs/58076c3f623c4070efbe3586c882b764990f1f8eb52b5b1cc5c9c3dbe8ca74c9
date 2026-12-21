@@ -1,0 +1,18 @@
+[Unit]
+Description=OpenStack Manila Scheduler
+After=postgresql.service mysql.service keystone.service rabbitmq-server.service ntp.service 
+
+[Service]
+User=manila
+Group=manila
+WorkingDirectory=/var/lib/manila
+PermissionsStartOnly=true
+ExecStartPre=/bin/mkdir -p /var/lock/manila /var/log/manila /var/lib/manila
+ExecStartPre=/bin/chown manila:manila /var/lock/manila /var/log/manila /var/lib/manila
+ExecStart=/etc/init.d/manila-scheduler systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target
+

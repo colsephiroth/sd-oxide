@@ -1,0 +1,10 @@
+[Unit]
+Description=HP SOCKS server
+ConditionPathExists=/etc/hpsockd.conf
+
+[Service]
+ExecStart=/usr/sbin/hpsockd
+Type=simple
+
+[Install]
+WantedBy=multi-user.target

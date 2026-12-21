@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-FileCopyrightText: 2025 GNOME Foundation, Inc.
+
+[Unit]
+Description=Regularly update parental controls web filter lists
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=1w
+RandomizedDelaySec=15min
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,13 @@
+[Unit]
+Description=SaunaFS CGI server daemon
+Documentation=man:saunafs-cgiserver
+After=network.target
+
+[Service]
+EnvironmentFile=-/etc/default/%p
+ExecStart=/usr/sbin/saunafs-cgiserver
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-abort
+
+[Install]
+WantedBy=multi-user.target

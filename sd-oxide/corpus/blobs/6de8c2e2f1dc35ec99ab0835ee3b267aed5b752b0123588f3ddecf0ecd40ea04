@@ -1,0 +1,7 @@
+[Unit]
+Description=Configure Plugged-In Printer
+Requires=org.cups.cupsd.socket
+After=org.cups.cupsd.socket
+
+[Service]
+ExecStart=/usr/lib/udev/udev-configure-printer add "%i"

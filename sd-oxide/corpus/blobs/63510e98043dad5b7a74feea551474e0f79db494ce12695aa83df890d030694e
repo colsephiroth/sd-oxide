@@ -1,0 +1,15 @@
+# This unit has no install section by design
+# Enable timer instead
+# systemctl enable fetch-crl.timer
+# systemctl start fetch-crl.timer
+
+[Unit]
+Description=Run fetch-crl once
+Wants=network-online.target
+After=network.target network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/default/fetch-crl
+ExecStart=/usr/sbin/fetch-crl -q $FETCHCRL_OPTIONS $FETCHCRL_BOOT_OPTIONS
+TimeoutStartSec=10m

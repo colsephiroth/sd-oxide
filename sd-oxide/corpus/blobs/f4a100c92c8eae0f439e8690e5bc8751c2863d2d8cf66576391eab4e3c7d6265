@@ -1,0 +1,12 @@
+[Unit]
+Description=Indicator Transfer Backend
+PartOf=graphical-session.target
+PartOf=ayatana-indicators.target
+After=ayatana-indicators.target
+
+[Service]
+ExecStart=/usr/libexec/indicator-transfer/indicator-transfer-service
+Restart=on-failure
+
+[Install]
+WantedBy=ayatana-indicators.target

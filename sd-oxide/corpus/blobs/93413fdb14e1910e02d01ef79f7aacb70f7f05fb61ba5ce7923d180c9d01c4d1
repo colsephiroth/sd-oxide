@@ -1,0 +1,14 @@
+[Unit]
+Description=Command-line tool to control zswap options
+Documentation=man:zswap-cli(1) https://github.com/xvitaly/zswap-cli
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/zswap-cli --config /etc/zswap-cli/zswap-cli.conf
+ExecStop=/usr/sbin/zswap-cli -e N
+RemainAfterExit=yes
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

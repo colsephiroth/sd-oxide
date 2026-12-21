@@ -1,0 +1,13 @@
+[Unit]
+Description=Launch OCS Inventory Agent regularly
+
+[Timer]
+AccuracySec=1h
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=240
+Unit=ocsinventory-agent.service
+
+
+[Install]
+WantedBy=timers.target

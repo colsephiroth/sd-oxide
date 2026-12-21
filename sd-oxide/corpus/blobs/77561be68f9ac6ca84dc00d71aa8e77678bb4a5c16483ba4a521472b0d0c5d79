@@ -1,0 +1,14 @@
+[Unit]
+Description=Libvirt ch local read-only socket
+Before=virtchd.service
+BindsTo=virtchd.socket
+After=virtchd.socket
+
+
+[Socket]
+ListenStream=/run/libvirt/virtchd-sock-ro
+Service=virtchd.service
+SocketMode=0666
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,29 @@
+[Unit]
+Description=Device-Mapper Multipath Device Controller
+Before=lvm2-activation-early.service
+Before=local-fs-pre.target blk-availability.service shutdown.target
+Wants=systemd-udevd-kernel.socket multipathd-queueing.service modprobe@dm_multipath.service
+After=systemd-udevd-kernel.socket modprobe@dm_multipath.service
+After=multipathd.socket systemd-remount-fs.service
+Before=initrd-cleanup.service
+DefaultDependencies=no
+Conflicts=shutdown.target
+Conflicts=initrd-cleanup.service
+ConditionKernelCommandLine=!nompath
+ConditionKernelCommandLine=!multipath=off
+ConditionVirtualization=!container
+StartLimitIntervalSec=30
+StartLimitBurst=3
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/nix/store/phkgj2c3b1zv2fszbjm4mc8ra1jc2vqv-multipath-tools-0.14.3/sbin/multipathd -d -s
+ExecReload=/nix/store/phkgj2c3b1zv2fszbjm4mc8ra1jc2vqv-multipath-tools-0.14.3/sbin/multipathd reconfigure
+Restart=on-failure
+TasksMax=infinity
+LimitRTPRIO=10
+CPUWeight=1000
+
+[Install]
+WantedBy=sysinit.target

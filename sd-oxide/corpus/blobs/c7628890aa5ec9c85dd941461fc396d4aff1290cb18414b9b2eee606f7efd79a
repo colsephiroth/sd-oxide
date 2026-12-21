@@ -1,0 +1,13 @@
+[Unit]
+Description=Logitech Configuration Daemon
+StartLimitIntervalSec=0
+After=multi-user.target
+Wants=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/nix/store/79ji9rw2dqyhf306gqykjdfrs729d96z-logiops-0.3.5/bin/logid
+User=root
+
+[Install]
+WantedBy=graphical.target

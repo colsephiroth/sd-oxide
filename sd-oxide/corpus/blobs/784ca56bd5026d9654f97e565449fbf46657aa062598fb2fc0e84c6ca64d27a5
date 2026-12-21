@@ -1,0 +1,7 @@
+[Unit]
+Description=ProFTPD FTP Server
+After=network-online.target
+
+[Service]
+ExecStart=-/usr/sbin/in.proftpd
+StandardInput=socket

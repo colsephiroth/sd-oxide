@@ -1,0 +1,14 @@
+[Unit]
+Description=Libvirt nodedev local read-only socket
+Before=virtnodedevd.service
+BindsTo=virtnodedevd.socket
+After=virtnodedevd.socket
+
+
+[Socket]
+ListenStream=/run/libvirt/virtnodedevd-sock-ro
+Service=virtnodedevd.service
+SocketMode=0666
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=MacroMilter service
+After=syslog.target network.target
+Before=postfix.service sendmail.service
+
+[Service]
+User=macromilter
+Group=macromilter
+ExecStart=/usr/bin/macromilter
+Restart=on-failure
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

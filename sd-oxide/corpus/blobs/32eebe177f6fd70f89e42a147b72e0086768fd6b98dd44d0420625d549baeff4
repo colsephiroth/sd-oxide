@@ -1,0 +1,14 @@
+[Unit]
+Description=Libvirt nodedev local socket
+Before=virtnodedevd.service
+
+
+[Socket]
+# The directory must match the /etc/libvirt/virtnodedevd.conf unix_sock_dir setting
+# when using systemd version < 227
+ListenStream=/run/libvirt/virtnodedevd-sock
+Service=virtnodedevd.service
+SocketMode=0666
+
+[Install]
+WantedBy=sockets.target

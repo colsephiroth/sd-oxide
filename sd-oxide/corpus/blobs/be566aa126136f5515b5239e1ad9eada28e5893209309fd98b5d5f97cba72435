@@ -1,0 +1,17 @@
+[Unit]
+Description=Update Debusine statistics
+After=debusine-server-migrate.service
+Requires=debusine-server-migrate.service
+
+[Service]
+Type=oneshot
+
+User=debusine-server
+Group=debusine-server
+
+ExecStartPre=/usr/bin/debusine-admin check
+ExecStart=/usr/bin/debusine-admin update_statistics
+
+WorkingDirectory=~
+PrivateTmp=True
+Environment=LANG=C.UTF-8

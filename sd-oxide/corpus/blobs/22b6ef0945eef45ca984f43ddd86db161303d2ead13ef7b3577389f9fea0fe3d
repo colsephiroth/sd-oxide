@@ -1,0 +1,16 @@
+[Unit]
+Description=dde-clipboard-daemon
+Requisite=dde-session-core.target
+After=dde-session-core.target
+
+PartOf=dde-session-initialized.target
+Before=dde-session-initialized.target
+StartLimitBurst=3
+
+[Service]
+Type=dbus
+BusName=org.deepin.dde.daemon.Clipboard1
+ExecStart=/usr/bin/dde-clipboard-daemon
+Slice=session.slice
+Restart=on-failure
+RestartSec=3s

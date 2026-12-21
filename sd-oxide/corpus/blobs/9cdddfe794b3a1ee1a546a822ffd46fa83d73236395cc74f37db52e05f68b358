@@ -1,0 +1,15 @@
+[Unit]
+Description=Port 910%i printer service
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=forking
+PIDFile=/run/p910%id.pid
+RuntimeDirectory=lock/p910nd
+RuntimeDirectoryPreserve=yes
+EnvironmentFile=/etc/default/p910nd
+ExecStart=/usr/sbin/p910nd $P910ND_OPTS %i
+
+[Install]
+WantedBy=multi-user.target

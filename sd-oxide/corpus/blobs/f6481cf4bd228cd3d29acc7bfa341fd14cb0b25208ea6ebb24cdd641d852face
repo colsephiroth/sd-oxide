@@ -1,0 +1,11 @@
+[Unit]
+Description=IPv6 Router Advertisement Daemon
+After=syslog.target
+
+[Service]
+EnvironmentFile=-/etc/sysconfig/radvd
+ExecStart=/usr/sbin/radvd --nodaemon $RADVD_OPTIONS
+ExecReload=/bin/kill -HUP $MAINPID
+
+[Install]
+WantedBy=multi-user.target

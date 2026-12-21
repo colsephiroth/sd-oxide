@@ -1,0 +1,15 @@
+# This service hide SysV init script with same name.
+# Il also groups hfaxd and faxq services together.
+
+[Unit]
+Description=HylaFAX
+Documentation=man:hylafax
+
+[Service]
+Type=oneshot
+ExecStart=/bin/true
+ExecReload=/bin/true
+RemainAfterExit=on
+
+[Install]
+WantedBy=multi-user.target

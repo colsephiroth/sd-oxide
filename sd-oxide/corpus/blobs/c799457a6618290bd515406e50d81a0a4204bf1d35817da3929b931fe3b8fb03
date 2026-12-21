@@ -1,0 +1,15 @@
+[Unit]
+Description=Mount ocfs2 Filesystems
+Documentation=man:ocfs2(7) man:mount.ocfs2(8)
+Requires=o2cb.service
+After=o2cb.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/ocfs2-tools/ocfs2 start
+ExecStop=/usr/libexec/ocfs2-tools/ocfs2 stop
+ExecReload=/usr/libexec/ocfs2-tools/ocfs2 restart
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=Virtual filesystem service
+PartOf=graphical-session.target
+Wants=gcr-ssh-agent.socket
+After=gcr-ssh-agent.socket
+
+[Service]
+ExecStart=/usr/libexec/gvfsd
+Type=dbus
+BusName=org.gtk.vfs.Daemon
+Slice=session.slice

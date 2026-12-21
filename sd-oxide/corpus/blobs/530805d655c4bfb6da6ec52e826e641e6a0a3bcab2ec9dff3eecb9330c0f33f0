@@ -1,0 +1,20 @@
+[Unit]
+Description=Samba AD Daemon
+Documentation=man:samba(8) man:samba(7) man:smb.conf(5)
+Wants=network-online.target nss-user-lookup.target
+After=network.target network-online.target
+Before=nss-user-lookup.target
+
+[Service]
+Type=notify
+PIDFile=/run/samba/samba.pid
+LimitNOFILE=16384
+EnvironmentFile=-/etc/sysconfig/samba
+Environment=KRB5CCNAME=/run/samba/krb5cc_samba
+ExecStartPre=/usr/share/samba/update-samba-security-profile
+ExecStart=/usr/sbin/samba --foreground --no-process-group $SAMBAOPTIONS
+ExecReload=/bin/kill -HUP $MAINPID
+
+
+[Install]
+WantedBy=multi-user.target

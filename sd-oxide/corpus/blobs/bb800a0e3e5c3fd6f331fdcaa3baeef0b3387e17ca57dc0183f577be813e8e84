@@ -1,0 +1,14 @@
+[Unit]
+Description=MooseFS GUI Server
+Wants=network-online.target
+After=network.target network-online.target
+
+[Service]
+Type=forking
+ExecStart=/usr/bin/mfsgui start
+ExecStop=/usr/bin/mfsgui stop
+ExecReload=/usr/bin/mfsgui reload
+Restart=on-abnormal
+
+[Install]
+WantedBy=multi-user.target

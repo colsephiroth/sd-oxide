@@ -1,0 +1,4 @@
+[Unit]
+# We don't want alsa-restore on sdm845
+ConditionFirmware=!device-tree-compatible(qcom,sdm845)
+

@@ -1,0 +1,8 @@
+[Unit]
+Description=Telepathy connection manager for link-local XMPP
+Documentation=man:telepathy-salut(8)
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.Telepathy.ConnectionManager.salut
+ExecStart=/usr/lib/telepathy/telepathy-salut

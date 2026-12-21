@@ -1,0 +1,7 @@
+[Unit]
+Description=KDE Daemon
+
+[Service]
+ExecStart=/usr/bin/kded5
+BusName=org.kde.kded5
+Slice=session.slice

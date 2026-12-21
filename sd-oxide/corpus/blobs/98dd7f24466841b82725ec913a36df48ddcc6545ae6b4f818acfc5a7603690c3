@@ -1,0 +1,6 @@
+[Unit]
+After=systemd-vconsole-setup.service
+
+[Service]
+ExecStartPre=-/usr/bin/bootvine open-resume-console
+ExecStopPost=-/usr/bin/bootvine close-resume-console

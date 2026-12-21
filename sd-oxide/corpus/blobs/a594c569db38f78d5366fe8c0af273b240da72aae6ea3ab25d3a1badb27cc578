@@ -1,0 +1,13 @@
+[Unit]
+Description=remacs text editor
+Documentation=info:remacs man:remacs(1) https://gnu.org/software/emacs/
+
+[Service]
+Type=simple
+ExecStart=/usr/bin//usr/bin/remacs --fg-daemon
+ExecStop=/usr/bin//usr/bin/remacsclient --eval "(kill-emacs)"
+Environment=SSH_AUTH_SOCK=%t/keyring/ssh
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

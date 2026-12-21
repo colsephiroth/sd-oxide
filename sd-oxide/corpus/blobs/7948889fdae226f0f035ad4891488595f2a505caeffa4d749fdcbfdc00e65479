@@ -1,0 +1,10 @@
+[Unit]
+Description=Baloo Idle Monitor
+After=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.kde.baloo_idle_monitor
+ExecStart=/usr/lib/kf6/baloo_idle_monitor
+Slice=session.slice
+Restart=no

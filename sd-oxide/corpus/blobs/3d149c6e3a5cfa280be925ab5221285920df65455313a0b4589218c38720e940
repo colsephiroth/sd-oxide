@@ -1,0 +1,11 @@
+[Unit]
+Description=Postfix policyd rate limiter
+Documentation=man:policyd-rate-limit(8) man:policyd-rate-limit.yaml(5)
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/policyd-rate-limit
+KillSignal=SIGINT
+
+[Install]
+WantedBy=multi-user.target

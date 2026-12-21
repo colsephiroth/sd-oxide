@@ -1,0 +1,29 @@
+[Unit]
+Description=nagzilla jabber bot daemon
+Documentation=man:nagzillad(8)
+After=network.target
+Wants=network-online.target
+ConditionPathExists=/etc/nagzillad/nagzillad.cfg
+
+[Service]
+Type=simple
+User=nagzilla
+Group=nagzilla
+RuntimeDirectory=nagzillad
+PIDFile=/run/nagzillad/nagzillad.pid
+ExecStart=/usr/bin/nagzillad
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=10
+
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+Environment=ERROR_LOG_LEVEL=6
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

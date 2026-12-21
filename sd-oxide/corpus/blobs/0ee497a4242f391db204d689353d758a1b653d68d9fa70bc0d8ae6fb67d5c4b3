@@ -1,0 +1,26 @@
+[Unit]
+Description=PKI Tomcat Server %i
+PartOf=pki-tomcatd.target
+
+[Service]
+Type=simple
+EnvironmentFile=/usr/share/pki/etc/tomcat.conf
+Environment="CATALINA_HOME=/usr/share/tomcat9"
+Environment="NAME=%i"
+EnvironmentFile=-/etc/default/%i
+EnvironmentFile=/usr/share/pki/etc/pki.conf
+EnvironmentFile=/etc/pki/pki.conf
+
+ExecStartPre=/usr/sbin/pki-server upgrade %i
+ExecStartPre=/usr/sbin/pki-server migrate %i --tomcat 9.0.00
+ExecStartPre=/usr/bin/pkidaemon start %i
+#ExecStartPre=+/usr/libexec/tomcat9/tomcat-update-policy.sh
+ExecStart=/bin/sh /usr/share/pki/tomcat-start.sh
+
+SuccessExitStatus=143
+SyslogIdentifier=%i
+User=pkiuser
+Group=pkiuser
+
+[Install]
+WantedBy=pki-tomcatd.target

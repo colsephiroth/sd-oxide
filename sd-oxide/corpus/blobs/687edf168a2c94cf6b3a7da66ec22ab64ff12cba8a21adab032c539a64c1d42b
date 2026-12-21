@@ -1,0 +1,29 @@
+[Unit]
+Description=Daemon to start Shadowsocks-libev-server
+Wants=network-online.target
+After=network.target
+
+[Service]
+# added automatically, for details please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_DAC_READ_SEARCH
+PermissionsStartOnly=false
+ReadOnlyPaths=/etc/shadowsocks/ /etc/letsencrypt/ /usr/bin/ss-server /usr/bin/v2ray-plugin /usr/bin/xray-plugin
+ProtectSystem=full
+ProtectHome=true
+PrivateDevices=true
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+# end of automatic additions 
+Type=simple
+ExecStart=/usr/bin/ss-server -c /etc/shadowsocks/%i.json -u --fast-open
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

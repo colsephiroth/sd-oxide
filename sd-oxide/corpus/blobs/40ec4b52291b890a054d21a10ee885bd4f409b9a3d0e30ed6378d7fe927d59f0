@@ -1,0 +1,22 @@
+[Unit]
+Description=OpenStack Compute novncproxy
+After=network-online.target local-fs.target remote-fs.target 
+Wants=network-online.target 
+
+Documentation=man:nova-novncproxy(1)
+
+[Service]
+User=nova
+Group=nova
+Type=simple
+WorkingDirectory=~
+RuntimeDirectory=nova lock/nova
+CacheDirectory=nova
+ExecStart=/etc/init.d/nova-novncproxy systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=
+TimeoutStartSec=
+
+[Install]
+WantedBy=multi-user.target

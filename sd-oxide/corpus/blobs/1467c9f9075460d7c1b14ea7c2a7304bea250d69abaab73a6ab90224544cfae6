@@ -1,0 +1,18 @@
+[Unit]
+Description=Generate system activity reports
+Documentation=man:pmlogger_daily_report(1)
+ConditionPathExists=!/etc/cron.d/pcp-pmlogger-daily-report
+
+[Service]
+Type=oneshot
+KillMode=none
+TimeoutSec=120
+Environment="PMLOGGER_DAILY_REPORT_PARAMS=-o /var/log/pcp/sa"
+EnvironmentFile=-/etc/sysconfig/pmlogger_timers
+ExecStart=/usr/libexec/pcp/bin/pmlogger_daily_report $PMLOGGER_DAILY_REPORT_PARAMS
+WorkingDirectory=/var/lib/pcp
+Group=pcp
+User=pcp
+
+[Install]
+WantedBy=pmlogger.service

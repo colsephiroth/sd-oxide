@@ -1,0 +1,28 @@
+[Unit]
+Description=Virtual Desktop Server Manager
+Requires=multipathd.service libvirtd.service time-sync.target \
+         iscsid.service rpcbind.service supervdsmd.service sanlock.service \
+         vdsm-network.service
+After=multipathd.service libvirtd.service iscsid.service rpcbind.service \
+      supervdsmd.service sanlock.service vdsm-network.service
+Conflicts=libvirt-guests.service
+Wants=mom-vdsm.service ovirt-imageio-daemon.service
+
+[Service]
+Type=simple
+LimitCORE=infinity
+EnvironmentFile=-/etc/sysconfig/vdsm
+ExecStartPre=/usr/libexec/vdsm/vdsmd_init_common.sh --pre-start
+ExecStart=/usr/share/vdsm/daemonAdapter -0 /dev/null -1 /dev/null -2 /dev/null "/usr/share/vdsm/vdsm"
+ExecStopPost=/usr/libexec/vdsm/vdsmd_init_common.sh --post-stop
+Restart=always
+Nice=-20
+User=vdsm
+Group=kvm
+PermissionsStartOnly=true
+TimeoutStopSec=10
+KillMode=mixed
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

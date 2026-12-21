@@ -1,0 +1,13 @@
+[Unit]
+Description=Half-hourly check of PMIE instances
+PartOf=pmie.service
+
+[Timer]
+# if enabled, runs 1m after boot and every half hour
+OnBootSec=1min
+OnCalendar=*-*-* *:28:00
+OnCalendar=*-*-* *:58:00
+
+[Install]
+WantedBy=timers.target
+RequiredBy=pmie.service

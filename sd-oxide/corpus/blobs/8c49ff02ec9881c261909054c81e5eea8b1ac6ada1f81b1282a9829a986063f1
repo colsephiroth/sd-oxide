@@ -1,0 +1,8 @@
+[Unit]
+X-Restart-Triggers=/nix/store/m2hkmhmm2xyb501g13jx3kr68s3a3f9l-X-Restart-Triggers-atop-rotate
+
+[Timer]
+
+
+[Install]
+WantedBy=timers.target

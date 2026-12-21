@@ -1,0 +1,21 @@
+[Unit]
+Description=OpenStack Swift account reaper
+ConditionFileNotEmpty=/etc/swift/account-server.conf
+AssertFileNotEmpty=/etc/swift/account.ring.gz
+AssertFileNotEmpty=/etc/swift/container.ring.gz
+AssertPathExistsGlob=/etc/swift/object*.ring.gz
+Documentation=man:swift-account-reaper(1)
+
+
+[Service]
+User=swift
+Group=swift
+CacheDirectory=swift
+RuntimeDirectory=swift lock/swift
+ExecStart=/usr/bin/swift-account-reaper /etc/swift/account-server.conf
+Restart=on-failure
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target
+

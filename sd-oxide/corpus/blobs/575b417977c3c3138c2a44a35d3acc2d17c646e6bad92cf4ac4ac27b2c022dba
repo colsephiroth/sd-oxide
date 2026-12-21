@@ -1,0 +1,10 @@
+[Unit]
+Description=Run ddclient
+
+[Timer]
+OnBootSec=10min
+OnUnitInactiveSec=10min
+
+
+[Install]
+WantedBy=timers.target

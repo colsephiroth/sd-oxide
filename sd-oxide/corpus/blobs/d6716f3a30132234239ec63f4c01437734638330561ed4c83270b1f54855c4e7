@@ -1,0 +1,11 @@
+[Unit]
+Description=Contacts daemon
+After=user-session.target booster-qt5.service
+Requires=dbus.socket booster-qt5.service
+
+[Service]
+ExecStart=/usr/bin/invoker -o -s --global-syms --type=qt5 /usr/bin/contactsd
+Restart=always
+
+[Install]
+WantedBy=post-user-session.target

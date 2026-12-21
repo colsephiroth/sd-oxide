@@ -1,0 +1,16 @@
+[Unit]
+Description=MooseFS Master server
+Wants=network-online.target
+After=network.target network-online.target
+
+[Service]
+Type=forking
+ExecStart=/usr/bin/mfsmaster start
+ExecStop=/usr/bin/mfsmaster stop
+ExecReload=/usr/bin/mfsmaster reload
+TimeoutStopSec=1800
+TimeoutStartSec=1800
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

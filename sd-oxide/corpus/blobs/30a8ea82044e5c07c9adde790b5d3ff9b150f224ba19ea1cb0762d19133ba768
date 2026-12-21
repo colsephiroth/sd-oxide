@@ -1,0 +1,12 @@
+[Unit]
+Description=Discord-IRC Bridge
+After=network.target
+
+[Service]
+ExecStart = /usr/bin/discord-irc -c /etc/discord-irc/config.json
+Restart = on-failure
+
+[Install]
+WantedBy=multi-user.target
+After=network-online.target
+Wants=network-online.target

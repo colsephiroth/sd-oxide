@@ -1,0 +1,10 @@
+[Unit]
+Description=update SCC daily with collecter hypervisor details
+Documentation=man:scc-hypervisor-collector(1) man:scc-hypervisor-collector.service(8)
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=15m
+
+[Install]
+WantedBy=timers.target

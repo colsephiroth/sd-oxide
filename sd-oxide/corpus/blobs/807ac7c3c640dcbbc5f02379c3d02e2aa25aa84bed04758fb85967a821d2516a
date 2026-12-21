@@ -1,0 +1,4 @@
+[Unit]
+After=lcdd.service lcdproc.service
+Description=LCD client/server
+

@@ -1,0 +1,6 @@
+[Unit]
+Description=Gunicorn instance to serve oraculum
+After=network.target
+
+[Service]
+ExecStart=gunicorn --workers 2 --bind 0.0.0.0:5001 oraculum

@@ -1,0 +1,13 @@
+[Unit]
+Description=Simple, no-fuss NAT64
+After=network.target
+
+[Service]
+Type=simple
+PrivateTmp=true
+ExecStartPre=/usr/libexec/tayga/tayga-iface-setup.sh start
+ExecStart=/usr/sbin/tayga -d --config /etc/tayga.conf
+ExecStopPost=/usr/libexec/tayga/tayga-iface-setup.sh stop
+
+[Install]
+WantedBy=multi-user.target

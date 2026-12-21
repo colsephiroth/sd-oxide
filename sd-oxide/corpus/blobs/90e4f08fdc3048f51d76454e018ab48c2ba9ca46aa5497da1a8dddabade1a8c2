@@ -1,0 +1,16 @@
+[Unit]
+Description=Autoscale Lifecycle Daemon
+Requires=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+Restart=on-failure
+RestartForceExitStatus=SIGPIPE
+RestartSec=30s
+TimeoutStopSec=5m
+EnvironmentFile=/etc/lifecycled
+ExecStart=/nix/store/67x1x9ln7fffw51l30l7xsw55gwxg760-lifecycled-3.6.0/bin/lifecycled
+
+[Install]
+WantedBy=multi-user.target

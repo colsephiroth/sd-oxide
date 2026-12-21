@@ -1,0 +1,23 @@
+[Unit]
+Description=OpenStack Watcher Decision Engine (watcher-decision-engine)
+After=postgresql.service mysql.service keystone.service rabbitmq-server.service ntp.service network-online.target local-fs.target remote-fs.target 
+Wants=postgresql.service mysql.service keystone.service rabbitmq-server.service ntp.service network-online.target 
+
+Documentation=man:watcher-decision-engine(1)
+
+[Service]
+User=watcher
+Group=watcher
+Type=notify
+WorkingDirectory=~
+RuntimeDirectory=watcher lock/watcher
+CacheDirectory=watcher
+ExecStart=/etc/init.d/watcher-decision-engine systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+NotifyAccess=all
+
+[Install]
+WantedBy=multi-user.target

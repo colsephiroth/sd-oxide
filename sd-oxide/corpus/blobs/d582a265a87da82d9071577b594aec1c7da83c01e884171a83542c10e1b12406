@@ -1,0 +1,20 @@
+[Unit]
+Description=yggdrasil socket service (%i)
+Documentation=https://github.com/RedHatInsights/yggdrasil
+After=network-online.target
+Requires=network-online.target yggdrasil-bus@%i.service
+
+[Service]
+Type=notify
+User=yggdrasil
+NotifyAccess=main
+WatchdogSec=300
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:abstract=yggd_%i
+ExecStart=/usr/bin/yggd --config /etc/yggdrasil/yggdrasil-%i.toml
+PrivateTmp=true
+StateDirectory=yggdrasil-%i
+ConfigurationDirectory=yggdrasil-%i
+CacheDirectory=yggdrasil-%i
+
+[Install]
+WantedBy=multi-user.target

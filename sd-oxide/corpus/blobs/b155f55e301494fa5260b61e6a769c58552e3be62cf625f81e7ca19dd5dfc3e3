@@ -1,0 +1,21 @@
+[Unit]
+Description=OpenStack Neutron Server
+After=mysql.service postgresql.service rabbitmq-server.service keystone.service remote-fs.target 
+Wants=mysql.service postgresql.service rabbitmq-server.service keystone.service 
+
+Documentation=man:neutron-server(1)
+
+[Service]
+User=neutron
+Group=neutron
+Type=simple
+WorkingDirectory=~
+RuntimeDirectory=neutron lock/neutron
+CacheDirectory=neutron
+ExecStart=/etc/init.d/neutron-server systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

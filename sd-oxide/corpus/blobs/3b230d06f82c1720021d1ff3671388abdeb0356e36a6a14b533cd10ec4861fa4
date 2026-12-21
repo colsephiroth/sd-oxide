@@ -1,0 +1,33 @@
+[Unit]
+Description=CFEngine Enterprise Hub Report Collector
+PartOf=cfengine3.service
+ConditionPathExists=/usr/bin/cf-hub
+ConditionPathExists=/var/cfengine/inputs/promises.cf
+After=syslog.target
+After=network.target
+
+Wants=cf-postgres.service
+After=cf-postgres.service
+
+[Service]
+# added automatically, for details please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+ProtectSystem=full
+ProtectHome=true
+PrivateDevices=true
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+# end of automatic additions 
+Type=simple
+ExecStart=/usr/bin/cf-hub  --no-fork
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+WantedBy=cfengine3.service

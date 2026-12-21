@@ -1,0 +1,13 @@
+[Unit]
+Description=VMA Daemon. Version: 9.2.2-0
+Documentation=man:vma(7) vmad(8)
+After=network.target
+Requires=network.target
+
+[Service]
+Restart=on-failure
+ExecStart=/usr/sbin/vmad --console
+RestartForceExitStatus=1 SIGTERM
+
+[Install]
+WantedBy=multi-user.target

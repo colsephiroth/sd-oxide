@@ -1,0 +1,14 @@
+[Unit]
+Description=Libvirt lxc local read-only socket
+Before=virtlxcd.service
+BindsTo=virtlxcd.socket
+After=virtlxcd.socket
+
+
+[Socket]
+ListenStream=/run/libvirt/virtlxcd-sock-ro
+Service=virtlxcd.service
+SocketMode=0666
+
+[Install]
+WantedBy=sockets.target

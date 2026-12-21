@@ -1,0 +1,12 @@
+[Unit]
+Description=localkdc PAM auth socket
+
+[Socket]
+ListenStream=/run/localkdc/PAM.socket
+RemoveOnStop=true
+SocketMode=0600
+Accept=true
+
+[Install]
+WantedBy=localkdc.service
+

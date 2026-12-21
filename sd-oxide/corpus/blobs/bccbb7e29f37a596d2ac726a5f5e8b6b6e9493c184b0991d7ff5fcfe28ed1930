@@ -1,0 +1,13 @@
+[Unit]
+Description=Umbriel Wayland compositor
+Documentation=https://github.com/noctalia-dev/umbriel
+Wants=graphical-session-pre.target umbriel-session.target
+After=graphical-session-pre.target
+BindsTo=graphical-session.target
+PartOf=umbriel-session.target
+Before=umbriel-session.target graphical-session.target
+
+[Service]
+Type=notify
+Slice=session.slice
+ExecStart=/usr/bin/umbriel

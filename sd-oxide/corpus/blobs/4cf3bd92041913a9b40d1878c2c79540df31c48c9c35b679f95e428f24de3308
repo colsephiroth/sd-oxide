@@ -1,0 +1,10 @@
+[Unit]
+Description=Hardware Platform Interface SNMP subagent
+After=syslog.target
+
+[Service]
+Type=forking
+ExecStart=/usr/bin/hpiSubagent -f
+
+[Install]
+WantedBy=multi-user.target

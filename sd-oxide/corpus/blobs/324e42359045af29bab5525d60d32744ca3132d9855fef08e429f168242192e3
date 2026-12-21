@@ -1,0 +1,14 @@
+[Unit]
+Description=Console server
+Documentation=man:conserver(8)
+
+[Service]
+Type=forking
+PIDFile=/run/conserver/conserver.pid
+User=conservr
+EnvironmentFile=-/etc/conserver/server.conf
+EnvironmentFile=-/etc/conserver/server.local
+ExecStart=/usr/sbin/conserver -d $OPTS
+
+[Install]
+WantedBy=multi-user.target

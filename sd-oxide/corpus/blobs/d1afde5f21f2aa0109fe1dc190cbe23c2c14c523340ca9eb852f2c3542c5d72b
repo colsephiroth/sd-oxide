@@ -1,0 +1,13 @@
+[Unit]
+After=local-fs.target
+ConditionPathExists=/etc/confidential-data-hub.conf
+Description=Confidential Data Hub (ttRPC)
+[Service]
+Environment=GRPC_CDH_OPTIONS="-c /etc/confidential-data-hub.conf"
+Environment=OPENSSL_CONF=/etc/ssl/openssl.cnf
+ExecStart=/usr/libexec/guest-components/ttrpc-cdh 
+RemainAfterExit=true
+User=coco_cdh
+WorkingDirectory=~
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,3 @@
+[Unit]
+After=nvidia-gpu-reset.target
+Wants=nvidia-gpu-reset.target

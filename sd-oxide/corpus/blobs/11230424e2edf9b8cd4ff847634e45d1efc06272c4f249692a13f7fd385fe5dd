@@ -1,0 +1,6 @@
+[Unit]
+Description=Racoon2
+
+[Service]
+Type=forking
+ExecStart=/usr/sbin/racoon2

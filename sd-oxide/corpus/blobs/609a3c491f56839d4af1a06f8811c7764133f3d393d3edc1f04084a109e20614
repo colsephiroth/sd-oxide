@@ -1,0 +1,21 @@
+[Unit]
+Description=Fuel-Agent fix configs on startup
+After=ntp.service 
+Before=mcollective.service 
+
+[Service]
+User=root
+Group=root
+Type=oneshot
+WorkingDirectory=/var/lib/whateveridontcare
+PermissionsStartOnly=true
+ExecStartPre=/bin/mkdir -p /var/lock/whateveridontcare /var/log/whateveridontcare /var/lib/whateveridontcare
+ExecStartPre=/bin/chown root:root /var/lock/whateveridontcare /var/log/whateveridontcare /var/lib/whateveridontcare
+ExecStart=/etc/init.d/fuel-agent systemd-start
+Restart=no
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
+

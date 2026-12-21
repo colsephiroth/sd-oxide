@@ -1,0 +1,16 @@
+[Unit]
+Description=Laniakea Job Server
+Requires=postgresql.service
+After=network.target
+ConditionPathExists=/etc/laniakea/base-config.toml
+
+[Service]
+Type=notify
+Restart=on-failure
+ProtectSystem=full
+User=_lklighthouse
+Group=_lklighthouse
+ExecStart=/usr/lib/laniakea/lighthouse/lighthouse-server
+
+[Install]
+WantedBy=multi-user.target

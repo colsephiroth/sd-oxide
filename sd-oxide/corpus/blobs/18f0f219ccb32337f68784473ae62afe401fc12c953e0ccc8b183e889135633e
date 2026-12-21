@@ -1,0 +1,12 @@
+[Unit]
+Description=Cobbler Helper Daemon
+After=network.target keystone.target
+
+[Service]
+ExecStart=/usr/bin/cobblerd -F
+ExecStartPost=-/usr/bin/touch /usr/share/cobbler/web/cobbler.wsgi
+PrivateTmp=yes
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

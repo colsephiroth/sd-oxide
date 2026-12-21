@@ -1,0 +1,26 @@
+[Unit]
+Description=rebuilderd: independent binary package verification system
+
+[Service]
+User=rebuilderd
+Environment="REBUILDERD_COOKIE_PATH=/var/lib/rebuilderd/auth-cookie"
+ExecStart=/usr/bin/rebuilderd -c /etc/rebuilderd.conf
+
+WorkingDirectory=/var/lib/rebuilderd
+ReadWritePaths=/var/lib/rebuilderd
+
+CapabilityBoundingSet=
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectSystem=strict
+RestrictSUIDSGID=yes
+
+Restart=always
+RestartSec=0
+
+[Install]
+WantedBy=multi-user.target

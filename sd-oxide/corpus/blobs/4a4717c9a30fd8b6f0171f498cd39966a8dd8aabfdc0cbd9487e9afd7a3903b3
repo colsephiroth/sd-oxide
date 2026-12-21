@@ -1,0 +1,13 @@
+[Unit]
+Description=HylaFAX faxgetty %I
+BindsTo=dev-%i.device
+After=dev-%i.device
+
+[Service]
+ExecStart=/usr/sbin/faxgetty %i
+BindPaths=/etc/hylafax:/var/spool/hylafax/etc
+WorkingDirectory=/var/spool/hylafax
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

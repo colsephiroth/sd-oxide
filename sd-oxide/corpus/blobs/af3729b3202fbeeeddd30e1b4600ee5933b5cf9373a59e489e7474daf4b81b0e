@@ -1,0 +1,23 @@
+[Unit]
+Description=Ryu controller
+
+
+
+
+[Service]
+User=ryu
+Group=ryu
+Type=simple
+WorkingDirectory=/var/lib/ryu
+PermissionsStartOnly=true
+ExecStartPre=/bin/mkdir -p /var/lock/ryu /var/log/ryu /var/lib/ryu
+ExecStartPre=/bin/chown ryu:ryu /var/lock/ryu /var/lib/ryu
+ExecStartPre=/bin/chown ryu:adm /var/log/ryu
+ExecStart=/etc/init.d/ryu systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
+

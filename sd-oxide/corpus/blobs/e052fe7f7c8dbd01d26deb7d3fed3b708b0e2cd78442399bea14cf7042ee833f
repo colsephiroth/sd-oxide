@@ -1,0 +1,14 @@
+[Unit]
+Description=Labgrid Coordinator
+After=network.target
+
+[Service]
+Environment="PYTHONUNBUFFERED=1"
+ExecStart=/usr/bin/labgrid-coordinator
+Restart=on-failure
+DynamicUser=yes
+StateDirectory=labgrid-coordinator
+WorkingDirectory=%S/labgrid-coordinator
+
+[Install]
+WantedBy=multi-user.target

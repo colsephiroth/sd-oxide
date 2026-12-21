@@ -1,0 +1,16 @@
+[Unit]
+Description=Koji vm build server
+Documentation=https://koji.readthedocs.io/en/latest/server_howto.html
+
+After=network.target
+
+[Service]
+ExecStart=/usr/sbin/kojivmd \
+       --fg \
+       --force-lock \
+       --verbose
+Restart=on-failure
+RestartSec=60s
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,8 @@
+[Unit]
+Description=OpenPTS Collector Daemon
+After=syslog.target
+
+[Service]
+Type=simple
+PIDFile=/var/run/ptscd.pid
+ExecStart=/usr/sbin/ptsc

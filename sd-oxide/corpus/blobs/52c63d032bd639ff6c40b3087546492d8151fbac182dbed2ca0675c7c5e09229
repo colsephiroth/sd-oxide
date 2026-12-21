@@ -1,0 +1,18 @@
+[Unit]
+Description=OpenConnect SSL VPN server
+Documentation=man:ocserv(8)
+After=network-online.target
+Requires=ocserv.socket
+
+[Service]
+ExecStartPre=/usr/sbin/ocserv-forwarding --enable
+ExecStopPost=/usr/sbin/ocserv-forwarding --disable
+PrivateTmp=true
+PIDFile=/run/ocserv.pid
+Type=simple
+ExecStart=/usr/sbin/ocserv --log-stderr --foreground --pid-file /run/ocserv.pid --config /etc/ocserv/ocserv.conf
+ExecReload=/bin/kill -HUP $MAINPID
+
+[Install]
+WantedBy=multi-user.target
+Also=ocserv.socket

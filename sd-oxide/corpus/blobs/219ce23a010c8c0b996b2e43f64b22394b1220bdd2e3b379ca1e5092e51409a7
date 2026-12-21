@@ -1,0 +1,10 @@
+[Unit]
+Description=legiond daemon
+Documentation=man:legiond(1)
+
+[Service]
+ExecStart=/usr/bin/legiond
+ExecReload=/usr/bin/legiond-ctl reload
+
+[Install]
+WantedBy=multi-user.target

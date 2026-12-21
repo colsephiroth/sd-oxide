@@ -1,0 +1,20 @@
+[Unit]
+Description=LXC Container Initialization and Autoboot Code
+After=network.target lxc-net.service remote-fs.target
+Wants=lxc-net.service
+Documentation=man:lxc-autostart man:lxc
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=/usr/lib/lxc/lxc-apparmor-load
+ExecStart=/usr/lib/lxc/lxc-containers start
+ExecStop=/usr/lib/lxc/lxc-containers stop
+ExecReload=/usr/lib/lxc/lxc-apparmor-load
+# Environment=BOOTUP=serial
+# Environment=CONSOLETYPE=serial
+StateDirectory=lxc
+Delegate=yes
+
+[Install]
+WantedBy=multi-user.target

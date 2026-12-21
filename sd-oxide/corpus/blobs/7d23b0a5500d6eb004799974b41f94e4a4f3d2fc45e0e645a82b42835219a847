@@ -1,0 +1,24 @@
+[Unit]
+Description=Docker Socket for the API
+# We use BindsTo in order to make sure that you cannot use socket-activation
+# with Docker (Docker must always start at boot if enabled, otherwise
+# containers will not run until some administrator interacts with Docker).
+BindsTo=docker.service
+
+[Socket]
+# This socket unit only exists so that docker.socket can be managed with
+# systemctl (bsc#1210141). Docker is never socket-activated (see BindsTo
+# above) and dockerd binds /run/docker.sock itself, unlinking whatever is
+# there first. If systemd listened on /run/docker.sock too, clients that
+# connected before dockerd rebound the socket would be queued on the
+# abandoned systemd listener and hang forever (bsc#1288102). So listen on a
+# path that nothing connects to, and let /run/docker.sock only ever be
+# dockerd's own socket.
+ListenStream=/run/docker-dummy.sock
+SocketMode=0660
+SocketUser=root
+SocketGroup=docker
+
+[Install]
+WantedBy=sockets.target
+

@@ -1,0 +1,15 @@
+[Unit]
+Description=Performance Metrics Daemon Manager
+Documentation=man:pmmgr(8)
+Wants=avahi-daemon.service
+After=network-online.target avahi-daemon.service pmcd.service
+
+[Service]
+Type=forking
+Restart=always
+ExecStart=/etc/init.d/pmmgr start
+ExecStop=/etc/init.d/pmmgr stop
+PIDFile=/var/run/pcp/pmmgr.pid
+
+[Install]
+WantedBy=multi-user.target

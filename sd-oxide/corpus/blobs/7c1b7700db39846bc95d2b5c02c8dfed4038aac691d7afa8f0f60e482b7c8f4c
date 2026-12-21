@@ -1,0 +1,9 @@
+[Unit]
+Description=flatpak system helper
+
+[Service]
+BusName=org.freedesktop.Flatpak.SystemHelper
+Environment=XDG_DATA_DIRS=/nix/store/xpl9ldpj8hi6sndfmghv32syj232zh1c-flatpak-1.18.6/var/lib/flatpak/exports/share/:/usr/local/share/:/usr/share/
+ExecStart=/nix/store/xpl9ldpj8hi6sndfmghv32syj232zh1c-flatpak-1.18.6/libexec/flatpak-system-helper
+Type=dbus
+IOSchedulingClass=idle

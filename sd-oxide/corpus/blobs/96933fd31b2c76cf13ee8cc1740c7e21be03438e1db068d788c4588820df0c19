@@ -1,0 +1,7 @@
+[Service]
+Type=simple
+ExecStart=/usr/bin/illum-d
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

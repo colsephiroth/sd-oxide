@@ -1,0 +1,32 @@
+# This is an example of a systemD config file for vip-manager.
+# You can copy it to "/etc/systemd/system/vip-manager.service", adjust as necessary and then call
+# systemctl daemon-reload && systemctl start vip-manager && systemctl enable vip-manager
+# to start and also enable auto-start after reboot.
+
+[Unit]
+Description=Manages Virtual IP for Patroni
+# After= alone does not pull the target in, so without the Wants= the ordering
+# has no effect on most systems and vip-manager may start before the interface
+# it is supposed to configure exists
+Wants=network-online.target
+After=network-online.target
+Before=patroni.service
+
+[Service]
+Type=simple
+
+EnvironmentFile=-/etc/default/vip-manager
+ExecStart=/usr/bin/vip-manager --ip="${VIP_IP}" --interface="${VIP_IFACE}" --trigger-key="${VIP_KEY}" --trigger-value="${VIP_HOST}" --dcs-type="${VIP_TYPE}" --dcs-endpoints="${VIP_ENDPOINT}" --netmask="${VIP_MASK}"
+
+# On SIGTERM vip-manager removes the virtual IP before it exits. It cancels a
+# running `ip addr` command, waits up to 10 seconds for it to stop and then
+# gives `ip addr delete` up to 10 more seconds. A SIGKILL before that would
+# leave the address assigned to this machine, so keep this above 20 seconds.
+# With manager-type=hetzner nothing is removed: the failover IP keeps pointing
+# at this host until another node claims it.
+TimeoutStopSec=30
+
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

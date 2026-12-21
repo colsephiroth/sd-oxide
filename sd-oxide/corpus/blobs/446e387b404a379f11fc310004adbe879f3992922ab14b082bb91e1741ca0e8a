@@ -1,0 +1,11 @@
+[Unit]
+Description=Re-run Legion sound setup after waking from sleep
+Documentation=man:lenovolegionlinux-speaker-init(1)
+After=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/lenovolegionlinux-speaker-init
+
+[Install]
+WantedBy=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target

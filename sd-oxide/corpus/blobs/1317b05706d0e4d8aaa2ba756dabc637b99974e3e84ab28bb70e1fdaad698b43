@@ -1,0 +1,18 @@
+#  This file is part of debspawn.
+#
+# Debspawn is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Lesser General Public License as published by
+# the Free Software Foundation, either version 3 of the license, or
+# (at your option) any later version.
+
+[Unit]
+Description=Clear debspawn caches
+Wants=debspawn-clear-caches.timer
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/debspawn maintain --clear-caches
+
+PrivateTmp=true
+PrivateDevices=true
+PrivateNetwork=true

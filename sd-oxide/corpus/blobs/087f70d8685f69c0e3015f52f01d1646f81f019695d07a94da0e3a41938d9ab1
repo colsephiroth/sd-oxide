@@ -1,0 +1,12 @@
+[Unit]
+Description=SPF Milter Python
+Documentation=man:spfmilter(1)
+After=network.target
+
+[Service]
+Type=simple
+PIDFile=/var/run/spf-milter-python/spfmilter.pid
+ExecStart=/usr/bin/spfmilter
+
+[Install]
+WantedBy=multi-user.target

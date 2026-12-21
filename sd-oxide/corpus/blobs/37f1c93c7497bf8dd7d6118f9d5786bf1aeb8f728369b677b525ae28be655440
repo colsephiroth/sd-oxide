@@ -1,0 +1,23 @@
+[Unit]
+Description=OpenStack Barbican Keystone Event Listener
+After=postgresql.service mysql.service keystone.service rabbitmq-server.service ntp.service 
+
+
+
+[Service]
+User=barbican
+Group=barbican
+Type=simple
+WorkingDirectory=/var/lib/barbican
+PermissionsStartOnly=true
+ExecStartPre=/bin/mkdir -p /var/lock/barbican /var/log/barbican /var/lib/barbican
+ExecStartPre=/bin/chown barbican:barbican /var/lock/barbican /var/lib/barbican
+ExecStartPre=/bin/chown barbican:adm /var/log/barbican
+ExecStart=/etc/init.d/barbican-keystone-listener systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
+

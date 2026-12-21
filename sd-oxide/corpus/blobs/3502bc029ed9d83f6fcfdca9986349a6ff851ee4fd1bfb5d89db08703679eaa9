@@ -1,0 +1,20 @@
+[Unit]
+
+[Service]
+Environment="IPFS_PATH=/var/lib/ipfs"
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/run/wrappers/bin:/nix/store/h9sswizn886hkgs28ckg8dw3j705cv5k-kubo-0.43.1/bin:/nix/store/5s27mf08y494w439hp932gppz23bgk0q-kubo-fs-repo-migrations-16.1.0.1/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/run/wrappers/sbin:/nix/store/h9sswizn886hkgs28ckg8dw3j705cv5k-kubo-0.43.1/sbin:/nix/store/5s27mf08y494w439hp932gppz23bgk0q-kubo-fs-repo-migrations-16.1.0.1/sbin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+ExecStart=
+ExecStart=/nix/store/h9sswizn886hkgs28ckg8dw3j705cv5k-kubo-0.43.1/bin/ipfs daemon 
+ExecStartPre=/nix/store/hk3zxw9y9vazlfwfz74pqi3nhfj3glqs-unit-script-ipfs-pre-start/bin/ipfs-pre-start
+Group=ipfs
+ReadWritePaths=
+ReadWritePaths=/var/lib/ipfs
+Sockets=ipfs-gateway.socket
+Sockets=ipfs-api.socket
+StateDirectory=
+User=ipfs
+
+[Install]
+WantedBy=default.target

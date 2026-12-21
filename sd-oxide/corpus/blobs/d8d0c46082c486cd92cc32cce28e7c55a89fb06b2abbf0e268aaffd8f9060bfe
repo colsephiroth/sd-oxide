@@ -1,0 +1,6 @@
+[Unit]
+Description=Crypto Bone fetchmail service
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/cryptobone/cron.fetchmail

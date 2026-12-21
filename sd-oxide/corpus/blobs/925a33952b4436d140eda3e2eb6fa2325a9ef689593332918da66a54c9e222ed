@@ -1,0 +1,14 @@
+[Unit]
+Before=ovsdb.service
+Description=Open_vSwitch Database Socket
+
+[Socket]
+ListenStream=/run/openvswitch/db.sock
+Service=ovsdb.service
+SocketMode=0770
+
+
+
+
+[Install]
+WantedBy=sockets.target

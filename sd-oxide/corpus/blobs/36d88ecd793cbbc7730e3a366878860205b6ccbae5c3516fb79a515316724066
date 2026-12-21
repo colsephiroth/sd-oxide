@@ -1,0 +1,16 @@
+[Unit]
+Description=FluidSynth Daemon
+Documentation=man:fluidsynth(1)
+After=sound.target
+
+[Service]
+ProtectSystem=full
+Type=notify
+NotifyAccess=main
+EnvironmentFile=/etc/conf.d/fluidsynth
+EnvironmentFile=-%h/.config/fluidsynth
+ExecStart=/usr/bin/fluidsynth -is $OTHER_OPTS $SOUND_FONT
+
+[Install]
+WantedBy=default.target
+

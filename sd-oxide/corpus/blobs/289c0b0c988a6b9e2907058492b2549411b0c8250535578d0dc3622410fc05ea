@@ -1,0 +1,11 @@
+[Unit]
+After=phpfpm-cloudlog.service
+PartOf=cloudlog-update-wwff.service
+
+[Timer]
+OnCalendar=monthly
+Persistent=true
+
+
+[Install]
+WantedBy=timers.target

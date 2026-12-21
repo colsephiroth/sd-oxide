@@ -1,0 +1,14 @@
+[Unit]
+Description=Daemon for creating an index of a container registry
+After=network.target
+Documentation=https://pagure.io/regindexer/
+
+[Service]
+ExecStart=/usr/bin/regindexer-daemon
+Type=simple
+User=regindexer
+Group=regindexer
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

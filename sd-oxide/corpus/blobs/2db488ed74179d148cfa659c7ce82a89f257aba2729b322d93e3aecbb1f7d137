@@ -1,0 +1,20 @@
+[Unit]
+Documentation=man:vtllibrary(1) man:vtlcmd(1)
+Description=Robot Library Daemon for Virtual Tape & Robot Library
+Before=mhvtl.target
+Requires=mhvtl-load-modules.service
+After=mhvtl-load-modules.service
+PartOf=mhvtl.target
+
+[Service]
+Type=simple
+Environment=VERBOSE=0
+Environment=DAEMON_DEBUG=
+EnvironmentFile=-/etc/mhvtl/mhvtl.conf
+ExecStart=/usr/bin/vtllibrary -F -q%i -v${VERBOSE} ${DAEMON_DEBUG}
+ExecStop=/usr/bin/vtlcmd %i exit
+KillMode=none
+ExecReload=/usr/bin/kill -HUP $MAINPID
+
+[Install]
+WantedBy=mhvtl.target

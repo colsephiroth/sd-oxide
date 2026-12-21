@@ -1,0 +1,59 @@
+[Unit]
+After=hydra-init.service network.target
+Description=Hydra queue runner
+Requires=hydra-init.service nix-daemon.socket hydra-queue-runner-rest.socket hydra-queue-runner-grpc.socket
+X-Reload-Triggers=/nix/store/4vlds709fq2c0hr19938lq0qz49qbgg8-X-Reload-Triggers-hydra-queue-runner
+
+[Service]
+Environment="HOME=/run/hydra-queue-runner"
+Environment="HYDRA_PROGRAM_NIX=/nix/store/p07jmsy872xlppipmmbr85aayc51rani-nix-2.35.6/bin/nix"
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="NIX_REMOTE=daemon"
+Environment="RUST_BACKTRACE=1"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+CapabilityBoundingSet=
+ExecReload=/nix/store/6ip5xrzh2ssp9l3fzbq5s6186kbsijgb-util-linux-2.42.4-bin/bin/kill -HUP $MAINPID
+ExecStart=/nix/store/xfjqkl60md2andb6i29acl04dffh2pd9-hydra-queue-runner-0-unstable-2026-12-16/bin/hydra-queue-runner --rest-bind - --grpc-bind - --config-path /etc/hydra/queue-runner.toml
+Group=hydra
+LimitNOFILE=65536
+LockPersonality=true
+ManagedOOMPreference=avoid
+MemoryDenyWriteExecute=true
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateMounts=true
+PrivateTmp=true
+PrivateUsers=true
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHome=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectSystem=strict
+ReadOnlyPaths=/nix/
+ReadWritePaths=/nix/var/nix/gcroots/
+ReadWritePaths=/nix/var/nix/daemon-socket/socket
+ReadWritePaths=/var/lib/hydra/build-logs/
+ReadWritePaths=/var/lib/hydra/queue-runner/
+ReadWritePaths=/run/postgresql/.s.PGSQL.5432
+RemoveIPC=true
+Restart=always
+RestartSec=5s
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RuntimeDirectory=hydra-queue-runner
+Slice=system-hydra.slice
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallFilter=~@resources
+Type=notify
+UMask=0022
+User=hydra-queue-runner
+WorkingDirectory=/var/lib/hydra/queue-runner
+
+[Install]
+WantedBy=multi-user.target

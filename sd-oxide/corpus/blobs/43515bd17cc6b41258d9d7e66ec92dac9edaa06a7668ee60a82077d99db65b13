@@ -1,0 +1,19 @@
+[Unit]
+Description=OpenStack Freezer Service API (freezer-api)
+After=postgresql.service mysql.service keystone.service ntp.service rabbitmq-server.service network-online.target local-fs.target remote-fs.target 
+Wants=network-online.target 
+
+[Service]
+User=freezer
+Group=freezer
+Type=simple
+WorkingDirectory=~
+RuntimeDirectory=freezer lock/freezer
+CacheDirectory=freezer
+ExecStart=/etc/init.d/freezer-api systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

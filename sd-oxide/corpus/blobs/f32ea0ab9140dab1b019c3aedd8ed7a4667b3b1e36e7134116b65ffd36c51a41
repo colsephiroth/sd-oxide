@@ -1,0 +1,16 @@
+[Unit]
+ConditionUser=!root
+Conflicts=monado-dev.service
+Description=Monado XR service module connection socket
+X-Restart-Triggers=/nix/store/1crmiz0a0y0663682lgahnbh3ivc7f83-X-Restart-Triggers-monado
+
+[Socket]
+FlushPending=true
+ListenStream=%t/monado_comp_ipc
+RemoveOnStop=true
+
+
+
+
+[Install]
+WantedBy=sockets.target

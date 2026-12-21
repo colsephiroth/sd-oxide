@@ -1,0 +1,10 @@
+[Unit]
+Description=Docker hostnic plugin for Trove
+Before=docker.service
+After=network.target docker-hostnic.socket
+Requires=docker-hostnic.socket docker.service
+
+[Service]
+User=root
+Group=root
+ExecStart=/usr/bin/trove-docker-plugin

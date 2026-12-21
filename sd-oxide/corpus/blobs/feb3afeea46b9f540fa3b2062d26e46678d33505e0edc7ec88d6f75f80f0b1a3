@@ -1,0 +1,14 @@
+[Unit]
+Description=Mpdscribble
+After=mpd.service network.target
+Requires=mpd.service
+
+[Service]
+Type=simple
+User=mpdscribble
+Group=mpdscribble
+PIDFile=/var/run/mpdscribble/mpdscribble.pid
+ExecStart=/usr/bin/mpdscribble --no-daemon --pidfile /var/run/mpdscribble/mpdscribble.pid
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,17 @@
+[Unit]
+Description=UPnP MediaServer
+After=NetworkManager-wait-online.service network.target
+
+[Service]
+Type=forking
+EnvironmentFile=/etc/default/mediatomb
+PIDFile=/run/mediatomb.pid
+ExecStartPre=/bin/grep -q MT_USER /etc/default/mediatomb
+ExecStartPre=-/sbin/route add -net 239.0.0.0 netmask 255.0.0.0 $MT_INTERFACE
+ExecStartPre=-/sbin/ifconfig $MT_INTERFACE allmulti
+ExecStart=/usr/bin/mediatomb -d -u $MT_USER -g $MT_GROUP -P /run/mediatomb.pid -l $MT_LOGFILE -m $MT_HOME -f $MT_CFGDIR -p $MT_PORT -e $MT_INTERFACE 
+ExecStopPost=-/sbin/route del -net 239.0.0.0 netmask 255.0.0.0
+ExecStopPost=-/sbin/ifconfig $MT_INTERFACE -allmulti
+
+[Install]
+WantedBy=multi-user.target

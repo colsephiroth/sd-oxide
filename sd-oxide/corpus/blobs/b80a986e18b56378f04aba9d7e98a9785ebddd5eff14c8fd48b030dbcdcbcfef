@@ -1,0 +1,19 @@
+[Unit]
+Description=Xendomains - start and stop guests on boot and shutdown
+Requires=proc-xen.mount xenstored.service
+After=proc-xen.mount xenstored.service xenconsoled.service xen-init-dom0.service
+After=network-online.target
+After=remote-fs.target
+ConditionPathExists=/proc/xen/capabilities
+Conflicts=libvirtd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStartPre=/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin/grep -q control_d /proc/xen/capabilities
+ExecStart=-/nix/store/dcqhjar4vqsjw9z7qcmgjxab61slyjx3-xen-4.22.1/libexec/xen/bin/xendomains start
+ExecStop=/nix/store/dcqhjar4vqsjw9z7qcmgjxab61slyjx3-xen-4.22.1/libexec/xen/bin/xendomains stop
+ExecReload=/nix/store/dcqhjar4vqsjw9z7qcmgjxab61slyjx3-xen-4.22.1/libexec/xen/bin/xendomains restart
+
+[Install]
+WantedBy=multi-user.target

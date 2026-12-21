@@ -1,0 +1,6 @@
+[Unit]
+Description=Hydra CI Server Slice
+Documentation=file:///nix/store/lmw94ckk6hxv6hdf6mfpnfb99jindafm-hydra-0-unstable-2026-12-16/share/doc/hydra/index.html https://nixos.org/hydra/manual/
+
+[Slice]
+

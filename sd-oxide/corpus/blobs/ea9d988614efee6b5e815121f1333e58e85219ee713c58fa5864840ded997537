@@ -1,0 +1,20 @@
+[Unit]
+Description=Internet Key Exchange (IKE) Protocol Daemon for IPsec
+Documentation=man:libreswan(7) man:ipsec(8) man:pluto(8) man:ipsec.conf(5)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=notify
+NotifyAccess=all
+Restart=on-failure
+TimeoutStopSec=90s
+WatchdogSec=200
+ExecStartPre=/usr/bin/ipsec checknss
+ExecStartPre=/usr/bin/ipsec checknflog
+ExecStart=/usr/libexec/ipsec/pluto  --config /etc/ipsec.conf --nofork
+ExecStop=/usr/libexec/ipsec/whack --shutdown
+ExecStopPost=/usr/bin/ipsec stopnflog
+
+[Install]
+WantedBy=multi-user.target

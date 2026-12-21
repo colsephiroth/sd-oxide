@@ -1,0 +1,17 @@
+[Unit]
+After=graphical-session.target
+Description=Self-hosted game stream host for Moonlight
+PartOf=graphical-session.target
+StartLimitBurst=5
+StartLimitIntervalSec=500
+Wants=graphical-session.target
+
+[Service]
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+ExecStart="/nix/store/y8325wqhc851jzrxfsy7xqvcc62av0iy-sunshine-2026.914.233613/bin/sunshine"
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=graphical-session.target

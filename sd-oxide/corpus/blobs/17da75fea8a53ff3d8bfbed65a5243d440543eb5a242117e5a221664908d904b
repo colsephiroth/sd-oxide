@@ -1,0 +1,13 @@
+[Unit]
+Description=Performance Metrics Inference Engine
+Documentation=man:pmie(1)
+After=network-online.target pmcd.service
+
+[Service]
+Type=oneshot
+ExecStart=/etc/init.d/pmie start
+ExecStop=/etc/init.d/pmie stop
+RemainAfterExit=yes 
+
+[Install]
+WantedBy=multi-user.target

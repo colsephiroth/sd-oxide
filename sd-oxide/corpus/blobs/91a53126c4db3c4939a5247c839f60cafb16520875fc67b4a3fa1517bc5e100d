@@ -1,0 +1,15 @@
+[Unit]
+Description=PostSRSd Daemon
+Documentation=man:postsrsd(8)
+
+[Service]
+Type=simple
+Restart=always
+
+ExecStart=/usr/share/postsrsd/postsrsd-systemd-launcher
+
+RuntimeDirectory=postsrsd
+RuntimeDirectoryMode=0750
+
+[Install]
+WantedBy=multi-user.target

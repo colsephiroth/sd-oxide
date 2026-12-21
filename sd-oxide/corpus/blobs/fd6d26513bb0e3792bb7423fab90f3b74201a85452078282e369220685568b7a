@@ -1,0 +1,14 @@
+[Unit]
+Description=systemd-cron weekly script service
+Documentation=man:systemd.cron(7)
+PartOf=cron-weekly.target
+RefuseManualStart=yes
+RefuseManualStop=yes
+ConditionDirectoryNotEmpty=/etc/cron.weekly
+OnFailure=cron-failure@%i.service
+
+[Service]
+Type=oneshot
+IgnoreSIGPIPE=false
+ExecStart=/bin/run-parts --report /etc/cron.weekly
+ExecStartPre=/lib/systemd-cron/boot_delay 10

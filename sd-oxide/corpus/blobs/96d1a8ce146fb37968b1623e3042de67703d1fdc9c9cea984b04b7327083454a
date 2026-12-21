@@ -1,0 +1,12 @@
+[Unit]
+Description=systemd-cron weekly script service
+Documentation=man:systemd.cron(7)
+PartOf=cron-weekly.target
+RefuseManualStart=yes
+RefuseManualStop=yes
+ConditionDirectoryNotEmpty=/etc/cron.weekly
+
+[Service]
+Type=oneshot
+ExecStart=/bin/run-parts --report /etc/cron.weekly
+

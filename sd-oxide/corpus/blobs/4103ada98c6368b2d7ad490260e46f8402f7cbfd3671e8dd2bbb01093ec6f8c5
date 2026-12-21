@@ -1,0 +1,16 @@
+[Unit]
+Description=Reboot Manager
+Documentation=man:rebootmgrd(8) man:rebootmgrctl(1)
+Wants=dbus.service
+After=dbus.service
+After=local-fs.target
+
+[Service]
+Type=dbus
+BusName=org.opensuse.RebootMgr
+ExecStart=/usr/sbin/rebootmgrd
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+

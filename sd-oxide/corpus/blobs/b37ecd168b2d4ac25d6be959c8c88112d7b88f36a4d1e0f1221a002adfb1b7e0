@@ -1,0 +1,23 @@
+[Unit]
+Description=OpenStack Congress Server
+After=postgresql.service mysql.service keystone.service rabbitmq-server.service ntp.service 
+
+
+
+[Service]
+User=congress
+Group=congress
+Type=simple
+WorkingDirectory=/var/lib/congress
+PermissionsStartOnly=true
+ExecStartPre=/bin/mkdir -p /var/lock/congress /var/log/congress /var/lib/congress
+ExecStartPre=/bin/chown congress:congress /var/lock/congress /var/lib/congress
+ExecStartPre=/bin/chown congress:adm /var/log/congress
+ExecStart=/etc/init.d/congress-server systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
+

@@ -1,0 +1,10 @@
+[Unit]
+Description=nvidia-powerd service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/nvidia-powerd
+SuccessExitStatus=1
+
+[Install]
+WantedBy=multi-user.target

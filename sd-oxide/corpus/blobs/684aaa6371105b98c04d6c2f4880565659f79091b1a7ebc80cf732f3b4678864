@@ -1,0 +1,13 @@
+# You should not need to edit this file. Instead, use a drop-in file:
+#   systemctl --user edit himmelblau-compliance-check.service
+
+[Unit]
+Description=Himmelblau Compliance Check
+Documentation=man:aad-tool(1)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/aad-tool compliance-check
+
+[Install]
+WantedBy=default.target

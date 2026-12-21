@@ -1,0 +1,18 @@
+[Unit]
+Description=Ceilometer Alarm Notifier
+After=mongodb.service rabbitmq-server.service 
+
+[Service]
+User=ceilometer
+Group=ceilometer
+WorkingDirectory=/var/lib/ceilometer
+PermissionsStartOnly=true
+ExecStartPre=/bin/mkdir -p /var/lock/ceilometer /var/log/ceilometer /var/lib/ceilometer
+ExecStartPre=/bin/chown ceilometer:ceilometer /var/lock/ceilometer /var/log/ceilometer /var/lib/ceilometer
+ExecStart=/etc/init.d/ceilometer-alarm-notifier systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target
+

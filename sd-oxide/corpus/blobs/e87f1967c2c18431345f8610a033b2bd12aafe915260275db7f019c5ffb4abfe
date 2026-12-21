@@ -1,0 +1,23 @@
+[Unit]
+Description=Simple Bandwidth Scanner
+Documentation=man:sbws(1)
+
+[Service]
+RuntimeDirectory=sbws
+RuntimeDirectoryMode=0700
+Environment="SUPERVISED=1"
+ExecStart=/usr/bin/sbws scanner
+User=sbws
+
+# Hardening, to complete in the future
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=full
+ReadOnlyDirectories=/
+ReadWriteDirectories=-/var/lib/sbws
+ReadWriteDirectories=-/run
+
+[Install]
+WantedBy=multi-user.target

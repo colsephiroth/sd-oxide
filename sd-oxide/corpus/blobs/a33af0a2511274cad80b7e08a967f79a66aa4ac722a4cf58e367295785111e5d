@@ -1,0 +1,10 @@
+[Unit]
+Description=Heimdal Kerberos KDC
+Documentation=man:kdc(8)
+After=network.target
+
+[Service]
+ExecStart=/usr/lib/heimdal-servers/kdc --config-file=/etc/heimdal-kdc/kdc.conf
+
+[Install]
+WantedBy=multi-user.target

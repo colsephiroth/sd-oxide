@@ -1,0 +1,10 @@
+[Unit]
+Description="Produce monthly accounting report"
+Documentation=file:/usr/share/doc/acct/README.Debian
+
+[Service]
+ExecStart=/usr/share/acct/reporting/monthly
+ProtectSystem=full
+ProtectHome=true
+CapabilityBoundingSet=
+NoNewPrivileges=true

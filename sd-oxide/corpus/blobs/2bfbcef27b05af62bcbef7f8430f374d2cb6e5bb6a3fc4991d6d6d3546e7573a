@@ -1,0 +1,13 @@
+[Unit]
+Description=hybrid virtual network scan and config for NetworkManager
+After=NetworkManager.service
+Requisite=NetworkManager.service
+PartOf=NetworkManager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/hcnmgr -s
+
+[Install]
+WantedBy=NetworkManager.service

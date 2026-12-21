@@ -1,0 +1,37 @@
+[Unit]
+Description=Prevent IPv6 WAN /64 ping-pong routing loops on %i
+Documentation=man:wan6-loopguard(8) https://datatracker.ietf.org/doc/html/rfc6164#section-5.1
+After=network.target
+
+[Service]
+Type=simple
+Environment=TYPE=blackhole
+Environment=METRIC=95
+Environment=PROTO=201
+ExecStart=/usr/sbin/wan6-loopguard -i %i -t ${TYPE} -m ${METRIC} -p ${PROTO}
+Restart=always
+RestartSec=2
+RestartPreventExitStatus=2
+DynamicUser=yes
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

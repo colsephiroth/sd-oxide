@@ -1,0 +1,8 @@
+[Unit]
+Description=Dicod dictionary server per-connection daemon
+After=auditd.service
+
+[Service]
+EnvironmentFile=-/etc/default/dicod
+ExecStart=-/usr/bin/dicod --inetd $DAEMON_OPTS
+StandardInput=socket

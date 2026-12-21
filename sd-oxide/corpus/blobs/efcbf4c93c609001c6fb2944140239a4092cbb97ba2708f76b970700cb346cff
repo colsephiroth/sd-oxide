@@ -1,0 +1,7 @@
+[Unit]
+Description=flatpak system helper
+
+[Service]
+BusName=org.freedesktop.Flatpak.SystemHelper
+ExecStart=/usr/lib/flatpak/flatpak-system-helper
+Type=dbus

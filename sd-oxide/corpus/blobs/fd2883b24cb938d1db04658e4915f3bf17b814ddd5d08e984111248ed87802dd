@@ -1,0 +1,10 @@
+[Unit]
+Description=systemd-cron monthly timer
+Documentation=man:systemd.cron(7)
+PartOf=cron.target
+ConditionPathExists=/run/systemd/use_run_parts
+
+[Timer]
+Persistent=true
+OnCalendar=*-*-1 06:52:00
+Unit=cron-monthly.target

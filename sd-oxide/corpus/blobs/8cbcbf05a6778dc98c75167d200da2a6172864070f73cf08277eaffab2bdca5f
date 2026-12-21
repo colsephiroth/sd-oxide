@@ -1,0 +1,13 @@
+
+[Unit]
+Description=Tallow Service
+
+[Service]
+ExecStart=/usr/sbin/tallow
+Restart=always
+RestartSec=3
+Nice=10
+
+[Install]
+WantedBy=network.target
+

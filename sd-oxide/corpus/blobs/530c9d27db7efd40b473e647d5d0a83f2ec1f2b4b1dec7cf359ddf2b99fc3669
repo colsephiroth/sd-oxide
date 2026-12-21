@@ -1,0 +1,12 @@
+[Unit]
+Description=Early OOM Daemon
+Documentation=man:earlyoom(1) https://github.com/rfjakob/earlyoom
+
+[Service]
+EnvironmentFile=-/etc/default/earlyoom
+StandardOutput=null
+StandardError=syslog
+ExecStart=/usr/bin/earlyoom $EARLYOOM_ARGS
+
+[Install]
+WantedBy=multi-user.target

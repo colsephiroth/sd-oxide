@@ -1,0 +1,6 @@
+[Unit]
+Description=Bacula Backup System Slice
+Documentation=man:bacula(8) https://www.bacula.org/
+
+[Slice]
+

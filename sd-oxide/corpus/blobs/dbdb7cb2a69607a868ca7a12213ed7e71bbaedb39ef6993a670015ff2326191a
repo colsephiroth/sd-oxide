@@ -1,0 +1,11 @@
+[Unit]
+Description=Schedule full repairs on Cassandra
+
+[Timer]
+OnBootSec=3w
+OnUnitActiveSec=3w
+Persistent=true
+
+
+[Install]
+WantedBy=timers.target

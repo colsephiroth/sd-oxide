@@ -1,0 +1,2 @@
+[Service]
+ExecStartPre=/usr/bin/sh -c 'grep -q -w "^SystemGroup" /etc/cups/cups-files.conf || printf "# automatically added by kalpa-cups.conf\nSystemGroup wheel root\n" >> /etc/cups/cups-files.conf'

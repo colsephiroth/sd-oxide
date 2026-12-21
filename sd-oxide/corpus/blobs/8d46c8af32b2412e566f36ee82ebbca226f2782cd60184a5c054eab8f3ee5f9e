@@ -1,0 +1,6 @@
+[Unit]
+Description=Crypto Bone fetch service
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/cryptobone/systemd.fetch

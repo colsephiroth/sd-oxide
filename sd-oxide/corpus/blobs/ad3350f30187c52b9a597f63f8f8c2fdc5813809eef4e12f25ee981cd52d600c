@@ -1,0 +1,17 @@
+[Unit]
+Documentation=man:solid-pop3d(8)
+Description=Solid POP3 Server
+After=network.target remote-fs.target
+Before=multi-user.target
+ConditionPathExists=/usr/sbin/solid-pop3d
+
+[Service]
+Type=forking
+EnvironmentFile=-/etc/default/solid-pop3d
+# Only start if RUN_MODE is not inetd
+ExecCondition=/bin/sh -c '[ "$RUN_MODE" != "inetd" ]'
+ExecStart=/usr/sbin/solid-pop3d $OPTS
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

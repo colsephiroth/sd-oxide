@@ -1,0 +1,13 @@
+[Unit]
+Description=Hyper-V key-value pair (KVP) daemon
+ConditionVirtualization=microsoft
+ConditionPathExists=/dev/vmbus/hv_kvp
+
+[Service]
+ExecStart=/nix/store/canwly0dsd2rvv1v8cm2604zxbdifxcl-hyperv-daemons-bin-6.18.69/bin/hv_kvp_daemon -n
+Restart=on-failure
+PrivateTmp=true
+Slice=hyperv.slice
+
+[Install]
+WantedBy=hyperv-daemons.target

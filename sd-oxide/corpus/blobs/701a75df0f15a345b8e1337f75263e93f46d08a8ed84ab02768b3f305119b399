@@ -1,0 +1,15 @@
+[Unit]
+Description=YADIFA Domain Name Server
+Documentation=man:yadifa(8)
+After=network.target
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/yadifa
+PIDFile=/run/yadifa/yadifad.pid
+ExecStart=/usr/sbin/yadifad -c $YADIFA_CONF
+ExecReload=/bin/kill -HUP $MAINPID
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

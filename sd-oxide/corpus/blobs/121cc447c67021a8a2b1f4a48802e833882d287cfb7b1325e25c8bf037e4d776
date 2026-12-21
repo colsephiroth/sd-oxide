@@ -1,0 +1,21 @@
+[Unit]
+Description=MooseFS GUI server
+Documentation=man:mfsgui
+After=network.target
+
+[Service]
+Environment=CFGFILE=/etc/mfs/mfsgui.cfg
+EnvironmentFile=-/etc/default/%p
+ExecStart=/usr/sbin/mfsgui -f -c $CFGFILE $DAEMON_OPTS start
+ExecReload=/usr/sbin/mfsgui -f -c $CFGFILE $DAEMON_OPTS reload
+Restart=on-abort
+User=mfs
+
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectKernelTunables=true
+
+[Install]
+WantedBy=multi-user.target

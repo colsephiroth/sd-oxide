@@ -1,0 +1,12 @@
+[Unit]
+Description=systemd-cron monthly script service
+Documentation=man:systemd.cron(7)
+PartOf=cron-monthly.target
+RefuseManualStart=yes
+RefuseManualStop=yes
+ConditionDirectoryNotEmpty=/etc/cron.monthly
+
+[Service]
+Type=oneshot
+ExecStart=/bin/run-parts --report /etc/cron.monthly
+

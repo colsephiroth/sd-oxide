@@ -1,0 +1,5 @@
+[Unit]
+Description=systemd-cron daily target
+Documentation=man:systemd.cron(7)
+Requires=cron-daily.service
+StopWhenUnneeded=yes

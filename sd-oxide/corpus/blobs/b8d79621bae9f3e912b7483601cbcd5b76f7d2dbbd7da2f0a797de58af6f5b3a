@@ -1,0 +1,13 @@
+[Unit]
+Description=Application firewall OpenSnitch
+Documentation=https://github.com/evilsocket/opensnitch/wiki
+
+[Service]
+Type=simple
+ExecStart=/nix/store/s31n30diwxxlcy8sxr9x2mx3a5h8rnzs-opensnitch-1.8.0/bin/opensnitchd
+Restart=always
+RestartSec=30
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

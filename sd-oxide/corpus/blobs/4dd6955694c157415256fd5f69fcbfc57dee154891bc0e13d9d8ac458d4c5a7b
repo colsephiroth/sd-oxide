@@ -1,0 +1,15 @@
+[Unit]
+Description=Renew ACME Certificate for nixos
+X-OnlyManualStart=true
+
+[Timer]
+AccuracySec=86400s
+FixedRandomDelay=true
+OnCalendar=daily
+Persistent=yes
+RandomizedDelaySec=24h
+Unit=acme-order-renew-nixos.service
+
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,33 @@
+[Unit]
+Description=CFEngine Enterprise Webserver
+After=syslog.target
+Wants=cf-postgres.service
+After=cf-postgres.service
+ConditionPathExists=/var/cfengine/httpd/bin/apachectl
+PartOf=cfengine3.service
+
+[Service]
+# added automatically, for details please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+ProtectSystem=full
+ProtectHome=true
+PrivateDevices=true
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+# end of automatic additions 
+Type=forking
+ExecStart=/var/cfengine/httpd/bin/apachectl start
+ExecStop=/var/cfengine/httpd/bin/apachectl stop
+PIDFile=/var/cfengine/httpd/httpd.pid
+Restart=always
+RestartSec=10
+UMask=0177
+
+[Install]
+WantedBy=multi-user.target
+WantedBy=cfengine3.service

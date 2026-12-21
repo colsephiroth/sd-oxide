@@ -1,0 +1,24 @@
+[Unit]
+Description=OpenShell Gateway (user)
+Documentation=https://github.com/ai-openshell/openshell
+After=podman.socket
+Wants=podman.socket
+
+[Service]
+Type=exec
+ExecStartPre=/usr/libexec/openshell/openshell-gateway-migrate-config %E/openshell/gateway.toml /usr/share/openshell-gateway/gateway.toml.default /usr/share/openshell-gateway/gateway.toml.default.v1
+ExecStartPre=/usr/bin/openshell-gateway config preflight
+Environment=OPENSHELL_LOCAL_TLS_DIR=%h/.local/state/openshell/tls
+ExecStartPre=/usr/bin/openshell-gateway generate-certs --output-dir ${OPENSHELL_LOCAL_TLS_DIR} --server-san host.openshell.internal
+EnvironmentFile=-%E/openshell/gateway.env
+ExecStart=/usr/bin/openshell-gateway
+StateDirectory=openshell
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=default.target

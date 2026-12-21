@@ -1,0 +1,23 @@
+[Unit]
+Description=OpenStack Octavia Prometheus Proxy (prometheus-proxy)
+After=postgresql.service mysql.service keystone.service rabbitmq-server.service ntp.service octavia-agent-certs-ramfs.service amphora-netns.service network-online.target local-fs.target remote-fs.target 
+Wants=postgresql.service mysql.service keystone.service rabbitmq-server.service ntp.service octavia-agent-certs-ramfs.service amphora-netns.service network-online.target 
+
+Documentation=man:octavia-prometheus-proxy(1)
+
+[Service]
+User=root
+Group=root
+Type=simple
+WorkingDirectory=~
+RuntimeDirectory=octavia lock/octavia
+CacheDirectory=octavia
+ExecStart=/etc/init.d/octavia-prometheus-proxy systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
+
+Alias=prometheus-proxy.service

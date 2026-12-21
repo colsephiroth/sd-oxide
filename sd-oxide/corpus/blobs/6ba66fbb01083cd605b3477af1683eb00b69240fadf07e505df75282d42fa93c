@@ -1,0 +1,16 @@
+# (C) 2013-2026 by Christian Hesse <mail@eworm.de>
+#                  Markus Weippert <markus@gekmihesg.de>
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+
+[Unit]
+After=avahi-daemon.service
+Requires=avahi-daemon.service
+
+[Service]
+Type=simple
+ExecStart=
+ExecStart=/usr/lib/pacredir/pacserve-announce-avahi

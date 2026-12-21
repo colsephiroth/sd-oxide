@@ -1,0 +1,13 @@
+[Unit]
+Description=Nodepool Service
+After=network.target
+
+[Service]
+Type=simple
+User=nodepool
+Group=nodepool
+SyslogIdentifier=nodepool-launcher
+ExecStart=/usr/bin/nodepool-launcher -d -l /etc/nodepool/launcher-logging.yaml
+
+[Install]
+WantedBy=multi-user.target

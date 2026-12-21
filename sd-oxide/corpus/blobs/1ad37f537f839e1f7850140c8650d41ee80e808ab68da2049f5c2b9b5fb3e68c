@@ -1,0 +1,22 @@
+[Unit]
+Description=Static multicast routing daemon
+Documentation=man:smcroute
+Documentation=file:/usr/share/doc/smcroute/README.md
+Documentation=https://github.com/troglobit/smcroute
+# ConditionPathExists=/etc/smcroute.conf
+After=network-online.target
+Requires=network-online.target
+
+[Service]
+Type=notify
+ExecStart=/usr/sbin/smcrouted -n -s
+NotifyAccess=main
+
+# Hardening settings
+NoNewPrivileges=true
+ProtectControlGroups=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

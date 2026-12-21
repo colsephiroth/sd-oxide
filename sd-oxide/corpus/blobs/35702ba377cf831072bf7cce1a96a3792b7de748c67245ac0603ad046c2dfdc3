@@ -1,0 +1,19 @@
+[Unit]
+Description=OpenStack Congress Server
+After=postgresql.service mysql.service keystone.service rabbitmq-server.service ntp.service network-online.target local-fs.target remote-fs.target 
+Wants=network-online.target 
+
+[Service]
+User=congress
+Group=congress
+Type=simple
+WorkingDirectory=~
+RuntimeDirectory=congress lock/congress
+CacheDirectory=congress
+ExecStart=/etc/init.d/congress-server systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

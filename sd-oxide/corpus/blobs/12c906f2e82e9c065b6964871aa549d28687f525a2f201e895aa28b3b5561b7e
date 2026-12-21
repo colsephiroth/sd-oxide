@@ -1,0 +1,60 @@
+[Unit]
+After=network.target nss-lookup.target
+Before=time-sync.target
+Conflicts=ntpd.service systemd-timesyncd.service
+Description=chrony NTP daemon
+Wants=time-sync.target
+
+[Service]
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/nix/store/vmkyy473959kq2n7a8zxfn91lm8swjv3-chrony-4.9/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/vmkyy473959kq2n7a8zxfn91lm8swjv3-chrony-4.9/sbin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+CapabilityBoundingSet=CAP_CHOWN
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_SETGID
+CapabilityBoundingSet=CAP_SETUID
+CapabilityBoundingSet=CAP_SYS_RESOURCE
+CapabilityBoundingSet=CAP_SYS_TIME
+DeviceAllow=char-pps rw
+DeviceAllow=char-ptp rw
+DeviceAllow=char-rtc rw
+DevicePolicy=closed
+ExecStart=/nix/store/vmkyy473959kq2n7a8zxfn91lm8swjv3-chrony-4.9/bin/chronyd -n -u chrony -f /nix/store/vzz0079iywaskmp4lgrcw6y25m61c96k-chrony.conf -m
+LockPersonality=true
+MemoryDenyWriteExecute=true
+NoNewPrivileges=true
+PrivateDevices=false
+PrivateMounts=true
+PrivateTmp=true
+PrivateUsers=false
+ProcSubset=pid
+ProtectClock=false
+ProtectControlGroups=true
+ProtectHome=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectProc=invisible
+ProtectSystem=full
+ReadWritePaths=/var/lib/chrony
+RemoveIPC=true
+Restart=on-failure
+RestrictAddressFamilies=AF_UNIX
+RestrictAddressFamilies=AF_INET
+RestrictAddressFamilies=AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
+SystemCallFilter=~@cpu-emulation @debug @keyring @mount @obsolete @privileged @resources
+SystemCallFilter=@clock
+SystemCallFilter=@setuid
+SystemCallFilter=capset
+SystemCallFilter=@chown
+Type=notify
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

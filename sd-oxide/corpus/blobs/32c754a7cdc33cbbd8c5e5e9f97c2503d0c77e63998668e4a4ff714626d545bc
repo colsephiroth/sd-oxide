@@ -1,0 +1,9 @@
+# This file is taken from https://github.com/openpubkey/opkssh/blob/main/scripts/install-linux.sh
+[Unit]
+Description=Clean stale opkssh JWKS cache entries
+
+[Service]
+Type=oneshot
+User=opksshuser
+Group=opksshuser
+ExecStart=/usr/bin/opkssh cache clean

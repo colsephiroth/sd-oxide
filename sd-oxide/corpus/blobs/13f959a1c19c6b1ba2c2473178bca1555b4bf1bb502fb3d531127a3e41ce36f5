@@ -1,0 +1,10 @@
+[Unit]
+Description=9P File Server
+
+[Service]
+Type=exec
+ExecStart=/nix/store/2ad8r4n2rif6jvzn5lxp9gd1zckls267-diod-1.1.0/sbin/diod
+ExecReload=kill -HUP $MAINPID
+
+[Install]
+WantedBy=multi-user.target

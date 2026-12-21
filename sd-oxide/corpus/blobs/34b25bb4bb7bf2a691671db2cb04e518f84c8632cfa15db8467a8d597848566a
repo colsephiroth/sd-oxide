@@ -1,0 +1,20 @@
+[Unit]
+Description=Laniakea Web Dashboard
+After=network.target
+ConditionPathExists=/var/lib/laniakea/webdash/config.cfg
+
+[Service]
+Restart=on-failure
+
+#ProtectSystem=full
+#ProtectHome=true
+
+User=lkweb
+Group=www-data
+WorkingDirectory=/usr/lib/laniakea/webdash/
+
+RuntimeDirectory=laniakea-webdash
+ExecStart=/usr/bin/uwsgi --ini lkwebdash.ini
+
+[Install]
+WantedBy=multi-user.target

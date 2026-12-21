@@ -1,0 +1,16 @@
+[Unit]
+Description=WIDE DHCPv6 relay agent
+Documentation=man:dhcp6relay(8)
+ConditionFileIsExecutable=/usr/sbin/dhcp6relay
+After=network.target remote-fs.target
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/wide-dhcpv6-relay
+ExecCondition=/bin/sh -ec '[ -n "$${INTERFACES:-}" ]'
+ExecStart=/usr/libexec/wide-dhcpv6-relay/wide-dhcpv6-relay-systemd-helper
+ExecStopPost=/bin/rm -f /run/dhcp6relay.pid
+TimeoutStopSec=20s
+
+[Install]
+WantedBy=multi-user.target

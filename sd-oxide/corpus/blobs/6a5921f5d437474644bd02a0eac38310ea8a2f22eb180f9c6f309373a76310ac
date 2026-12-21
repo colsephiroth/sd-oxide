@@ -1,0 +1,33 @@
+[Unit]
+Description=PostSRSd Daemon
+Documentation=man:postsrsd(8)
+
+[Service]
+Type=simple
+Restart=always
+
+# Fallback defaults.
+Environment=SRS_FORWARD_PORT=10001
+Environment=SRS_REVERSE_PORT=10002
+Environment=SRS_DOMAIN=localhost.localdomain
+Environment=SRS_SECRET=/etc/postsrsd.secret
+Environment=SRS_SEPARATOR==
+Environment=SRS_HASHLENGTH=4
+Environment=SRS_HASHMIN=4
+Environment=RUN_AS=postsrsd
+Environment=SRS_LISTEN_ADDR=127.0.0.1
+Environment=CHROOT=/var/lib/postsrsd
+Environment=SRS_EXCLUDE_DOMAINS=
+
+# Fill in a default value for SRS_DOMAIN using postconf.
+RuntimeDirectory=postsrsd
+ExecStartPre=/bin/sh -c '{ echo -n SRS_DOMAIN= ; postconf -h mydomain ; } >/run/postsrsd/default'
+EnvironmentFile=-/run/postsrsd/default
+
+# Load the real configuration.
+EnvironmentFile=/etc/default/postsrsd
+
+ExecStart=/usr/sbin/postsrsd -f "${SRS_FORWARD_PORT}" -r "${SRS_REVERSE_PORT}" -d "${SRS_DOMAIN}" -s "${SRS_SECRET}" -a "${SRS_SEPARATOR}" -n "${SRS_HASHLENGTH}" -N "${SRS_HASHMIN}" -u "${RUN_AS}" -l "${SRS_LISTEN_ADDR}" -c "${CHROOT}" "-X${SRS_EXCLUDE_DOMAINS}"
+
+[Install]
+WantedBy=multi-user.target

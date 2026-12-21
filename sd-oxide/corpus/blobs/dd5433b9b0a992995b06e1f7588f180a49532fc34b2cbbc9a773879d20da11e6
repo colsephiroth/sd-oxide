@@ -1,0 +1,10 @@
+[Unit]
+Description=User systemd services for the Unity graphical session
+Requires=graphical-session-pre.target
+# start/tear down graphical-session.target along with the ubuntu session
+BindsTo=graphical-session.target
+# session leader -- if this dies, die along with it
+BindsTo=unity-session.service
+# legacy xdg .desktop autostart
+Requires=xdg-desktop-autostart.target
+Before=xdg-desktop-autostart.target

@@ -1,0 +1,17 @@
+[Unit]
+Description=MooseFS Chunkserver
+Wants=network-online.target
+After=network.target network-online.target
+
+[Service]
+Type=forking
+ExecStart=/usr/bin/mfschunkserver start
+ExecStop=/usr/bin/mfschunkserver stop
+ExecReload=/usr/bin/mfschunkserver reload
+PIDFile=/var/lib/mfs/.mfschunkserver.lock
+TimeoutStopSec=600
+TimeoutStartSec=60
+Restart=on-abnormal
+
+[Install]
+WantedBy=multi-user.target

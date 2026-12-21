@@ -1,0 +1,14 @@
+[Unit]
+Description=Libvirt vbox local socket
+Before=virtvboxd.service
+
+
+[Socket]
+# The directory must match the /etc/libvirt/virtvboxd.conf unix_sock_dir setting
+# when using systemd version < 227
+ListenStream=/run/libvirt/virtvboxd-sock
+Service=virtvboxd.service
+SocketMode=0666
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,13 @@
+[Unit]
+Description=Poll system activity report generation
+Documentation=man:pmlogger_daily_report(1)
+ConditionPathExists=!/etc/cron.d/pcp-pmlogger-daily-report
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/pcp/bin/pmlogger_daily_report -o /var/log/pcp/sa -p
+User=pcp
+
+[Install]
+WantedBy=pmlogger.service
+RequiredBy=pmlogger_daily_report.service

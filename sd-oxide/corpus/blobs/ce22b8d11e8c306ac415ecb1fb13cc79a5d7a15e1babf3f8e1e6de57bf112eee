@@ -1,0 +1,18 @@
+[Unit]
+Description=Performance Metrics Archive Logger
+Documentation=man:pmlogger(1)
+After=network-online.target pmcd.service
+Before=pmlogger_check.timer pmlogger_daily.timer pmlogger_daily-poll.timer
+BindsTo=pmlogger_check.timer pmlogger_daily.timer pmlogger_daily-poll.timer
+
+[Service]
+Type=notify
+NotifyAccess=all
+TimeoutSec=120
+Restart=always
+ExecStart=/etc/init.d/pmlogger start-systemd
+ExecStop=/etc/init.d/pmlogger stop-systemd
+PIDFile=/run/pcp/pmlogger.pid
+
+[Install]
+WantedBy=multi-user.target

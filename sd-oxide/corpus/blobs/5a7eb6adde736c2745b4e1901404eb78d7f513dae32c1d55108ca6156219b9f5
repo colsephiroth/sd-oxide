@@ -1,0 +1,18 @@
+[Unit]
+Description=Lightweight UPnP IGD daemon
+Documentation=man:miniupnpd(8)
+Documentation=http://miniupnp.free.fr/
+After=network.target network-online.target
+Wants=network-online.target
+
+[Service]
+Type=forking
+ExecStartPre=/etc/miniupnpd/iptables_init.sh
+ExecStartPre=/etc/miniupnpd/ip6tables_init.sh
+ExecStart=/usr/sbin/miniupnpd -f /etc/miniupnpd/miniupnpd.conf
+ExecStopPost=/etc/miniupnpd/iptables_removeall.sh
+ExecStopPost=/etc/miniupnpd/ip6tables_removeall.sh
+PIDFile=/run/miniupnpd.pid
+
+[Install]
+WantedBy=multi-user.target

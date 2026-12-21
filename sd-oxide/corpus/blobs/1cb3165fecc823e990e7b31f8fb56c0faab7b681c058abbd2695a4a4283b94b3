@@ -1,0 +1,8 @@
+[Unit]
+Description=Atheme IRC Services
+[Service]
+ExecStart=/usr/sbin/atheme-services -n
+User=atheme
+Group=atheme
+[Install]
+WantedBy=multi-user.target

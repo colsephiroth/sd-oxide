@@ -1,0 +1,21 @@
+[Unit]
+Description=Open-iSCSI
+Documentation=man:iscsid(8) man:iscsiuio(8) man:iscsiadm(8)
+DefaultDependencies=no
+After=network-online.target iscsiuio.service iscsi-init.service
+Requires=iscsid.socket
+After=iscsid.socket
+Before=remote-fs-pre.target
+Wants=remote-fs-pre.target
+Requires=iscsi-init.service
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/sbin/iscsid -f
+KillMode=mixed
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+Also=iscsid.socket

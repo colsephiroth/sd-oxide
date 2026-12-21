@@ -1,0 +1,11 @@
+[Unit]
+Description=Update APT-Xapian-Index
+Documentation=man:update-apt-xapian-index(8)
+
+[Timer]
+OnCalendar=Mon *-*-* 6:15:0
+Persistent=true
+RandomizedDelaySec=1h
+
+[Install]
+WantedBy=timers.target

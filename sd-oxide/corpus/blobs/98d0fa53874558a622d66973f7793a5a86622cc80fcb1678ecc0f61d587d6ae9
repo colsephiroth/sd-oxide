@@ -1,0 +1,9 @@
+[Unit]
+Description=Inhibit idle and sleep for Ubuntu Studio live session
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=exec
+ExecStart=sh -c 'systemd-inhibit --what=idle:sleep:handle-lid-switch --who="Ubuntu Studio Live" --why="Live session" --mode=block sleep infinity'
+Restart=on-failure

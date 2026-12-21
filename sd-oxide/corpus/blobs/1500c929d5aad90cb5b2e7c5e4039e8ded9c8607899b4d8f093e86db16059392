@@ -1,0 +1,6 @@
+[Unit]
+Description=Network UPS Tools (NUT) Slice
+Documentation=https://networkupstools.org/
+
+[Slice]
+

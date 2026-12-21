@@ -1,0 +1,11 @@
+[Unit]
+Description=Remote WHO Daemon
+After=syslog.target network.target
+
+[Service]
+Type=forking
+EnvironmentFile=/etc/default/rwhod
+ExecStart=/usr/sbin/rwhod $RWHOD_OPTIONS
+
+[Install]
+WantedBy=multi-user.target

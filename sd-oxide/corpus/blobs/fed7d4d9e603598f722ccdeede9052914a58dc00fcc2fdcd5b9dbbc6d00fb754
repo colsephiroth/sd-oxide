@@ -1,0 +1,13 @@
+[Unit]
+Description=Hydra queue runner gRPC socket
+
+[Socket]
+FileDescriptorName=grpc
+ListenStream=[::1]:50051
+Service=hydra-queue-runner.service
+
+
+
+
+[Install]
+WantedBy=sockets.target

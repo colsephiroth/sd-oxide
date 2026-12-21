@@ -1,0 +1,5 @@
+[Unit]
+After=network-online.target redis-peering-manager.service
+Description=Target for all Peering Manager services
+Wants=network-online.target
+

@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Koji garbage collection
+Documentation=https://koji.readthedocs.io/en/latest/utils.html
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+
+[Install]
+WantedBy=timers.target

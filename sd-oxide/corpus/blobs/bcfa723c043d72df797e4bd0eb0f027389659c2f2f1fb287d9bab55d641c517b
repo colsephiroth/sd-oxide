@@ -1,0 +1,29 @@
+[Unit]
+Description=Kismet
+ConditionPathExists=/usr/bin/kismet
+After=network.target auditd.service
+
+[Service]
+ProtectSystem=full
+ProtectHome=true
+ProtectControlGroups=true
+
+# The following hardenings break capture plug-ins
+# with elevated filesystem capabilities.
+# ProtectHostname=true
+# ProtectKernelModules=true
+# ProtectKernelLogs=true
+# RestrictRealtime=true
+
+User=kismet
+Group=kismet
+WorkingDirectory=/var/lib/kismet
+Type=simple
+ExecStart=/usr/bin/kismet --no-ncurses-wrapper
+KillMode=process
+TimeoutSec=0
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+

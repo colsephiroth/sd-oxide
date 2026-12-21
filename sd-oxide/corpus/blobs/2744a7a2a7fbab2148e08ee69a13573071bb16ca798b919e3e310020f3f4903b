@@ -1,0 +1,11 @@
+[Unit]
+Description=Virtual machine log manager socket
+Before=libvirtd.service
+
+[Socket]
+ListenStream=/var/run/libvirt/virtlogd-admin-sock
+Service=virtlogd.service
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target

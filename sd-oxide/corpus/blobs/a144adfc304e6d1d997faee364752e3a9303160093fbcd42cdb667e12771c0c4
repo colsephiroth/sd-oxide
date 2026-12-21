@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily atop archive maintenance
+Documentation=man:pcp-atop(1)
+
+[Timer]
+OnCalendar=daily
+
+[Install]
+WantedBy=timers.target

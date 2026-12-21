@@ -1,0 +1,11 @@
+# started via /usr/lib/udev/rules.d/hv_fcopy_daemon.rules
+[Unit]
+Description=Hyper-V host to guest file copy daemon
+ConditionVirtualization=microsoft
+
+[Service]
+ExecStart=/usr/lib/hyper-v/bin/hv_fcopy_daemon --no-daemon
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

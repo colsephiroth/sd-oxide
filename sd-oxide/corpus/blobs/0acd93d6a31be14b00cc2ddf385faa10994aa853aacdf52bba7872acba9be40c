@@ -1,0 +1,14 @@
+# You should not need to edit this file. Instead, use a drop-in file:
+#   systemctl --user edit himmelblau-compliance-check.timer
+
+[Unit]
+Description=Himmelblau Compliance Check Timer
+Documentation=man:aad-tool(1)
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=8h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

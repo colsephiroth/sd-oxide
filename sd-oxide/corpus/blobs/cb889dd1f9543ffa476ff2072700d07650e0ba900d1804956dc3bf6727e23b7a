@@ -1,0 +1,36 @@
+[Unit]
+Description=CFEngine Enterprise SQL Alerts
+After=syslog.target
+ConditionPathExists=/usr/bin/runalerts.php
+ConditionFileIsExecutable=/var/cfengine/httpd/php/bin/php
+
+PartOf=cfengine3.service
+After=cf-postgres.service
+Requires=cf-postgres.service
+
+[Service]
+# added automatically, for details please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+ProtectSystem=full
+ProtectHome=true
+PrivateDevices=true
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+# end of automatic additions 
+# We simply launch this script every 60 seconds to perform alert related checks
+Type=simple
+# The cfapache user must have the rights to write to /var/cfengine/httpd/php/runalerts_*
+User=cfapache
+ExecStart=/var/cfengine/httpd/php/bin/php /var/cfengine/bin/runalerts.php
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+WantedBy=cfengine3.service
+WantedBy=cf-postgres.service

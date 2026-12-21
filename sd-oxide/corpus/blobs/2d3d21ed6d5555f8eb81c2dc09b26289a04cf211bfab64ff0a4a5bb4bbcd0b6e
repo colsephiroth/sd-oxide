@@ -1,0 +1,12 @@
+# Secinfo-xmpp - share security information via xmpp
+[Unit]
+Description=Secinfo-xmpp
+After=network.target
+
+[Service]
+Type=simple
+Restart=always
+ExecStart=/usr/lib/secinfo-xmpp/secinfo-xmpp
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=uptime record daemon
+
+[Service]
+ExecStart=/usr/sbin/uptimed -f
+User=daemon
+
+[Install]
+WantedBy=multi-user.target

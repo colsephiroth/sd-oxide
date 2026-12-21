@@ -1,0 +1,21 @@
+[Unit]
+Description=Fuel master node NAT (masquerading)
+
+
+
+[Service]
+User=root
+Group=root
+Type=oneshot
+WorkingDirectory=/var/lib/nailgun
+PermissionsStartOnly=true
+ExecStartPre=/bin/mkdir -p /var/lock/nailgun /var/log/nailgun /var/lib/nailgun
+ExecStartPre=/bin/chown root:root /var/lock/nailgun /var/log/nailgun /var/lib/nailgun
+ExecStart=/etc/init.d/nailgun-common systemd-start
+Restart=no
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
+

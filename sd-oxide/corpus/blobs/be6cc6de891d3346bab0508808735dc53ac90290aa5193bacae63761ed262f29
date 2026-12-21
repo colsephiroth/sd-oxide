@@ -1,0 +1,12 @@
+[Unit]
+Description=Simple CGI Server
+After=nss-user-lookup.target
+Requires=fcgiwrap.socket
+
+[Service]
+ExecStart=/usr/sbin/fcgiwrap
+User=www-data
+Group=www-data
+
+[Install]
+Also=fcgiwrap.socket

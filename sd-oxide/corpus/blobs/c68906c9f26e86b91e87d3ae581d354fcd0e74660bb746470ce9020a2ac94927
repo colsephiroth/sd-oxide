@@ -1,0 +1,10 @@
+[Unit]
+Description=Video Disk Recorder
+Documentation=man:runvdr.conf(5)
+After=syslog.target network.target lirc.service
+
+[Service]
+ExecStart=/usr/bin/runvdr.extreme
+
+[Install]
+WantedBy=multi-user.target

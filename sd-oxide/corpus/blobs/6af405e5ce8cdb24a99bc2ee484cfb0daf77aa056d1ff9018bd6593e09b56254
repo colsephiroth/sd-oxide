@@ -1,0 +1,13 @@
+[Unit]
+Description=Proxy for Performance Metrics Collector Daemon
+Documentation=man:pmproxy(8)
+After=network-online.target pmcd.service
+
+[Service]
+Type=notify
+NotifyAccess=all
+Restart=always
+ExecStart=/etc/init.d/pmproxy start-systemd
+
+[Install]
+WantedBy=multi-user.target

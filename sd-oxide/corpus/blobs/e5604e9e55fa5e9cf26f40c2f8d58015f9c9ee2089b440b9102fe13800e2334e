@@ -1,0 +1,45 @@
+[Unit]
+After=network.target
+Before=pihole-ftl-setup.service
+Description=Pi-hole FTL
+Wants=pihole-ftl-setup.service
+
+[Service]
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/nix/store/57l3w905s6w1885yq1dv4fl62xawsazg-pihole-6.6/bin"
+Environment="PIHOLE_CONFIG=/nix/store/yyzs8d2viic264l46il7lccwb7iqhjn2-pihole.toml"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_RAW
+AmbientCapabilities=CAP_NET_ADMIN
+AmbientCapabilities=CAP_SYS_NICE
+AmbientCapabilities=CAP_IPC_LOCK
+AmbientCapabilities=CAP_CHOWN
+AmbientCapabilities=CAP_SYS_TIME
+DevicePolicy=closed
+ExecStart=/nix/store/y41sl4a5bnmr72i1kb9b1xkk0fphmigb-pihole-ftl-6.9/bin/pihole-FTL no-daemon
+Group=pihole
+LockPersonality=true
+MemoryDenyWriteExecute=true
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectControlGroups=true
+ProtectHome=read-only
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectSystem=strict
+ReadWritePaths=/etc/pihole
+ReadWritePaths=/var/lib/pihole
+ReadWritePaths=/var/log/pihole
+Restart=on-failure
+RestartSec=1
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+Type=simple
+User=pihole
+
+[Install]
+WantedBy=multi-user.target

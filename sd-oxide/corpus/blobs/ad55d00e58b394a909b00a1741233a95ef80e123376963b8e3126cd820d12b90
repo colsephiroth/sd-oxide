@@ -1,0 +1,18 @@
+[Unit]
+Description=OBS worker for %i
+After=network.target
+
+[Service]
+EnvironmentFile=/etc/default/obsworker
+ExecStartPre=/bin/mkdir -p /var/cache/build/root_%i
+ExecStartPre=/bin/mkdir -p /var/cache/build/state_%i
+ExecStartPre=/bin/chmod 755 /var/cache/build/root_%i
+ExecStartPre=/bin/chmod 755 /var/cache/build/state_%i
+ExecStartPre=/bin/mkdir -p /var/cache/build/boot
+ExecStartPre=/bin/chown obsworker.obsworker /var/cache/build/boot
+ExecStartPre=(cd /var/cache/build/boot && /usr/bin/curl -s "http://$OBS_SERVER:5252/getworkercode" | /bin/cpio --quiet --extract && /bin/ln -s . XML)
+ExecStart=/var/cache/build/boot/bs_worker --hardstatus --root /var/cache/build/root_%i --statedir /var/cache/build/state_%i --id `hostname`:%i --reposerver http://${OBS_REPO_SERVERS} --jobs $OBS_WORKER_JOBS &
+ExecReload=/bin/kill -HUP $MAINPID
+
+[Install]
+WantedBy=multi-user.target

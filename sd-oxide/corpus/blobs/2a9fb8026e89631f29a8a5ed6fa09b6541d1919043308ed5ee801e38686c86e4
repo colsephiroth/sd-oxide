@@ -1,0 +1,11 @@
+[Unit]
+Description=MediaTracker
+After=network.target
+
+[Service]
+User=mediatracker
+ExecStart=npm run start --prefix /usr/share/webapps/MediaTracker
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

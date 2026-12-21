@@ -1,0 +1,10 @@
+[Unit]
+Description=Update the upki cache every 2h
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=2h
+
+
+[Install]
+WantedBy=timers.target

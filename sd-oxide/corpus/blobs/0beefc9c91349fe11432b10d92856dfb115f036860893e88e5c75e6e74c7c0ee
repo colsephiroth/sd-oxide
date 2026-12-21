@@ -1,0 +1,13 @@
+[Unit]
+Description=Hydra WebSocket socket
+
+[Socket]
+FileDescriptorName=ws
+ListenStream=[::1]:9283
+Service=hydra-ws.service
+
+
+
+
+[Install]
+WantedBy=sockets.target

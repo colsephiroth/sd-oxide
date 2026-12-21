@@ -1,0 +1,15 @@
+[Unit]
+Description=FastNetMon - DoS/DDoS analyzer with sflow/netflow/mirror support
+Documentation=man:fastnetmon(1)
+After=network.target remote-fs.target
+ 
+[Service]
+Type=forking
+ExecStart=/usr/sbin/fastnetmon --daemonize
+PIDFile=/run/fastnetmon.pid
+
+#ExecReload=/bin/kill -s HUP $MAINPID
+#ExecStop=/bin/kill -s QUIT $MAINPID
+ 
+[Install]
+WantedBy=multi-user.target

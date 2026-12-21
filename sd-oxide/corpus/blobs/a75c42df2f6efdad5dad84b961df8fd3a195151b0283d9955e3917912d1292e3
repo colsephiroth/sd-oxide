@@ -1,0 +1,22 @@
+[Unit]
+Description=daily AIDE check
+Documentation=file:/usr/share/doc/aide/README.Debian.gz
+Requires=dailyaidecheck-buildcache.service
+After=dailyaidecheck-buildcache.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=no
+Restart=no
+User=_aide
+Group=_aide
+AmbientCapabilities=CAP_DAC_READ_SEARCH CAP_AUDIT_WRITE
+# we need those to see the "real" system
+PrivateDevices=no
+# We cannot use any of systemd's sandboxing features here since
+# that would mask away a couple of /run subdirectories including
+# /run/credentials
+EnvironmentFile=/etc/default/aide
+ExecStart=/usr/share/aide/bin/dailyaidecheck --systemdservice
+
+

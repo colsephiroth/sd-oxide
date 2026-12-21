@@ -1,0 +1,22 @@
+[Unit]
+Description=Radicale CalDAV and CardDAV server
+Documentation=http://radicale.org/documentation/
+After=network-online.target
+Requires=network-online.target
+
+[Service]
+Type=exec
+WorkingDirectory=/var/lib/radicale
+User=radicale
+Group=radicale
+UMask=0027
+#NoLongerUsed in major version >=3#PIDFile=/run/radicale/radicale.pid
+ExecStart=/usr/bin/radicale
+PrivateTmp=true
+CapabilityBoundingSet=
+ProtectSystem=full
+ProtectHome=true
+Restart=on-abnormal
+
+[Install]
+WantedBy=multi-user.target

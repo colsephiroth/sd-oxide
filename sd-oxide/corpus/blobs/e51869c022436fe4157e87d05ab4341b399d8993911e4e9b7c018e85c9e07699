@@ -1,0 +1,12 @@
+[Unit]
+Description=Deepin Lock Service
+Wants=user.slice dbus.socket
+After=user.slice dbus.socket
+
+[Service]
+Type=dbus
+BusName=com.deepin.dde.LockService
+ExecStart=/usr/libexec/deepin-daemon/dde-lockservice
+
+[Install]
+WantedBy=graphical.target

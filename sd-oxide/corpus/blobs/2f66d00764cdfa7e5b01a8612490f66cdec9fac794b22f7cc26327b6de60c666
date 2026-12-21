@@ -1,0 +1,9 @@
+[Unit]
+Description=CUPS Scheduler
+
+[Socket]
+ListenStream=/var/run/cups/cups.sock
+RemoveOnStop=on
+
+[Install]
+WantedBy=sockets.target

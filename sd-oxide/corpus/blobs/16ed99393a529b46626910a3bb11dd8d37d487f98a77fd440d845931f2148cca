@@ -1,0 +1,17 @@
+[Unit]
+Description=Anope IRC services
+After=network.target
+
+[Service]
+User=anope
+Group=anope
+Type=forking
+PIDFile=/run/anope/services.pid
+EnvironmentFile=-/etc/sysconfig/anope
+#ExecStart=/usr/sbin/anope --confdir=/etc/anope --dbdir=/var/lib/anope --logdir=/var/log/anope --modulesdir=/usr/lib64/anope --localedir=/usr/share/locale $OPTIONS
+ExecStart=/usr/sbin/anope $OPTIONS
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

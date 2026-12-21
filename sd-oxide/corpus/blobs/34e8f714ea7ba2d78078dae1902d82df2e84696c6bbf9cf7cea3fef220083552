@@ -1,0 +1,12 @@
+[Unit]
+Description=GPG Sign Daemon
+After=syslog.target obsapisetup.service
+
+[Service]
+PIDFile=/run/signd.pid
+EnvironmentFile=-/etc/sysconfig/signd
+ExecStart=/usr/sbin/signd
+Restart=on-abort
+
+[Install]
+WantedBy=multi-user.target

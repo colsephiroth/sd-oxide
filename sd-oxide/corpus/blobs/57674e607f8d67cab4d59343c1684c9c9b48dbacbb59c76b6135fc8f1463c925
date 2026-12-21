@@ -1,0 +1,14 @@
+# chkconfig: 345 99 01
+# description: BPF-based auto-tuning of system parameters
+
+[Unit]
+Description=BPF-based auto-tuning of system parameters
+After=systemd-sysctl.service network.target
+
+[Service]
+ExecStart=/nix/store/jwh5c4iv96m3p79zkcdb291a8y3nfh5x-bpftune-0.4-2/bin/bpftune
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+

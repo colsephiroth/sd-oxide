@@ -1,0 +1,19 @@
+[Unit]
+Description=Check PMIE instances are running
+Documentation=man:pmie_check(1)
+ConditionPathExists=!/etc/cron.d/pcp-pmie
+PartOf=pmie.service
+
+[Service]
+Type=oneshot
+KillMode=none
+TimeoutStartSec=25m
+Environment="PMIE_CHECK_PARAMS=-C"
+EnvironmentFile=-/etc/sysconfig/pmie_timers
+ExecStart=/usr/libexec/pcp/bin/pmie_check $PMIE_CHECK_PARAMS
+WorkingDirectory=/var/lib/pcp
+Group=pcp
+User=pcp
+
+[Install]
+RequiredBy=pmie.service

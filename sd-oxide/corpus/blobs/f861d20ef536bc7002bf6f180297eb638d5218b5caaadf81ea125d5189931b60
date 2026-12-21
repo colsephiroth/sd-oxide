@@ -1,0 +1,12 @@
+[Unit]
+Description=Virtual Tunnels over TCP/IP networks
+After=syslog.target network.target
+
+[Service]
+EnvironmentFile=/etc/sysconfig/vtun
+ExecStart=/usr/sbin/vtund -n $OPTIONS
+ExecReload=/usr/bin/kill -HUP $MAINPID
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

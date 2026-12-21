@@ -1,0 +1,19 @@
+[Unit]
+Description=Sphinx Search Engine
+After=network.target remote-fs.target nss-lookup.target
+ConditionPathExists=/etc/sphinxsearch/sphinx.conf
+
+[Service]
+Type=forking
+User=sphinxsearch
+Group=sphinxsearch
+RuntimeDirectoryPreserve=yes
+RuntimeDirectory=sphinxsearch
+LogsDirectory=sphinxsearch
+ExecStart=/usr/bin/searchd --config /etc/sphinxsearch/sphinx.conf --pidfile /run/sphinxsearch/searchd.pid
+ExecStop=/usr/bin/searchd --config /etc/sphinxsearch/sphinx.conf --pidfile /run/sphinxsearch/searchd.pid --stopwait
+PIDFile=/run/sphinxsearch/searchd.pid
+
+[Install]
+WantedBy=multi-user.target
+Alias=searchd.service

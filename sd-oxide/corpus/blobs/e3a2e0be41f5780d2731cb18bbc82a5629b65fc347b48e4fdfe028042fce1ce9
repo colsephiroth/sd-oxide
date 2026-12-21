@@ -1,0 +1,12 @@
+[Unit]
+Description=Trigger Firefly Cron
+X-Restart-Triggers=/nix/store/x29b3nzy5l60vahrjbha8f96r76nby1v-X-Restart-Triggers-firefly-iii-cron
+
+[Timer]
+OnCalendar=Daily
+Persistent=true
+RandomizedDelaySec=1800s
+
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,37 @@
+[Unit]
+After=network-online.target postgresql.target
+Description=Invidious (An alternative YouTube front-end)
+Requires=postgresql.target
+Wants=network-online.target
+
+[Service]
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+CapabilityBoundingSet=
+DynamicUser=true
+ExecStart=/nix/store/38wgzk3ihkhmmrl80q223h7pm8jbgy80-unit-script-invidious-start/bin/invidious-start 
+ExecStartPre=/nix/store/jrbn38awrxys3d4l0bsf6z55lcw2ncba-unit-script-invidious-pre-start/bin/invidious-pre-start
+PrivateDevices=true
+PrivateUsers=true
+ProtectHome=true
+ProtectKernelLogs=true
+ProtectProc=invisible
+Restart=always
+RestartSec=2s
+RestrictAddressFamilies=AF_UNIX
+RestrictAddressFamilies=AF_INET
+RestrictAddressFamilies=AF_INET6
+RestrictNamespaces=true
+RuntimeMaxSec=1h
+RuntimeRandomizedExtraSec=5min
+StateDirectory=invidious
+StateDirectoryMode=0750
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallFilter=~@resources
+User=invidious
+
+[Install]
+WantedBy=multi-user.target

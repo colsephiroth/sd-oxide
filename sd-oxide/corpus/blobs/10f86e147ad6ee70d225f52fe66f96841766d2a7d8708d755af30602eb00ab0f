@@ -1,0 +1,23 @@
+[Unit]
+Description=OpenStack Swift container server (swift-container)
+After=remote-fs.target network-online.target 
+Wants=network-online.target 
+
+Documentation=man:swift-container(1)
+ConditionFileNotEmpty=/etc/swift/container-server.conf
+AssertFileNotEmpty=/etc/swift/container.ring.gz
+
+[Service]
+User=swift
+Group=swift
+Type=simple
+WorkingDirectory=~
+RuntimeDirectory=swift lock/swift
+CacheDirectory=swift
+ExecStart=/etc/init.d/swift-container systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

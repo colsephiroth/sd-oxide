@@ -1,0 +1,6 @@
+[Unit]
+Before=xdg-desktop-autostart.target graphical-session.target
+BindsTo=graphical-session.target
+Description=Run XDG autostart files
+Requires=xdg-desktop-autostart.target graphical-session.target
+

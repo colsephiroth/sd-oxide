@@ -1,0 +1,22 @@
+[Unit]
+Description=Ryu controller
+
+
+
+
+[Service]
+User=ryu
+Group=ryu
+Type=simple
+WorkingDirectory=~
+RuntimeDirectory=ryu lock/ryu
+CacheDirectory=ryu
+ExecStart=/etc/init.d/ryu systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+
+[Install]
+WantedBy=multi-user.target
+

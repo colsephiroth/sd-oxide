@@ -1,0 +1,15 @@
+[Unit]
+Description=Laptop Mode Tools - Battery Polling Service
+Documentation=man:laptop_mode(8) man:laptop-mode.conf(8)
+Documentation=http://samwel.tk/laptop_mode
+
+[Service]
+Type=oneshot
+RemainAfterExit=no
+ExecStart=/lib/udev/lmt-udev
+ExecReload=/lib/udev/lmt-udev
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,28 @@
+[Unit]
+Description=libvirt guests suspend/resume service
+Documentation=man:libvirt-guests(8)
+Documentation=https://libvirt.org/
+Requires=virt-guest-shutdown.target
+After=network.target
+After=time-sync.target
+After=libvirtd.socket
+After=virtqemud.socket
+After=virtlxcd.socket
+After=virtvboxd.socket
+After=virtvzd.socket
+After=virtxend.socket
+After=virt-guest-shutdown.target
+
+[Service]
+EnvironmentFile=-/var/lib/sysconfig/libvirt-guests
+# Hack just call traditional service until we factor
+# out the code
+ExecStart=/nix/store/6ynyk760dav4w2c9g13jx5w6ripr5cs3-libvirt-12.8.0/libexec/libvirt-guests.sh start
+ExecStop=/nix/store/6ynyk760dav4w2c9g13jx5w6ripr5cs3-libvirt-12.8.0/libexec/libvirt-guests.sh stop
+Type=exec
+RemainAfterExit=yes
+StandardOutput=journal+console
+TimeoutStopSec=0
+
+[Install]
+WantedBy=multi-user.target

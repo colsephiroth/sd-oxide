@@ -1,0 +1,16 @@
+# openstack-completion.service
+#
+# Regenerates the OpenStack bash completion script by introspecting
+# all installed OpenStack client entry points.
+#
+#
+[Unit]
+Description=Regenerate OpenStack bash completion
+Documentation=man:openstack-completion.service(8)
+
+[Service]
+Type=oneshot
+User=openstack-completion
+RuntimeDirectory=openstack-client
+ExecStart=/bin/sh -c 'openstack complete > /run/openstack-client/bash-completion'
+ExecStart=mv /run/openstack-client/bash-completion /var/lib/openstack-client/bash-completion

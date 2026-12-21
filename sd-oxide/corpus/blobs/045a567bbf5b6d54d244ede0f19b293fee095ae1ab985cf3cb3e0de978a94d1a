@@ -1,0 +1,13 @@
+[Unit]
+Description=SàT PubSub service
+Wants=prosody.service
+
+[Service]
+Environment=PYTHONPATH=/usr/share/salutatoi
+WorkingDirectory=/usr/share/salutatoi/sat_pubsub
+ExecStart=/usr/bin/twistd --nodaemon --pidfile= sat_pubsub
+DynamicUser=yes
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

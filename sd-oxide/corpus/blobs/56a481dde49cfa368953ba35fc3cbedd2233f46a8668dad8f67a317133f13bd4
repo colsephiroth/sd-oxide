@@ -1,0 +1,12 @@
+[Unit]
+Description=Setup the network and start Edubuntu Server containers
+ConditionPathExists=/etc/edubuntu-server/edubuntu-server.conf
+
+[Service]
+ExecStart=/usr/sbin/edubuntu-server-manage start
+RemainAfterExit=True
+Type=oneshot
+ExecStop=/usr/sbin/edubuntu-server-manage stop
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,21 @@
+[Unit]
+Description=Icecream Distributed Compiler
+Documentation=man:iceccd(1)
+After=network.target nss-lookup.target
+
+[Service]
+Type=simple
+# Set SHELL so that icecc-create-env does not have to attempt to detect its
+# value by reading /etc/passwd. The SELinux policy does not need to allow it.
+Environment=SHELL=/bin/bash
+SyslogIdentifier=iceccd
+# Running the whole unit as user icecc does not work due to insufficient
+# permissions. It needs at least CAPNG_EFFECTIVE and CAP_SYS_CHROOT to work
+# https://github.com/icecc/icecream/blob/1.4-branch/daemon/main.cpp#L2510
+# So pass the ``-u icecc`` parameter to the wrapper script
+#User=icecc
+#Group=icecc
+ExecStart=/usr/libexec/icecc/iceccd-systemd-wrapper -u icecc
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,16 @@
+[Unit]
+Description=MirrorCache daemon for background jobs
+After=postgresql.service
+
+[Service]
+User=mirrorcache
+Group=mirrorcache
+ExecStart=/usr/share/mirrorcache/script/mirrorcache-backstage
+Nice=19
+Restart=on-failure
+RestartSec=10
+EnvironmentFile=/etc/mirrorcache/conf.env
+WorkingDirectory=/var/lib/mirrorcache
+
+[Install]
+WantedBy=multi-user.target

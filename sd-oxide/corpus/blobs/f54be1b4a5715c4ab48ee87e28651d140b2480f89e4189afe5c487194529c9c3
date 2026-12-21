@@ -1,0 +1,9 @@
+[Unit]
+Description=Monthly cleanup of Debusine expired or unused resources
+
+[Timer]
+OnCalendar=monthly
+
+[Install]
+WantedBy=timers.target
+

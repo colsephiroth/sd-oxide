@@ -1,0 +1,15 @@
+[Unit]
+Description=Runit service supervision
+Documentation=http://smarden.org/runit/
+
+[Service]
+ExecStart=/etc/runit/runsvdir-start
+KillSignal=SIGHUP
+KillMode=process
+Restart=always
+#fix race at systemd shutdown, see #1144866
+ExecStop=/usr/lib/runit/runsvdir-exec-stop
+SuccessExitStatus=111
+
+[Install]
+WantedBy=multi-user.target

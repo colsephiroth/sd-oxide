@@ -1,0 +1,9 @@
+[Unit]
+Description=MQTT gateway
+Before=network.target
+
+[Service]
+ExecStart=/usr/sbin/fuji
+
+[Install]
+WantedBy=multi-user.target

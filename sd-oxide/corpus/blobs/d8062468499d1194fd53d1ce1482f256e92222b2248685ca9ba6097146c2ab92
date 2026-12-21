@@ -1,0 +1,9 @@
+[Unit]
+Description=OpenScanHub statistics collector
+
+[Service]
+ExecStart=/usr/bin/osh-stats
+Type=oneshot
+
+[Install]
+WantedBy=multi-user.target

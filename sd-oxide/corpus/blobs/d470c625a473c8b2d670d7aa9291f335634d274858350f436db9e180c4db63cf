@@ -1,0 +1,11 @@
+[Unit]
+Description=ipa-otpd socket
+
+[Socket]
+ListenStream=/var/run/krb5kdc/DEFAULT.socket
+RemoveOnStop=true
+SocketMode=0600
+Accept=true
+
+[Install]
+WantedBy=krb5kdc.service

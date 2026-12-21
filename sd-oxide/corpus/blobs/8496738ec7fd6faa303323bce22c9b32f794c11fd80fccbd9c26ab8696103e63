@@ -1,0 +1,8 @@
+[Unit]
+Description=Ayatana Indicator Printers Service
+PartOf=graphical-session.target
+After=ayatana-indicators-pre.target
+
+[Service]
+ExecStart=/usr/lib/x86_64-linux-gnu/ayatana-indicator-printers/ayatana-indicator-printers-service
+Restart=on-failure

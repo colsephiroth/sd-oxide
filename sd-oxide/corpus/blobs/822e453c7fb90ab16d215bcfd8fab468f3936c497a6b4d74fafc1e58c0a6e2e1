@@ -1,0 +1,8 @@
+[Unit]
+
+[Timer]
+OnCalendar=Sun 01:45
+
+
+[Install]
+WantedBy=timers.target

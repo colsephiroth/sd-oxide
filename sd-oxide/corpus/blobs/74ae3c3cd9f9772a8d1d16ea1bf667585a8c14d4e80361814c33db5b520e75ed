@@ -1,0 +1,20 @@
+[Unit]
+Description=mailcatcher daemon
+After=network.target
+Documentation=file:///usr/share/doc/mailcatcher/README.md.gz
+Documentation=man:mailcatcher(1)
+
+[Service]
+Type=exec
+EnvironmentFile=/etc/default/mailcatcher
+ExecStart=/usr/bin/mailcatcher --foreground --no-quit \
+  --http-ip "${HTTP_IP}" \
+  --http-path "${HTTP_PATH}" \
+  --http-port "${HTTP_PORT}" \
+  --smtp-ip "${SMTP_IP}" \
+  --smtp-port "${SMTP_PORT}"
+User=_mailcatcher
+DynamicUser=yes
+
+[Install]
+WantedBy=multi-user.target

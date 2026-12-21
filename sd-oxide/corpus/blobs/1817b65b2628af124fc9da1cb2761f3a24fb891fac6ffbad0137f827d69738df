@@ -1,0 +1,12 @@
+[Unit]
+Description=Prelude bus communicator
+Documentation=man:prelude-manager(1)
+
+[Service]
+ExecStart=/usr/bin/prelude-manager
+User=prelude
+Group=prelude
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

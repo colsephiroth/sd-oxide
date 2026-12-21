@@ -1,0 +1,12 @@
+[Unit]
+Description=network data collector
+Documentation=man:statnetd(8)
+
+[Service]
+Type=forking
+EnvironmentFile=/etc/default/netdiag
+ExecStart=/bin/sh -c '[ $run_statnetd != 1 ] || exec /usr/sbin/statnetd -d $statnetd_options'
+
+[Install]
+WantedBy=multi-user.target
+

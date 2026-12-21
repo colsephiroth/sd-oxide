@@ -1,0 +1,11 @@
+[Unit]
+Description=MAC-Telnet login service
+Documentation=man:mactelnetd(8)
+
+[Service]
+Type=forking
+EnvironmentFile=-/etc/default/mactelnet-server
+ExecStart=/usr/sbin/mactelnetd ${DAEMON_OPTS}
+
+[Install]
+WantedBy=multi-user.target

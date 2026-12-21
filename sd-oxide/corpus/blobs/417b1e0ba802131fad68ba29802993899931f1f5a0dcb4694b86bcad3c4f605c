@@ -1,0 +1,13 @@
+[Unit]
+Description=hybrid virtual network scan and config for wicked
+After=wicked.service
+Requisite=wicked.service
+PartOf=wicked.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/hcnmgr -s
+
+[Install]
+WantedBy=wicked.service

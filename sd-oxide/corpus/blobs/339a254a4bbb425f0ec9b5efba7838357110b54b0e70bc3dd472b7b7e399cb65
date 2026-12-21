@@ -1,0 +1,14 @@
+[Unit]
+Before=guix-daemon.service
+DefaultDependencies=false
+Description=Guix read-only store directory
+
+[Mount]
+Options=bind,ro
+Type=none
+What=/gnu/store
+Where=/gnu/store
+
+
+[Install]
+WantedBy=guix-daemon.service

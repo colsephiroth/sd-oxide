@@ -1,0 +1,23 @@
+[Unit]
+Description=Pommed Apple laptop hotkey daemon
+Documentation=man:pommed(8)
+After=dbus.service
+Requires=dbus.service
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/pommed --no-daemon
+Restart=on-failure
+
+# pommed needs full hardware access (backlight, sound, input devices)
+User=root
+Group=root
+
+# Hardening kept conservative due to direct hardware access
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

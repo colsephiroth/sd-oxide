@@ -1,0 +1,15 @@
+[Unit]
+Description=Munin Node - Asynchronous Proxy
+Documentation=man:munin-async http://munin.readthedocs.org/en/stable-2.0/reference/munin-async.html
+Requires=munin-node.service
+After=network.target network-online.target munin-node.service
+
+[Service]
+Type=simple
+User=munin
+ExecStart=/usr/sbin/munin-asyncd
+PrivateTmp=true
+TimeoutStopSec=20s
+
+[Install]
+WantedBy=multi-user.target

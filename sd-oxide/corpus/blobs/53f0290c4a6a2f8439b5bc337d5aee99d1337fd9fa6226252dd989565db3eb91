@@ -1,0 +1,17 @@
+[Unit]
+Description=Nix Daemon
+Documentation=man:nix-daemon https://nixos.org/manual
+RequiresMountsFor=/nix/store
+RequiresMountsFor=/var/lib/nix
+RequiresMountsFor=/var/lib/nix/nix/db
+ConditionPathIsReadWrite=/var/lib/nix/nix/daemon-socket
+
+[Service]
+ExecStart=@/usr/bin/nix-daemon nix-daemon --daemon
+KillMode=process
+LimitNOFILE=1048576
+TasksMax=1048576
+Delegate=
+
+[Install]
+WantedBy=multi-user.target

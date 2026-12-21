@@ -1,0 +1,13 @@
+# https://wiki.gbe0.com/en/linux/snippets/btrfs-deduplicate
+
+[Unit]
+Description=Deduplicate BTRFS file system directories
+
+[Service]
+Type=oneshot
+Nice=15
+TimeoutSec=1800
+ExecStart=/usr/bin/dedupe
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,17 @@
+[Unit]
+Description=PKI Tomcat Server %i
+PartOf=pki-tomcatd.target
+
+[Service]
+Type=simple
+EnvironmentFile=/usr/share/pki/etc/tomcat.conf
+EnvironmentFile=/etc/tomcat/tomcat.conf
+Environment="NAME=%i"
+EnvironmentFile=-/etc/sysconfig/%i
+ExecStartPre=/usr/sbin/pki-server migrate --instance %i
+ExecStartPre=/usr/bin/pkidaemon start %i
+ExecStart=/usr/libexec/tomcat/server start
+ExecStop=/usr/libexec/tomcat/server stop
+SuccessExitStatus=143
+User=pkiuser
+Group=pkiuser

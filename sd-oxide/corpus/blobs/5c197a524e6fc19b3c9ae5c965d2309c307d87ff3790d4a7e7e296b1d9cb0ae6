@@ -1,0 +1,34 @@
+[Unit]
+Description=Run storeBackup for all configs in /etc/storebackup.d
+Documentation=man:storeBackup(1) man:storeBackupUpdateBackup(1)
+
+[Service]
+Type=oneshot
+Environment="PATH=/bin:/sbin:/usr/bin:/usr/sbin"
+
+User=root
+
+# Run the same loop as the cron job
+ExecStart=/bin/sh -c '\
+  configs=$(run-parts --list /etc/storebackup.d/) && \
+  [ "$configs" ] || exit 0; \
+  delayed_error=; \
+  tmplog=$(mktemp -t storebackup.XXXXXXXXXX); \
+  for file in $configs; do \
+    if ! nice storeBackup -f "$file" >"$tmplog" 2>&1; then \
+      echo "Error running backup for $file" >&2; \
+      cat "$tmplog" >&2; \
+      delayed_error=1; \
+    fi; \
+  done; \
+  rm -f "$tmplog"; \
+  [ -z "$delayed_error" ] || exit 1 \
+'
+
+Nice=19
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+
+StandardOutput=journal
+StandardError=journal
+

@@ -1,0 +1,11 @@
+[Unit]
+Description=Linux Guest Agent
+ConditionVirtualization=xen
+
+[Service]
+ExecStartPre=/usr/sbin/sysctl net.ipv4.conf.all.arp_notify=1
+ExecStartPre=/usr/sbin/xe-linux-distribution /var/cache/xe-linux-distribution
+ExecStart=/usr/sbin/xe-daemon
+
+[Install]
+WantedBy=multi-user.target

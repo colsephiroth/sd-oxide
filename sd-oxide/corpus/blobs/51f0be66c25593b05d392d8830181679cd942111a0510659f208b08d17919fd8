@@ -1,0 +1,22 @@
+[Unit]
+Description=Authenticated Receive Chain (ARC) Milter
+Documentation=man:openarc(8) man:openarc.conf(5) http://www.trusteddomain.org/openarc/
+After=network.target nss-lookup.target syslog.target
+
+[Service]
+Type=simple
+RuntimeDirectory=openarc
+RuntimeDirectoryMode=0750
+EnvironmentFile=-/etc/sysconfig/openarc
+ExecStart=/usr/sbin/openarc -f $OPTIONS
+ExecStartPost=/sbin/restorecon -r -F /run/openarc
+ExecReload=/bin/kill -USR1 $MAINPID
+Restart=on-failure
+User=openarc
+Group=openarc
+UMask=0007
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

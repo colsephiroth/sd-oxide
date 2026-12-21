@@ -1,0 +1,11 @@
+[Unit]
+Description=Unhiding sapservices file from sapinit
+Documentation=man:sapservices-move(8)
+After=sapinit.service sapping.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/sapservices-move --unhide
+
+[Install]
+WantedBy=multi-user.target

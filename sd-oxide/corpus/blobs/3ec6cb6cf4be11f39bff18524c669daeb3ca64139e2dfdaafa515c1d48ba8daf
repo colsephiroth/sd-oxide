@@ -1,0 +1,18 @@
+[Unit]
+Description=Check pmlogger instances are running
+Documentation=man:pmlogger_check(1)
+ConditionPathExists=!/etc/cron.d/pcp-pmlogger
+
+[Service]
+Type=oneshot
+KillMode=none
+TimeoutStartSec=25m
+Environment="PMLOGGER_CHECK_PARAMS=-C --skip-primary"
+EnvironmentFile=-/etc/default/pmlogger_timers
+ExecStart=/usr/lib/pcp/bin/pmlogger_check $PMLOGGER_CHECK_PARAMS
+WorkingDirectory=/var/lib/pcp
+Group=pcp
+User=pcp
+
+[Install]
+RequiredBy=pmlogger.service

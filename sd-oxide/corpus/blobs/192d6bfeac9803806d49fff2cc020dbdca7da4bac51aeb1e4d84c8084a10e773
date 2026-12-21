@@ -1,0 +1,29 @@
+[Unit]
+Description=TLP profiles daemon API service
+After=multi-user.target display-manager.target
+Documentation=https://linrunner.de/tlp
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.UPower.PowerProfiles
+BusName=net.hadess.PowerProfiles
+ExecStart=/usr/sbin/tlp-pd
+Restart=on-failure
+
+# Lockdown
+LockPersonality=yes
+KeyringMode=private
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectSystem=full
+ProtectKernelLogs=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=graphical.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=PostSRSd Daemon
+Documentation=man:postsrsd(8)
+
+[Service]
+Type=simple
+Environment=SRS_DOMAIN=localhost.localdomain SRS_FORWARD_PORT=10001 SRS_REVERSE_PORT=10002 SRS_SECRET=/etc/postsrsd.secret SRS_SEPARATOR==
+Environment=SRS_EXCLUDE_DOMAINS= RUN_AS=postsrsd CHROOT=/var/lib/postsrsd
+EnvironmentFile=-/etc/default/postsrsd
+ExecStart=/usr/sbin/postsrsd -f "${SRS_FORWARD_PORT}" -r "${SRS_REVERSE_PORT}" -d "${SRS_DOMAIN}" -s "${SRS_SECRET}" -a "${SRS_SEPARATOR}" -u "${RUN_AS}" -c "${CHROOT}" -X"${SRS_EXCLUDE_DOMAINS}"
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

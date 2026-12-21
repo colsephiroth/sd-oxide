@@ -1,0 +1,15 @@
+[Unit]
+Description=Gluster Events Notifier
+Documentation=man:glustereventsd(8)
+After=network.target
+
+[Service]
+Environment=PYTHONPATH=/usr/lib/python3/dist-packages:$PYTHONPATH
+Type=simple
+ExecStart=/usr/sbin/glustereventsd --pid-file /run/glustereventsd.pid
+ExecReload=/bin/kill -SIGUSR2 $MAINPID
+KillMode=control-group
+PIDFile=/run/glustereventsd.pid
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=Pesign signing daemon
+
+[Service]
+PrivateTmp=true
+PIDFile=/run//pesign.pid
+ExecStart=/usr/bin/pesign --daemonize --nofork
+
+[Install]
+WantedBy=multi-user.target

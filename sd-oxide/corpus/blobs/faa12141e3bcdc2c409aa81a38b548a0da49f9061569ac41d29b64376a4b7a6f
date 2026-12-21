@@ -1,0 +1,13 @@
+[Unit]
+Description=Clam AntiVirus milter daemon
+Documentation=man:clamav-milter(8) man:clamav-milter.conf(5) https://docs.clamav.net/
+Wants=network-online.target clamav-daemon.service
+After=network-online.target clamav-daemon.service
+
+[Service]
+ExecStartPre=-/bin/mkdir -p /run/clamav
+ExecStartPre=-/bin/chown clamav /run/clamav
+ExecStart=/usr/sbin/clamav-milter --foreground=true
+
+[Install]
+WantedBy=multi-user.target

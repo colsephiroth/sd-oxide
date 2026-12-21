@@ -1,0 +1,14 @@
+[Unit]
+Description=Libvirt ch admin socket
+Before=virtchd.service
+BindsTo=virtchd.socket
+After=virtchd.socket
+
+
+[Socket]
+ListenStream=/run/libvirt/virtchd-admin-sock
+Service=virtchd.service
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=Single-node data storage service for hail
+After=syslog.target network.target
+
+[Service]
+EnvironmentFile=-/etc/sysconfig/chunkd
+Type=forking
+ExecStart=/usr/sbin/chunkd $OPTS
+
+[Install]
+WantedBy=multi-user.target

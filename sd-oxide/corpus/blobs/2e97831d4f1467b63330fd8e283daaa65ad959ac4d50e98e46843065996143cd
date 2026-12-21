@@ -1,0 +1,46 @@
+[Unit]
+Description=ipacta service
+Requires=pki-tomcatd@%i.socket
+PartOf=pki-tomcatd.target
+After=pki-tomcatd@%i.socket network.target dirsrv.target
+Wants=dirsrv.target
+
+[Service]
+Type=notify
+NonBlocking=true
+User=pkiuser
+Group=pkiuser
+Environment=LC_ALL=C.UTF-8
+WorkingDirectory=/var/lib/ipacta/
+RuntimeDirectory=ipacta
+RuntimeDirectoryMode=0755
+LogsDirectory=ipacta
+LogsDirectoryMode=0750
+ExecStart=/usr/bin/python3 -I -m ipacta.server
+Restart=on-failure
+RestartSec=10
+LogNamespace=ipacta
+StandardOutput=journal
+StandardError=journal
+
+# Hardening
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/ipacta /var/lib/ipa/pki-ca/publish /etc/pki/pki-tomcat/alias
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+LockPersonality=yes
+ProtectClock=yes
+ProtectKernelLogs=yes
+
+[Install]
+WantedBy=pki-tomcatd.target
+Also=pki-tomcatd@%i.socket

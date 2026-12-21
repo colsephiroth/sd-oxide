@@ -1,0 +1,26 @@
+[Unit]
+Description=Vinyl HTTP accelerator/reverse proxy
+After=network.target
+
+[Service]
+# added automatically, for details please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+ProtectSystem=full
+ProtectHome=true
+PrivateDevices=true
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+# end of automatic additions 
+EnvironmentFile=/etc/sysconfig/vinyl-cache
+ExecStart=/usr/sbin/vinyld -F $VC_PARAMS
+ExecReload=/usr/sbin/vinyl-cache_reload_vcl
+KillMode=mixed
+TasksMax=16384
+
+[Install]
+WantedBy=multi-user.target

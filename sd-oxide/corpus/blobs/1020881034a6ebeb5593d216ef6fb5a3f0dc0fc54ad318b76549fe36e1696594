@@ -1,0 +1,31 @@
+[Unit]
+Description=Shairport Sync - AirPlay Audio Receiver
+After=sound.target
+Wants=network-online.target
+After=network.target network-online.target
+After=avahi-daemon.service nqptp.service
+Wants=nqptp.service
+Requires=avahi-daemon.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+# added automatically, for details please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+ProtectSystem=full
+ProtectHome=true
+ProtectHostname=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+# end of automatic additions
+ExecStart=/usr/bin/shairport-sync
+User=shairport-sync
+Group=shairport-sync
+LimitRTPRIO=5
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

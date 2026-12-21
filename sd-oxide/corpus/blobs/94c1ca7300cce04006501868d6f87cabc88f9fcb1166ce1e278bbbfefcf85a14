@@ -1,0 +1,16 @@
+[Unit]
+Description=ksmbd userspace daemon
+Requires=modprobe@ksmbd.service
+After=modprobe@ksmbd.service network.target
+Wants=network-online.target
+ConditionPathExists=/etc/ksmbd/ksmbd.conf
+
+[Service]
+Type=forking
+PIDFile=/run/ksmbd.lock
+ExecStart=/usr/sbin/ksmbd.mountd
+ExecReload=/usr/sbin/ksmbd.control --reload
+ExecStop=/usr/sbin/ksmbd.control --shutdown
+
+[Install]
+WantedBy=multi-user.target

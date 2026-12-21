@@ -1,0 +1,11 @@
+[Unit]
+Description=Monado XR service module connection socket 
+ConditionUser=!root
+Conflicts=monado-dev.socket
+
+[Socket]
+ListenStream=/tmp/monado_comp_ipc
+RemoveOnStop=true
+
+[Install]
+WantedBy=sockets.target

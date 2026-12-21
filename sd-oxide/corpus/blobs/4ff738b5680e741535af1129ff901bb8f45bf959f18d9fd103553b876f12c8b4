@@ -1,0 +1,14 @@
+[Unit]
+Description=MooseFS Metalogger server
+Wants=network-online.target
+After=network.target network-online.target
+
+[Service]
+Type=forking
+ExecStart=/usr/bin/mfsmetalogger -c /etc/mfs-%I/mfsmetalogger.cfg start
+ExecStop=/usr/bin/mfsmetalogger -c /etc/mfs-%I/mfsmetalogger.cfg stop
+ExecReload=/usr/bin/mfsmetalogger -c /etc/mfs-%I/mfsmetalogger.cfg reload
+Restart=on-abnormal
+
+[Install]
+WantedBy=multi-user.target

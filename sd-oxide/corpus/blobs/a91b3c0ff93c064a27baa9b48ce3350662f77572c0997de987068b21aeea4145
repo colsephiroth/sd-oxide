@@ -1,0 +1,13 @@
+[Unit]
+Description=Kanku Scheduler
+After=local-fs.target network.target
+ 
+[Service]
+User=kankurun
+Type=forking
+PIDFile=/run/kanku/kanku-scheduler.pid
+ExecStart=/usr/sbin/kanku-scheduler
+ExecStop=/usr/sbin/kanku-scheduler --stop
+
+[Install]
+WantedBy=multi-user.target
