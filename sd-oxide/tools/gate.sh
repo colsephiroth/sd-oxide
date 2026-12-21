@@ -13,7 +13,7 @@
 #                compare against, from this tree: systemd-escape,
 #                systemd-analyze, systemctl, sd-oxide-extract-word-oracle
 #                and sd-oxide-unit-oracle in $GATE_BUILD_DIR/oracle, and
-#                libsystemd.so.0 in $GATE_BUILD_DIR/off
+#                libsystemd.so.0 and libsystemd-shared in $GATE_BUILD_DIR/off
 #   verus        tools/verus.sh: 0 errors
 #   clippy       cargo clippy --all-targets: no warnings
 #   test         cargo test --release with every SD_ORACLE_* variable set:
@@ -194,6 +194,22 @@ libsystemd_target() {
     ninja -C "$1" -t targets all | sed -n 's/^\(libsystemd\.so\.[0-9.]*\): .*/\1/p' | head -n 1
 }
 
+# The name of the libsystemd-shared target in a build directory: the
+# oracles that tests build for upstream's internal functions
+# (tools/oracle/build-bus-oracle.sh) link it.
+libsystemd_shared_target() {
+    ninja -C "$1" -t targets all | sed -n 's/^\(src\/shared\/libsystemd-shared-[0-9.]*\.so\): .*/\1/p' | head -n 1
+}
+
+# has_shared DIR: the build directory has its libsystemd-shared.
+has_shared() {
+    local f
+    for f in "$1"/src/shared/libsystemd-shared-*.so; do
+        [ -e "$f" ] && return 0
+    done
+    return 1
+}
+
 # says_263 PROGRAM: the first line of --version names systemd 263.
 says_263() {
     local v
@@ -205,7 +221,7 @@ says_263() {
 }
 
 step_oracles() {
-    local missing="" v target
+    local missing="" v target shared
     need meson ninja cc python3 || return 1
     for v in SD_ORACLE_ESCAPE SD_ORACLE_ANALYZE SD_ORACLE_SYSTEMCTL SD_ORACLE_EXTRACT SD_ORACLE_UNIT; do
         if ours $v && ! [ -x "${!v}" ]; then missing="$missing $v"; fi
@@ -224,12 +240,14 @@ step_oracles() {
                 { detail="build-unit-oracle.sh failed"; return 1; }
         fi
     fi
-    if ours SD_ORACLE_LIBSYSTEMD && ! [ -e "$off_dir/libsystemd.so.0" ]; then
-        echo "gate.sh: building libsystemd.so.0 in $off_dir"
+    if ours SD_ORACLE_LIBSYSTEMD && { ! [ -e "$off_dir/libsystemd.so.0" ] || ! has_shared "$off_dir"; }; then
+        echo "gate.sh: building libsystemd.so.0 and libsystemd-shared in $off_dir"
         setup_tree "$off_dir" -Dsd-oxide=false -Dtests=true || { detail="meson setup failed"; return 1; }
         target=$(libsystemd_target "$off_dir")
         [ -n "$target" ] || { detail="no libsystemd.so target in $off_dir"; return 1; }
-        ninja -C "$off_dir" -j "$jobs" "$target" || { detail="ninja failed"; return 1; }
+        shared=$(libsystemd_shared_target "$off_dir")
+        [ -n "$shared" ] || { detail="no libsystemd-shared target in $off_dir"; return 1; }
+        ninja -C "$off_dir" -j "$jobs" "$target" "$shared" || { detail="ninja failed"; return 1; }
     fi
     check_oracles || return 1
     detail="$(echo "$built_oracles" | wc -w) of 6 from $build, $("$SD_ORACLE_ESCAPE" --version | head -n 1)"
@@ -248,6 +266,11 @@ check_oracles() {
     done
     if ! [ -e "$SD_ORACLE_LIBSYSTEMD/libsystemd.so.0" ]; then
         detail="SD_ORACLE_LIBSYSTEMD: no libsystemd.so.0 in $SD_ORACLE_LIBSYSTEMD"
+        echo "gate.sh: $detail" >&2
+        return 1
+    fi
+    if ! has_shared "$SD_ORACLE_LIBSYSTEMD"; then
+        detail="SD_ORACLE_LIBSYSTEMD: no src/shared/libsystemd-shared-*.so in $SD_ORACLE_LIBSYSTEMD"
         echo "gate.sh: $detail" >&2
         return 1
     fi
