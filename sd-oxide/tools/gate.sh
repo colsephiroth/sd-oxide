@@ -184,7 +184,9 @@ setup_tree() {
     local dir=$1
     shift
     [ -e "$dir/build.ninja" ] && return 0
-    meson setup "$dir" "$root" -Dman=disabled -Dhtml=disabled "$@"
+    # ukify is a Python program that nothing swapped touches, and its build
+    # step fails on a machine without python-pefile.
+    meson setup "$dir" "$root" -Dman=disabled -Dhtml=disabled -Dukify=disabled "$@"
 }
 
 # The name of the versioned libsystemd.so target in a build directory.
