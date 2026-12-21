@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! `sd-unit`: a small CLI over `sd-unit-file`, for differential testing.
 
+use sd_unit_file::facts::{self, UnitInput};
 use sd_unit_file::resolve::{Scope, Target};
+use sd_unit_file::specifier::{self, Table, LONG_LINE_MAX};
 use sd_unit_file::{load_file, name, LookupPaths, NameKind, UnitFiles, UnitName, UnitView};
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -23,6 +25,9 @@ Usage:
   sd-unit resolve [--user|--global] [--root DIR] NAME...
                                 Find units, print NAME<TAB>fragment|dropin|name<TAB>VALUE,
                                 NAME<TAB>masked or NAME<TAB>error<TAB>REASON
+  sd-unit printf [--user|--global] [--root DIR] UNIT STRING...
+                                Expand the specifiers in each STRING as a setting of UNIT would
+                                have them; print the result, or STRING<TAB>error<TAB>REASON
 ";
 
 fn main() -> ExitCode {
@@ -35,6 +40,7 @@ fn main() -> ExitCode {
         Some("unit-paths") => unit_paths(args.collect()),
         Some("unit-files") => unit_files(args.collect()),
         Some("resolve") => resolve(args.collect()),
+        Some("printf") => printf(args.collect()),
         _ => {
             eprint!("{USAGE}");
             return ExitCode::from(2);
@@ -279,4 +285,49 @@ fn resolve(args: Vec<OsString>) -> io::Result<bool> {
     }
     io::stdout().lock().write_all(&out)?;
     Ok(all_found)
+}
+
+fn printf(args: Vec<OsString>) -> io::Result<bool> {
+    // The scope is needed again below; the lookup options are parsed twice.
+    let scope = args.iter().fold(Scope::System, |scope, a| match a.to_str() {
+        Some("--user") => Scope::User,
+        Some("--global") => Scope::Global,
+        Some("--system") => Scope::System,
+        _ => scope,
+    });
+    let Some((lp, rest)) = lookup_paths(args)? else {
+        return Ok(false);
+    };
+    let Some((unit, strings)) = rest.split_first() else {
+        eprint!("{USAGE}");
+        return Ok(false);
+    };
+    // The unit file, for %y and %Y. A unit without one still has a name.
+    let fragment = UnitFiles::load(&lp).find(unit.as_bytes()).ok().and_then(|r| r.fragment);
+    let input = UnitInput {
+        fragment_path: fragment.as_ref().map(|f| f.as_os_str().as_bytes()),
+        ..UnitInput::named(unit.as_bytes())
+    };
+    let facts = match facts::unit(scope, &input, &facts::process_env) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("sd-unit: {}: {e}", unit.to_string_lossy());
+            return Ok(false);
+        }
+    };
+    let mut all_expanded = true;
+    let mut out = Vec::new();
+    for s in strings {
+        match specifier::printf(s.as_bytes(), LONG_LINE_MAX, Table::UnitFull, scope, &facts) {
+            Ok(v) => out.extend_from_slice(&v),
+            Err(e) => {
+                all_expanded = false;
+                out.extend_from_slice(s.as_bytes());
+                out.extend_from_slice(format!("\terror\t{e}").as_bytes());
+            }
+        }
+        out.push(b'\n');
+    }
+    io::stdout().lock().write_all(&out)?;
+    Ok(all_expanded)
 }

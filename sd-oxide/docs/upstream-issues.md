@@ -157,3 +157,68 @@ entries at the end.
 - **Expected:** symlinks stay below the root, as for the unit files.
 - **Status:** suspected. Read in the source; not run, since `systemctl cat`
   refuses `--root=` and `systemd-analyze unit-files` has no such option.
+
+## 9. `%f` fails for any unit whose name merely looks hashed
+
+- **Where:** `src/basic/unit-name.c`, `unit_name_to_path()`, which refuses
+  with `-ENAMETOOLONG` when `unit_name_is_hashed()` says yes; reached from
+  `specifier_filename()` in `src/core/unit-printf.c`; v263.
+- **Input:** a short, ordinary unit whose prefix ends in `_` and sixteen
+  lowercase hex digits, such as `backup_0123456789abcdef.service`, with
+  `ExecStart=/bin/echo %f`.
+- **Upstream:** `unit_name_is_hashed()` only looks at the last 17 bytes of
+  the prefix, not at the length, so this 31 byte name counts as a hashed
+  long name. `systemd-analyze verify` in 263 prints `Failed to resolve unit
+  specifiers in '%f': File name too long` and `Unit configuration has fatal
+  error, unit will not be started`. `backup_0123456789abcdeg.service` gives
+  `/backup_0123456789abcdeg`, and so does the instance
+  `x@backup_0123456789abcdef.service`, whose `%f` comes from the instance
+  and skips the check.
+- **Expected:** only names that `unit_name_hash_long()` can have produced
+  are refused: those are always `UNIT_NAME_MAX - 1` bytes long.
+- **Status:** confirmed against 263. sd-oxide does the same.
+
+## 10. `%T` and `%V` ignore `$TMPDIR` for a root of `/`, which other specifiers treat as no root
+
+- **Where:** `src/shared/specifier.c`, `specifier_tmp_dir()` and
+  `specifier_var_tmp_dir()`: `if (root)`; v263.
+- **Input:** `specifier_printf()` with `system_and_tmp_specifier_table`, the
+  root `/` (or the empty string) and `TMPDIR=/some/dir`; the text `%T %V`.
+- **Upstream:** `/tmp /var/tmp`. With a `NULL` root it is `/some/dir
+  /some/dir`. `specifier_machine_id()` and the os-release specifiers go
+  through `empty_or_root()` and read the host's files for both.
+- **Expected:** one meaning of "no root" for all specifiers of a table.
+- **Status:** confirmed against 263 through `tools/oracle/unit-oracle.c`
+  (`generic - 2f ...`). Whether a caller passes `/` unnormalized was not
+  checked; unit files are not affected, their root is always `NULL`.
+
+## 11. A backslash before a carriage return is kept inside double quotes in env files
+
+- **Where:** `src/basic/env-file.c`, `parse_env_file_internal()`, state
+  `DOUBLE_QUOTE_VALUE_ESCAPE`: `else if (c != '\n')`; v263.
+- **Input:** an os-release with `ID="a\<CR>b"`, and for comparison
+  `VERSION_ID=a\<CR>b` and `BUILD_ID="a\<LF>b"`.
+- **Upstream:** `%o` is `a\<CR>b`, backslash and carriage return kept; `%w`
+  and `%B` are `ab`. Everywhere else in the function a line ends at any of
+  `NEWLINE` (`"\n\r"`), and the unquoted state `VALUE_ESCAPE` eats an escaped
+  `\r` like an escaped `\n`. A file with CRLF line ends and a continuation
+  line inside double quotes keeps `\`, CR and LF in the value.
+- **Expected:** `strchr(NEWLINE, c)` here too, or `\n` only in both escape
+  states.
+- **Status:** confirmed against 263 with `$SYSTEMD_OS_RELEASE`. Probably an
+  oversight, and harmless.
+
+## 12. `%L` is simplified in the user manager, `%S`, `%C`, `%E`, `%D` and `%t` are not
+
+- **Where:** `src/libsystemd/sd-path/sd-path.c`, `get_path_alloc()`, which
+  calls `path_simplify_full()` only when a suffix is given;
+  `manager_setup_prefix()` in `src/core/manager.c` passes the suffix `log`
+  for the logs directory alone; v263.
+- **Input:** a user manager with `XDG_STATE_HOME=/a//b/./c/`,
+  `XDG_CACHE_HOME=/a/../b`, `XDG_CONFIG_HOME=//x`.
+- **Upstream:** `%S` is `/a//b/./c/`, `%L` is `/a/b/c/log`, `%C` is
+  `/a/../b`, `%E` is `//x`: the variables are taken as they are, checked
+  only for a leading slash, and one of the five directories is cleaned up.
+- **Expected:** all of them simplified, or the docs saying the variables are
+  used verbatim.
+- **Status:** confirmed against 263. Cosmetic.

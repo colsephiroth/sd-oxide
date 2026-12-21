@@ -20,6 +20,8 @@
 #   SD_ORACLE_ANALYZE, SD_ORACLE_SYSTEMCTL
 #                     systemd-analyze and systemctl for the unit file
 #                     resolution row, skipped if the first is unset
+#   SD_ORACLE_UNIT    manager oracle from tools/oracle/build-unit-oracle.sh;
+#                     the specifier rows are skipped if unset
 #   SD_REF            checkout of upstream systemd, for its unit corpora
 #                     (default: the repository root, which is upstream at v263)
 set -u
@@ -94,6 +96,28 @@ if [ -n "${SD_ORACLE_ANALYZE:-}" ]; then
         echo "resolve differential test produced no result:" >&2
         printf '%s\n' "$out" | tail -5 >&2
     fi
+fi
+
+# 3c. Specifier expansion against a v263 manager in test mode, on generated
+#     strings and on every value with a % in the collected distro corpus.
+if [ -n "${SD_ORACLE_UNIT:-}" ]; then
+    for t in generated_strings corpus_values; do
+        out=$(cargo test --release --quiet --test specifier_differential "matches_upstream_on_$t" -- --nocapture 2>&1)
+        counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+        given=$(printf '%s\n' "$out" | sed -n 's/^upstream expanded \([0-9]*\) strings and refused \([0-9]*\)$/"expanded":\1,"refused":\2/p' | head -1)
+        if [ "$t" = generated_strings ]; then
+            what="generated seed=${SD_ORACLE_SEED:-default}"
+        else
+            [ -n "${SD_CORPUS:-}" ] || continue
+            what=$(cat "$SD_CORPUS/ID" 2>/dev/null || basename "$SD_CORPUS")
+        fi
+        if [ -n "$counts" ]; then
+            record specifier-diff "$what" "${oracle:-unknown} libsystemd-core" "$counts${given:+,$given}"
+        else
+            echo "specifier differential test produced no result for $t:" >&2
+            printf '%s\n' "$out" | tail -5 >&2
+        fi
+    done
 fi
 
 # 4. Lexer and unit names over each corpus. There is no automated upstream comparison for
