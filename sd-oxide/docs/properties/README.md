@@ -9,7 +9,8 @@ promises of upstream's documentation.
 There is one file per Rust module, named after it, each with one table:
 the modules of `sd_unit_file`, those of `sd_verified`, the crate of
 shared primitives (`ascii`, `bytes`, `hex`, `num`, `utf8`, and for the
-library `sha256`, `hmac`, `id128`), those of `sd_oxide_ffi`, the C
+library `sha256`, `hmac`, `id128`, `bus_signature`, `bus_names`,
+`bus_wire`), those of `sd_oxide_ffi`, the C
 interface (`cmem`, `extract_word`, `unit_name`), and those of
 `libsystemd`, the public library (`daemon`, `cabi`, `sys`). No two crates
 have a module of the same name. `tools/progress.py --check` reads the
@@ -18,7 +19,9 @@ with a crate's name.
 
 - **Property**: the statement, in plain words.
 - **Source**: the v263 man page and section the statement comes from, or
-  `code only` when the documentation is silent.
+  `code only` when the documentation is silent. For sd-bus the man pages
+  leave the wire format and the grammar of names to the D-Bus
+  Specification, so its section is the source ("D-Bus, Type System").
 - **Proved by**: a lemma (`proof fn`), or the function itself when the
   property is in its own `ensures` clause.
 - **Covers**: the executable functions the property is about.
@@ -49,6 +52,9 @@ when it no longer matches the tables.
 | Module | proved | stated | wanted | contradicted | trusted |
 |---|---|---|---|---|---|
 | [ascii](ascii.md) | 4 | 0 | 1 | 0 | 0 |
+| [bus_names](bus_names.md) | 5 | 0 | 0 | 2 | 0 |
+| [bus_signature](bus_signature.md) | 6 | 0 | 0 | 2 | 0 |
+| [bus_wire](bus_wire.md) | 5 | 0 | 0 | 1 | 0 |
 | [bytes](bytes.md) | 4 | 0 | 1 | 0 | 0 |
 | [cabi](cabi.md) | 2 | 0 | 1 | 0 | 4 |
 | [cmem](cmem.md) | 3 | 0 | 1 | 0 | 7 |
@@ -73,5 +79,5 @@ when it no longer matches the tables.
 | [unit_name](unit_name.md) | 2 | 0 | 1 | 0 | 0 |
 | [utf8](utf8.md) | 2 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 3 | 0 | 5 | 1 | 0 |
-| all | 77 | 0 | 48 | 9 | 14 |
+| all | 93 | 0 | 48 | 14 | 14 |
 <!-- end of index -->
