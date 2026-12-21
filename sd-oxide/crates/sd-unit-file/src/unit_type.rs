@@ -77,11 +77,6 @@ impl UnitType {
     pub fn from_name(s: &str) -> Option<UnitType> {
         UnitType::ALL.into_iter().find(|t| t.as_str() == s)
     }
-
-    /// The same, for bytes that may not be UTF-8.
-    pub(crate) fn from_bytes(s: &[u8]) -> Option<UnitType> {
-        UnitType::ALL.into_iter().find(|t| t.as_str().as_bytes() == s)
-    }
 }
 
 impl fmt::Display for UnitType {

@@ -222,3 +222,55 @@ entries at the end.
 - **Expected:** all of them simplified, or the docs saying the variables are
   used verbatim.
 - **Status:** confirmed against 263. Cosmetic.
+
+## 13. A line that is not valid UTF-8 fails the whole file, with a message that says it is ignored
+
+- **Where:** `src/shared/conf-parser.c`, `parse_line()`:
+  `return log_syntax_invalid_utf8(unit, LOG_WARNING, filename, line, l);`,
+  and `config_parse()`, which returns on any negative result; v263.
+- **Input:** `bad.service` with `Description=a\xffb` as line 2 of `[Unit]`,
+  then a valid `[Service]` with `ExecStart=/bin/true`.
+- **Upstream:** logs `bad.service:2: String is not UTF-8 clean, ignoring
+  assignment: …`, then stops reading the file: `log_syntax_invalid_utf8()`
+  returns `-EINVAL`, and `systemd-analyze verify` ends with `Unit bad.service
+  failed to load properly, please adjust/correct and reload service manager:
+  Invalid argument`.
+- **Expected:** what the message says, the one line ignored and the rest of
+  the file read. That is what the same call does in the value parsers of
+  `conf-parser.c`, which log it and then `return 0`. `parse_line()` passes
+  the result on, unlike its other warnings (missing `=`, unknown section).
+- **Status:** confirmed against 263.
+
+## 14. The byte order mark is removed from the first line that has one, not only from the first line
+
+- **Where:** `src/shared/conf-parser.c`, `config_parse()`: `bom_seen` is set
+  only when a line starts with the BOM, so every line is tested until one
+  does; v263.
+- **Input:** a unit file whose third line is `\xef\xbb\xbf[Service]`.
+- **Upstream:** removes the three bytes and reads `[Service]`, so the unit
+  loads. With a BOM also in front of a later `ExecStart=`, that one stays:
+  `Unknown key '\ufeffExecStart' in section [Service], ignoring.`
+- **Expected:** a BOM is a mark at the start of a file. On any other line it
+  would be part of the key (or make the section header invalid), as it is
+  for the second one.
+- **Status:** confirmed against 263. Harmless; probably an oversight
+  (`bom_seen = true` missing for a first line without a BOM).
+
+## 15. `read_line_full()` refuses a line of exactly `limit` bytes, and "Line too long" names the line before
+
+- **Where:** `src/basic/fileio.c`, `read_line_full()`: `if (n >= limit)
+  return -ENOBUFS;` comes before each read, also before the one that would
+  find the end of the line. `src/shared/conf-parser.c`, `config_parse()`
+  logs `"%s:%u: Line too long"` before `line++`. v263.
+- **Input:** a unit file with a line of exactly `LONG_LINE_MAX` (1048576)
+  bytes before its newline.
+- **Upstream:** `systemd-analyze verify` fails with `No buffer space
+  available`; with 1048575 bytes the unit loads. The line number in the
+  message is that of the last line read, one less than the long line's (0
+  for the first line of a file).
+- **Expected:** the comment in `read_line_full()` says "limit is the maximum
+  numbers of characters in the returned string", which a line of exactly
+  that many bytes does not exceed; and the message should name the line
+  that is too long.
+- **Status:** the limit is confirmed against 263; the line number is read in
+  the source (the message is only logged with `CONFIG_PARSE_WARN`).

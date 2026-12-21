@@ -53,8 +53,8 @@
 //! [`dropin_dirs`]. The specifications themselves are only as right as
 //! their reading of upstream; the differential test
 //! (`tests/resolve_differential.rs`) compares the results with v263 for all
-//! of the above. `parse()` is a second implementation of the name validation
-//! in `name.rs`, which is not verified; a test below compares the two.
+//! of the above. `name.rs` builds the rest of unit name handling on
+//! `parse()` and `parse_spec()`.
 //!
 //! To check: `tools/verus.sh`.
 //!
@@ -124,7 +124,7 @@ pub fn bytes_eq(a: &[u8], b: &[u8]) -> (r: bool)
 }
 
 /// Whether `a[from..]` is `b`.
-fn tail_eq(a: &[u8], from: usize, b: &[u8]) -> (r: bool)
+pub(crate) fn tail_eq(a: &[u8], from: usize, b: &[u8]) -> (r: bool)
     requires
         from <= a.len(),
     ensures
@@ -140,7 +140,7 @@ fn ends_with(a: &[u8], b: &[u8]) -> (r: bool)
     a.len() >= b.len() && tail_eq(a, a.len() - b.len(), b)
 }
 
-fn append(out: &mut Vec<u8>, s: &[u8])
+pub(crate) fn append(out: &mut Vec<u8>, s: &[u8])
     ensures
         final(out)@ == old(out)@ + s@,
 {
@@ -204,7 +204,7 @@ pub open spec fn opt_int(r: Option<usize>) -> int {
 }
 
 /// The last `c` in `s[..end]`.
-fn find_last(s: &[u8], end: usize, c: u8) -> (r: Option<usize>)
+pub(crate) fn find_last(s: &[u8], end: usize, c: u8) -> (r: Option<usize>)
     requires
         end <= s.len(),
     ensures
@@ -230,7 +230,7 @@ fn find_last(s: &[u8], end: usize, c: u8) -> (r: Option<usize>)
 }
 
 /// The first `c` in `s[..end]`.
-fn find_first(s: &[u8], end: usize, c: u8) -> (r: Option<usize>)
+pub(crate) fn find_first(s: &[u8], end: usize, c: u8) -> (r: Option<usize>)
     requires
         end <= s.len(),
     ensures
@@ -383,7 +383,7 @@ pub open spec fn valid_char_spec(c: u8) -> bool {
         || c == b'_' || c == b'.' || c == b'\\' || c == b'@'
 }
 
-fn valid_char(c: u8) -> (r: bool)
+pub(crate) fn valid_char(c: u8) -> (r: bool)
     ensures
         r == valid_char_spec(c),
 {
@@ -395,7 +395,7 @@ pub open spec fn all_valid_spec(s: Seq<u8>) -> bool {
     forall|j: int| 0 <= j < s.len() ==> valid_char_spec(#[trigger] s[j])
 }
 
-fn all_valid(s: &[u8], from: usize, end: usize) -> (r: bool)
+pub(crate) fn all_valid(s: &[u8], from: usize, end: usize) -> (r: bool)
     requires
         from <= end <= s.len(),
     ensures
@@ -2267,8 +2267,8 @@ mod tests {
         l.iter().map(|n| String::from_utf8_lossy(n).into_owned()).collect()
     }
 
-    /// `parse()` and the functions on it are a second implementation of
-    /// what `name.rs` does; the two must agree.
+    /// `name.rs` validates with `parse()` too, but builds templates and
+    /// instances with its own functions; the two must agree.
     #[test]
     fn names_agree_with_name_rs() {
         const PIECES: &[&str] = &[

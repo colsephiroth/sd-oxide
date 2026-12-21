@@ -101,6 +101,16 @@ facts about the host, the user and the manager are inputs to all of that;
 `facts.rs`, which reads them, is not verified. `env_file.rs` is only proved
 not to panic.
 
+`name.rs`, `words.rs` and `lexer.rs` have their logic in `verus!` on byte
+slices, under thin `&str` wrappers that are not verified. Proved, besides no
+panics: unit name validation is equivalent to a written grammar, and the
+name operations match their specifications; word extraction matches a
+specification that covers every flag, and splitting is repeated extraction;
+reading, stripping and joining lines, and the UTF-8 and "safe string"
+checks, match theirs. Each header lists what is proved and what is not: the
+lexer's driver loop, names built from paths and `siphash.rs` are proved not
+to panic and no more.
+
 `cargo build` does not need Verus: the `vstd` crate's macro drops
 specifications and proofs.
 
@@ -110,7 +120,7 @@ to install with rustup), then:
 
     VERUS=/path/to/verus tools/verus.sh
 
-It takes about two seconds. A change to the code inside `verus!` must keep this
+It takes about three seconds. A change to the code inside `verus!` must keep this
 passing as well as `cargo test`.
 
 Licence: LGPL-2.1-or-later, see `LICENSE.LGPL2.1` at the repository root.
