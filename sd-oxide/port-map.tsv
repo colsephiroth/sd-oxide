@@ -2470,9 +2470,9 @@ src/basic/time-util.c	dual_timestamp_now	6	not-started
 src/basic/time-util.c	etc_localtime	6	not-started
 src/basic/time-util.c	extract_multiplier	47	tested	sd_unit_file::parse::multiplier	settings_differential
 src/basic/time-util.c	extract_nsec_multiplier	50	not-started
-src/basic/time-util.c	format_timespan	79	partial	sd_unit_file::settings::format_timespan
-src/basic/time-util.c	format_timestamp_relative_full	74	not-started
-src/basic/time-util.c	format_timestamp_style	76	not-started
+src/basic/time-util.c	format_timespan	79	tested	sd_unit_file::timestamp::format_timespan_buf	time_differential
+src/basic/time-util.c	format_timestamp_relative_full	74	tested	sd_unit_file::timestamp::format_timestamp_relative	time_differential
+src/basic/time-util.c	format_timestamp_style	76	partial	sd_unit_file::timestamp::format_timestamp_style
 src/basic/time-util.c	get_timezone	16	not-started
 src/basic/time-util.c	get_timezone_prefer_env	7	not-started
 src/basic/time-util.c	get_timezones	20	not-started
@@ -2490,14 +2490,14 @@ src/basic/time-util.c	mktime_or_timegm_usec	19	partial	sd_unit_file::calendar::t
 src/basic/time-util.c	now	8	not-started
 src/basic/time-util.c	now_nsec	8	not-started
 src/basic/time-util.c	parse_calendar_date_full	33	not-started
-src/basic/time-util.c	parse_gmtoff	63	not-started
+src/basic/time-util.c	parse_gmtoff	63	tested	sd_unit_file::timestamp::parse_gmtoff	time_differential
 src/basic/time-util.c	parse_nsec	68	not-started
 src/basic/time-util.c	parse_sec	3	tested	sd_unit_file::parse::parse_sec	settings_differential
 src/basic/time-util.c	parse_sec_def_infinity	10	not-started
 src/basic/time-util.c	parse_sec_fix_0	11	tested	sd_unit_file::parse::parse_sec_fix_0	settings_differential
 src/basic/time-util.c	parse_time	67	tested	sd_unit_file::parse::parse_time	settings_differential
-src/basic/time-util.c	parse_timestamp	35	not-started
-src/basic/time-util.c	parse_timestamp_impl	231	not-started
+src/basic/time-util.c	parse_timestamp	35	partial	sd_unit_file::timestamp::parse_timestamp
+src/basic/time-util.c	parse_timestamp_impl	231	partial	sd_unit_file::timestamp::parse_timestamp_impl
 src/basic/time-util.c	reset_timezonep	6	not-started
 src/basic/time-util.c	save_timezone	9	not-started
 src/basic/time-util.c	sysconf_clock_ticks_cached	9	not-started

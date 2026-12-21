@@ -15,6 +15,9 @@
 #   SD_ORACLE_EXTRACT extract_first_word() oracle from
 #                     tools/oracle/build-extract-word-oracle.sh; the word
 #                     splitting row is skipped if unset
+#   SD_ORACLE_TIME    time span and timestamp oracle from
+#                     tools/oracle/build-time-oracle.sh; its row is
+#                     skipped if unset
 #   SD_CORPUS         unit file corpus (the directory holding
 #                     provenance.jsonl and blobs/); default: corpus/
 #   SD_STATS_LOG      file to append the full output of every test run to
@@ -134,6 +137,20 @@ if [ -n "${SD_ORACLE_ANALYZE:-}" ]; then
         record calendar-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} analyze" "$counts${given:+,$given}"
     else
         echo "calendar differential test produced no result:" >&2
+        printf '%s\n' "$out" | tail -5 >&2
+    fi
+fi
+
+# 3b3. Time spans and timestamps against upstream's functions, in UTC.
+if [ -n "${SD_ORACLE_TIME:-}" ]; then
+    out=$(cargo test --release --quiet --test time_differential -- --nocapture 2>&1)
+    printf '%s\n' "$out" >>"$log"
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) time cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    given=$(printf '%s\n' "$out" | sed -n 's/^\([0-9]*\) time spans printed, \([0-9]*\) parsed, \([0-9]*\) timestamps printed, \([0-9]*\) relative, \([0-9]*\) parsed: \([0-9]*\) accepted, [0-9]* that depend on the clock, \([0-9]*\) in another time zone.*/"timestamps_parsed":\5,"accepted":\6,"other_zone":\7/p' | head -1)
+    if [ -n "$counts" ]; then
+        record time-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} libbasic" "$counts${given:+,$given}"
+    else
+        echo "time differential test produced no result:" >&2
         printf '%s\n' "$out" | tail -5 >&2
     fi
 fi

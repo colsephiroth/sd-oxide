@@ -197,7 +197,7 @@ fn skip_sp(s: &[u8], p: usize) -> (r: usize)
 }
 
 /// Whether `s[p..]` starts with `lit[from..to]`, ASCII case ignored.
-fn prefix_nocase(s: &[u8], p: usize, lit: &[u8], from: usize, to: usize) -> (r: bool)
+pub fn prefix_nocase(s: &[u8], p: usize, lit: &[u8], from: usize, to: usize) -> (r: bool)
     requires
         from <= to <= lit.len(),
     ensures
@@ -739,7 +739,7 @@ fn day_names() -> (r: ([u8; 50], [usize; 8]))
 
 /// `weekday_to_string()`: `Mon` to `Sun` for 0 to 6.
 // port: src/basic/time-util.c weekday_to_string tested=calendar_differential
-fn push_weekday(out: &mut Vec<u8>, x: usize)
+pub fn push_weekday(out: &mut Vec<u8>, x: usize)
     requires
         x < 7,
 {
@@ -755,7 +755,7 @@ fn push_weekday(out: &mut Vec<u8>, x: usize)
 }
 
 /// `fprintf(f, "%0*i", width, v)`
-fn push_int(out: &mut Vec<u8>, v: i32, width: usize)
+pub fn push_int(out: &mut Vec<u8>, v: i32, width: usize)
     requires
         width <= 16,
 {
@@ -1195,7 +1195,7 @@ fn set_day(bits: i32, nr: usize) -> (r: i32)
 /// `parse_fractional_part_u()` for six digits: millionths, rounded by the
 /// seventh digit, and where the digits end.
 // port: src/basic/parse-util.c parse_fractional_part_u tested=calendar_differential
-fn parse_fractional_part(s: &[u8], p: usize) -> (r: Result<(u32, usize), i32>)
+pub fn parse_fractional_part(s: &[u8], p: usize) -> (r: Result<(u32, usize), i32>)
     requires
         p <= s.len(),
     ensures
@@ -1886,7 +1886,7 @@ pub const MAX_CALENDAR_ITERATIONS: u32 = 1000;
 /// the error, and next to it the fields as `timegm()` left them, put
 /// right wherever upstream gets as far as calling it.
 // port: src/basic/time-util.c mktime_or_timegm_usec partial
-fn timegm_usec(tm: &Tm) -> (r: (Tm, Result<u64, i32>))
+pub fn timegm_usec(tm: &Tm) -> (r: (Tm, Result<u64, i32>))
     ensures
         r.1 is Ok ==> tm_normal(r.0),
 {
@@ -1918,7 +1918,7 @@ fn timegm_usec(tm: &Tm) -> (r: (Tm, Result<u64, i32>))
 
 /// `localtime_or_gmtime_usec()` with `utc` set.
 // port: src/basic/time-util.c localtime_or_gmtime_usec partial
-fn gmtime_usec(usec: u64) -> (r: Result<Tm, i32>)
+pub fn gmtime_usec(usec: u64) -> (r: Result<Tm, i32>)
     ensures
         r matches Ok(t) ==> tm_normal(t),
 {

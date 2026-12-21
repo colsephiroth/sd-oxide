@@ -78,8 +78,9 @@ when it no longer matches the tables.
 | [siphash](siphash.md) | 0 | 0 | 1 | 0 | 0 |
 | [specifier](specifier.md) | 2 | 0 | 3 | 0 | 0 |
 | [sys](sys.md) | 1 | 0 | 1 | 0 | 2 |
+| [timestamp](timestamp.md) | 1 | 0 | 3 | 0 | 0 |
 | [unit_name](unit_name.md) | 2 | 0 | 1 | 0 | 0 |
 | [utf8](utf8.md) | 2 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 3 | 0 | 5 | 1 | 0 |
-| all | 101 | 0 | 55 | 15 | 14 |
+| all | 102 | 0 | 58 | 15 | 14 |
 <!-- end of index -->

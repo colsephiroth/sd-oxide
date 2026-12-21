@@ -63,7 +63,12 @@ in [`docs/tasks.md`](docs/tasks.md).
   Calendar expressions, the values of `OnCalendar=`: parsing,
   normalisation, printing and the next elapse in UTC (`calendar.rs`,
   verified with Verus; follows `src/shared/calendarspec.c`). The next
-  elapse in local time or a named time zone is not there yet.
+  elapse in local time or a named time zone is not there yet. Time spans
+  and timestamps as text: `format_timespan()`, `format_timestamp_style()`,
+  the relative form and `parse_timestamp()`, with the conversions of
+  glibc's `strptime()` that upstream relies on written out
+  (`timestamp.rs`, in `verus!`; follows `src/basic/time-util.c`). They
+  compute in UTC too.
   Dependencies: `sd-verified`, and `vstd`, which erases the Verus
   annotations in a plain build.
 - `crates/sd-oxide-ffi`: the C interface: finished ports exported under
@@ -91,7 +96,8 @@ in [`docs/tasks.md`](docs/tasks.md).
 - `tools/oracle/`: small C programs linked against a v263 build.
   `extract-word-oracle.c` runs upstream's `extract_first_word()` for the
   word splitting differential test; `build-extract-word-oracle.sh BUILD_DIR`
-  builds it. `unit-oracle.c` is a v263 manager in test mode, as the system
+  builds it. `time-oracle.c` runs upstream's functions for time spans and
+  timestamps (`build-time-oracle.sh BUILD_DIR`). `unit-oracle.c` is a v263 manager in test mode, as the system
   or the user manager, that takes commands on stdin: make or load a unit,
   expand a string for it (`unit_full_printf()`, `unit_name_printf()`,
   `install_name_printf()`, `specifier_printf()`), dump it (`unit_dump()`),
@@ -136,6 +142,8 @@ in [`docs/tasks.md`](docs/tasks.md).
         cargo test --test resolve_differential
     SD_ORACLE_ANALYZE=build/systemd-analyze cargo test --test calendar_differential
                                                 # systemd-analyze calendar, in UTC
+    SD_ORACLE_TIME=build/sd-oxide-time-oracle cargo test --test time_differential
+                                                # time spans and timestamps, in UTC
     SD_ORACLE_UNIT=build/sd-oxide-unit-oracle cargo test --test specifier_differential
                                                 # SD_CORPUS=/path names another corpus
     SD_ORACLE_UNIT=build/sd-oxide-unit-oracle SD_ORACLE_ANALYZE=build/systemd-analyze \
@@ -161,6 +169,7 @@ tree:
     meson setup build -Dmode=release -Dtests=false
     ninja -C build systemd-escape systemd-analyze systemctl
     sd-oxide/tools/oracle/build-extract-word-oracle.sh build
+    sd-oxide/tools/oracle/build-time-oracle.sh build
     sd-oxide/tools/oracle/build-unit-oracle.sh build
 
 ## Verified code
@@ -218,6 +227,11 @@ earliest matching time, are compared with 263 and not proved;
 `docs/properties/calendar.md` lists both kinds. `civil.rs` proves that
 the day count and the civil date are inverses of each other and that
 `timegm()` of a normal time is the count of its seconds.
+
+`timestamp.rs` is in `verus!` and proved not to panic: no index out of
+bounds, no overflow, every loop ends. What it returns is compared with 263
+(`time_differential`), not proved; `docs/properties/timestamp.md` lists
+what is wanted.
 
 `cargo build` does not need Verus: the `vstd` crate's macro drops
 specifications and proofs.

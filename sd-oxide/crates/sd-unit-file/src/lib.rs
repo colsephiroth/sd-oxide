@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod calendar;
+pub mod timestamp;
 pub mod command;
 pub mod env_file;
 pub mod escape;
