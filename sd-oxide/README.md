@@ -39,8 +39,9 @@ in [`docs/tasks.md`](docs/tasks.md).
   follows `src/basic/unit-def.c`), splitting values into words (`words.rs`,
   follows `src/basic/extract-word.c`), merged view (`unit.rs`). Finding
   unit files: the search path of the system and user managers, the map from
-  names to unit files with aliases and template fallback, and drop-ins in
-  the order they apply (`resolve.rs` for the decisions, verified with Verus;
+  names to unit files with aliases and template fallback, drop-ins in
+  the order they apply, and the entries of `.wants`, `.requires` and
+  `.upholds` directories (`resolve.rs` for the decisions, verified with Verus;
   `lookup.rs` for the file system access around them; follows
   `src/libsystemd/sd-path/path-lookup.c`, `src/shared/unit-file.c`,
   `src/shared/dropin.c` and `src/basic/conf-files.c`). Specifier
@@ -51,9 +52,11 @@ in [`docs/tasks.md`](docs/tasks.md).
   `src/shared/install-printf.c`), with the parser for os-release style
   files that needs (`env_file.rs`, follows `src/basic/env-file.c`). Typed
   settings: what the manager makes of `[Unit]`, `[Install]` and `[Service]`
-  (`settings.rs` for loading a unit with its drop-ins and for each
-  `config_parse_*()` function, with upstream's table of keys converted to
-  `settings_table.rs`; `parse.rs` for booleans, numbers, time spans, sizes
+  (`settings.rs` for loading a unit with its drop-ins and dependency
+  directories and for each `config_parse_*()` function, with upstream's
+  table of keys converted to `settings_table.rs`, and the 20 unit files
+  the system manager carries for when none is on disk to
+  `builtin_units.rs`; `parse.rs` for booleans, numbers, time spans, sizes
   and prefixes, and `command.rs` for `ExecStart=` command lines, both
   verified with Verus; follows `src/core/load-fragment.c`,
   `src/shared/conf-parser.c`, `src/core/unit.c` and `src/core/service.c`).
@@ -105,6 +108,8 @@ in [`docs/tasks.md`](docs/tasks.md).
   `src/test/test-extract-word.c` into `tests/extract_word_upstream.rs`.
 - `tools/convert-load-fragment-table.py`: turns the build's
   `src/core/load-fragment-gperf.gperf` into `settings_table.rs`.
+- `tools/convert-builtin-units.py`: turns the build's
+  `src/core/builtin-units.inc` into `builtin_units.rs`.
 - `docs/upstream-issues.md`: things in upstream that look like bugs, for
   Cole to verify before anything is reported.
 - `corpus/`: real unit files from distributions, stored by hash, with where
@@ -141,8 +146,10 @@ The settings test loads units into the oracle's manager, as the system and
 as the user manager, and compares what 263's `systemctl show` prints for
 them over the manager's private socket, the dependencies and conditions the
 manager holds, and the file and line of every complaint of `systemd-analyze
-verify`, for generated units and for every unit of the corpus. It also
-plants eight kinds of bugs in our result and expects each to be noticed.
+verify` with its warnings about the entries of `.wants`, `.requires` and
+`.upholds` directories, for generated units and for every unit of the
+corpus, the enablement symlinks packages ship included. It also plants ten
+kinds of bugs in our result and expects each to be noticed.
 
 The oracle should be systemd 263. Older versions differ: 255 accepts `\x00`
 in `systemd-escape --unescape`, for example. To build 263 oracles from this
