@@ -1093,7 +1093,8 @@ fn gather(ret: &mut Result<(), i32>, r: Result<(), i32>) {
     }
 }
 
-fn strerror(e: i32) -> String {
+/// The text of an `errno` value, as `%m` gives it.
+pub fn strerror(e: i32) -> String {
     let text = io::Error::from_raw_os_error(e).to_string();
     text.split(" (os error").next().unwrap_or_default().to_owned()
 }
@@ -2030,8 +2031,7 @@ impl<'a> Context<'a> {
     /// their `Also=` names. The number of units that had something to
     /// enable.
     // port: src/shared/install.c install_context_apply tested=install_differential
-    fn apply(&mut self, config_path: &[u8], force: bool, changes: &mut Vec<Change>) -> Result<i32, i32> {
-        let flags = Search { load: true, follow_config_symlinks: false, dropin: false };
+    fn apply(&mut self, config_path: &[u8], force: bool, flags: Search, changes: &mut Vec<Change>) -> Result<i32, i32> {
         let mut r: Result<i32, i32> = Ok(0);
         while let Some(i) = self.infos.iter().position(|info| !info.processed) {
             if let Some(info) = self.infos.get_mut(i) {
@@ -2135,7 +2135,7 @@ fn do_enable(
     }
     // The number of symlinks that were to be made, not of those made:
     // whether the units had anything to install at all.
-    let n = ctx.apply(config_path, flags.force, changes)?;
+    let n = ctx.apply(config_path, flags.force, Search { load: true, follow_config_symlinks: false, dropin: false }, changes)?;
     ctx.unmask_dependencies(config_path, changes)?;
     Ok(n > 0)
 }
@@ -2193,4 +2193,78 @@ pub fn reenable(
     }
     disable(paths, flags, &names, getenv, changes)?;
     do_enable(paths, flags, &files, getenv, changes)
+}
+
+// ---------------------------------------------------------------------------
+// add-wants, add-requires, set-default, get-default
+// ---------------------------------------------------------------------------
+
+/// The dependency `add_dependency()` adds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dependency {
+    Wants,
+    Requires,
+    Upholds,
+}
+
+/// `unit_file_add_dependency()`: make `target` want, require or uphold
+/// these units, with a symlink in its dependency directory, whatever
+/// their `[Install]` sections say.
+// port: src/shared/install.c unit_file_add_dependency partial
+pub fn add_dependency(
+    paths: &InstallPaths,
+    flags: Flags,
+    names: &[Vec<u8>],
+    target: &[u8],
+    dependency: Dependency,
+    getenv: Getenv,
+    changes: &mut Vec<Change>,
+) -> Result<(), i32> {
+    if resolve::parse(target).is_none() {
+        return Err(failure(changes, EUCLEAN, target, None));
+    }
+    let config_path = paths.config_path(flags);
+    let mut ctx = Context { paths, getenv, infos: Vec::new() };
+    // Nothing is read from the unit files.
+    let search = Search { load: false, follow_config_symlinks: true, dropin: false };
+    let t = ctx.discover_and_check(target, search, changes)?;
+    let target_name = ctx.infos.get(t).map(|info| info.name.clone()).ok_or(EINVAL)?;
+    for name in names {
+        let i = ctx.discover_and_check(name, search, changes)?;
+        let info = ctx.infos.get_mut(i).ok_or(EINVAL)?;
+        let list = match dependency {
+            Dependency::Wants => &mut info.wanted_by,
+            Dependency::Requires => &mut info.required_by,
+            Dependency::Upholds => &mut info.upheld_by,
+        };
+        *list = vec![target_name.clone()];
+    }
+    ctx.apply(config_path, flags.force, search, changes).map(|_| ())
+}
+
+/// `SPECIAL_DEFAULT_TARGET`
+const DEFAULT_TARGET: &[u8] = b"default.target";
+
+/// `unit_file_set_default()`: make `default.target` in the configuration
+/// directory a symlink to this target.
+// port: src/shared/install.c unit_file_set_default partial
+pub fn set_default(paths: &InstallPaths, flags: Flags, name: &[u8], getenv: Getenv, changes: &mut Vec<Change>) -> Result<(), i32> {
+    if resolve::parse(name).is_none() || !name.ends_with(b".target") || name == DEFAULT_TARGET {
+        return Err(EINVAL);
+    }
+    let mut ctx = Context { paths, getenv, infos: Vec::new() };
+    let i = ctx.discover_and_check(name, Search { load: false, follow_config_symlinks: false, dropin: false }, changes)?;
+    let path = ctx.infos.get(i).and_then(|info| info.path.clone()).ok_or(EINVAL)?;
+    // In the persistent directory, with --runtime too.
+    let persistent = paths.config_path(Flags { runtime: false, ..flags });
+    paths.create_symlink(&path, &join(persistent, DEFAULT_TARGET), flags.force, changes)
+}
+
+/// `unit_file_get_default()`: the name of the unit `default.target` leads
+/// to.
+// port: src/shared/install.c unit_file_get_default tested=install_differential
+pub fn get_default(paths: &InstallPaths, getenv: Getenv) -> Result<Vec<u8>, i32> {
+    let mut ctx = Context { paths, getenv, infos: Vec::new() };
+    let i = ctx.discover(DEFAULT_TARGET, Search { load: false, follow_config_symlinks: true, dropin: false })?;
+    ctx.infos.get(i).map(|info| info.name.clone()).ok_or(EINVAL)
 }
