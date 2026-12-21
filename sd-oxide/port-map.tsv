@@ -154,18 +154,18 @@ src/basic/capability-util.h	capability_is_set	3	not-started
 src/basic/capability-util.h	capability_quintet_equal	7	not-started
 src/basic/capability-util.h	capability_quintet_is_fully_set	7	not-started
 src/basic/capability-util.h	capability_quintet_is_set	7	not-started
-src/basic/capsule-util.c	capsule_name_is_valid	8	not-started
+src/basic/capsule-util.c	capsule_name_is_valid	8	tested	sd_unit_file::cgroup::capsule_name_is_valid	cgroup_differential
 src/basic/cgroup-util.c	cg_cgroupid_open	18	not-started
 src/basic/cgroup-util.c	cg_enumerate_processes	14	not-started
 src/basic/cgroup-util.c	cg_enumerate_subgroups	14	not-started
-src/basic/cgroup-util.c	cg_escape	17	ported	sd_unit_file::facts::cg_escape
+src/basic/cgroup-util.c	cg_escape	17	tested	sd_unit_file::cgroup::escape	cgroup_differential
 src/basic/cgroup-util.c	cg_get_attribute	9	not-started
 src/basic/cgroup-util.c	cg_get_attribute_as_bool	10	not-started
 src/basic/cgroup-util.c	cg_get_attribute_as_uint64	20	not-started
 src/basic/cgroup-util.c	cg_get_keyed_attribute	59	not-started
 src/basic/cgroup-util.c	cg_get_keyed_attribute_uint64	13	not-started
 src/basic/cgroup-util.c	cg_get_owner	16	not-started
-src/basic/cgroup-util.c	cg_get_path	11	not-started
+src/basic/cgroup-util.c	cg_get_path	11	tested	sd_unit_file::cgroup::get_path	cgroup_differential
 src/basic/cgroup-util.c	cg_get_root_path	13	not-started
 src/basic/cgroup-util.c	cg_get_xattr	10	not-started
 src/basic/cgroup-util.c	cg_get_xattr_bool	10	not-started
@@ -179,24 +179,24 @@ src/basic/cgroup-util.c	cg_kill	70	not-started
 src/basic/cgroup-util.c	cg_kill_kernel_sigkill	22	not-started
 src/basic/cgroup-util.c	cg_kill_recursive	44	not-started
 src/basic/cgroup-util.c	cg_kill_supported	12	not-started
-src/basic/cgroup-util.c	cg_mask_from_string	21	not-started
+src/basic/cgroup-util.c	cg_mask_from_string	21	tested	sd_unit_file::cgroup::mask_from_string	cgroup_differential
 src/basic/cgroup-util.c	cg_mask_supported	8	not-started
 src/basic/cgroup-util.c	cg_mask_supported_subtree	18	not-started
-src/basic/cgroup-util.c	cg_mask_to_string	30	not-started
-src/basic/cgroup-util.c	cg_needs_escape	19	ported	sd_unit_file::facts::cg_escape
-src/basic/cgroup-util.c	cg_path_decode_unit	14	not-started
+src/basic/cgroup-util.c	cg_mask_to_string	30	tested	sd_unit_file::cgroup::mask_to_string	cgroup_differential
+src/basic/cgroup-util.c	cg_needs_escape	19	tested	sd_unit_file::cgroup::needs_escape	cgroup_differential
+src/basic/cgroup-util.c	cg_path_decode_unit	14	tested	sd_unit_file::cgroup::path_decode_unit	cgroup_differential
 src/basic/cgroup-util.c	cg_path_from_cgroupid	16	not-started
 src/basic/cgroup-util.c	cg_path_get_machine_name	10	not-started
-src/basic/cgroup-util.c	cg_path_get_owner_uid	19	not-started
-src/basic/cgroup-util.c	cg_path_get_session	21	not-started
-src/basic/cgroup-util.c	cg_path_get_slice	19	not-started
-src/basic/cgroup-util.c	cg_path_get_unit_full	28	not-started
-src/basic/cgroup-util.c	cg_path_get_unit_path	12	not-started
-src/basic/cgroup-util.c	cg_path_get_user_slice	8	not-started
-src/basic/cgroup-util.c	cg_path_get_user_unit_full	8	not-started
-src/basic/cgroup-util.c	cg_path_get_user_unit_path	12	not-started
+src/basic/cgroup-util.c	cg_path_get_owner_uid	19	tested	sd_unit_file::cgroup::path_get_owner_uid	cgroup_differential
+src/basic/cgroup-util.c	cg_path_get_session	21	tested	sd_unit_file::cgroup::path_get_session	cgroup_differential
+src/basic/cgroup-util.c	cg_path_get_slice	19	tested	sd_unit_file::cgroup::path_get_slice	cgroup_differential
+src/basic/cgroup-util.c	cg_path_get_unit_full	28	tested	sd_unit_file::cgroup::path_get_unit_full	cgroup_differential
+src/basic/cgroup-util.c	cg_path_get_unit_path	12	tested	sd_unit_file::cgroup::path_get_unit_path	cgroup_differential
+src/basic/cgroup-util.c	cg_path_get_user_slice	8	tested	sd_unit_file::cgroup::path_get_user_slice	cgroup_differential
+src/basic/cgroup-util.c	cg_path_get_user_unit_full	8	tested	sd_unit_file::cgroup::path_get_user_unit_full	cgroup_differential
+src/basic/cgroup-util.c	cg_path_get_user_unit_path	12	tested	sd_unit_file::cgroup::path_get_user_unit_path	cgroup_differential
 src/basic/cgroup-util.c	cg_path_open	8	not-started
-src/basic/cgroup-util.c	cg_path_runtime_scope	3	not-started
+src/basic/cgroup-util.c	cg_path_runtime_scope	3	tested	sd_unit_file::cgroup::path_is_user_scope	cgroup_differential
 src/basic/cgroup-util.c	cg_pid_get_machine_name	8	not-started
 src/basic/cgroup-util.c	cg_pid_get_owner_uid	8	not-started
 src/basic/cgroup-util.c	cg_pid_get_path	38	not-started
@@ -226,31 +226,31 @@ src/basic/cgroup-util.c	cg_read_subgroup	13	not-started
 src/basic/cgroup-util.c	cg_remove_xattr	10	not-started
 src/basic/cgroup-util.c	cg_set_attribute	9	not-started
 src/basic/cgroup-util.c	cg_set_xattr	11	not-started
-src/basic/cgroup-util.c	cg_shift_path	14	not-started
-src/basic/cgroup-util.c	cg_slice_to_path	44	ported	sd_unit_file::facts::cg_slice_to_path
-src/basic/cgroup-util.c	cg_split_spec	42	not-started
-src/basic/cgroup-util.c	cg_unescape	6	not-started
-src/basic/cgroup-util.c	cgroup_controller_from_string	1	not-started
-src/basic/cgroup-util.c	cgroup_controller_to_string	1	not-started
-src/basic/cgroup-util.c	cgroup_io_limit_type_from_string	1	not-started
-src/basic/cgroup-util.c	cgroup_io_limit_type_to_string	1	not-started
+src/basic/cgroup-util.c	cg_shift_path	14	partial	sd_unit_file::cgroup::shift_path
+src/basic/cgroup-util.c	cg_slice_to_path	44	tested	sd_unit_file::cgroup::slice_to_path	cgroup_differential
+src/basic/cgroup-util.c	cg_split_spec	42	tested	sd_unit_file::cgroup::split_spec	cgroup_differential
+src/basic/cgroup-util.c	cg_unescape	6	tested	sd_unit_file::cgroup::unescape	cgroup_differential
+src/basic/cgroup-util.c	cgroup_controller_from_string	1	tested	sd_unit_file::cgroup::controller_from_string	cgroup_differential
+src/basic/cgroup-util.c	cgroup_controller_to_string	1	tested	sd_unit_file::cgroup::controller_to_string	cgroup_differential
+src/basic/cgroup-util.c	cgroup_io_limit_type_from_string	1	tested	sd_unit_file::cgroup::io_limit_type_from_string	cgroup_differential
+src/basic/cgroup-util.c	cgroup_io_limit_type_to_string	1	tested	sd_unit_file::cgroup::io_limit_type_to_string	cgroup_differential
 src/basic/cgroup-util.c	cgroup_io_limits_list	3	not-started
-src/basic/cgroup-util.c	managed_oom_mode_from_string	1	not-started
-src/basic/cgroup-util.c	managed_oom_mode_to_string	1	not-started
-src/basic/cgroup-util.c	managed_oom_preference_from_string	1	not-started
-src/basic/cgroup-util.c	managed_oom_preference_to_string	1	not-started
-src/basic/cgroup-util.c	skip_session	20	not-started
-src/basic/cgroup-util.c	skip_slices	11	not-started
-src/basic/cgroup-util.c	skip_unit	11	not-started
-src/basic/cgroup-util.c	skip_unit_path	4	not-started
-src/basic/cgroup-util.c	skip_user_manager	20	not-started
-src/basic/cgroup-util.c	skip_user_prefix	9	not-started
-src/basic/cgroup-util.c	skip_user_unit_path	6	not-started
-src/basic/cgroup-util.c	valid_slice_name	9	not-started
+src/basic/cgroup-util.c	managed_oom_mode_from_string	1	tested	sd_unit_file::cgroup::managed_oom_mode_from_string	cgroup_differential
+src/basic/cgroup-util.c	managed_oom_mode_to_string	1	tested	sd_unit_file::cgroup::managed_oom_mode_to_string	cgroup_differential
+src/basic/cgroup-util.c	managed_oom_preference_from_string	1	tested	sd_unit_file::cgroup::managed_oom_preference_from_string	cgroup_differential
+src/basic/cgroup-util.c	managed_oom_preference_to_string	1	tested	sd_unit_file::cgroup::managed_oom_preference_to_string	cgroup_differential
+src/basic/cgroup-util.c	skip_session	20	tested	sd_unit_file::cgroup::skip_session	cgroup_differential
+src/basic/cgroup-util.c	skip_slices	11	tested	sd_unit_file::cgroup::skip_slices	cgroup_differential
+src/basic/cgroup-util.c	skip_unit	11	tested	sd_unit_file::cgroup::skip_unit	cgroup_differential
+src/basic/cgroup-util.c	skip_unit_path	4	tested	sd_unit_file::cgroup::skip_unit_path	cgroup_differential
+src/basic/cgroup-util.c	skip_user_manager	20	tested	sd_unit_file::cgroup::skip_user_manager	cgroup_differential
+src/basic/cgroup-util.c	skip_user_prefix	9	tested	sd_unit_file::cgroup::skip_user_prefix	cgroup_differential
+src/basic/cgroup-util.c	skip_user_unit_path	6	tested	sd_unit_file::cgroup::skip_user_unit_path	cgroup_differential
+src/basic/cgroup-util.c	valid_slice_name	9	tested	sd_unit_file::cgroup::valid_slice_name	cgroup_differential
 src/basic/cgroup-util.h	BFQ_WEIGHT	6	not-started
 src/basic/cgroup-util.h	CGROUP_WEIGHT_IS_OK	5	not-started
-src/basic/cgroup-util.h	cg_path_get_unit	3	not-started
-src/basic/cgroup-util.h	cg_path_get_user_unit	3	not-started
+src/basic/cgroup-util.h	cg_path_get_unit	3	tested	sd_unit_file::cgroup::path_get_unit_full	cgroup_differential
+src/basic/cgroup-util.h	cg_path_get_user_unit	3	tested	sd_unit_file::cgroup::path_get_user_unit_full	cgroup_differential
 src/basic/cgroup-util.h	cg_pid_get_unit	3	not-started
 src/basic/cgroup-util.h	cg_pid_get_user_unit	3	not-started
 src/basic/cgroup-util.h	cg_pidref_get_unit	3	not-started
@@ -1345,7 +1345,7 @@ src/basic/log.c	write_to_syslog	50	not-started
 src/basic/log.h	_log_unset_prefixp	5	not-started
 src/basic/log.h	clear_log_syntax_callback	3	not-started
 src/basic/login-util.c	logind_running	3	not-started
-src/basic/login-util.c	session_id_valid	5	not-started
+src/basic/login-util.c	session_id_valid	5	tested	sd_unit_file::cgroup::session_id_valid	cgroup_differential
 src/basic/macro.h	ALIGN_POWER2	9	not-started
 src/basic/macro.h	size_add	3	not-started
 src/basic/macro.h	u64_multiply_safe	5	not-started
@@ -1575,7 +1575,7 @@ src/basic/path-util.c	empty_or_root_harder_to_null	14	not-started
 src/basic/path-util.c	empty_to_root	3	not-started
 src/basic/path-util.c	executable_is_good	18	not-started
 src/basic/path-util.c	file_in_same_dir	23	not-started
-src/basic/path-util.c	filename_is_valid	7	tested	sd_unit_file::command::filename_is_valid,sd_unit_file::facts::filename_is_valid	settings_differential
+src/basic/path-util.c	filename_is_valid	7	tested	sd_unit_file::command::filename_is_valid	settings_differential
 src/basic/path-util.c	filename_part_is_valid	11	not-started
 src/basic/path-util.c	find_executable_full	55	not-started
 src/basic/path-util.c	fsck_exists	3	not-started
@@ -1588,7 +1588,7 @@ src/basic/path-util.c	open_and_check_executable	37	not-started
 src/basic/path-util.c	path_compare	34	partial	sd_unit_file::settings::path_compare
 src/basic/path-util.c	path_compare_filename	18	not-started
 src/basic/path-util.c	path_equal_or_inode_same_full	7	not-started
-src/basic/path-util.c	path_extend_internal	45	partial	sd_unit_file::resolve::join
+src/basic/path-util.c	path_extend_internal	45	partial	sd_unit_file::cgroup::path_extend,sd_unit_file::resolve::join
 src/basic/path-util.c	path_find_first_component	30	tested	sd_unit_file::path::find_first_component	escape_differential
 src/basic/path-util.c	path_find_last_component	50	not-started
 src/basic/path-util.c	path_glob_can_match	45	not-started
@@ -1603,7 +1603,7 @@ src/basic/path-util.c	path_simplify_alloc	12	not-started
 src/basic/path-util.c	path_simplify_full	34	partial	sd_unit_file::path::simplify
 src/basic/path-util.c	path_split_and_make_absolute	14	not-started
 src/basic/path-util.c	path_split_prefix_filename	42	not-started
-src/basic/path-util.c	path_startswith_full	33	partial	sd_unit_file::path::startswith_at
+src/basic/path-util.c	path_startswith_full	33	tested	sd_unit_file::path::startswith_full_at	cgroup_differential
 src/basic/path-util.c	path_startswith_strv	10	not-started
 src/basic/path-util.c	path_strv_contains	7	not-started
 src/basic/path-util.c	path_strv_make_absolute_cwd	12	tested	sd_unit_file::resolve::make_absolute	resolve_differential
@@ -1625,7 +1625,7 @@ src/basic/path-util.h	path_equal_or_inode_same	3	not-started
 src/basic/path-util.h	path_extract_directory	4	not-started
 src/basic/path-util.h	path_extract_filename	3	not-started
 src/basic/path-util.h	path_is_absolute	5	not-started
-src/basic/path-util.h	path_is_safe	3	tested	sd_unit_file::path::is_normalized	escape_differential
+src/basic/path-util.h	path_is_safe	3	tested	sd_unit_file::path::is_safe	cgroup_differential
 src/basic/path-util.h	path_is_valid	3	ported	sd_unit_file::path::is_valid
 src/basic/path-util.h	path_simplify	3	tested	sd_unit_file::path::simplify	escape_differential
 src/basic/path-util.h	path_startswith	3	tested	sd_unit_file::path::startswith_at	resolve_differential
@@ -2738,7 +2738,7 @@ src/basic/user-util.c	lookup_pwent_in_files	30	not-started
 src/basic/user-util.c	mangle_gecos	20	not-started
 src/basic/user-util.c	maybe_setgroups	26	not-started
 src/basic/user-util.c	merge_gid_lists	19	not-started
-src/basic/user-util.c	parse_uid	17	tested	libsystemd::daemon::id_of,sd_unit_file::settings::parse_uid	settings_differential
+src/basic/user-util.c	parse_uid	17	tested	libsystemd::daemon::id_of,sd_unit_file::parse::parse_uid	settings_differential
 src/basic/user-util.c	parse_uid_range	30	not-started
 src/basic/user-util.c	putgrent_sane	8	not-started
 src/basic/user-util.c	putpwent_sane	8	not-started
@@ -2756,7 +2756,7 @@ src/basic/user-util.c	uid_to_name	17	not-started
 src/basic/user-util.c	valid_gecos	11	not-started
 src/basic/user-util.c	valid_home	15	not-started
 src/basic/user-util.c	valid_shell	5	not-started
-src/basic/user-util.c	valid_user_group_name	49	partial	sd_unit_file::settings::valid_user_group_name
+src/basic/user-util.c	valid_user_group_name	49	tested	sd_unit_file::parse::valid_user_group_name	settings_differential
 src/basic/user-util.h	ERRNO_IS_BAD_ACCOUNT	1	not-started
 src/basic/user-util.h	ERRNO_IS_NEG_BAD_ACCOUNT	5	not-started
 src/basic/user-util.h	gid_is_valid	3	not-started

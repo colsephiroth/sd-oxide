@@ -616,10 +616,6 @@ fn has_control(s: &[u8]) -> bool {
     s.iter().any(|&c| c < 32 || c == 127)
 }
 
-fn all_digits(s: &[u8]) -> bool {
-    s.iter().all(u8::is_ascii_digit)
-}
-
 /// `string_is_safe()` with `STRING_ALLOW_BACKSLASHES|STRING_ALLOW_QUOTES|
 /// STRING_ALLOW_GLOBS`, for a string that may be empty.
 fn description_is_valid(s: &[u8]) -> bool {
@@ -656,38 +652,9 @@ fn env_name_is_valid(name: &[u8]) -> bool {
         && name.iter().all(|&c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
-/// `parse_uid()`: decimal, no sign, no leading zero or white space, and
-/// neither of the two IDs that mean "none".
-// port: src/basic/user-util.c parse_uid tested=settings_differential
-fn parse_uid(s: &[u8]) -> Result<u32, i32> {
-    let flags = AtoFlags { refuse_plus_minus: true, refuse_leading_zero: true, refuse_leading_whitespace: true };
-    let v = parse::safe_atou(s, 10, &flags, u64::from(u32::MAX))?;
-    if v == 0xFFFF_FFFF || v == 0xFFFF {
-        return Err(ENXIO);
-    }
-    u32::try_from(v).map_err(|_| ERANGE)
-}
-const ENXIO: i32 = 6;
-
 /// `valid_user_group_name()` with `VALID_USER_ALLOW_NUMERIC|VALID_USER_RELAX`.
-// port: src/basic/user-util.c valid_user_group_name partial
 fn valid_user_group_name(u: &[u8]) -> bool {
-    if u.is_empty() {
-        return false;
-    }
-    if parse_uid(u).is_ok() {
-        return true;
-    }
-    !(u.starts_with(b" ")
-        || u.ends_with(b" ")
-        || !sd_verified::utf8::utf8_valid(u)
-        || has_control(u)
-        || u.contains(&b':')
-        || u.contains(&b'/')
-        || all_digits(u)
-        || (u.first() == Some(&b'-') && all_digits(u.get(1..).unwrap_or_default()))
-        || u == b"."
-        || u == b"..")
+    parse::valid_user_group_name(u, true, true)
 }
 
 /// `fdname_is_valid()`

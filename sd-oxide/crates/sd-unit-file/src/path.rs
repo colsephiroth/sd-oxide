@@ -198,9 +198,15 @@ pub(crate) fn is_valid(p: &[u8]) -> bool
     is_valid_full(p, true)
 }
 
+/// `path_is_safe()`: a valid path without a `..` component.
+// port: src/basic/path-util.h path_is_safe tested=cgroup_differential
+pub(crate) fn is_safe(p: &[u8]) -> bool
+{
+    is_valid_full(p, false)
+}
+
 /// `path_is_normalized()`.
 // port: src/basic/path-util.c path_is_normalized tested=escape_differential
-// port: src/basic/path-util.h path_is_safe tested=escape_differential
 pub(crate) fn is_normalized(p: &[u8]) -> bool
 {
     let n = p.len();
@@ -235,8 +241,19 @@ pub(crate) fn is_normalized(p: &[u8]) -> bool
 /// component. Both must be absolute or both relative. The rest is empty
 /// when the two are equivalent.
 // port: src/basic/path-util.h path_startswith tested=resolve_differential
-// port: src/basic/path-util.c path_startswith_full partial
 pub(crate) fn startswith_at(path: &[u8], prefix: &[u8]) -> (r: Option<usize>)
+    ensures
+        r matches Some(i) ==> i <= path.len(),
+{
+    startswith_full_at(path, prefix, false, false)
+}
+
+/// `path_startswith_full()`. `leading_slash` is
+/// `PATH_STARTSWITH_RETURN_LEADING_SLASH`: the rest starts at the slash in
+/// front of it, and there has to be one. `refuse_dot_dot` is
+/// `PATH_STARTSWITH_REFUSE_DOT_DOT`.
+// port: src/basic/path-util.c path_startswith_full tested=cgroup_differential
+pub(crate) fn startswith_full_at(path: &[u8], prefix: &[u8], leading_slash: bool, refuse_dot_dot: bool) -> (r: Option<usize>)
     ensures
         r matches Some(i) ==> i <= path.len(),
 {
@@ -253,14 +270,23 @@ pub(crate) fn startswith_at(path: &[u8], prefix: &[u8]) -> (r: Option<usize>)
             qp <= prefix.len(),
         decreases path.len() - pp,
     {
-        let m = find_first_component(path, pp, true);
-        let n = find_first_component(prefix, qp, true);
+        let m = find_first_component(path, pp, !refuse_dot_dot);
+        let n = find_first_component(prefix, qp, !refuse_dot_dot);
         match n {
             Component::Invalid => return None,
-            Component::End { .. } => match m {
-                Component::Invalid => return None,
-                Component::Found { start, .. } => return Some(start),
-                Component::End { next } => return Some(next),
+            Component::End { .. } => {
+                let at = match m {
+                    Component::Invalid => return None,
+                    Component::Found { start, .. } => start,
+                    Component::End { next } => next,
+                };
+                if !leading_slash {
+                    return Some(at);
+                }
+                if at == 0 || at > path.len() || path[at - 1] != b'/' {
+                    return None;
+                }
+                return Some(at - 1);
             },
             Component::Found { start: b, len: bl, next: bn } => match m {
                 Component::Found { start: a, len: al, next: an } => {

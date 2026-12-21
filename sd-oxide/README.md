@@ -58,6 +58,10 @@ in [`docs/tasks.md`](docs/tasks.md).
   verified with Verus; follows `src/core/load-fragment.c`,
   `src/shared/conf-parser.c`, `src/core/unit.c` and `src/core/service.c`).
   The header of `settings.rs` says which keys are read and which are not.
+  Control group paths: escaping of names, the path of a slice, and the
+  unit, slice, session and owner a path belongs to (`cgroup.rs`, verified
+  with Verus; follows the string functions of `src/basic/cgroup-util.c`;
+  nothing in it reads the cgroup tree).
   Dependencies: `sd-verified`, and `vstd`, which erases the Verus
   annotations in a plain build.
 - `crates/sd-oxide-ffi`: the C interface: finished ports exported under
@@ -83,7 +87,9 @@ in [`docs/tasks.md`](docs/tasks.md).
 - `tools/oracle/`: small C programs linked against a v263 build.
   `extract-word-oracle.c` runs upstream's `extract_first_word()` for the
   word splitting differential test; `build-extract-word-oracle.sh BUILD_DIR`
-  builds it. `unit-oracle.c` is a v263 manager in test mode, as the system
+  builds it. `cgroup-oracle.c` does the same for the string functions of
+  `src/basic/cgroup-util.c`, built by `build-cgroup-oracle.sh BUILD_DIR`.
+  `unit-oracle.c` is a v263 manager in test mode, as the system
   or the user manager, that takes commands on stdin: make or load a unit,
   expand a string for it (`unit_full_printf()`, `unit_name_printf()`,
   `install_name_printf()`, `specifier_printf()`), dump it (`unit_dump()`),
@@ -124,6 +130,7 @@ in [`docs/tasks.md`](docs/tasks.md).
     SD_ORACLE_NAMES=names.txt cargo test --test name_differential
                                                 # also compare a list of unit names
     SD_ORACLE_EXTRACT=build/sd-oxide-extract-word-oracle cargo test --test words_differential
+    SD_ORACLE_CGROUP=build/sd-oxide-cgroup-oracle cargo test --test cgroup_differential
     SD_ORACLE_ANALYZE=build/systemd-analyze SD_ORACLE_SYSTEMCTL=build/systemctl \
         cargo test --test resolve_differential
     SD_ORACLE_UNIT=build/sd-oxide-unit-oracle cargo test --test specifier_differential
@@ -151,6 +158,7 @@ tree:
     meson setup build -Dmode=release -Dtests=false
     ninja -C build systemd-escape systemd-analyze systemctl
     sd-oxide/tools/oracle/build-extract-word-oracle.sh build
+    sd-oxide/tools/oracle/build-cgroup-oracle.sh build
     sd-oxide/tools/oracle/build-unit-oracle.sh build
 
 ## Verified code
@@ -196,6 +204,12 @@ conditions. `command.rs`, the loop that splits an `ExecStart=` line into
 commands, is proved not to panic; what it returns is compared with 263.
 `settings.rs`, which applies them key by key, is plain Rust and only
 compared.
+
+`cgroup.rs` holds the cgroup path helpers. Proved: `cg_escape()` gives the
+name or `_` and the name, always a valid file name, and `cg_unescape()`
+gives the name back; the path up to a unit is a prefix of the path it was
+read from. Which unit, slice or session a path gives is compared with 263
+(`cgroup_differential`).
 
 `cargo build` does not need Verus: the `vstd` crate's macro drops
 specifications and proofs.
