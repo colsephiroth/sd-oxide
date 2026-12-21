@@ -15,6 +15,10 @@ The standard for every change, and the gate a pull request has to pass, is
 in [`CONTRIBUTING.md`](CONTRIBUTING.md). Work open to be claimed is listed
 in [`docs/tasks.md`](docs/tasks.md).
 
+`tools/gate.sh` runs that gate in one command, and `tools/dev/Dockerfile`
+is an image with every tool it needs at pinned versions; both are
+described in `CONTRIBUTING.md` ("The gate", "The development container").
+
 ## Layout
 
 - `crates/sd-verified`: verified primitives that the other crates share,

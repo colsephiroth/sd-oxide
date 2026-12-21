@@ -76,6 +76,10 @@ branch.
   every differential test at 0 differences, `tools/progress.py --check`,
   `tools/miri.sh`, and, where the change touches swapped code, upstream's
   tests with `-Dsd-oxide=true` against the option off.
+  `sd-oxide/tools/gate.sh` runs all of these and prints one table
+  (`--quick` leaves out the swapped tests; it builds its own 263 oracles
+  into `build-gate/`; `VERUS` and `MIRI_TOOLCHAIN` name the tools).
+  `sd-oxide/tools/dev/Dockerfile` is the same environment as an image.
 - The pull request's description lists what was tested, with the numbers,
   and what was not. Write both before merging.
 - Merge with a merge commit, so branches built on top stay valid. Never
