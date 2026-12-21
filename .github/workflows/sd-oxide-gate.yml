@@ -1,0 +1,96 @@
+---
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# The gate of sd-oxide/CONTRIBUTING.md on every pull request into sd-oxide:
+# builds the development image (sd-oxide/tools/dev/Dockerfile) and runs
+# sd-oxide/tools/gate.sh in it. Not one of upstream's workflows.
+#
+# It runs the pull request's own Dockerfile and scripts, so it gets nothing
+# worth taking: a read-only token, no secrets, and never pull_request_target.
+
+name: sd-oxide gate
+
+on:
+  pull_request:
+    branches:
+      - sd-oxide
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    # The name of the check; branch protection refers to it.
+    name: sd-oxide gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
+              /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+
+      # The image changes only with its Dockerfile (everything in it is
+      # pinned), so it is kept whole in the cache under the file's hash.
+      - name: Restore the development image
+        id: image-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/sd-oxide-dev.tar.zst
+          key: sd-oxide-dev-${{ hashFiles('sd-oxide/tools/dev/Dockerfile') }}
+
+      - name: Build the development image
+        if: steps.image-cache.outputs.cache-hit != 'true'
+        run: |
+          docker build --build-arg "UID=$(id -u)" -t sd-oxide-dev sd-oxide/tools/dev
+          docker save sd-oxide-dev | zstd -T0 -3 -o "$RUNNER_TEMP/sd-oxide-dev.tar.zst"
+          ls -l "$RUNNER_TEMP/sd-oxide-dev.tar.zst"
+
+      - name: Save the development image
+        if: steps.image-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/sd-oxide-dev.tar.zst
+          key: ${{ steps.image-cache.outputs.cache-primary-key }}
+
+      - name: Load the development image
+        if: steps.image-cache.outputs.cache-hit == 'true'
+        run: zstd -dc "$RUNNER_TEMP/sd-oxide-dev.tar.zst" | docker load
+
+      - name: Run the gate
+        run: |
+          rm -f "$RUNNER_TEMP/sd-oxide-dev.tar.zst"
+          docker image ls sd-oxide-dev
+          kvm=()
+          if [ -c /dev/kvm ]; then
+              # The VM tests of the gate; without the device that step skips.
+              kvm=(--device /dev/kvm --group-add "$(stat -c %g /dev/kvm)")
+          fi
+          docker run --rm -v "$PWD":/src "${kvm[@]}" sd-oxide-dev \
+              sd-oxide/tools/gate.sh
+
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f build-gate/logs/summary.txt ]; then
+              { echo '```'; cat build-gate/logs/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload the logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gate-logs
+          path: build-gate/logs/
+          if-no-files-found: ignore
