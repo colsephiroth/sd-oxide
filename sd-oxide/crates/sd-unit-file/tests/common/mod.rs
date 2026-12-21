@@ -106,3 +106,15 @@ pub fn report(what: &str, total: usize, failures: &[String], version: &str) {
         panic!("{} of {total} {what} differ from {version}", failures.len());
     }
 }
+
+/// The unit file corpus: the directory `SD_CORPUS` names, or the one in
+/// this repository (`sd-oxide/corpus`) when the variable is not set and
+/// that directory is there.
+#[allow(dead_code)]
+pub fn corpus_dir() -> Option<std::path::PathBuf> {
+    if let Some(dir) = std::env::var_os("SD_CORPUS") {
+        return Some(std::path::PathBuf::from(dir));
+    }
+    let own = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+    own.join("provenance.jsonl").is_file().then_some(own)
+}

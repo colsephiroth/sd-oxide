@@ -51,6 +51,12 @@ export SD_ORACLE_ESCAPE="${SD_ORACLE_ESCAPE:-systemd-escape}"
 export SD_ORACLE_CASES="${SD_ORACLE_CASES:-5000}"
 ref="${SD_REF:-..}"
 corpus="${SD_CORPUS:-corpus}"
+# The differential tests find the same default themselves; the rows below
+# need the name.
+if [ -z "${SD_CORPUS:-}" ] && [ -f corpus/provenance.jsonl ]; then
+    SD_CORPUS=$PWD/corpus
+    export SD_CORPUS
+fi
 log="${SD_STATS_LOG:-/dev/null}"
 
 commit=$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)

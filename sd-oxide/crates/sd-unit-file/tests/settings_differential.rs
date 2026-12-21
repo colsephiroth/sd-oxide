@@ -25,7 +25,8 @@
 //!   oracle binary (`tools/oracle/build-unit-oracle.sh`) and v263's
 //!   `systemctl` and `systemd-analyze`. The tests are skipped unless all
 //!   three are set.
-//! - `SD_CORPUS`: an unpacked unit file corpus (the directory holding
+//! - `SD_CORPUS`: a unit file corpus, by default `sd-oxide/corpus` of
+//!   this repository (the directory holding
 //!   `provenance.jsonl` and `blobs/`). Skipped when unset.
 //! - `SD_ORACLE_CASES`: generated units (default 3000).
 //! - `SD_ORACLE_SEED`: PRNG seed.
@@ -43,7 +44,7 @@
 
 mod common;
 
-use common::{report, Rng};
+use common::{corpus_dir, report, Rng};
 use sd_unit_file::lexer::{lex, Sections};
 use sd_unit_file::lookup::{LookupPaths, UnitFiles};
 use sd_unit_file::resolve::Scope;
@@ -1157,8 +1158,8 @@ fn matches_upstream_on_corpus_units() {
     let Some(tools) = tools() else {
         return;
     };
-    let Some(corpus) = std::env::var_os("SD_CORPUS").map(PathBuf::from) else {
-        eprintln!("SD_CORPUS not set, not loading the units of a corpus");
+    let Some(corpus) = corpus_dir() else {
+        eprintln!("SD_CORPUS not set and no corpus/ in the repository, not loading the units of a corpus");
         return;
     };
     let provenance = std::fs::read_to_string(corpus.join("provenance.jsonl")).unwrap();
