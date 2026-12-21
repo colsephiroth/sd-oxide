@@ -105,13 +105,18 @@ ENV HOME=/home/dev \
 WORKDIR /src
 
 # Fail the build, not the first gate run, when a tool is missing: every
-# entry point as the user that will run it. `cargo miri setup` also builds
-# Miri's standard library once, into ~/.cache/miri.
+# entry point as the user that will run it. `cargo miri setup` builds
+# Miri's standard library, to show that it can; the result is not kept.
+# Miri builds it again in the first run of a container (half a minute):
+# when it finds the copy of an image layer out of date, as it does in an
+# image that went through `docker save` and `docker load`, it cannot
+# replace it there.
 RUN cargo --version && rustc --version && cargo clippy --version && cc --version \
  && meson --version && ninja --version && gperf --version && python -c 'import jinja2, elftools' \
  && verus --version \
  && PATH=$MIRI_TOOLCHAIN:$PATH cargo miri --version \
  && PATH=$MIRI_TOOLCHAIN:$PATH CARGO_HOME=$HOME/.local/share/miri/cargo cargo miri setup \
+ && rm -rf "$HOME/.cache/miri" \
  && mkosi --version && qemu-system-x86_64 --version && shellcheck --version
 
 CMD ["/bin/bash"]
