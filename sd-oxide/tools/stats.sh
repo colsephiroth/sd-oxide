@@ -128,7 +128,7 @@ fi
 if [ -n "${SD_ORACLE_ANALYZE:-}" ]; then
     out=$(cargo test --release --quiet --test calendar_differential -- --nocapture 2>&1)
     printf '%s\n' "$out" >>"$log"
-    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) calendar expressions, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
     given=$(printf '%s\n' "$out" | sed -n 's/^[0-9]* expressions: \([0-9]*\) rejected, \([0-9]*\) with elapses, \([0-9]*\) that never elapse, \([0-9]*\) in another time zone.*/"rejected":\1,"elapsing":\2,"never":\3,"other_zone":\4/p' | head -1)
     if [ -n "$counts" ]; then
         record calendar-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} analyze" "$counts${given:+,$given}"

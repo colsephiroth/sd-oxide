@@ -785,3 +785,4 @@
 {"time":"2026-12-21T02:28:24Z","commit":"1d459e6fb9ba","kind":"exported-api","corpus":"upstream v263 libsystemd.sym","oracle":"port annotations","api":"sd-login","exported":71,"ported":0,"tested":0,"swapped":0}
 {"time":"2026-12-21T02:28:24Z","commit":"1d459e6fb9ba","kind":"exported-api","corpus":"upstream v263 libsystemd.sym","oracle":"port annotations","api":"sd-path","exported":2,"ported":0,"tested":0,"swapped":0}
 {"time":"2026-12-21T02:28:24Z","commit":"1d459e6fb9ba","kind":"exported-api","corpus":"upstream v263 libsystemd.sym","oracle":"port annotations","api":"sd-varlink","exported":131,"ported":0,"tested":0,"swapped":0}
+{"time":"2026-12-21T02:32:34Z","commit":"01e5d8cf51b1","kind":"calendar-diff","corpus":"generated seed=default","oracle":"systemd 263 analyze","cases":5307,"differences":0,"rejected":3219,"elapsing":1145,"never":283,"other_zone":660}
