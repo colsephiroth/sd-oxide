@@ -9,6 +9,12 @@ and serves as read-only reference: source, tests and fuzz corpora. It is
 unchanged except for four files that carry the build option of "Swapping C
 for Rust" below.
 
+## Contributing
+
+The standard for every change, and the gate a pull request has to pass, is
+in [`CONTRIBUTING.md`](CONTRIBUTING.md). Work open to be claimed is listed
+in [`docs/tasks.md`](docs/tasks.md).
+
 ## Layout
 
 - `crates/sd-verified`: verified primitives that the other crates share,
