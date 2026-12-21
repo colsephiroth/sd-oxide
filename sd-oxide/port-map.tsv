@@ -183,7 +183,7 @@ src/basic/cgroup-util.c	cg_mask_from_string	21	not-started
 src/basic/cgroup-util.c	cg_mask_supported	8	not-started
 src/basic/cgroup-util.c	cg_mask_supported_subtree	18	not-started
 src/basic/cgroup-util.c	cg_mask_to_string	30	not-started
-src/basic/cgroup-util.c	cg_needs_escape	19	ported	sd_unit_file::facts::cg_escape
+src/basic/cgroup-util.c	cg_needs_escape	19	tested	sd_unit_file::facts::cg_escape,sd_unit_file::settings::cg_needs_escape	settings_differential
 src/basic/cgroup-util.c	cg_path_decode_unit	14	not-started
 src/basic/cgroup-util.c	cg_path_from_cgroupid	16	not-started
 src/basic/cgroup-util.c	cg_path_get_machine_name	10	not-started
@@ -1420,7 +1420,7 @@ src/basic/mountpoint-util.c	mount_fd	16	not-started
 src/basic/mountpoint-util.c	mount_new_api_supported	10	not-started
 src/basic/mountpoint-util.c	mount_nofollow	13	not-started
 src/basic/mountpoint-util.c	mount_option_supported	30	not-started
-src/basic/mountpoint-util.c	mount_propagation_flag_from_string	15	not-started
+src/basic/mountpoint-util.c	mount_propagation_flag_from_string	15	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/basic/mountpoint-util.c	mount_propagation_flag_is_valid	3	not-started
 src/basic/mountpoint-util.c	mount_propagation_flag_to_string	13	not-started
 src/basic/mountpoint-util.c	name_to_handle_at_loop	73	not-started
@@ -1639,7 +1639,7 @@ src/basic/percent-util.c	parse_percent_unbounded	3	not-started
 src/basic/percent-util.c	parse_permille	7	not-started
 src/basic/percent-util.c	parse_permille_unbounded	7	not-started
 src/basic/percent-util.c	parse_permyriad	7	tested	sd_unit_file::settings::parse_permyriad	settings_differential
-src/basic/percent-util.c	parse_permyriad_unbounded	10	not-started
+src/basic/percent-util.c	parse_permyriad_unbounded	10	tested	sd_unit_file::settings::parse_permyriad_unbounded	settings_differential
 src/basic/percent-util.h	DOUBLE_SCALE_TO_PERMYRIAD	5	not-started
 src/basic/percent-util.h	UINT32_RATIO_TO_PERMYRIAD	5	not-started
 src/basic/percent-util.h	UINT32_SCALE_FROM_PERCENT	4	not-started
@@ -2169,7 +2169,7 @@ src/basic/strbuf.c	strbuf_node_cleanup	7	not-started
 src/basic/strbuf.h	strbuf_add_string	3	not-started
 src/basic/strbuf.h	strbuf_freep	1	not-started
 src/basic/string-table.c	string_table_lookup_from_string	9	not-started
-src/basic/string-table.c	string_table_lookup_from_string_fallback	13	not-started
+src/basic/string-table.c	string_table_lookup_from_string_fallback	13	tested	sd_unit_file::settings::lookup_with_fallback	settings_differential
 src/basic/string-table.c	string_table_lookup_from_string_with_boolean	10	not-started
 src/basic/string-table.c	string_table_lookup_to_string	6	not-started
 src/basic/string-table.c	string_table_lookup_to_string_fallback	15	not-started
@@ -2493,7 +2493,7 @@ src/basic/time-util.c	parse_calendar_date_full	33	not-started
 src/basic/time-util.c	parse_gmtoff	63	not-started
 src/basic/time-util.c	parse_nsec	68	not-started
 src/basic/time-util.c	parse_sec	3	tested	sd_unit_file::parse::parse_sec	settings_differential
-src/basic/time-util.c	parse_sec_def_infinity	10	not-started
+src/basic/time-util.c	parse_sec_def_infinity	10	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/basic/time-util.c	parse_sec_fix_0	11	tested	sd_unit_file::parse::parse_sec_fix_0	settings_differential
 src/basic/time-util.c	parse_time	67	tested	sd_unit_file::parse::parse_time	settings_differential
 src/basic/time-util.c	parse_timestamp	35	not-started
@@ -4023,9 +4023,9 @@ src/core/execute.c	exec_context_get_coredump_filter	17	not-started
 src/core/execute.c	exec_context_get_cpu_affinity_from_numa	4	not-started
 src/core/execute.c	exec_context_get_cpu_sched_policy	10	not-started
 src/core/execute.c	exec_context_get_cpu_sched_priority	11	not-started
-src/core/execute.c	exec_context_get_effective_bind_log_sockets	12	not-started
+src/core/execute.c	exec_context_get_effective_bind_log_sockets	12	partial	sd_unit_file::settings::Loader::needs_mount_namespace
 src/core/execute.c	exec_context_get_effective_ioprio	10	not-started
-src/core/execute.c	exec_context_get_effective_mount_apivfs	8	not-started
+src/core/execute.c	exec_context_get_effective_mount_apivfs	8	tested	sd_unit_file::settings::Loader::needs_mount_namespace	settings_differential
 src/core/execute.c	exec_context_get_io_uring_filter	15	not-started
 src/core/execute.c	exec_context_get_nice	13	not-started
 src/core/execute.c	exec_context_get_oom_score_adjust	10	not-started
@@ -4259,18 +4259,18 @@ src/core/load-fragment.c	config_parse_bpf_delegate_programs	1	not-started
 src/core/load-fragment.c	config_parse_bpf_foreign_program	48	not-started
 src/core/load-fragment.c	config_parse_bus_name	28	tested	sd_unit_file::settings::Loader::bus_name	settings_differential
 src/core/load-fragment.c	config_parse_capability_set	24	tested	sd_unit_file::settings::Loader::capability_set	settings_differential
-src/core/load-fragment.c	config_parse_cg_cpu_weight	1	not-started
-src/core/load-fragment.c	config_parse_cg_weight	1	not-started
+src/core/load-fragment.c	config_parse_cg_cpu_weight	1	tested	sd_unit_file::settings::Loader::apply	settings_differential
+src/core/load-fragment.c	config_parse_cg_weight	1	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_cgroup_nft_set	15	not-started
 src/core/load-fragment.c	config_parse_cgroup_socket_bind	39	not-started
 src/core/load-fragment.c	config_parse_collect_mode	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
 src/core/load-fragment.c	config_parse_colon_separated_paths	47	not-started
 src/core/load-fragment.c	config_parse_concurrency_max	18	not-started
-src/core/load-fragment.c	config_parse_cpu_quota	28	not-started
-src/core/load-fragment.c	config_parse_cpuset_partition	1	not-started
+src/core/load-fragment.c	config_parse_cpu_quota	28	tested	sd_unit_file::settings::Loader::cpu_quota	settings_differential
+src/core/load-fragment.c	config_parse_cpuset_partition	1	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_crash_chvt	21	not-started
 src/core/load-fragment.c	config_parse_delegate	58	partial	sd_unit_file::settings::Loader::delegate
-src/core/load-fragment.c	config_parse_delegate_subgroup	29	not-started
+src/core/load-fragment.c	config_parse_delegate_subgroup	29	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_device_allow	51	not-started
 src/core/load-fragment.c	config_parse_device_policy	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
 src/core/load-fragment.c	config_parse_disable_controllers	26	not-started
@@ -4279,10 +4279,10 @@ src/core/load-fragment.c	config_parse_emergency_action	30	tested	sd_unit_file::s
 src/core/load-fragment.c	config_parse_environ	60	tested	sd_unit_file::settings::Loader::environment	settings_differential
 src/core/load-fragment.c	config_parse_exec	153	tested	sd_unit_file::command::parse_exec	settings_differential
 src/core/load-fragment.c	config_parse_exec_apparmor_profile	40	not-started
-src/core/load-fragment.c	config_parse_exec_coredump_filter	29	not-started
+src/core/load-fragment.c	config_parse_exec_coredump_filter	29	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_exec_cpu_affinity	26	not-started
-src/core/load-fragment.c	config_parse_exec_cpu_sched_policy	32	not-started
-src/core/load-fragment.c	config_parse_exec_cpu_sched_prio	27	not-started
+src/core/load-fragment.c	config_parse_exec_cpu_sched_policy	32	tested	sd_unit_file::settings::Loader::cpu_sched_policy	settings_differential
+src/core/load-fragment.c	config_parse_exec_cpu_sched_prio	27	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_exec_directories	91	partial	sd_unit_file::settings::Loader::exec_directories
 src/core/load-fragment.c	config_parse_exec_input	55	tested	sd_unit_file::settings::Loader::stdio	settings_differential
 src/core/load-fragment.c	config_parse_exec_input_data	46	not-started
@@ -4290,16 +4290,16 @@ src/core/load-fragment.c	config_parse_exec_input_text	51	not-started
 src/core/load-fragment.c	config_parse_exec_io_class	28	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_exec_io_priority	28	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_exec_keyring_mode	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
-src/core/load-fragment.c	config_parse_exec_memory_thp	1	not-started
-src/core/load-fragment.c	config_parse_exec_mount_propagation_flag	1	not-started
+src/core/load-fragment.c	config_parse_exec_memory_thp	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
+src/core/load-fragment.c	config_parse_exec_mount_propagation_flag	1	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_exec_nice	32	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_exec_oom_score_adjust	32	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_exec_output	97	tested	sd_unit_file::settings::Loader::stdio	settings_differential
 src/core/load-fragment.c	config_parse_exec_preserve_mode	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
-src/core/load-fragment.c	config_parse_exec_quota	33	not-started
+src/core/load-fragment.c	config_parse_exec_quota	33	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_exec_root_hash	45	not-started
 src/core/load-fragment.c	config_parse_exec_root_hash_sig	47	not-started
-src/core/load-fragment.c	config_parse_exec_secure_bits	1	not-started
+src/core/load-fragment.c	config_parse_exec_secure_bits	1	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_exec_selinux_context	40	not-started
 src/core/load-fragment.c	config_parse_exec_smack_process_label	40	not-started
 src/core/load-fragment.c	config_parse_exec_utmp_mode	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
@@ -4323,10 +4323,10 @@ src/core/load-fragment.c	config_parse_log_extra_fields	57	not-started
 src/core/load-fragment.c	config_parse_log_filter_patterns	40	not-started
 src/core/load-fragment.c	config_parse_log_namespace	33	not-started
 src/core/load-fragment.c	config_parse_luo_sessions	44	not-started
-src/core/load-fragment.c	config_parse_managed_oom_mem_pressure_duration_sec	30	not-started
-src/core/load-fragment.c	config_parse_managed_oom_mem_pressure_limit	28	not-started
+src/core/load-fragment.c	config_parse_managed_oom_mem_pressure_duration_sec	30	tested	sd_unit_file::settings::Loader::apply	settings_differential
+src/core/load-fragment.c	config_parse_managed_oom_mem_pressure_limit	28	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_managed_oom_mode	29	not-started
-src/core/load-fragment.c	config_parse_managed_oom_preference	1	not-started
+src/core/load-fragment.c	config_parse_managed_oom_preference	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
 src/core/load-fragment.c	config_parse_managed_oom_rules	44	not-started
 src/core/load-fragment.c	config_parse_memory_limit	72	tested	sd_unit_file::settings::Loader::memory_limit	settings_differential
 src/core/load-fragment.c	config_parse_mount_images	128	not-started
@@ -4335,7 +4335,7 @@ src/core/load-fragment.c	config_parse_namespace_flags	46	tested	sd_unit_file::se
 src/core/load-fragment.c	config_parse_namespace_path_strv	61	tested	sd_unit_file::settings::Loader::namespace_paths	settings_differential
 src/core/load-fragment.c	config_parse_notify_access	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
 src/core/load-fragment.c	config_parse_numa_mask	30	not-started
-src/core/load-fragment.c	config_parse_numa_policy	1	not-started
+src/core/load-fragment.c	config_parse_numa_policy	1	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_obsolete_unit_deps	15	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_oom_policy	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
 src/core/load-fragment.c	config_parse_open_file	27	not-started
@@ -4343,7 +4343,7 @@ src/core/load-fragment.c	config_parse_output_restricted	38	not-started
 src/core/load-fragment.c	config_parse_pass_environ	56	not-started
 src/core/load-fragment.c	config_parse_path_spec	46	not-started
 src/core/load-fragment.c	config_parse_pid_file	38	tested	sd_unit_file::settings::Loader::pid_file	settings_differential
-src/core/load-fragment.c	config_parse_pressure_watch	1	not-started
+src/core/load-fragment.c	config_parse_pressure_watch	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
 src/core/load-fragment.c	config_parse_private_bpf	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
 src/core/load-fragment.c	config_parse_private_pids	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
 src/core/load-fragment.c	config_parse_private_tmp	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
@@ -4389,7 +4389,7 @@ src/core/load-fragment.c	config_parse_temporary_filesystems	60	not-started
 src/core/load-fragment.c	config_parse_timeout_abort	25	not-started
 src/core/load-fragment.c	config_parse_timer	61	not-started
 src/core/load-fragment.c	config_parse_trigger_unit	43	not-started
-src/core/load-fragment.c	config_parse_tty_size	21	not-started
+src/core/load-fragment.c	config_parse_tty_size	21	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_unit_condition_path	44	tested	sd_unit_file::settings::Loader::condition	settings_differential
 src/core/load-fragment.c	config_parse_unit_condition_string	42	tested	sd_unit_file::settings::Loader::condition	settings_differential
 src/core/load-fragment.c	config_parse_unit_cpu_set	26	not-started
@@ -5748,7 +5748,7 @@ src/core/unit.c	unit_unwatch_pidref_done	7	not-started
 src/core/unit.c	unit_update_dependency_mask	8	not-started
 src/core/unit.c	unit_update_on_console	12	not-started
 src/core/unit.c	unit_validate	12	not-started
-src/core/unit.c	unit_validate_on_termination_job_modes	18	not-started
+src/core/unit.c	unit_validate_on_termination_job_modes	18	partial	sd_unit_file::settings::validate_on_termination_job_modes
 src/core/unit.c	unit_verify_contexts	33	partial	sd_unit_file::settings::Loader::patch_contexts
 src/core/unit.c	unit_verify_deps	13	not-started
 src/core/unit.c	unit_warn_if_dir_nonempty	17	not-started
@@ -9222,7 +9222,7 @@ src/shared/calendarspec.h	calendar_spec_freep	1	not-started
 src/shared/calendarspec.h	calendar_spec_from_string	3	not-started
 src/shared/cgroup-setup.c	access_callback	17	not-started
 src/shared/cgroup-setup.c	cg_attach	19	not-started
-src/shared/cgroup-setup.c	cg_cpu_weight_parse	7	not-started
+src/shared/cgroup-setup.c	cg_cpu_weight_parse	7	tested	sd_unit_file::settings::cg_weight_parse	settings_differential
 src/shared/cgroup-setup.c	cg_create	16	not-started
 src/shared/cgroup-setup.c	cg_create_and_attach	11	not-started
 src/shared/cgroup-setup.c	cg_enable	53	not-started
@@ -9233,7 +9233,7 @@ src/shared/cgroup-setup.c	cg_pin_attribute	22	not-started
 src/shared/cgroup-setup.c	cg_set_access	38	not-started
 src/shared/cgroup-setup.c	cg_set_access_recursive	32	not-started
 src/shared/cgroup-setup.c	cg_trim	26	not-started
-src/shared/cgroup-setup.c	cg_weight_parse	17	not-started
+src/shared/cgroup-setup.c	cg_weight_parse	17	tested	sd_unit_file::settings::cg_weight_parse	settings_differential
 src/shared/cgroup-setup.c	trim_cb	15	not-started
 src/shared/cgroup-show.c	show_cgroup	12	not-started
 src/shared/cgroup-show.c	show_cgroup_and_extra	14	not-started
@@ -9362,8 +9362,8 @@ src/shared/conf-parser.c	config_parse_int32	1	not-started
 src/shared/conf-parser.c	config_parse_ip_port	27	not-started
 src/shared/conf-parser.c	config_parse_ip_protocol	25	not-started
 src/shared/conf-parser.c	config_parse_loadavg	22	not-started
-src/shared/conf-parser.c	config_parse_log_facility	22	not-started
-src/shared/conf-parser.c	config_parse_log_level	25	not-started
+src/shared/conf-parser.c	config_parse_log_facility	22	tested	sd_unit_file::settings::Loader::log_priority	settings_differential
+src/shared/conf-parser.c	config_parse_log_level	25	tested	sd_unit_file::settings::Loader::log_priority	settings_differential
 src/shared/conf-parser.c	config_parse_long	1	not-started
 src/shared/conf-parser.c	config_parse_many_files	94	not-started
 src/shared/conf-parser.c	config_parse_many_full	50	not-started
@@ -9378,7 +9378,7 @@ src/shared/conf-parser.c	config_parse_personality	26	not-started
 src/shared/conf-parser.c	config_parse_pid	1	not-started
 src/shared/conf-parser.c	config_parse_rlimit	31	tested	sd_unit_file::settings::Loader::rlimit	settings_differential
 src/shared/conf-parser.c	config_parse_sec	1	tested	sd_unit_file::settings::Loader::apply	settings_differential
-src/shared/conf-parser.c	config_parse_sec_def_infinity	1	not-started
+src/shared/conf-parser.c	config_parse_sec_def_infinity	1	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/shared/conf-parser.c	config_parse_sec_fix_0	1	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/shared/conf-parser.c	config_parse_si_uint64	21	not-started
 src/shared/conf-parser.c	config_parse_signal	22	tested	sd_unit_file::settings::Loader::apply	settings_differential
@@ -9469,7 +9469,7 @@ src/shared/copy.h	copy_times	3	not-started
 src/shared/copy.h	copy_tree	16	not-started
 src/shared/copy.h	copy_tree_at	16	not-started
 src/shared/coredump-util.c	coredump_filter_from_string	1	not-started
-src/shared/coredump-util.c	coredump_filter_mask_from_string	35	not-started
+src/shared/coredump-util.c	coredump_filter_mask_from_string	35	tested	sd_unit_file::settings::coredump_filter_mask_from_string	settings_differential
 src/shared/coredump-util.c	coredump_filter_to_string	1	not-started
 src/shared/coredump-util.c	disable_coredumps	8	not-started
 src/shared/coredump-util.c	parse_auxv	19	not-started
@@ -12152,7 +12152,7 @@ src/shared/seccomp-util.h	seccomp_restrict_ptrace	3	not-started
 src/shared/seccomp-util.h	seccomp_restrict_read_implies_exec	3	not-started
 src/shared/seccomp-util.h	seccomp_restrict_realtime	3	not-started
 src/shared/securebits-util.c	secure_bit_to_string	30	not-started
-src/shared/securebits-util.c	secure_bits_from_string	38	not-started
+src/shared/securebits-util.c	secure_bits_from_string	38	tested	sd_unit_file::settings::secure_bits_from_string	settings_differential
 src/shared/securebits-util.c	secure_bits_to_string_alloc	14	not-started
 src/shared/securebits-util.c	secure_bits_to_strv	28	not-started
 src/shared/securebits-util.h	secure_bits_is_valid	3	not-started

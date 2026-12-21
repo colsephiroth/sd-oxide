@@ -13,15 +13,16 @@
 //! `settings_table.rs`. [`covers`] says which of those functions are
 //! ported; an assignment of any other key is kept out of the result and
 //! out of the diagnostics. Ported are all of `[Unit]` but `Tags=`, all of
-//! `[Install]`, and 209 of the 304 keys of `[Service]`. Not ported, in the
+//! `[Install]`, and 238 of the 304 keys of `[Service]`. Not ported, in the
 //! order of how often distributions use them: `SystemCallFilter=`,
 //! `RestrictAddressFamilies=`, `SystemCallArchitectures=`, `Slice=`,
 //! `DeviceAllow=`, `SystemCallErrorNumber=`, `IPAddressAllow=` and
 //! `IPAddressDeny=`, `BindPaths=` and `BindReadOnlyPaths=`, the CPU
-//! scheduling, weight, quota and affinity settings, `SocketBind*=`,
-//! `MountFlags=`, `UnsetEnvironment=` and `PassEnvironment=`,
-//! `SecureBits=`, the log level and facility, `SetCredential=`, the images
-//! and their policies, and the rest of the cgroup, BPF and managed OOM
+//! affinity and the allowed CPUs and memory nodes, `SocketBind*=`,
+//! `UnsetEnvironment=` and `PassEnvironment=`, `TimerSlackNSec=`,
+//! `Personality=`, `LogNamespace=`, `SetCredential=`, the images
+//! and their policies, the two managed OOM modes, and the rest of the
+//! cgroup device, I/O and BPF
 //! settings. The sections of the other unit types are not read at all.
 //!
 //! The values of single settings are parsed by `parse.rs`, command lines
@@ -42,7 +43,9 @@
 //!   `kernel.cap_last_cap`;
 //! - no other unit claims the same `BusName=`;
 //! - `exec_needs_mount_namespace()` is followed only for the settings
-//!   ported here.
+//!   ported here;
+//! - the kernel has the scheduling policies of Linux 6.12 and later
+//!   (`SCHED_EXT` from that version on; see `sched_priority_range()`).
 //!
 //! `WatchdogSec=` is parsed but not shown, since `WatchdogUSec` reads as
 //! infinity before a service has started (docs/upstream-issues.md, 20).
@@ -222,22 +225,34 @@ const PORTED: &[&str] = &[
     "config_parse_bool",
     "config_parse_bus_name",
     "config_parse_capability_set",
+    "config_parse_cg_cpu_weight",
+    "config_parse_cg_weight",
     "config_parse_collect_mode",
+    "config_parse_cpu_quota",
+    "config_parse_cpuset_partition",
     "config_parse_delegate",
+    "config_parse_delegate_subgroup",
     "config_parse_device_policy",
     "config_parse_documentation",
     "config_parse_emergency_action",
     "config_parse_environ",
     "config_parse_exec",
+    "config_parse_exec_coredump_filter",
+    "config_parse_exec_cpu_sched_policy",
+    "config_parse_exec_cpu_sched_prio",
     "config_parse_exec_directories",
     "config_parse_exec_input",
     "config_parse_exec_io_class",
     "config_parse_exec_io_priority",
     "config_parse_exec_keyring_mode",
+    "config_parse_exec_memory_thp",
+    "config_parse_exec_mount_propagation_flag",
     "config_parse_exec_nice",
     "config_parse_exec_oom_score_adjust",
     "config_parse_exec_output",
     "config_parse_exec_preserve_mode",
+    "config_parse_exec_quota",
+    "config_parse_exec_secure_bits",
     "config_parse_exec_utmp_mode",
     "config_parse_exit_status",
     "config_parse_import_credential",
@@ -247,14 +262,21 @@ const PORTED: &[&str] = &[
     "config_parse_job_timeout_sec",
     "config_parse_kill_mode",
     "config_parse_load_credential",
+    "config_parse_log_facility",
+    "config_parse_log_level",
+    "config_parse_managed_oom_mem_pressure_duration_sec",
+    "config_parse_managed_oom_mem_pressure_limit",
+    "config_parse_managed_oom_preference",
     "config_parse_memory_limit",
     "config_parse_mode",
     "config_parse_namespace_flags",
     "config_parse_namespace_path_strv",
     "config_parse_notify_access",
+    "config_parse_numa_policy",
     "config_parse_obsolete_unit_deps",
     "config_parse_oom_policy",
     "config_parse_pid_file",
+    "config_parse_pressure_watch",
     "config_parse_private_bpf",
     "config_parse_private_pids",
     "config_parse_private_tmp",
@@ -268,19 +290,21 @@ const PORTED: &[&str] = &[
     "config_parse_reboot_parameter",
     "config_parse_rlimit",
     "config_parse_sec",
+    "config_parse_sec_def_infinity",
     "config_parse_sec_fix_0",
     "config_parse_service_exit_type",
     "config_parse_service_restart",
     "config_parse_service_restart_mode",
     "config_parse_service_sockets",
-    "config_parse_set_status",
     "config_parse_service_timeout",
     "config_parse_service_timeout_abort",
     "config_parse_service_timeout_failure_mode",
     "config_parse_service_type",
+    "config_parse_set_status",
     "config_parse_signal",
     "config_parse_tasks_max",
     "config_parse_tristate",
+    "config_parse_tty_size",
     "config_parse_unit_condition_path",
     "config_parse_unit_condition_string",
     "config_parse_unit_deps",
@@ -365,6 +389,9 @@ const EXEC_OUTPUTS: &[&str] = &[
 /// words, and what a boolean stands for if the setting takes one
 /// (`DEFINE_STRING_TABLE_LOOKUP_WITH_BOOLEAN`).
 const ENUMS: &[(&str, &[&str], Option<&str>)] = &[
+    ("config_parse_pressure_watch", &["no", "yes", "auto", "skip"], Some("yes")),
+    ("config_parse_managed_oom_preference", &["none", "avoid", "omit"], None),
+    ("config_parse_exec_memory_thp", &["inherit", "disable", "madvise", "system"], None),
     ("config_parse_service_type", SERVICE_TYPES, None),
     ("config_parse_service_exit_type", &["main", "cgroup"], None),
     ("config_parse_service_restart", SERVICE_RESTARTS, None),
@@ -859,9 +886,13 @@ fn format_value(name: &str, v: &Value) -> Option<Vec<u8>> {
     match v {
         Value::Bool(b) => text(if *b { "yes" } else { "no" }.to_owned()),
         Value::I32(i) => text(i.to_string()),
+        Value::U32(u) if name.ends_with("DirectoryQuota") => text(format!("{}%", scale_to_percent(*u))),
         Value::U32(u) if name.contains("UMask") || name.contains("Mode") => text(format!("{u:04o}")),
         Value::U32(u) => text(u.to_string()),
+        Value::Usec(USEC_INFINITY) if name == "ManagedOOMMemoryPressureDurationUSec" => text("[not set]".to_owned()),
         Value::Usec(u) => text(format_timespan(*u)),
+        Value::U64(0) if matches!(name, "CPUWeight" | "StartupCPUWeight") => text("idle".to_owned()),
+        Value::U64(u) if name == "CoredumpFilter" => text(format!("0x{u:x}")),
         Value::U64(u) if matches!(name, "CapabilityBoundingSet" | "AmbientCapabilities") => {
             Some(capability_set_to_string(*u).into_bytes()).filter(|t| !t.is_empty())
         }
@@ -920,6 +951,9 @@ struct Loader<'a> {
     job_running_timeout_set: bool,
     /// The I/O priority class and data, `IOPRIO_CLASS_BE` and 4 to begin.
     ioprio: (i32, i32),
+    /// The directory settings (`StateDirectory=` and its like) with an
+    /// entry marked `:ro`.
+    read_only_directories: std::collections::BTreeSet<&'static str>,
     /// The exit statuses and signals of `SuccessExitStatus=` and its like.
     status_sets: BTreeMap<&'static str, (std::collections::BTreeSet<u8>, std::collections::BTreeSet<i32>)>,
 }
@@ -1288,6 +1322,9 @@ impl Loader<'_> {
     // port: src/core/load-fragment.c config_parse_exec_utmp_mode tested=settings_differential
     // port: src/core/load-fragment.c config_parse_oom_policy tested=settings_differential
     // port: src/core/load-fragment.c config_parse_device_policy tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_pressure_watch tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_managed_oom_preference tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_exec_memory_thp tested=settings_differential
     fn enumeration(
         &mut self,
         prop: &'static str,
@@ -1658,6 +1695,22 @@ impl Loader<'_> {
     // port: src/core/load-fragment.c config_parse_exec_io_class tested=settings_differential
     // port: src/core/load-fragment.c config_parse_exec_io_priority tested=settings_differential
     // port: src/core/load-fragment.c config_parse_obsolete_unit_deps tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_tty_size tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_cg_cpu_weight tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_cg_weight tested=settings_differential
+    // port: src/shared/conf-parser.c config_parse_sec_def_infinity tested=settings_differential
+    // port: src/basic/time-util.c parse_sec_def_infinity tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_managed_oom_mem_pressure_limit tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_managed_oom_mem_pressure_duration_sec tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_cpuset_partition tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_numa_policy tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_exec_cpu_sched_prio tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_exec_secure_bits tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_exec_mount_propagation_flag tested=settings_differential
+    // port: src/basic/mountpoint-util.c mount_propagation_flag_from_string tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_exec_coredump_filter tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_exec_quota tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_delegate_subgroup tested=settings_differential
     fn apply(&mut self, item: &'static Item, value: &[u8]) -> Flow {
         let key = item.key;
         match item.parser {
@@ -1888,12 +1941,194 @@ impl Loader<'_> {
             "config_parse_namespace_path_strv" => self.namespace_paths(key, value),
             "config_parse_exec_directories" => self.exec_directories(key, value),
             "config_parse_load_credential" | "config_parse_import_credential" => self.credential(key, value),
+            "config_parse_log_level" | "config_parse_log_facility" => self.log_priority(key, value),
+            "config_parse_tty_size" => {
+                if value.is_empty() {
+                    self.unit.values.remove(key);
+                    return Flow::Continue;
+                }
+                match atou(value, u64::from(u32::MAX)) {
+                    Ok(u) => self.set(key, Value::U32(u as u32)),
+                    Err(_) => self.parse_error(key, value),
+                }
+            }
+            "config_parse_cg_cpu_weight" | "config_parse_cg_weight" => {
+                match cg_weight_parse(value, item.parser == "config_parse_cg_cpu_weight") {
+                    Ok(w) => self.set(key, Value::U64(w)),
+                    Err(_) => self.parse_error(key, value),
+                }
+            }
+            "config_parse_cpu_quota" => self.cpu_quota(value),
+            "config_parse_sec_def_infinity" => {
+                // parse_sec_def_infinity(): nothing at all is no limit.
+                let parsed = if value.is_empty() { Ok(USEC_INFINITY) } else { parse::parse_sec(value) };
+                match parsed {
+                    Ok(u) => self.set(sec_property(key), Value::Usec(u)),
+                    Err(_) => self.parse_error(key, value),
+                }
+            }
+            "config_parse_managed_oom_mem_pressure_limit" => {
+                if value.is_empty() {
+                    return self.set(key, Value::U32(0));
+                }
+                match parse_permyriad(value) {
+                    Ok(r) => self.set(key, Value::U32(scale_from_permyriad(r))),
+                    Err(_) => self.parse_error(key, value),
+                }
+            }
+            "config_parse_managed_oom_mem_pressure_duration_sec" => {
+                if value.is_empty() {
+                    return self.set("ManagedOOMMemoryPressureDurationUSec", Value::Usec(USEC_INFINITY));
+                }
+                match parse::parse_sec(value) {
+                    Ok(u) if u < USEC_PER_SEC || u == USEC_INFINITY => self.warn(format!(
+                        "{key}= must be at least 1s and less than infinity, ignoring: {}",
+                        String::from_utf8_lossy(value)
+                    )),
+                    Ok(u) => self.set("ManagedOOMMemoryPressureDurationUSec", Value::Usec(u)),
+                    Err(_) => self.parse_error(key, value),
+                }
+            }
+            "config_parse_cpuset_partition" | "config_parse_numa_policy" => {
+                // DEFINE_CONFIG_PARSE_ENUM_WITH_DEFAULT(): nothing is the default.
+                if value.is_empty() {
+                    self.unit.values.remove(key);
+                    return Flow::Continue;
+                }
+                let words = if key == "NUMAPolicy" { MPOL } else { &["member", "root", "isolated"] };
+                self.enumeration(key, key, words, None, value)
+            }
+            "config_parse_exec_cpu_sched_policy" => self.cpu_sched_policy(key, value),
+            "config_parse_exec_cpu_sched_prio" => match atoi(value) {
+                Ok(i) if (0..=99).contains(&i) => self.set(key, Value::I32(i)),
+                Ok(_) => self.warn(format!(
+                    "CPU scheduling priority is out of range, ignoring: {}",
+                    String::from_utf8_lossy(value)
+                )),
+                Err(_) => self.parse_error(key, value),
+            },
+            "config_parse_exec_secure_bits" => {
+                let bits = secure_bits_from_string(value);
+                self.set(key, Value::I32(bits))
+            }
+            "config_parse_exec_mount_propagation_flag" => {
+                // mount_propagation_flag_from_string()
+                match ["", "shared", "slave", "private"].into_iter().find(|w| w.as_bytes() == value) {
+                    Some(w) => self.set(key, str_value(w)),
+                    None => self.parse_error(key, value),
+                }
+            }
+            "config_parse_exec_coredump_filter" => {
+                if value.is_empty() {
+                    self.unit.values.remove(key);
+                    return Flow::Continue;
+                }
+                match coredump_filter_mask_from_string(value) {
+                    Ok(f) => {
+                        let current = match self.unit.values.get(key) {
+                            Some(Value::U64(c)) => *c,
+                            _ => 0,
+                        };
+                        self.set(key, Value::U64(current | f))
+                    }
+                    Err(_) => self.parse_error(key, value),
+                }
+            }
+            "config_parse_exec_quota" => {
+                if value.is_empty() || value == b"off" {
+                    self.unit.values.remove(key);
+                    return Flow::Continue;
+                }
+                // Parts of the file system first, then a size.
+                match parse_permyriad(value) {
+                    Ok(r) => self.set(key, Value::U32(scale_from_permyriad(r))),
+                    Err(_) => match parse::parse_size(value, true) {
+                        Ok(bytes) => self.set(key, Value::U64(bytes)),
+                        Err(_) => self.parse_error(key, value),
+                    },
+                }
+            }
+            "config_parse_delegate_subgroup" => {
+                if value.is_empty() {
+                    self.unit.values.remove(key);
+                    return Flow::Continue;
+                }
+                if cg_needs_escape(value) {
+                    return self.warn(format!("Invalid control group name, ignoring: {}", String::from_utf8_lossy(value)));
+                }
+                self.set(key, Value::Str(value.to_vec()))
+            }
             "NULL" => self.install(key, value),
             parser => match ENUMS.iter().find(|(p, _, _)| *p == parser) {
                 Some((_, words, boolean)) => self.enumeration(key, key, words, *boolean, value),
                 None => Flow::Continue,
             },
         }
+    }
+
+    /// `config_parse_log_level()` for `SyslogLevel=` and `LogLevelMax=`,
+    /// `config_parse_log_facility()` for `SyslogFacility=`. The first two
+    /// share one function, which keeps the facility bits of what it
+    /// changes; `LogLevelMax=` has none.
+    // port: src/shared/conf-parser.c config_parse_log_level tested=settings_differential
+    // port: src/shared/conf-parser.c config_parse_log_facility tested=settings_differential
+    fn log_priority(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        let prop = if key == "LogLevelMax" { key } else { "SyslogPriority" };
+        let current = match self.unit.values.get(prop) {
+            Some(Value::I32(p)) => *p,
+            // LOG_DAEMON|LOG_INFO, and no limit.
+            _ if prop == "SyslogPriority" => 30,
+            _ => -1,
+        };
+        let (table, max) = if key == "SyslogFacility" { (LOG_FACILITIES, 127) } else { (LOG_LEVELS, 7) };
+        let Some(x) = lookup_with_fallback(table, value, max) else {
+            return self.parse_error(key, value);
+        };
+        let v = if key == "SyslogFacility" {
+            (x << 3) | (current & 7)
+        } else if current < 0 {
+            x
+        } else {
+            (current & LOG_FACMASK) | x
+        };
+        self.set(prop, Value::I32(v))
+    }
+
+    /// `config_parse_cpu_quota()`
+    // port: src/core/load-fragment.c config_parse_cpu_quota tested=settings_differential
+    fn cpu_quota(&mut self, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            return self.set("CPUQuotaPerSecUSec", Value::Usec(USEC_INFINITY));
+        }
+        match parse_permyriad_unbounded(value) {
+            Ok(r) if r > 0 => self.set("CPUQuotaPerSecUSec", Value::Usec(r * USEC_PER_SEC / 10000)),
+            _ => self.warn(format!("Invalid CPU quota '{}', ignoring.", String::from_utf8_lossy(value))),
+        }
+    }
+
+    /// `config_parse_exec_cpu_sched_policy()`: a new policy pulls the
+    /// priority into its range.
+    // port: src/core/load-fragment.c config_parse_exec_cpu_sched_policy tested=settings_differential
+    fn cpu_sched_policy(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.values.remove(key);
+            self.unit.values.remove("CPUSchedulingPriority");
+            return Flow::Continue;
+        }
+        let Some(policy) = lookup_with_fallback(SCHED_POLICIES, value, i32::MAX) else {
+            return self.parse_error(key, value);
+        };
+        let range = sched_priority_range(policy);
+        if range.is_none() {
+            self.log(Severity::Warning, format!("Unsupported CPU scheduling policy: {}", String::from_utf8_lossy(value)));
+        }
+        let (min, max) = range.unwrap_or((0, 0));
+        let priority = match self.unit.values.get("CPUSchedulingPriority") {
+            Some(Value::I32(p)) => *p,
+            _ => 0,
+        };
+        self.unit.values.insert("CPUSchedulingPriority", Value::I32(priority.clamp(min, max)));
+        self.set(key, Value::I32(policy))
     }
 
     /// `config_parse_memory_limit()`
@@ -2224,6 +2459,16 @@ impl Loader<'_> {
     // port: src/core/load-fragment.c config_parse_exec_directories partial
     fn exec_directories(&mut self, key: &'static str, value: &[u8]) -> Flow {
         if value.is_empty() {
+            // exec_directory_done() also puts the mode back.
+            let mode = match key {
+                "RuntimeDirectory" => "RuntimeDirectoryMode",
+                "StateDirectory" => "StateDirectoryMode",
+                "CacheDirectory" => "CacheDirectoryMode",
+                "LogsDirectory" => "LogsDirectoryMode",
+                _ => "ConfigurationDirectoryMode",
+            };
+            self.unit.values.insert(mode, Value::U32(0o755));
+            self.read_only_directories.remove(key);
             return self.set(key, Value::Strv(Vec::new()));
         }
         let mut list = match self.unit.values.remove(key) {
@@ -2289,9 +2534,13 @@ impl Loader<'_> {
                 self.warn(format!("Invalid flags for {key}=, ignoring"));
                 continue;
             }
-            // exec_directory_add()
+            // exec_directory_add(): an entry that is there keeps its
+            // place and takes the flags on top of its own.
             if !list.contains(&source) {
                 list.push(source);
+            }
+            if dir_flags == b"ro" {
+                self.read_only_directories.insert(key);
             }
         }
         self.set(key, Value::Strv(list))
@@ -2681,17 +2930,34 @@ impl Loader<'_> {
     /// `exec_needs_mount_namespace()` without parameters, as far as the
     /// covered settings decide it.
     // port: src/core/execute.c exec_needs_mount_namespace partial
+    // port: src/core/execute.c exec_context_get_effective_mount_apivfs tested=settings_differential
+    // port: src/core/execute.c exec_context_get_effective_bind_log_sockets partial
     fn needs_mount_namespace(&self) -> bool {
         let has = |p: &str| !self.get_str(p).is_empty();
         let private_network = self.flag("PrivateNetwork") || has("NetworkNamespacePath");
         let listed = |p: &str| matches!(self.unit.values.get(p), Some(Value::Strv(l)) if !l.is_empty());
+        let tristate = |p: &str| match self.unit.values.get(p) {
+            Some(Value::Bool(b)) => Some(*b),
+            _ => None,
+        };
+        // exec_context_with_rootfs()
+        let rootfs = has("RootDirectory") || has("RootImage") || has("RootMStack");
+        // exec_context_get_effective_mount_apivfs(): with a root of its
+        // own the API file systems are mounted unless MountAPIVFS= says no.
+        let mount_apivfs = tristate("MountAPIVFS").unwrap_or(rootfs);
+        // exec_context_get_effective_bind_log_sockets(), but for
+        // LogNamespace=, which is not read.
+        let bind_log_sockets = tristate("BindLogSockets").unwrap_or(mount_apivfs || (rootfs && self.flag("PrivateDevices")));
         has("RootImage")
             || ["ReadWritePaths", "ReadOnlyPaths", "InaccessiblePaths", "ExecPaths", "NoExecPaths", "ExtensionDirectories"]
                 .iter()
                 .any(|p| listed(p))
-            || (has("RootDirectory") && DIRECTORIES.iter().any(|p| listed(p)))
+            || (has("RootDirectory") && (mount_apivfs || DIRECTORIES.iter().any(|p| listed(p))))
+            || bind_log_sockets
+            || !self.read_only_directories.is_empty()
             || (self.flag("DynamicUser") && ["StateDirectory", "CacheDirectory", "LogsDirectory"].iter().any(|p| listed(p)))
             || has("RootMStack")
+            || matches!(self.get_str("MountFlags"), b"slave" | b"private")
             || self.flag("PrivateDevices")
             || self.text("PrivateTmp", "no") != "no"
             || self.flag("PrivateMounts")
@@ -2737,6 +3003,195 @@ impl Loader<'_> {
 }
 
 /// The property a `…Sec=` setting is shown as.
+/// `log_level_table`
+const LOG_LEVELS: &[(&str, i32)] = &[
+    ("emerg", 0),
+    ("alert", 1),
+    ("crit", 2),
+    ("err", 3),
+    ("warning", 4),
+    ("notice", 5),
+    ("info", 6),
+    ("debug", 7),
+];
+/// `log_facility_unshifted_table`
+const LOG_FACILITIES: &[(&str, i32)] = &[
+    ("kern", 0),
+    ("user", 1),
+    ("mail", 2),
+    ("daemon", 3),
+    ("auth", 4),
+    ("syslog", 5),
+    ("lpr", 6),
+    ("news", 7),
+    ("uucp", 8),
+    ("cron", 9),
+    ("authpriv", 10),
+    ("ftp", 11),
+    ("local0", 16),
+    ("local1", 17),
+    ("local2", 18),
+    ("local3", 19),
+    ("local4", 20),
+    ("local5", 21),
+    ("local6", 22),
+    ("local7", 23),
+];
+const LOG_FACMASK: i32 = 0x3f8;
+/// `sched_policy_table`, with the numbers of `<sched.h>`.
+const SCHED_POLICIES: &[(&str, i32)] = &[("other", 0), ("fifo", 1), ("rr", 2), ("batch", 3), ("idle", 5), ("ext", 7)];
+/// `mpol_table`
+const MPOL: &[&str] = &["default", "preferred", "bind", "interleave", "local", "preferred-many", "weighted-interleave"];
+
+/// A name of `table`, or else a number up to `max`.
+// port: src/basic/string-table.c string_table_lookup_from_string_fallback tested=settings_differential
+fn lookup_with_fallback(table: &[(&str, i32)], s: &[u8], max: i32) -> Option<i32> {
+    if let Some((_, n)) = table.iter().find(|(name, _)| name.as_bytes() == s) {
+        return Some(*n);
+    }
+    let u = atou(s, u64::from(u32::MAX)).ok()?;
+    i32::try_from(u).ok().filter(|u| *u <= max)
+}
+
+/// The priorities the kernel allows with a scheduling policy
+/// (`sched_get_priority_min()` and `sched_get_priority_max()`), or `None`
+/// for a policy it does not have. `SCHED_EXT` came with Linux 6.12.
+fn sched_priority_range(policy: i32) -> Option<(i32, i32)> {
+    match policy {
+        1 | 2 => Some((1, 99)),
+        0 | 3 | 5 | 6 => Some((0, 0)),
+        7 => {
+            let release = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+            let mut numbers = release.split(|c: char| !c.is_ascii_digit()).map(|n| n.parse::<u32>().unwrap_or(0));
+            let version = (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0));
+            (version >= (6, 12)).then_some((0, 0))
+        }
+        _ => None,
+    }
+}
+
+/// `cg_weight_parse()`, and `cg_cpu_weight_parse()` if `cpu`: 1 to 10000,
+/// nothing for no weight (`CGROUP_WEIGHT_INVALID`), and for the CPU
+/// `idle` (`CGROUP_WEIGHT_IDLE`, 0).
+// port: src/shared/cgroup-setup.c cg_weight_parse tested=settings_differential
+// port: src/shared/cgroup-setup.c cg_cpu_weight_parse tested=settings_differential
+fn cg_weight_parse(s: &[u8], cpu: bool) -> Result<u64, i32> {
+    if cpu && s == b"idle" {
+        return Ok(0);
+    }
+    if s.is_empty() {
+        return Ok(u64::MAX);
+    }
+    let u = atou(s, u64::MAX)?;
+    if (1..=10000).contains(&u) {
+        Ok(u)
+    } else {
+        Err(ERANGE)
+    }
+}
+
+/// `UINT32_SCALE_FROM_PERMYRIAD()`
+fn scale_from_permyriad(r: u64) -> u32 {
+    u32::try_from((r.min(10000) * u64::from(u32::MAX) + 5000) / 10000).unwrap_or(u32::MAX)
+}
+
+/// `UINT32_SCALE_TO_PERCENT()`
+fn scale_to_percent(scale: u32) -> u64 {
+    (u64::from(scale) * 100 + u64::from(u32::MAX / 2)) / u64::from(u32::MAX)
+}
+
+/// `secure_bits_from_string()`: the bits of the words it knows. Other
+/// words are skipped, and a word that cannot be split off ends the list;
+/// neither is an error.
+// port: src/shared/securebits-util.c secure_bits_from_string tested=settings_differential
+fn secure_bits_from_string(s: &[u8]) -> i32 {
+    const BITS: &[&str] = &[
+        "noroot",
+        "noroot-locked",
+        "no-setuid-fixup",
+        "no-setuid-fixup-locked",
+        "keep-caps",
+        "keep-caps-locked",
+        "no-cap-ambient-raise",
+        "no-cap-ambient-raise-locked",
+        "exec-restrict-file",
+        "exec-restrict-file-locked",
+        "exec-deny-interactive",
+        "exec-deny-interactive-locked",
+    ];
+    let mut bits = 0;
+    let mut p = Some(s);
+    while let Ok(Some(word)) = extract_first_word(&mut p, None, ExtractFlags::UNQUOTE) {
+        if let Some(i) = BITS.iter().position(|b| b.as_bytes() == word) {
+            bits |= 1 << i;
+        }
+    }
+    bits
+}
+
+/// `coredump_filter_mask_from_string()`
+// port: src/shared/coredump-util.c coredump_filter_mask_from_string tested=settings_differential
+fn coredump_filter_mask_from_string(s: &[u8]) -> Result<u64, i32> {
+    const FILTERS: &[&str] = &[
+        "private-anonymous",
+        "shared-anonymous",
+        "private-file-backed",
+        "shared-file-backed",
+        "elf-headers",
+        "private-huge",
+        "shared-huge",
+        "private-dax",
+        "shared-dax",
+    ];
+    let mut m = 0u64;
+    let mut p = Some(s);
+    loop {
+        let word = match extract_first_word(&mut p, None, ExtractFlags::NONE) {
+            Ok(Some(w)) => w,
+            Ok(None) => return Ok(m),
+            Err(_) => return Err(EINVAL),
+        };
+        if word == b"default" {
+            // COREDUMP_FILTER_MASK_DEFAULT
+            m |= 0x33;
+        } else if word == b"all" {
+            // COREDUMP_FILTER_MASK_ALL: what is there so far goes.
+            m = u64::from(u32::MAX);
+        } else if let Some(i) = FILTERS.iter().position(|f| f.as_bytes() == word) {
+            m |= 1 << i;
+        } else {
+            m |= parse::safe_atou(&word, 16, &NO_FLAGS, u64::MAX)?;
+        }
+    }
+}
+
+/// `cg_needs_escape()`: whether a name is not one a control group of
+/// ours may have as it stands.
+// port: src/basic/cgroup-util.c cg_needs_escape tested=settings_differential
+fn cg_needs_escape(p: &[u8]) -> bool {
+    const CONTROLLERS: &[&str] = &[
+        "cpu",
+        "cpuacct",
+        "cpuset",
+        "io",
+        "blkio",
+        "memory",
+        "devices",
+        "pids",
+        "bpf-firewall",
+        "bpf-devices",
+        "bpf-foreign",
+        "bpf-socket-bind",
+        "bpf-restrict-network-interfaces",
+        "bpf-bind-network-interface",
+    ];
+    !command::filename_is_valid(p)
+        || matches!(p.first(), Some(b'_' | b'.'))
+        || [&b"notify_on_release"[..], b"release_agent", b"tasks"].contains(&p)
+        || p.starts_with(b"cgroup.")
+        || CONTROLLERS.iter().any(|c| p.strip_prefix(c.as_bytes()).is_some_and(|q| q.first() == Some(&b'.')))
+}
+
 fn sec_property(key: &'static str) -> &'static str {
     match key {
         "StartLimitIntervalSec" | "StartLimitInterval" => "StartLimitIntervalUSec",
@@ -2752,6 +3207,7 @@ fn sec_property(key: &'static str) -> &'static str {
         "MemoryPressureThresholdSec" => "MemoryPressureThresholdUSec",
         "CPUPressureThresholdSec" => "CPUPressureThresholdUSec",
         "IOPressureThresholdSec" => "IOPressureThresholdUSec",
+        "CPUQuotaPeriodSec" => "CPUQuotaPeriodUSec",
         k => k,
     }
 }
@@ -2791,9 +3247,19 @@ fn hostname_is_valid(s: &[u8]) -> bool {
 }
 
 /// `parse_permyriad()`: `50%`, `5.5%`, `12.34%`, `5‰`, `5.5‰`, `5‱`, as
-/// parts of ten thousand.
+/// parts of ten thousand, and no more than the whole.
 // port: src/basic/percent-util.c parse_permyriad tested=settings_differential
 fn parse_permyriad(p: &[u8]) -> Result<u64, i32> {
+    let v = parse_permyriad_unbounded(p)?;
+    if v > 10000 {
+        return Err(ERANGE);
+    }
+    Ok(v)
+}
+
+/// `parse_permyriad_unbounded()`: the same, and more than the whole too.
+// port: src/basic/percent-util.c parse_permyriad_unbounded tested=settings_differential
+fn parse_permyriad_unbounded(p: &[u8]) -> Result<u64, i32> {
     // parse_parts_integer()
     let integer = |n: &[u8]| -> Result<u64, i32> {
         let flags = AtoFlags { refuse_plus_minus: true, refuse_leading_zero: true, refuse_leading_whitespace: false };
@@ -2836,9 +3302,6 @@ fn parse_permyriad(p: &[u8]) -> Result<u64, i32> {
     } else {
         return Err(EINVAL);
     };
-    if v > 10000 {
-        return Err(ERANGE);
-    }
     Ok(v)
 }
 
@@ -3038,6 +3501,7 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
         start_timeout_defined: false,
         job_running_timeout_set: false,
         ioprio: (2, 4),
+        read_only_directories: std::collections::BTreeSet::new(),
         status_sets: BTreeMap::new(),
     };
 
@@ -3081,7 +3545,30 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
     if suffix == "service" {
         l.service_loaded();
     }
+    if l.unit.load_state == LoadState::Loaded && !validate_on_termination_job_modes(&l.unit) {
+        // unit_load() fails with what unit_validate() returns.
+        l.unit.load_state = LoadState::BadSetting;
+        l.unit.load_error = ENOEXEC;
+    }
     Ok(l.unit)
+}
+
+/// `unit_validate_on_termination_job_modes()`: with
+/// `OnSuccessJobMode=isolate` or `OnFailureJobMode=isolate` there may be
+/// one unit to isolate, not several. Units are told apart by name here,
+/// where upstream has merged the names of one unit.
+// port: src/core/unit.c unit_validate_on_termination_job_modes partial
+fn validate_on_termination_job_modes(unit: &Unit) -> bool {
+    [("OnSuccess", "OnSuccessJobMode"), ("OnFailure", "OnFailureJobMode")].iter().all(|(dependency, job_mode)| {
+        if !matches!(unit.values.get(job_mode), Some(Value::Str(m)) if m == b"isolate") {
+            return true;
+        }
+        let mut names = unit.dependencies.iter().filter(|(kind, _)| kind == dependency).map(|(_, name)| name);
+        match names.next() {
+            Some(first) => names.all(|n| n == first),
+            None => true,
+        }
+    })
 }
 
 /// The properties [`Unit::show`] prints for every unit, with the values
@@ -3121,6 +3608,31 @@ fn service_defaults() -> Vec<(&'static str, Value)> {
     let t = |n: &'static str, v: u64| (n, Value::Usec(v));
     vec![
         s("ExitType", "main"),
+        ("CPUWeight", Value::U64(u64::MAX)),
+        ("StartupCPUWeight", Value::U64(u64::MAX)),
+        ("IOWeight", Value::U64(u64::MAX)),
+        ("StartupIOWeight", Value::U64(u64::MAX)),
+        t("CPUQuotaPerSecUSec", USEC_INFINITY),
+        t("CPUQuotaPeriodUSec", USEC_INFINITY),
+        ("ManagedOOMMemoryPressureLimit", Value::U32(0)),
+        t("ManagedOOMMemoryPressureDurationUSec", USEC_INFINITY),
+        s("ManagedOOMPreference", "none"),
+        s("MemoryPressureWatch", "auto"),
+        s("CPUPressureWatch", "auto"),
+        s("IOPressureWatch", "auto"),
+        s("MemoryTHP", "inherit"),
+        s("CPUSetPartition", ""),
+        s("NUMAPolicy", "n/a"),
+        ("CPUSchedulingPolicy", Value::I32(0)),
+        ("CPUSchedulingPriority", Value::I32(0)),
+        ("SecureBits", Value::I32(0)),
+        s("MountFlags", ""),
+        s("DelegateSubgroup", ""),
+        s("StateDirectoryQuota", "[not set]"),
+        s("CacheDirectoryQuota", "[not set]"),
+        s("LogsDirectoryQuota", "[not set]"),
+        ("LogLevelMax", Value::I32(-1)),
+        ("SyslogPriority", Value::I32(30)),
         s("Restart", "no"),
         s("RestartMode", "normal"),
         s("NotifyAccess", "none"),
@@ -3304,6 +3816,19 @@ impl Unit {
         if let Some(Value::Str(t)) = self.values.get("OOMPolicy") {
             line("OOMPolicy", t.clone());
         }
+        // The two halves of the syslog priority.
+        let priority = match self.values.get("SyslogPriority") {
+            Some(Value::I32(p)) => *p,
+            _ => 30,
+        };
+        line("SyslogLevel", (priority & 7).to_string().into_bytes());
+        line("SyslogFacility", (priority >> 3).to_string().into_bytes());
+        // Without the setting it is the manager's own.
+        if let Some(v) = self.values.get("CoredumpFilter") {
+            if let Some(text) = format_value("CoredumpFilter", v) {
+                line("CoredumpFilter", text);
+            }
+        }
         // The signal for a restart is the one for a stop unless it is set.
         let signal = |n: &str| match self.values.get(n) {
             Some(Value::I32(s)) => Some(*s),
@@ -3404,6 +3929,7 @@ impl Unit {
                 "Type", "OOMPolicy", "RestartKillSignal", "PrivateTmp", "PrivateTmpEx", "PrivateUsers", "PrivateUsersEx",
                 "ProtectControlGroups", "ProtectControlGroupsEx", "Nice", "OOMScoreAdjust", "IOSchedulingClass",
                 "IOSchedulingPriority", "FailureActionExitStatus", "SuccessActionExitStatus", "TasksMax",
+                "SyslogLevel", "SyslogFacility", "CoredumpFilter",
             ] {
                 names.push(n.to_owned());
             }
