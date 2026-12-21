@@ -852,35 +852,42 @@ impl<'a> Context<'a> {
 
     /// `unit_file_verify_alias()` for the unit `unit`: whether `dst` may be
     /// one of its aliases or one of its `.wants`/`.requires` symlinks.
-    // port: src/shared/install.c unit_file_verify_alias partial
-    fn verify_alias(unit: &[u8], dst: &[u8]) -> Result<(), i32> {
+    /// A refusal other than of an alias to the unit itself (`ELOOP`) is
+    /// added to `changes`. The result is the alias with the instance of
+    /// the unit filled in, where that was done.
+    // port: src/shared/install.c unit_file_verify_alias tested=install_differential
+    fn verify_alias(unit: &[u8], dst: &[u8], changes: &mut Vec<Change>) -> Result<Option<Vec<u8>>, i32> {
         if let Some(slash) = dst.iter().rposition(|&c| c == b'/') {
             let path_alias = dst.get(slash + 1..).unwrap_or_default();
             let dir = path::extract_directory(dst)?;
-            let unit_len = [b".wants".as_slice(), b".requires"]
-                .iter()
-                .find_map(|s| dir.strip_suffix(*s).map(<[u8]>::len))
-                .ok_or(EXDEV)?;
-            let template = resolve::parse(dir.get(..unit_len).unwrap_or_default()).ok_or(EXDEV)?.is_template();
-            if resolve::symlink_name_compatible(path_alias, unit, template) {
-                Ok(())
+            let Some(unit_len) =
+                [b".wants".as_slice(), b".requires"].iter().find_map(|s| dir.strip_suffix(*s).map(<[u8]>::len))
+            else {
+                return Err(failure(changes, EXDEV, dst, None));
+            };
+            let Some(parts) = resolve::parse(dir.get(..unit_len).unwrap_or_default()) else {
+                return Err(failure(changes, EXDEV, dst, None));
+            };
+            if resolve::symlink_name_compatible(path_alias, unit, parts.is_template()) {
+                Ok(None)
             } else {
-                Err(EXDEV)
+                Err(failure(changes, EXDEV, dst, Some(unit)))
             }
         } else {
             let mut updated = None;
             if resolve::parse(dst).is_some_and(|p| p.is_template()) {
                 if resolve::parse(unit).is_none() {
-                    return Err(EUCLEAN);
+                    return Err(failure(changes, EUCLEAN, unit, None));
                 }
                 if let Some(instance) = install_rules::instance_of(unit) {
                     updated = Some(name::replace_instance_bytes(dst, instance, false).map_err(|_| EINVAL)?);
                 }
             }
-            match resolve::validate_alias_errno(updated.as_deref().unwrap_or(dst), unit) {
-                Ok(()) => Ok(()),
-                Err(EINVAL) => Err(EXDEV),
-                Err(e) => Err(e),
+            let shown = updated.as_deref().unwrap_or(dst);
+            match resolve::validate_alias_errno(shown, unit) {
+                Ok(()) => Ok(updated),
+                Err(ELOOP) => Err(ELOOP),
+                Err(e) => Err(failure(changes, if e == EINVAL { EXDEV } else { e }, shown, Some(unit))),
             }
         }
     }
@@ -901,7 +908,7 @@ impl<'a> Context<'a> {
         let path = join(dir, entry);
         info.aliases.iter().any(|alias| {
             self.name_printf(entry, None, alias)
-                .is_ok_and(|dst| path::equal(&dst, &path) && Context::verify_alias(entry, &dst).is_ok())
+                .is_ok_and(|dst| path::equal(&dst, &path) && Context::verify_alias(entry, &dst, &mut Vec::new()).is_ok())
         })
     }
 
@@ -1771,4 +1778,419 @@ pub fn disable(
     paths.remove_marked(&mut marked, config_path, flags.dry_run, changes)?;
     ctx.mask_dependencies(config_path, flags.dry_run, changes)?;
     Ok(changes.iter().any(|c| c.kind.is_modification()) || has_install_info)
+}
+
+// ---------------------------------------------------------------------------
+// enable
+// ---------------------------------------------------------------------------
+
+/// `RET_GATHER()` for a count: the first error stays.
+fn gather_count(ret: &mut Result<i32, i32>, r: Result<(), i32>) {
+    if let (Ok(_), Err(e)) = (&*ret, r) {
+        *ret = Err(e);
+    }
+}
+
+/// `if (q != 0 && r >= 0) r = q;`
+fn take_count(ret: &mut Result<i32, i32>, q: Result<i32, i32>) {
+    if ret.is_ok() && q != Ok(0) {
+        *ret = q;
+    }
+}
+
+/// `dependency_symlinks_list()` following symlinks: as
+/// `dependency_symlinks_list()` above, and a dependency directory may be
+/// a symlink to one.
+// port: src/shared/install.c dependency_symlinks_list partial
+fn dependency_symlinks_list_following(path: &[u8], root: Option<&[u8]>) -> Result<Vec<Vec<u8>>, i32> {
+    let resolved = match chase(path, root, ChaseFlags { nofollow: false, nonexistent: false }) {
+        Ok(p) => p,
+        Err(e) if matches!(errno(&e), ENOENT | ENOTDIR | EACCES) => return Ok(Vec::new()),
+        Err(e) => return Err(errno(&e)),
+    };
+    let mut out = Vec::new();
+    for (dir, file_type) in list(&resolved) {
+        if path::hidden_or_backup_file(&dir)
+            || install_rules::dependency_dir_suffix(&dir).is_none()
+            || !(file_type.is_dir() || file_type.is_symlink())
+        {
+            continue;
+        }
+        let dir_path = join(path, &dir);
+        let sub = match chase(&dir_path, root, ChaseFlags { nofollow: false, nonexistent: false }) {
+            Ok(p) => p,
+            Err(e) if matches!(errno(&e), ENOENT | ENOTDIR | ELOOP | EACCES) => continue,
+            Err(e) => return Err(errno(&e)),
+        };
+        match fs::metadata(to_path(&sub)) {
+            Ok(m) if m.is_dir() => {}
+            _ => continue,
+        }
+        for (entry, _) in list(&sub) {
+            if !path::hidden_or_backup_file(&entry) && resolve::parse(&entry).is_some() {
+                out.push(join(&dir_path, &entry));
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+impl InstallPaths {
+    /// Whether the directory of `path` is one of the search path.
+    // port: src/shared/install.c in_search_path tested=install_differential
+    fn in_search_path(&self, path: &[u8]) -> Result<bool, i32> {
+        let parent = path::extract_directory(path)?;
+        Ok(self.lookup.search_path.iter().any(|d| path::equal(d, &parent)))
+    }
+}
+
+impl<'a> Context<'a> {
+    /// `install_info_discover_and_check()`: the unit file of a name or of
+    /// an absolute path below the root directory, which must not be a
+    /// mask, nor made by a generator, nor transient.
+    // port: src/shared/install.c install_info_discover_and_check tested=install_differential
+    // port: src/shared/install.c install_info_may_process tested=install_differential
+    // port: src/shared/install.c install_info_add_auto tested=install_differential
+    fn discover_and_check(&mut self, name_or_path: &[u8], flags: Search, changes: &mut Vec<Change>) -> Result<usize, i32> {
+        let added = if name_or_path.first() == Some(&b'/') {
+            let full = match self.root() {
+                Some(root) => join(root, name_or_path),
+                None => name_or_path.to_vec(),
+            };
+            self.add(None, Some(&full), false)
+        } else {
+            self.add(Some(name_or_path), None, false)
+        };
+        let i = match added.and_then(|i| self.traverse(i, flags)) {
+            Ok(i) => i,
+            Err(e) => return Err(failure(changes, e, name_or_path, None)),
+        };
+        let Some(info) = self.infos.get(i) else {
+            return Err(EINVAL);
+        };
+        let path = info.path.as_deref().unwrap_or_default();
+        if info.mode == Some(InstallMode::Masked) {
+            return Err(failure(changes, ERFKILL, path, None));
+        }
+        // An error of either check counts as a yes, as upstream's does.
+        if self.paths.is_generator(path).unwrap_or(true) || self.paths.is_transient(path).unwrap_or(true) {
+            return Err(failure(changes, EADDRNOTAVAIL, path, None));
+        }
+        Ok(i)
+    }
+
+    /// `install_info_symlink_link()`: a unit file outside of the search
+    /// path is linked into the configuration directory.
+    // port: src/shared/install.c install_info_symlink_link tested=install_differential
+    fn symlink_link(&self, info: &InstallInfo, config_path: &[u8], force: bool, changes: &mut Vec<Change>) -> Result<i32, i32> {
+        let path = info.path.as_deref().unwrap_or_default();
+        if self.paths.in_search_path(path)? {
+            return Ok(0);
+        }
+        self.paths.create_symlink(path, &join(config_path, &info.name), force, changes)?;
+        Ok(1)
+    }
+
+    /// `install_info_symlink_alias()`: one symlink per `Alias=`.
+    // port: src/shared/install.c install_info_symlink_alias partial
+    fn symlink_alias(&self, info: &InstallInfo, config_path: &[u8], force: bool, changes: &mut Vec<Change>) -> Result<i32, i32> {
+        let path = info.path.as_deref().unwrap_or_default();
+        let mut ret = Ok(0);
+        for alias in &info.aliases {
+            let dst = match self.name_printf(&info.name, info.default_instance.as_deref(), alias) {
+                Ok(d) => d,
+                Err(e) => {
+                    gather_count(&mut ret, Err(failure(changes, e, alias, None)));
+                    continue;
+                }
+            };
+            let dst = match Context::verify_alias(&info.name, &dst, changes) {
+                Ok(updated) => updated.unwrap_or(dst),
+                // An alias to the unit itself is passed over quietly.
+                Err(ELOOP) => continue,
+                Err(e) => {
+                    gather_count(&mut ret, Err(e));
+                    continue;
+                }
+            };
+            // path_make_absolute()
+            let alias_path = if dst.first() == Some(&b'/') { dst } else { join(config_path, &dst) };
+            // A unit file outside of the search path was linked into the
+            // configuration directory: the alias leads to that symlink.
+            let alias_target = if self.paths.in_search_path(path)? { path.to_vec() } else { join(config_path, &info.name) };
+            // A symlink that leads nowhere is replaced.
+            let broken = match chase(&alias_path, self.root(), ChaseFlags { nofollow: false, nonexistent: true }) {
+                Ok(resolved) => fs::symlink_metadata(to_path(&resolved)).is_err(),
+                Err(e) if errno(&e) == ENOENT => false,
+                Err(e) => {
+                    gather_count(&mut ret, Err(errno(&e)));
+                    continue;
+                }
+            };
+            let q = self.paths.create_symlink(&alias_target, &alias_path, force || broken, changes).map(|()| 1);
+            take_count(&mut ret, q);
+        }
+        ret
+    }
+
+    /// `install_info_symlink_wants()`: one symlink in the `.wants`,
+    /// `.requires` or `.upholds` directory of each unit of `list`.
+    // port: src/shared/install.c install_info_symlink_wants partial
+    // port: src/shared/install.c unit_file_exists_full partial
+    fn symlink_wants(
+        &self,
+        info: &InstallInfo,
+        config_path: &[u8],
+        list: &[Vec<u8>],
+        suffix: &[u8],
+        changes: &mut Vec<Change>,
+    ) -> Result<i32, i32> {
+        if list.is_empty() {
+            return Ok(0);
+        }
+        let path = info.path.as_deref().unwrap_or_default();
+        let template = resolve::parse(&info.name).is_some_and(|p| p.is_template());
+        // A template alone is enabled as its default instance, or only
+        // for units that are instances or templates themselves.
+        let mut instances_only = false;
+        let n = if !template {
+            info.name.clone()
+        } else if let Some(default_instance) = &info.default_instance {
+            let name = name::replace_instance_bytes(&info.name, default_instance, false).map_err(|_| EINVAL)?;
+            let mut scratch = Context { paths: self.paths, getenv: self.getenv, infos: Vec::new() };
+            let i = scratch.add(Some(&name), None, false)?;
+            scratch.search(i, Search { load: false, follow_config_symlinks: true, dropin: false })?;
+            if let Some(instance) = scratch.infos.get(i) {
+                if instance.mode == Some(InstallMode::Masked) {
+                    return Err(failure(changes, ERFKILL, instance.path.as_deref().unwrap_or_default(), None));
+                }
+            }
+            name
+        } else {
+            instances_only = true;
+            info.name.clone()
+        };
+        let mut r = Ok(0);
+        for s in list {
+            let dst = match self.name_printf(&info.name, info.default_instance.as_deref(), s) {
+                Ok(d) => d,
+                Err(e) => {
+                    gather_count(&mut r, Err(failure(changes, e, s, None)));
+                    continue;
+                }
+            };
+            let parts = resolve::parse(&dst);
+            let fits = match &parts {
+                None => false,
+                Some(p) => !instances_only || p.is_instance() || p.is_template(),
+            };
+            if !fits {
+                let e = if parts.is_some() {
+                    failure(changes, EIDRM, &dst, Some(&n))
+                } else {
+                    failure(changes, EUCLEAN, &dst, None)
+                };
+                gather_count(&mut r, Err(e));
+                continue;
+            }
+            let link = join(config_path, &[dst.as_slice(), suffix, n.as_slice()].concat());
+            let q = self.paths.create_symlink(path, &link, true, changes).map(|()| 1);
+            take_count(&mut r, q);
+            // unit_file_exists(): only a unit that is not found is told.
+            let mut scratch = Context { paths: self.paths, getenv: self.getenv, infos: Vec::new() };
+            let found = scratch.discover(&dst, Search { load: false, follow_config_symlinks: false, dropin: false });
+            if found == Err(ENOENT) {
+                change(changes, ChangeKind::DestinationNotPresent, &dst, Some(path));
+            }
+        }
+        r
+    }
+
+    /// `install_info_apply()`: the symlinks that enable one unit. The
+    /// number is 0 when its `[Install]` section asks for none.
+    // port: src/shared/install.c install_info_apply tested=install_differential
+    fn apply_info(&self, info: &InstallInfo, config_path: &[u8], force: bool, changes: &mut Vec<Change>) -> Result<i32, i32> {
+        // Without the unit file linked in, the other symlinks would lead
+        // to nothing or to the wrong unit.
+        self.symlink_link(info, config_path, force, changes)?;
+        let mut r = self.symlink_alias(info, config_path, force, changes);
+        for (list, suffix) in [
+            (&info.wanted_by, b".wants/".as_slice()),
+            (&info.required_by, b".requires/".as_slice()),
+            (&info.upheld_by, b".upholds/".as_slice()),
+        ] {
+            let q = self.symlink_wants(info, config_path, list, suffix, changes);
+            take_count(&mut r, q);
+        }
+        r
+    }
+
+    /// `install_context_apply()`: enable the units asked for and the units
+    /// their `Also=` names. The number of units that had something to
+    /// enable.
+    // port: src/shared/install.c install_context_apply tested=install_differential
+    fn apply(&mut self, config_path: &[u8], force: bool, changes: &mut Vec<Change>) -> Result<i32, i32> {
+        let flags = Search { load: true, follow_config_symlinks: false, dropin: false };
+        let mut r: Result<i32, i32> = Ok(0);
+        while let Some(i) = self.infos.iter().position(|info| !info.processed) {
+            if let Some(info) = self.infos.get_mut(i) {
+                info.processed = true;
+            }
+            let q = self.traverse(i, flags);
+            let Some(info) = self.infos.get(i) else {
+                return Err(EINVAL);
+            };
+            if let Err(e) = q {
+                if info.auxiliary {
+                    change(changes, ChangeKind::AuxiliaryFailed, &info.name, None);
+                    continue;
+                }
+                return Err(failure(changes, e, &info.name, None));
+            }
+            match info.mode {
+                // A masked unit another unit names in Also=.
+                Some(InstallMode::Masked) => {
+                    change(changes, ChangeKind::IsMasked, info.path.as_deref().unwrap_or_default(), None);
+                    // Something could have been enabled here.
+                    r = r.map(|n| n + 1);
+                    continue;
+                }
+                Some(InstallMode::Regular) => {}
+                _ => continue,
+            }
+            let q = self.apply_info(info, config_path, force, changes);
+            r = match (r, q) {
+                (Ok(n), Ok(m)) => Ok(n + m),
+                (Ok(_), Err(e)) => Err(e),
+                (Err(e), _) => Err(e),
+            };
+        }
+        r
+    }
+
+    /// `install_context_unmask_dependencies()`: remove the masks that
+    /// disabling put over what the vendor enabled.
+    // port: src/shared/install.c install_context_unmask_dependencies tested=install_differential
+    fn unmask_dependencies(&self, config_path: &[u8], changes: &mut Vec<Change>) -> Result<(), i32> {
+        if !self.infos.iter().any(|info| info.processed) {
+            return Ok(());
+        }
+        let symlinks = dependency_symlinks_list_following(config_path, self.root())?;
+        let mut ret = Ok(());
+        for info in self.infos.iter().filter(|info| info.processed && info.mode == Some(InstallMode::Regular)) {
+            for symlink in &symlinks {
+                let (start, len) = path::extract_filename(symlink)?;
+                let entry = symlink.get(start..start + len).unwrap_or_default();
+                if !dependency_name_matches(&info.name, entry) {
+                    continue;
+                }
+                // A mask in a directory [Install] does not name is the
+                // administrator's and stays.
+                let dir_path = path::extract_directory(symlink)?;
+                let (start, len) = path::extract_filename(&dir_path)?;
+                let dir = dir_path.get(start..start + len).unwrap_or_default();
+                if !self.dependency_is_enablement(info, dir, entry) {
+                    continue;
+                }
+                if !self.paths.path_is_mask(symlink)? {
+                    continue;
+                }
+                let resolved = match chase(symlink, self.root(), ChaseFlags { nofollow: true, nonexistent: false }) {
+                    Ok(p) => p,
+                    Err(e) if errno(&e) == ENOENT => continue,
+                    Err(e) => return Err(errno(&e)),
+                };
+                match fs::remove_file(to_path(&resolved)) {
+                    Ok(()) => {}
+                    Err(e) if errno(&e) == ENOENT => {}
+                    Err(e) => {
+                        gather(&mut ret, Err(failure(changes, errno(&e), &resolved, None)));
+                        continue;
+                    }
+                }
+                if path::startswith(&resolved, config_path).is_some() {
+                    rmdir_parents(&resolved, config_path);
+                }
+                change(changes, ChangeKind::UnmaskDependency, &resolved, None);
+            }
+        }
+        ret
+    }
+}
+
+// port: src/shared/install.c do_unit_file_enable tested=install_differential
+fn do_enable(
+    paths: &InstallPaths,
+    flags: Flags,
+    names_or_paths: &[Vec<u8>],
+    getenv: Getenv,
+    changes: &mut Vec<Change>,
+) -> Result<bool, i32> {
+    let config_path = paths.config_path(flags);
+    let mut ctx = Context { paths, getenv, infos: Vec::new() };
+    let search = Search { load: true, follow_config_symlinks: true, dropin: false };
+    for name in names_or_paths {
+        ctx.discover_and_check(name, search, changes)?;
+    }
+    // The number of symlinks that were to be made, not of those made:
+    // whether the units had anything to install at all.
+    let n = ctx.apply(config_path, flags.force, changes)?;
+    ctx.unmask_dependencies(config_path, changes)?;
+    Ok(n > 0)
+}
+
+/// `unit_file_enable()`: make the symlinks the `[Install]` sections of
+/// these units ask for, of the units their `Also=` names too. A unit may
+/// be given as the absolute path of its file below the root directory.
+/// False when no unit asked for anything; `systemctl` then explains what
+/// that means.
+// port: src/shared/install.c unit_file_enable partial
+pub fn enable(
+    paths: &InstallPaths,
+    flags: Flags,
+    names_or_paths: &[Vec<u8>],
+    getenv: Getenv,
+    changes: &mut Vec<Change>,
+) -> Result<bool, i32> {
+    do_enable(paths, flags, names_or_paths, getenv, changes)
+}
+
+/// `unit_file_reenable()`: disable, then enable from the unit file each
+/// name leads to now, so that a linked unit file is linked again.
+// port: src/shared/install.c unit_file_reenable partial
+// port: src/shared/install.c normalize_linked_files tested=install_differential
+pub fn reenable(
+    paths: &InstallPaths,
+    flags: Flags,
+    names_or_paths: &[Vec<u8>],
+    getenv: Getenv,
+    changes: &mut Vec<Change>,
+) -> Result<bool, i32> {
+    let mut names = Vec::new();
+    let mut files = Vec::new();
+    for a in names_or_paths {
+        let (start, len) = path::extract_filename(a)?;
+        if a.last() == Some(&b'/') {
+            return Err(EISDIR);
+        }
+        let n = a.get(start..start + len).unwrap_or_default().to_vec();
+        let is_path = a.contains(&b'/');
+        let mut file = None;
+        if !is_path && !resolve::parse(a).is_some_and(|p| p.is_instance()) {
+            let mut ctx = Context { paths, getenv, infos: Vec::new() };
+            let search = Search { load: true, follow_config_symlinks: true, dropin: false };
+            if let Ok(i) = ctx.discover(&n, search) {
+                // With a root directory the path below it; without one
+                // the name is kept.
+                if let (Some(root), Some(path)) = (paths.root(), ctx.infos.get(i).and_then(|info| info.path.as_deref())) {
+                    file = path.strip_prefix(root).map(<[u8]>::to_vec);
+                }
+            }
+        }
+        names.push(n);
+        files.push(file.unwrap_or_else(|| a.clone()));
+    }
+    disable(paths, flags, &names, getenv, changes)?;
+    do_enable(paths, flags, &files, getenv, changes)
 }

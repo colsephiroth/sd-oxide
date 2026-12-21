@@ -66,8 +66,8 @@ in [`docs/tasks.md`](docs/tasks.md).
   for the symlinks that enable it, `install_rules.rs`, verified with
   Verus, for what they add up to; follows `src/shared/install.c`; system
   and `--global` scope). Of what changes the file system, `mask`, `unmask`,
-  `link` and `disable` are there, with the list of changes `systemctl`
-  reports.
+  `link`, `disable`, `enable` and `reenable` are there, with the list of
+  changes `systemctl` reports.
   Dependencies: `sd-verified`, and `vstd`, which erases the Verus
   annotations in a plain build.
 - `crates/sd-oxide-ffi`: the C interface: finished ports exported under
@@ -217,8 +217,8 @@ each turn of upstream's loop over the search path and its order of
 precedence match written specifications, and so does the reading of a
 symlink in a unit directory. `install.rs`, the file system access around
 them, is plain Rust and compared with 263's `systemctl --root=DIR
-is-enabled` on generated trees; for `mask`, `unmask`, `link` and
-`disable` the trees after each operation and the lines that report a
+is-enabled` on generated trees; for `mask`, `unmask`, `link`, `disable`,
+`enable` and `reenable` the trees after each operation and the lines that report a
 change are compared (not the warnings `systemctl` logs while it reads a
 unit file).
 
