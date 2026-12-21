@@ -1,0 +1,91 @@
+# Contributing to sd-oxide
+
+sd-oxide is a Rust reimplementation of the systemd service manager, checked
+piece by piece against systemd 263. This file is the standard every change
+is held to, whoever writes it. The root `CLAUDE.md` holds the same rules in
+the form the coding agents read; `README.md` explains the tools named here.
+
+Work that is open to be picked up is listed in
+[`docs/tasks.md`](docs/tasks.md).
+
+## What a change must be
+
+1. **A port of named upstream code.** Read the C in this tree (`src/`, at
+   v263) and the man pages; do not write from memory. Each ported function
+   carries `// port: FILE FUNCTION [partial] [tested=TEST]`, and
+   `tools/progress.py --write` regenerates the port maps from those lines.
+2. **Proved where it is pure.** Parsing, formatting, validation and other
+   logic without I/O goes inside `verus!{}` on byte slices, following
+   `escape.rs` and `resolve.rs`. I/O stays in a thin layer outside.
+   - No `assume`, no `admit`.
+   - `external_body` only for a trusted primitive, and each one gets a
+     `trusted` row in the module's property file.
+   - Every function proved panic-free. Beyond that, state properties that
+     do not restate the code (round trips, bounds, agreement with a rule
+     in the documentation) in `docs/properties/<module>.md`, and prove
+     them. A spec that mirrors the implementation does not count as a
+     property.
+   - Reusable primitives belong in `crates/sd-verified`.
+3. **Differentially tested against 263.** Same input into upstream and into
+   ours, compare the output. Generated inputs plus the corpus in `corpus/`
+   where it applies. The oracle must be the 263 build, never the
+   distribution's systemd. The result has to be 0 differences; a
+   difference is either our bug or an upstream finding (see below), never
+   an accepted failure.
+4. **Free of `unsafe` outside the edge modules.** `unsafe` lives only in
+   `crates/sd-oxide-ffi/src/cmem.rs` and `crates/libsystemd/src/cabi.rs`
+   and `src/sys.rs`. There, every unsafe operation is wrapped in a safe
+   function whose types and checks make a wrong call impossible, every
+   block has a `// SAFETY:` comment naming the invariant, and there is no
+   `pub unsafe fn` apart from `extern "C"` entry points (written with
+   `shim!`). Everything else starts with `#![forbid(unsafe_code)]`.
+5. **Unable to panic.** The workspace lints deny `unwrap`, `expect` and
+   `panic!` outside tests. Return errors.
+6. **Light on dependencies.** A new crate needs a reason written in the
+   pull request.
+7. **LGPL-2.1-or-later.**
+
+## Documentation and upstream findings
+
+The man pages are part of the specification. Where the code, the
+documentation and observed behaviour disagree, add an entry to
+`docs/upstream-issues.md` (read its evidence bar first) with status
+`suspected` or `confirmed against 263`, and a reproducer under
+`upstream-repro/` when you can. Reproducers never run against the host's
+own systemd.
+
+Nothing from this project is filed, commented on or posted at
+systemd/systemd for now. Only Cole sets an entry to `ready to file`.
+
+## Branches and pull requests
+
+- `sd-oxide` is the main branch. `main` tracks upstream and is left alone.
+- One short-lived branch and one pull request per area of work, against
+  `sd-oxide`. Open it as a draft early; that is also how a task is
+  claimed.
+- Do not push to `sd-oxide` directly. Do not amend, rebase or force-push a
+  pushed branch; add commits.
+- The pull request description lists what was tested and what was not.
+- Merges are merge commits.
+
+## The gate
+
+A pull request merges only when all of this passes on its head commit:
+
+| Check | Command | Pass |
+|---|---|---|
+| Proofs | `tools/verus.sh` | 0 errors |
+| Lints | `cargo clippy --all-targets` | no warnings |
+| Tests and differentials | `cargo test --release` with every `SD_ORACLE_*` variable set to the 263 build (README, "Testing against upstream") | all pass, 0 differences |
+| Port maps | `tools/progress.py --check` | exit 0 |
+| Undefined behaviour | `tools/miri.sh` | exit 0 |
+| Swapped C tests | upstream unit tests with `-Dsd-oxide=true` and without, when the change touches a swapped function or the C interface | same results both ways |
+
+Verus is pinned (see `tools/verus.sh`); use that release.
+
+## Review
+
+Every pull request is reviewed before it merges. One that does not come
+from Cole's own sessions gets the full gate run on it and a code review
+against this file, with the findings posted on the pull request, and it
+merges only after it passes and Cole has approved that pull request.
