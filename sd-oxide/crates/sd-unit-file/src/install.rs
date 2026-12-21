@@ -32,6 +32,7 @@ use std::io;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 
+const EPERM: i32 = 1;
 const ENOENT: i32 = 2;
 const EIO: i32 = 5;
 const EACCES: i32 = 13;
@@ -2267,4 +2268,158 @@ pub fn get_default(paths: &InstallPaths, getenv: Getenv) -> Result<Vec<u8>, i32>
     let mut ctx = Context { paths, getenv, infos: Vec::new() };
     let i = ctx.discover(DEFAULT_TARGET, Search { load: false, follow_config_symlinks: true, dropin: false })?;
     ctx.infos.get(i).map(|info| info.name.clone()).ok_or(EINVAL)
+}
+
+// ---------------------------------------------------------------------------
+// revert
+// ---------------------------------------------------------------------------
+
+impl InstallPaths {
+    // port: src/shared/install.c path_is_control tested=install_differential
+    fn is_control(&self, path: &[u8]) -> Result<bool, i32> {
+        let parent = InstallPaths::parent(path)?;
+        Ok(self.control.iter().any(|c| path::equal(&parent, c)))
+    }
+
+    /// Whether a unit file here is what the vendor or a generator
+    /// supplies, and so what a unit is reverted to.
+    // port: src/shared/install.c path_is_vendor_or_generator tested=install_differential
+    fn is_vendor_or_generator(&self, path: &[u8]) -> Result<bool, i32> {
+        if install_rules::skip_root(self.root(), path).is_none() {
+            return Ok(false);
+        }
+        if self.is_vendor(path) {
+            return Ok(true);
+        }
+        self.is_generator(path)
+    }
+
+    /// Whether a drop-in directory here is one that reverting removes: the
+    /// administrator's, one made by `systemctl set-property`, or a
+    /// transient unit's.
+    // port: src/shared/install.c path_shall_revert tested=install_differential
+    fn shall_revert(&self, path: &[u8]) -> Result<bool, i32> {
+        Ok(self.is_config(path, true)? || self.is_control(path)? || self.is_transient(path)?)
+    }
+}
+
+/// `rm_rf()` with `REMOVE_ROOT|REMOVE_PHYSICAL`: remove a file, a symlink
+/// or a directory with all it holds. Never what is, or leads to, the root
+/// directory; a symlink that cannot be followed for another reason than
+/// its target missing is an error too, as upstream's check for the root
+/// directory makes it one.
+// port: src/shared/rm-rf.c rm_rf_at partial
+// port: src/basic/fd-util.c path_is_root_at partial
+fn remove_tree(path: &[u8]) -> Result<(), i32> {
+    match fs::metadata(to_path(path)) {
+        Ok(m) if m.is_dir() => {
+            let root = fs::metadata("/").map_err(|e| errno(&e))?;
+            if m.dev() == root.dev() && m.ino() == root.ino() {
+                return Err(EPERM);
+            }
+        }
+        // What is no directory is not the root directory.
+        Ok(_) => {}
+        Err(e) if errno(&e) == ENOTDIR => {}
+        // A symlink to nothing may go; nothing at all is ENOENT below.
+        Err(e) if errno(&e) == ENOENT => {}
+        Err(e) => return Err(errno(&e)),
+    }
+    let meta = fs::symlink_metadata(to_path(path)).map_err(|e| errno(&e))?;
+    let removed = if meta.is_dir() { fs::remove_dir_all(to_path(path)) } else { fs::remove_file(to_path(path)) };
+    removed.map_err(|e| errno(&e))
+}
+
+/// `unit_file_revert()`: put these units back to what the vendor
+/// supplies. Their drop-in directories in the configuration, control and
+/// transient directories go, and where a unit file of the vendor or of a
+/// generator exists, so does what stands for the unit in the configuration
+/// directories.
+// port: src/shared/install.c unit_file_revert tested=install_differential
+// port: src/basic/fs-util.c get_files_in_directory partial
+pub fn revert(paths: &InstallPaths, names: &[Vec<u8>], changes: &mut Vec<Change>) -> Result<(), i32> {
+    let mut todo: Vec<Vec<u8>> = Vec::new();
+    for name in names {
+        if resolve::parse(name).is_none() {
+            return Err(EINVAL);
+        }
+        let mut has_vendor = false;
+        for dir in &paths.lookup.search_path {
+            let path = join(dir, name);
+            match fs::symlink_metadata(to_path(&path)) {
+                Err(e) if errno(&e) == ENOENT => {}
+                Err(e) => return Err(failure(changes, errno(&e), &path, None)),
+                Ok(m) if m.is_file() => match paths.is_vendor_or_generator(&path) {
+                    Err(e) => return Err(failure(changes, e, &path, None)),
+                    Ok(true) => has_vendor = true,
+                    Ok(false) => {}
+                },
+                Ok(_) => {}
+            }
+            let dropin = [path.as_slice(), b".d"].concat();
+            match fs::symlink_metadata(to_path(&dropin)) {
+                Err(e) if errno(&e) == ENOENT => {}
+                Err(e) => return Err(failure(changes, errno(&e), &dropin, None)),
+                Ok(m) if m.is_dir() => match paths.shall_revert(&dropin) {
+                    Err(e) => return Err(failure(changes, e, &dropin, None)),
+                    Ok(true) => todo.push(dropin),
+                    Ok(false) => {}
+                },
+                Ok(_) => {}
+            }
+        }
+        // Without a unit file to fall back on, the administrator's is
+        // the unit and stays.
+        if !has_vendor {
+            continue;
+        }
+        for dir in &paths.lookup.search_path {
+            let path = join(dir, name);
+            match fs::symlink_metadata(to_path(&path)) {
+                Err(e) if errno(&e) == ENOENT => {}
+                Err(e) => return Err(failure(changes, errno(&e), &path, None)),
+                Ok(m) if m.is_file() || m.file_type().is_symlink() => match paths.is_config(&path, true) {
+                    Err(e) => return Err(failure(changes, e, &path, None)),
+                    Ok(true) => todo.push(path),
+                    Ok(false) => {}
+                },
+                Ok(_) => {}
+            }
+        }
+    }
+    // strv_uniq()
+    let mut unique: Vec<Vec<u8>> = Vec::new();
+    for t in todo {
+        if !unique.contains(&t) {
+            unique.push(t);
+        }
+    }
+    let mut marked = PathSet::default();
+    let mut r = Ok(());
+    for item in &unique {
+        // get_files_in_directory(): nothing for what is no directory.
+        let files: Vec<Vec<u8>> = list_as_given(item)
+            .into_iter()
+            .filter(|(name, t)| (t.is_file() || t.is_symlink()) && !path::hidden_or_backup_file(name))
+            .map(|(name, _)| name)
+            .collect();
+        if let Err(e) = remove_tree(item) {
+            if e != ENOENT && r.is_ok() {
+                r = Err(e);
+                continue;
+            }
+        }
+        for file in &files {
+            change(changes, ChangeKind::Unlink, &join(item, file), None);
+        }
+        change(changes, ChangeKind::Unlink, item, None);
+        marked.mark(paths.below_root(item));
+    }
+    for config_path in [&paths.runtime_config, &paths.persistent_config] {
+        let q = paths.remove_marked(&mut marked, config_path, false, changes);
+        if r.is_ok() {
+            r = q;
+        }
+    }
+    r
 }

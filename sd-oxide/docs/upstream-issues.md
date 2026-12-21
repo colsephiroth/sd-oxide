@@ -947,3 +947,26 @@ entries at the end.
   Possibly known and accepted: the function's use of `rp ?: p` suggests
   the root was thought of. Low impact: a leftover dangling symlink in an
   image being prepared offline.
+
+## 31. `systemctl revert` reports files as removed that it did not remove
+
+- **Where:** `src/shared/install.c`, `unit_file_revert()` (v263). For each
+  path it is about to remove it first calls `get_files_in_directory()`,
+  which opens the path with `opendir()` and so follows a symlink; it then
+  removes the path with `rm_rf(…, REMOVE_ROOT|REMOVE_PHYSICAL)`, which does
+  not follow it, and adds an `INSTALL_CHANGE_UNLINK` for every name the
+  listing gave.
+- **Input:** a root directory with `/usr/lib/systemd/system/a.service`, a
+  directory `/opt/dir` holding `important.txt`, and
+  `/etc/systemd/system/a.service`, a symlink to that directory; then
+  `systemctl --root=DIR revert a.service`.
+- **Upstream:** prints `Removed 'DIR/etc/systemd/system/a.service/important.txt'.`
+  and `Removed 'DIR/etc/systemd/system/a.service'.`; only the symlink is
+  gone, `important.txt` is still in `/opt/dir`. Run here against the 263
+  reference build, exit status 0.
+- **Expected:** one line, for the symlink.
+- **Why it is only a wrong message:** nothing behind the symlink is
+  deleted, and a symlink that leads to the root directory is refused
+  outright by `rm_rf()`.
+- **Status:** reproduced on v263 as above; not checked on main. Our port
+  prints the same lines, to match.

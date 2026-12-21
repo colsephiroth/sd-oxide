@@ -19,7 +19,7 @@
 //!
 //! `matches_upstream_on_changes` makes each tree twice and runs a few
 //! random `mask`, `unmask`, `link`, `disable`, `enable`, `reenable`,
-//! `add-wants`, `add-requires`, `set-default` and `get-default`
+//! `add-wants`, `add-requires`, `set-default`, `get-default` and `revert`
 //! operations, v263's
 //! `systemctl` on one copy and `install::mask()` and the others on the
 //! other. After each
@@ -372,7 +372,7 @@ fn gen_world(rng: &mut Rng, world: &World) {
             18..=20 => {
                 let mut text = String::from("[Install]\n");
                 gen_install(rng, &mut text);
-                let file = rng.pick(&["10-x.conf", "10-x.conf", "20-y.conf", "z.txt"]);
+                let file = rng.pick(&["10-x.conf", "10-x.conf", "20-y.conf", "z.txt", "old.conf~", ".hidden.conf"]);
                 match rng.below(8) {
                     0 => world.symlink(&format!("{dir}/{name}.d/{file}"), "/dev/null"),
                     1 => world.write(&format!("{dir}/{name}.d/{file}"), ""),
@@ -695,6 +695,7 @@ fn gen_operation(rng: &mut Rng, world: &World) -> Operation {
     let verb = rng.pick(&[
         "mask", "unmask", "unmask", "link", "disable", "disable", "disable", "enable", "enable", "enable", "enable", "enable",
         "reenable", "reenable", "add-wants", "add-wants", "add-requires", "set-default", "set-default", "get-default",
+        "revert", "revert", "revert",
     ]);
     if verb == "get-default" {
         return Operation { verb, runtime: false, force: false, names: Vec::new() };
@@ -734,7 +735,7 @@ fn gen_operation(rng: &mut Rng, world: &World) -> Operation {
                 0 => format!("{}/{}", world.dirs()[rng.below(world.dirs().len())], rng.pick(NAMES)),
                 _ => rng.pick(LINKABLE).to_string(),
             }
-        } else if (verb == "disable" || enabling) && rng.below(4) != 0 {
+        } else if (verb == "disable" || verb == "revert" || enabling) && rng.below(4) != 0 {
             // Mostly units that are there.
             let present = world.present();
             if present.is_empty() {
@@ -846,6 +847,7 @@ impl World {
                 install::set_default(&paths, flags, &names[0], &getenv, &mut changes)
             }
             "get-default" => Ok(()),
+            "revert" => install::revert(&paths, &names, &mut changes),
             other => panic!("unknown verb {other}"),
         };
         if mutation == Some("silent") {
@@ -979,7 +981,7 @@ fn matches_upstream_on_changes() {
     let total = run_changes(&systemctl, &scratch.dir, seed, cases.div_ceil(5).max(1), None);
     eprintln!("changes: {:?}, {} lines compared, {} other lines of systemctl not compared", total.outcomes, total.lines, total.other_lines);
     if std::env::var_os("SD_ORACLE_CASES").is_none() {
-        for outcome in ["mask ok", "mask failed", "unmask ok", "link ok", "link failed", "disable ok", "disable failed", "enable ok", "enable failed", "reenable ok", "reenable failed", "add-wants ok", "add-wants failed", "add-requires ok", "set-default ok", "set-default failed", "get-default ok", "get-default failed"] {
+        for outcome in ["mask ok", "mask failed", "unmask ok", "link ok", "link failed", "disable ok", "disable failed", "enable ok", "enable failed", "reenable ok", "reenable failed", "add-wants ok", "add-wants failed", "add-requires ok", "set-default ok", "set-default failed", "get-default ok", "get-default failed", "revert ok"] {
             assert!(total.outcomes.get(outcome).copied().unwrap_or(0) > 0, "no operation with the outcome {outcome:?}");
         }
     }
