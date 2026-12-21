@@ -83,6 +83,18 @@ branch.
 - A pull request that cannot pass the gate is not merged: stop and report.
 - Nothing is filed, commented on or opened on `systemd/systemd`.
 
+## Tasks and the contributor standard
+
+- `sd-oxide/CONTRIBUTING.md` is the standard every change is held to,
+  for people and sessions alike. Keep it and this file in agreement.
+- `sd-oxide/docs/tasks.md` lists the larger pieces of remaining work and
+  who has each. Before starting one, mark it as taken there (the "Claimed
+  by" cell, or the "In progress" table) in the first commit of the
+  branch, and check that nobody else has it.
+- When the work merges, update the list in the same pull request or the
+  next one: remove or narrow the finished task, correct its size, and add
+  follow-up tasks the work uncovered.
+
 ## Commands
 
 Run from `sd-oxide/`:
