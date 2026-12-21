@@ -72,13 +72,10 @@ jobs:
         run: |
           rm -f "$RUNNER_TEMP/sd-oxide-dev.tar.zst"
           docker image ls sd-oxide-dev
-          kvm=()
-          if [ -c /dev/kvm ]; then
-              # The VM tests of the gate; without the device that step skips.
-              kvm=(--device /dev/kvm --group-add "$(stat -c %g /dev/kvm)")
-          fi
-          docker run --rm -v "$PWD":/src "${kvm[@]}" sd-oxide-dev \
-              sd-oxide/tools/gate.sh
+          # Without the vm step: the VM tests are run by hand, on a machine
+          # of ours with KVM (sd-oxide/CONTRIBUTING.md), not here.
+          docker run --rm -v "$PWD":/src sd-oxide-dev \
+              sd-oxide/tools/gate.sh --skip vm
 
       - name: Summary
         if: always()
