@@ -9,6 +9,8 @@ pub mod command;
 pub mod env_file;
 pub mod escape;
 pub mod facts;
+pub mod install;
+pub mod install_rules;
 pub mod lexer;
 pub mod lookup;
 pub mod resolve;

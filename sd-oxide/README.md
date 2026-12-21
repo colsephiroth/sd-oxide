@@ -61,6 +61,11 @@ in [`docs/tasks.md`](docs/tasks.md).
   verified with Verus; follows `src/core/load-fragment.c`,
   `src/shared/conf-parser.c`, `src/core/unit.c` and `src/core/service.c`).
   The header of `settings.rs` says which keys are read and which are not.
+  The state of a unit file, what `systemctl is-enabled` prints
+  (`install.rs` for finding the unit file, reading `[Install]` and looking
+  for the symlinks that enable it, `install_rules.rs`, verified with
+  Verus, for what they add up to; follows `src/shared/install.c`; system
+  and `--global` scope, nothing that changes the file system yet).
   Dependencies: `sd-verified`, and `vstd`, which erases the Verus
   annotations in a plain build.
 - `crates/sd-oxide-ffi`: the C interface: finished ports exported under
@@ -136,6 +141,7 @@ in [`docs/tasks.md`](docs/tasks.md).
     SD_ORACLE_UNIT=build/sd-oxide-unit-oracle SD_ORACLE_ANALYZE=build/systemd-analyze \
         SD_ORACLE_SYSTEMCTL=build/systemctl cargo test --test settings_differential
                                                 # needs all three
+    SD_ORACLE_SYSTEMCTL=build/systemctl cargo test --test install_differential
     tools/stats.sh && tools/stats.sh --show
 
 The corpus of real unit files is `corpus/` (see its README); the corpus
@@ -203,6 +209,13 @@ conditions. `command.rs`, the loop that splits an `ExecStart=` line into
 commands, is proved not to panic; what it returns is compared with 263.
 `settings.rs`, which applies them key by key, is plain Rust and only
 compared.
+
+`install_rules.rs` holds the decisions behind the state of a unit file:
+each turn of upstream's loop over the search path and its order of
+precedence match written specifications, and so does the reading of a
+symlink in a unit directory. `install.rs`, the file system access around
+them, is plain Rust and compared with 263's `systemctl --root=DIR
+is-enabled` on generated trees.
 
 `cargo build` does not need Verus: the `vstd` crate's macro drops
 specifications and proofs.

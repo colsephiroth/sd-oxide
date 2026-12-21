@@ -43,7 +43,7 @@ pub struct ChaseFlags {
     pub nonexistent: bool,
 }
 
-fn to_path(bytes: &[u8]) -> &Path {
+pub(crate) fn to_path(bytes: &[u8]) -> &Path {
     Path::new(OsStr::from_bytes(bytes))
 }
 
@@ -298,6 +298,36 @@ pub fn classify_dependency_entry(path: &[u8]) -> io::Result<(DependencyEntry, Ve
     Ok((kind, name))
 }
 
+/// `conf_files_list_strv()` without a root and with no flags: the files
+/// in `dirs` whose names pass `keep`, for each file name the one in the
+/// first directory that has it, in the order of the file names.
+pub(crate) fn conf_files(dirs: &[Vec<u8>], keep: fn(&[u8]) -> bool) -> Vec<Vec<u8>> {
+    let listings: Vec<Vec<Vec<u8>>> = dirs
+        .iter()
+        .map(|dir| {
+            list(dir)
+                .into_iter()
+                .filter(|(file, _)| keep(file))
+                // Upstream drops a file whose path does not resolve, such
+                // as a symlink loop. A symlink to nothing stays.
+                .filter(|(file, file_type)| {
+                    !file_type.is_symlink()
+                        || chase(&[dir.as_slice(), b"/", file].concat(), None, ChaseFlags { nofollow: false, nonexistent: true })
+                            .is_ok()
+                })
+                .map(|(file, _)| file)
+                .collect()
+        })
+        .collect();
+    resolve::merge_dropins(&listings)
+        .into_iter()
+        .filter_map(|d| {
+            let dir = dirs.get(d.dir)?;
+            Some([dir.as_slice(), b"/", &d.name].concat())
+        })
+        .collect()
+}
+
 /// The unit files in a search path: upstream's `unit_ids_map` and
 /// `unit_name_map`.
 pub struct UnitFiles {
@@ -308,7 +338,7 @@ pub struct UnitFiles {
 
 /// The names in a directory with their file types, sorted, so that results
 /// don't depend on the order the file system gives them in.
-fn list(dir: &[u8]) -> Vec<(Vec<u8>, fs::FileType)> {
+pub(crate) fn list(dir: &[u8]) -> Vec<(Vec<u8>, fs::FileType)> {
     let Ok(entries) = fs::read_dir(to_path(dir)) else {
         return Vec::new();
     };
@@ -452,34 +482,7 @@ impl UnitFiles {
             .iter()
             .filter_map(|dir| chase(dir, root, follow).ok())
             .collect();
-        let listings: Vec<Vec<Vec<u8>>> = dirs
-            .iter()
-            .map(|dir| {
-                list(dir)
-                    .into_iter()
-                    .filter(|(file, _)| keep(file))
-                    // Upstream drops a file whose path does not resolve, such
-                    // as a symlink loop. A symlink to nothing stays.
-                    .filter(|(file, file_type)| {
-                        !file_type.is_symlink()
-                            || chase(
-                                &[dir.as_slice(), b"/", file].concat(),
-                                None,
-                                ChaseFlags { nofollow: false, nonexistent: true },
-                            )
-                            .is_ok()
-                    })
-                    .map(|(file, _)| file)
-                    .collect()
-            })
-            .collect();
-        resolve::merge_dropins(&listings)
-            .into_iter()
-            .filter_map(|d| {
-                let dir = dirs.get(d.dir)?;
-                Some(PathBuf::from(OsString::from_vec([dir.as_slice(), b"/", &d.name].concat())))
-            })
-            .collect()
+        conf_files(&dirs, keep).into_iter().map(|p| PathBuf::from(OsString::from_vec(p))).collect()
     }
 }
 
