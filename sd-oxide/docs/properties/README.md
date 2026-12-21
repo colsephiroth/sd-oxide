@@ -59,10 +59,12 @@ when it no longer matches the tables.
 | [cabi](cabi.md) | 2 | 0 | 1 | 0 | 4 |
 | [cmem](cmem.md) | 3 | 0 | 1 | 0 | 7 |
 | [command](command.md) | 1 | 0 | 3 | 0 | 0 |
+| [condition](condition.md) | 4 | 0 | 1 | 0 | 0 |
 | [daemon](daemon.md) | 7 | 0 | 2 | 1 | 0 |
 | [env_file](env_file.md) | 0 | 0 | 2 | 0 | 0 |
 | [escape](escape.md) | 7 | 0 | 1 | 2 | 0 |
 | [extract_word](extract_word.md) | 1 | 0 | 1 | 0 | 0 |
+| [fnmatch](fnmatch.md) | 0 | 0 | 2 | 0 | 0 |
 | [hex](hex.md) | 1 | 0 | 0 | 0 | 0 |
 | [hmac](hmac.md) | 0 | 0 | 1 | 0 | 0 |
 | [id128](id128.md) | 6 | 0 | 1 | 1 | 0 |
@@ -78,6 +80,7 @@ when it no longer matches the tables.
 | [sys](sys.md) | 1 | 0 | 1 | 0 | 2 |
 | [unit_name](unit_name.md) | 2 | 0 | 1 | 0 | 0 |
 | [utf8](utf8.md) | 2 | 0 | 1 | 0 | 0 |
+| [vercmp](vercmp.md) | 1 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 3 | 0 | 5 | 1 | 0 |
-| all | 93 | 0 | 48 | 14 | 14 |
+| all | 98 | 0 | 52 | 14 | 14 |
 <!-- end of index -->

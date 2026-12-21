@@ -20,7 +20,11 @@ in [`docs/tasks.md`](docs/tasks.md).
 - `crates/sd-verified`: verified primitives that the other crates share,
   and nothing about unit files: byte strings (`bytes.rs`: compare, copy,
   append, search), ASCII classes, case and stripping (`ascii.rs`), hex
-  digits (`hex.rs`), `strtoull()` (`num.rs`) and UTF-8 (`utf8.rs`); and
+  digits (`hex.rs`), `strtoull()` (`num.rs`) and UTF-8 (`utf8.rs`),
+  glibc's `fnmatch()` for the "C" locale (`fnmatch.rs`, follows glibc
+  2.39 `posix/fnmatch_loop.c`) and the order of version strings
+  (`vercmp.rs`, follows `strverscmp_improved()` of
+  `src/fundamental/string-util.c`); and
   for the public library SHA-256 (`sha256.rs`, follows
   `src/fundamental/sha256.c`), HMAC-SHA256 (`hmac.rs`, follows
   `src/basic/hmac.c`) and the pure part of sd-id128 (`id128.rs`); and of
@@ -58,6 +62,12 @@ in [`docs/tasks.md`](docs/tasks.md).
   verified with Verus; follows `src/core/load-fragment.c`,
   `src/shared/conf-parser.c`, `src/core/unit.c` and `src/core/service.c`).
   The header of `settings.rs` says which keys are read and which are not.
+  Conditions and asserts: testing `Condition…=` and `Assert…=` (`condition.rs`,
+  follows `src/shared/condition.c`; the operators, the comparisons and
+  what a list of results comes to are verified with Verus). 19 of the 37
+  types are tested, the ones that read only files, the environment and
+  the user database; the header says which, and where the reading
+  differs from upstream's. The others report that they are not ported.
   Dependencies: `sd-verified`, and `vstd`, which erases the Verus
   annotations in a plain build.
 - `crates/sd-oxide-ffi`: the C interface: finished ports exported under
@@ -79,7 +89,8 @@ in [`docs/tasks.md`](docs/tasks.md).
   `sd-unit unit-paths`, `sd-unit unit-files`, `sd-unit resolve NAME...`
   `sd-unit printf UNIT STRING...` and `sd-unit settings UNIT...` (the
   loaded unit as `Key=value` lines, the way `systemctl show` prints them),
-  each with `[--user|--global] [--root DIR]`.
+  each with `[--user|--global] [--root DIR]`; and `sd-unit condition
+  LINE...`, the stand-in for `systemd-analyze condition`.
 - `tools/oracle/`: small C programs linked against a v263 build.
   `extract-word-oracle.c` runs upstream's `extract_first_word()` for the
   word splitting differential test; `build-extract-word-oracle.sh BUILD_DIR`
@@ -131,6 +142,7 @@ in [`docs/tasks.md`](docs/tasks.md).
     SD_ORACLE_UNIT=build/sd-oxide-unit-oracle SD_ORACLE_ANALYZE=build/systemd-analyze \
         SD_ORACLE_SYSTEMCTL=build/systemctl cargo test --test settings_differential
                                                 # needs all three
+    SD_ORACLE_ANALYZE=build/systemd-analyze cargo test --test condition_differential
     tools/stats.sh && tools/stats.sh --show
 
 The corpus of real unit files is `corpus/` (see its README); the corpus
@@ -143,6 +155,15 @@ them over the manager's private socket, the dependencies and conditions the
 manager holds, and the file and line of every complaint of `systemd-analyze
 verify`, for generated units and for every unit of the corpus. It also
 plants eight kinds of bugs in our result and expects each to be noticed.
+
+The condition test gives `systemd-analyze condition` and `sd-unit
+condition` the same `Condition…=` and `Assert…=` lines, generated over a
+scratch directory of files, links and sockets, os-release and machine-info
+files named by `SYSTEMD_OS_RELEASE` and `SYSTEMD_ETC_MACHINE_INFO`, and
+what this host is (its users, kernel, command line, CPUs), and compares
+what each condition came to, the verdict and the exit status. It fails
+unless every ported type came out both true and false, and it plants five
+kinds of bugs and expects each to be noticed.
 
 The oracle should be systemd 263. Older versions differ: 255 accepts `\x00`
 in `systemd-escape --unescape`, for example. To build 263 oracles from this
