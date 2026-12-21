@@ -1,0 +1,10 @@
+[Unit]
+Description=Gophernicus gopher server
+
+[Service]
+EnvironmentFile=-/etc/default/gophernicus
+EnvironmentFile=-/etc/sysconfig/gophernicus
+ExecStart=/nix/store/d8isiidlmvp3k3gsavp6nyi90vqn8h7a-gophernicus-3.1.1//sbin/gophernicus $OPTIONS
+SuccessExitStatus=1
+StandardInput=socket
+

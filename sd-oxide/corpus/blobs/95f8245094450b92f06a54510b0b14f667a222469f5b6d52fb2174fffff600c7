@@ -1,0 +1,19 @@
+[Unit]
+After=network.target
+ConditionPathExists=/etc/wg_netmanager/network.yaml
+ConditionPathExists=/etc/wg_netmanager/peer.yaml
+Description=Wireguard network manager
+
+[Service]
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/nix/store/dqilk06nxlvs8zi50jyhw0f1lffgxkyy-wireguard-tools-1.0.20260223/bin:/nix/store/lxhhdj5dfxrmh9p0qpx3299fvnxrwrzi-iproute2-7.3.0/bin:/nix/store/0jkbp8k2djqv270d60cj3krw9498l5v6-wireguard-go-0.0.20250522/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/dqilk06nxlvs8zi50jyhw0f1lffgxkyy-wireguard-tools-1.0.20260223/sbin:/nix/store/lxhhdj5dfxrmh9p0qpx3299fvnxrwrzi-iproute2-7.3.0/sbin:/nix/store/0jkbp8k2djqv270d60cj3krw9498l5v6-wireguard-go-0.0.20250522/sbin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+ExecReload=/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin/kill -HUP $MAINPID
+ExecStart=/nix/store/dllica5gy102413gv9nf4b7fvihlhpps-wg-netmanager-0.5.1/bin/wg_netmanager
+ExecStop=/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin/kill -HUP $MAINPID
+ReadWritePaths=/tmp
+Restart=on-failure
+Type=simple
+
+[Install]
+WantedBy=multi-user.target

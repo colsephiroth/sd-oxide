@@ -1,0 +1,7 @@
+[Unit]
+Description=Run mirmon to monitor mirror sites
+Documentation=man:mirmon
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/mirmon -q -get update

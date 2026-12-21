@@ -1,0 +1,12 @@
+[Unit]
+Description=mini_httpd server
+After=network.target
+
+[Service]
+Type=forking
+PIDFile=/run/mini_httpd.pid
+EnvironmentFile=-/etc/default/mini-httpd
+ExecStart=/usr/sbin/mini_httpd $DAEMON_OPTS -i /run/mini_httpd.pid
+
+[Install]
+WantedBy=multi-user.target

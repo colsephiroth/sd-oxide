@@ -1,0 +1,9 @@
+[Unit]
+Description=systemd-cron hourly timer
+Documentation=man:systemd.cron(7)
+PartOf=cron.target
+ConditionPathExists=/run/systemd/use_run_parts
+
+[Timer]
+OnCalendar=*-*-* *:17:00
+Unit=cron-hourly.target

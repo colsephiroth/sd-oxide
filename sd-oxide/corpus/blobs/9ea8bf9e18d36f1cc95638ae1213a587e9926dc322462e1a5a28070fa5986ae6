@@ -1,0 +1,39 @@
+[Unit]
+Description=Matrix Authentication Service worker
+After=network-online.target postgresql.service matrix-authentication-service.service
+Wants=network-online.target
+
+[Service]
+Type=notify
+User=mas
+Group=mas
+Environment=MAS_CONFIG=/etc/matrix-authentication-service/config.yaml
+ExecStart=/usr/bin/mas-cli worker
+Restart=on-failure
+TimeoutStopSec=120
+WatchdogSec=60
+
+# Hardening
+StateDirectory=matrix-authentication-service
+StateDirectoryMode=0750
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+MemoryDenyWriteExecute=true
+NoNewPrivileges=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

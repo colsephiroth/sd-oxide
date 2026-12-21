@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MIT
+# This file is part of the zram-generator project
+# https://github.com/systemd/zram-generator
+
+[Unit]
+Description=Create swap on /dev/%i
+Documentation=man:zram-generator(8) man:zram-generator.conf(5)
+After=dev-%i.device
+DefaultDependencies=false
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/nix/store/6qxdc11jglb87jrz8hjxqj6vd716md3k-zram-generator-1.2.1/lib/systemd/system-generators/zram-generator --setup-device '%i'
+ExecStop=/nix/store/6qxdc11jglb87jrz8hjxqj6vd716md3k-zram-generator-1.2.1/lib/systemd/system-generators/zram-generator --reset-device '%i'

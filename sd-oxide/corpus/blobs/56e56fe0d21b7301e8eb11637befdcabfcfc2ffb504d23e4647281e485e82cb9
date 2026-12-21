@@ -1,0 +1,12 @@
+[Unit]
+Description=VNC manager
+After=network.target
+Before=xvnc.target
+Wants=xvnc.target
+
+[Service]
+User=vnc
+ExecStart=/usr/libexec/vnc/with-vnc-key.sh /usr/bin/vncmanager
+
+[Install]
+WantedBy=multi-user.target

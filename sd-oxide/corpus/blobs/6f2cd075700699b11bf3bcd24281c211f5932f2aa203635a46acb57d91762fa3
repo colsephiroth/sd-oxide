@@ -1,0 +1,16 @@
+[Unit]
+Description=Web Services Dynamic Discovery host daemon
+Documentation=man:wsdd(1)
+After=network-online.target
+Wants=network-online.target
+Wants=smb.service
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/sysconfig/wsdd
+ExecStart=/usr/bin/wsdd --shortlog $OPTIONS
+User=wsdd
+Group=wsdd
+
+[Install]
+WantedBy=multi-user.target

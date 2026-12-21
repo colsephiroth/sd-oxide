@@ -1,0 +1,10 @@
+[Unit]
+Description=HyperKitty runjob quarter_hourly
+
+[Timer]
+OnCalendar=*:0/15
+RandomizedDelaySec=2m
+Persistent=true
+
+[Install]
+WantedBy=basic.target

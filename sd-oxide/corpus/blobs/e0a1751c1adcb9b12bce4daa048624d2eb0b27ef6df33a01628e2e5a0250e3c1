@@ -1,0 +1,8 @@
+[Unit]
+Description=Manage a plugin for dde-shell.
+
+[Service]
+ExecStart=/usr/bin/dde-shell -p %I
+
+[Install]
+WantedBy=multi-user.target

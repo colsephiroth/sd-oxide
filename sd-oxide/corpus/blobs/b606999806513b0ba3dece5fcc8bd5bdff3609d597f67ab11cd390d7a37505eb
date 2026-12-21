@@ -1,0 +1,13 @@
+[Unit]
+Description=Geoclue Stumbler HTTP Proxy
+ConditionUser=!@system
+
+[Service]
+ExecStart=/usr/bin/geoclue-stumbler-http
+
+Restart=on-failure
+RestartSec=10s
+
+[Install]
+WantedBy=default.target
+

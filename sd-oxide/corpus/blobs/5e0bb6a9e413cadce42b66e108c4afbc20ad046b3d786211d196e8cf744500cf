@@ -1,0 +1,13 @@
+[Unit]
+Description=Libvirt local socket
+Before=libvirtd.service
+
+
+[Socket]
+ListenStream=/run/libvirt/libvirt-sock
+Service=libvirtd.service
+SocketMode=0666
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

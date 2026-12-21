@@ -1,0 +1,21 @@
+[Unit]
+Description=D-Bus System Message Bus
+Documentation=man:dbus-broker-launch(1)
+DefaultDependencies=false
+After=dbus.socket
+Before=basic.target shutdown.target
+Requires=dbus.socket
+Conflicts=shutdown.target
+
+[Service]
+Type=notify-reload
+Sockets=dbus.socket
+OOMScoreAdjust=-900
+LimitNOFILE=16384
+ProtectSystem=full
+PrivateTmp=true
+PrivateDevices=true
+ExecStart=/nix/store/1rp2madh2dkmfmfzdsmw7bdm2r888ncq-dbus-broker-37/bin/dbus-broker-launch --scope system --audit
+
+[Install]
+Alias=dbus.service

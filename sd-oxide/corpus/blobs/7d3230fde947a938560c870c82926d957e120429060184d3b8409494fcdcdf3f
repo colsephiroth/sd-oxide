@@ -1,0 +1,8 @@
+[Unit]
+Description=Sysprof Daemon
+
+[Service]
+Type=dbus
+BusName=org.gnome.Sysprof3
+ExecStart=/nix/store/9x90ch8pdkzdry03ryp76vn6jjbj1z8c-sysprof-51.0-lib/libexec/sysprofd
+

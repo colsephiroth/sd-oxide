@@ -1,0 +1,19 @@
+[Unit]
+Description=Provisioning Certificate Caching Service (PCCS)
+Documentation=https://github.com/intel/confidential-computing.tee.dcap.pccs/blob/main/service/README.md
+After=network.target time-sync.target mariadb.service
+# Use /usr/libexec/suse-sgx-dcap-pccs/config/upstream.json as template
+ConditionPathExists=/usr/libexec/suse-sgx-dcap-pccs/config/default.json
+
+[Service]
+Type=simple
+User=pccs
+WorkingDirectory=/usr/libexec/suse-sgx-dcap-pccs
+ExecStart=/usr/libexec/suse-sgx-dcap-pccs/pccs_server.js
+Restart=on-failure
+RestartSec=15s
+MemoryMax=1G
+MemoryHigh=512M
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,20 @@
+#  SPDX-License-Identifier: LGPL-2.1-or-later
+#
+#  This file is part of varlink-http-bridge.
+
+[Unit]
+Description=Varlink HTTP Bridge (vsock)
+ConditionVirtualization=vm
+# Start early so the bridge is reachable for remote management while
+# systemd-firstboot.service may still be blocking.
+DefaultDependencies=no
+Before=sockets.target
+Conflicts=shutdown.target
+
+[Socket]
+ListenStream=vsock::1031
+FileDescriptorName=vsock
+Service=varlink-httpd.service
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,13 @@
+[Unit]
+
+[Socket]
+ListenStream=/run/fcgiwrap-zoneminder.sock
+SocketGroup=nginx
+SocketMode=0600
+SocketUser=nginx
+
+
+
+
+[Install]
+WantedBy=sockets.target

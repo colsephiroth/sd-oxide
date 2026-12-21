@@ -1,0 +1,18 @@
+[Unit]
+Description=libvirt Xen daemon read-only socket
+BindsTo=virtxend.socket
+After=virtxend.socket
+Conflicts=libvirtd-ro.socket
+After=libvirtd-ro.socket
+ConditionPathExists=/proc/xen/capabilities
+
+[Socket]
+ListenStream=/run/libvirt/virtxend-sock-ro
+Service=virtxend.service
+SocketMode=0666
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+Also=virtxend.socket
+Also=virtxend-admin.socket

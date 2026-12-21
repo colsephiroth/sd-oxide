@@ -1,0 +1,82 @@
+[Unit]
+Description=Deepin Log Viewer Daemon
+Wants=dbus.socket
+After=dbus.socket
+
+[Service]
+Type=dbus
+BusName=com.deepin.logviewer
+ExecStart=/usr/lib/deepin-daemon/log-view-service
+# cap能力不能填为空，否则日志收集工具启动卡，并且不能查看/var/log下日志，建议cap能力不能为dbus必查项
+#CapabilityBoundingSet=~CAP_NET_RAW
+# 非root有阻塞，deepin-daemon启动后不能通过/proc/pid/exe获取启动进程全路径，下一阶段再按deepin-dameon启动
+#User=deepin-daemon
+User=root
+LogsDirectory=deepin
+ProtectSystem=strict
+# exportOpsLog 需要在 /var/log 下创建临时导出目录，须显式放开写权限
+ReadWritePaths=/var/log
+MemoryMax=2G
+IOWeight=200
+OOMScoreAdjust=-500
+Nice=-5
+
+InaccessiblePaths=-/etc/shadow
+InaccessiblePaths=-/etc/NetworkManager/system-connections
+InaccessiblePaths=-/etc/pam.d
+InaccessiblePaths=-/etc/security/
+InaccessiblePaths=-/etc/selinux/
+InaccessiblePaths=-/etc/deepin-elf-verify/
+InaccessiblePaths=-/etc/filearmor.d/
+InaccessiblePaths=-/etc/crypttab
+InaccessiblePaths=-/etc/fstab
+InaccessiblePaths=-/sysroot/ostree/repo/
+InaccessiblePaths=-/persistent/ostree/repo/
+InaccessiblePaths=-/usr/share/uadp
+InaccessiblePaths=-/etc/sudoers
+InaccessiblePaths=-/etc/sudoers.d
+# ProtectHome=tmpfs: /home、/root、/run/user 以 tmpfs 遮蔽，后端不再直接访问用户家目录。
+# 用户日志读取已下沉到前端（用户进程内本地读取），后端仅处理 /var/log 等系统路径。
+# 后端仍需只读访问 /root/.cache/isocustomizer-agent（opslogexport 收集 OEM 工具日志），
+# 通过 BindReadOnlyPaths 将该子树从宿主只读 bind 回来，穿透 tmpfs 遮蔽。
+ProtectHome=tmpfs
+BindReadOnlyPaths=-/root/.cache/isocustomizer-agent
+InaccessiblePaths=-/var/cache
+InaccessiblePaths=-/var/spool
+
+NoNewPrivileges=true
+# ProtectHome=tmpfs 已遮蔽 /home，前端本地读取用户日志，后端无需访问 /home。
+ProtectProc=default
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+PrivateMounts=true
+PrivateTmp=true
+ReadWritePaths=/var/log/deepin
+ReadWritePaths=-/media /mnt
+PrivateDevices=true
+# V25: PrivateIPC recommended, but not effective for AF_UNIX (D-Bus uses AF_UNIX)
+#PrivateIPC=true
+PrivateNetwork=true
+RestrictNamespaces=true
+LockPersonality=true
+RestrictRealtime=true
+# RemoveIPC=false: Polkit authorization requires IPC/D-Bus communication
+RemoveIPC=false
+MemoryDenyWriteExecute=true
+RestrictSUIDSGID=true
+LimitMEMLOCK=infinity
+
+# V25: Restrict executable paths (recommended for security)
+# Business requirement: Service needs to execute various system commands for log collection
+# Commands used: cat, chmod, cp, mkdir, dmesg, journalctl, coredumpctl, readelf,
+#                udisksctl, uname, lspci, lscpu, df, free, hwfirmware, dmidecode, etc.
+# Paths from main.cpp: PATH includes /usr/bin, /usr/sbin, /sbin
+ExecPaths=/usr/bin /usr/sbin /sbin /usr/lib /usr/lib/deepin-daemon
+NoExecPaths=/var/tmp
+
+# 需要device权限，可能导出日志到U盘等外部设备
+#DeviceAllow=/dev/loop-control
+# 需要使用network，进行埋点上报
+#RestrictFileSystems=~@network

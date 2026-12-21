@@ -1,0 +1,10 @@
+[Unit]
+Description=A thumbnailer service for Phosh.
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionEnvironment=WAYLAND_DISPLAY
+
+[Service]
+Type=dbus
+BusName=mobi.phosh.Thumbnailer
+ExecStart=/usr/lib/phosh-thumbnailer

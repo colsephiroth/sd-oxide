@@ -1,0 +1,10 @@
+[Unit]
+Description=CUPS LPD server
+Documentation=man:cups-lpd(8)
+After=network.target sssd.service
+
+[Service]
+ExecStart=-/usr/lib/cups/daemon/cups-lpd
+StandardInput=socket
+User=lp
+

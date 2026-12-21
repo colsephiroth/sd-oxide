@@ -1,0 +1,16 @@
+[Unit]
+Description=Libvirt secret admin socket
+Before=virtsecretd.service
+BindsTo=virtsecretd.socket
+After=virtsecretd.socket
+
+
+[Socket]
+# The directory must match the /etc/libvirt/virtsecretd.conf unix_sock_dir setting
+# when using systemd version < 227
+ListenStream=/run/libvirt/virtsecretd-admin-sock
+Service=virtsecretd.service
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target

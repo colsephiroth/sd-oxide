@@ -1,0 +1,16 @@
+[Unit]
+Description=Thermal Daemon Service
+ConditionVirtualization=no
+Documentation=man:thermald(8)
+
+[Service]
+Type=dbus
+SuccessExitStatus=2
+BusName=org.freedesktop.thermald
+ExecStart=/usr/sbin/thermald --systemd --dbus-enable --adaptive
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+Alias=dbus-org.freedesktop.thermald.service
+

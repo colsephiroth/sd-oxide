@@ -1,0 +1,5 @@
+[Unit]
+After=network.target network-online.target
+Description=Target for all Healthchecks services
+Wants=network-online.target
+

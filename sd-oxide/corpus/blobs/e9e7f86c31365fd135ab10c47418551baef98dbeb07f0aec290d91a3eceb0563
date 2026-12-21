@@ -1,0 +1,13 @@
+[Unit]
+Description=CUPS Scheduler
+Documentation=man:cupsd(8)
+After=sssd.service network.target
+
+[Service]
+ExecStart=/usr/bin/cupsd -l
+Type=notify
+Restart=on-failure
+
+[Install]
+Also=org.cups.cupsd.socket org.cups.cupsd.path
+WantedBy=printer.target

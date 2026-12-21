@@ -1,0 +1,30 @@
+[Unit]
+Description=MooseFS chunkserver daemon
+Documentation=man:mfschunkserver
+After=local-fs.target
+Wants=local-fs.target
+After=network.target moosefs-master.service
+Wants=network-online.target
+
+[Service]
+#Type=notify
+Type=simple
+ExecStart=/usr/sbin/mfschunkserver -f start
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-abort
+OOMScoreAdjust=-999
+IOAccounting=true
+IOWeight=250
+StartupIOWeight=100
+KeyringMode=inherit
+TimeoutStopSec=5m
+
+LimitMEMLOCK=infinity
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectKernelTunables=true
+
+[Install]
+WantedBy=multi-user.target

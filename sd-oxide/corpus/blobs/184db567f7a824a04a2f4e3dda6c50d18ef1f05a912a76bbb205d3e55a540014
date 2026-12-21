@@ -1,0 +1,16 @@
+[Unit]
+Description=Libvirt lxc admin socket
+Before=virtlxcd.service
+BindsTo=virtlxcd.socket
+After=virtlxcd.socket
+
+
+[Socket]
+# The directory must match the /etc/libvirt/virtlxcd.conf unix_sock_dir setting
+# when using systemd version < 227
+ListenStream=/run/libvirt/virtlxcd-admin-sock
+Service=virtlxcd.service
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target

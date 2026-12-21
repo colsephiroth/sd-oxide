@@ -1,0 +1,11 @@
+[Unit]
+Description=XO laptop keyboard shim
+After=syslog.target
+
+[Service]
+# see "olpc-kbdshim -h" for other options
+ExecStart=/usr/bin/olpc-kbdshim-udev -f -R /var/run/olpc-kbdshim_command -A /var/run/powerevents -r /usr/bin/olpc-rotate -V /usr/bin/olpc-volume -b /usr/bin/olpc-brightness
+
+[Install]
+WantedBy=multi-user.target
+

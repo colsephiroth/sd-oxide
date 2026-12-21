@@ -1,0 +1,12 @@
+[Unit]
+Description=Nagios Service Check Acceptor
+After=syslog.target network.target local-fs.target
+
+[Service]
+EnvironmentFile=-/etc/sysconfig/nsca
+ExecStart=/usr/bin/nsca $OPTIONS -c /etc/nagios/nsca.cfg
+ExecReload=/bin/kill -HUP $MAINPID
+Type=forking
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,16 @@
+[Unit]
+Description=ParetoSecurity root helper
+
+[Service]
+ExecStart=/nix/store/dvl5xni8b9rb8gbb3f2k1j2x3dfc33hz-paretosecurity-0.3.26/bin/paretosecurity helper
+User=root
+Group=root
+StandardInput=socket
+Type=oneshot
+RemainAfterExit=no
+StartLimitBurst=100
+ProtectSystem=full
+ProtectHome=yes
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=30

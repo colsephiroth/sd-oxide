@@ -1,0 +1,23 @@
+[Unit]
+Description=ADC hub
+Documentation=man:uhub(1)
+After=network.target
+Wants=network.target
+
+[Service]
+Type=forking
+PIDFile=/run/uhub/uhub.pid
+EnvironmentFile=-/etc/default/uhub
+ExecStartPre=/bin/mkdir -p /run/uhub
+ExecStartPre=/bin/chmod 755 /run/uhub
+ExecStart=/usr/bin/uhub -l /var/log/uhub/uhub.log -f -p /run/uhub/uhub.pid
+ExecStop=/bin/kill -TERM $MAINPID
+Restart=on-failure
+LimitNOFILE=65536
+User=root
+Group=root
+# Only start if UHUB_ENABLE is true
+ConditionEnvironment=UHUB_ENABLE=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+[Unit]
+Description=Qualcomm time services daemon
+ConditionPathExists=|/dev/rtc0
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/time_daemon
+Restart=on-failure
+RestartSec=5
+RestartForceExitStatus=SIGTERM
+
+[Install]
+WantedBy=multi-user.target

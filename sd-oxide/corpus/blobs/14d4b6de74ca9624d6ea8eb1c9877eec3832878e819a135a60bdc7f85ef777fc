@@ -1,0 +1,13 @@
+[Unit]
+Description=Prometheus exporter for Vinyl Cache
+Documentation=https://prometheus.io/docs/introduction/overview/
+
+[Service]
+Restart=always
+User=prometheus
+Group=vinyl
+EnvironmentFile=-/etc/default/prometheus-varnish-exporter
+ExecStart=/usr/bin/prometheus-varnish-exporter $ARGS
+
+[Install]
+WantedBy=multi-user.target

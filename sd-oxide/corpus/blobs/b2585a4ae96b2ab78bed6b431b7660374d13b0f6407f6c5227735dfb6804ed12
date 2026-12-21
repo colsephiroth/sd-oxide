@@ -1,0 +1,13 @@
+[Unit]
+Description=Tell blogd about new root
+DefaultDependencies=no
+ConditionPathExists=/etc/initrd-release
+Before=initrd-switch-root.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+StandardInput=null
+StandardOutput=null
+StandardError=null
+ExecStart=-/sbin/blogctl root=/sysroot

@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodically run rpki-client
+
+[Timer]
+OnCalendar=*:0/15
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+

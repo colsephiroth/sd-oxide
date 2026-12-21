@@ -1,0 +1,13 @@
+[Unit]
+Description=DICT.org Dictionary Server
+
+[Service]
+Environment="LOCALE_ARCHIVE=/run/current-system/sw/lib/locale/locale-archive"
+Environment="PATH=/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+ExecStart=/nix/store/y4l0risgc72wlnsffz608a6a6wrgv3mn-dictd-1.13.3/sbin/dictd -s -c /nix/store/zvxxdxl2lrsrs3fwzpg7v3n2yr0262iy-dictd-dbs/share/dictd/dictd.conf --locale en_US.UTF-8
+SuccessExitStatus=143
+Type=forking
+
+[Install]
+WantedBy=multi-user.target

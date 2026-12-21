@@ -1,0 +1,17 @@
+[Unit]
+Description=libvirt interface daemon read-only socket
+BindsTo=virtinterfaced.socket
+After=virtinterfaced.socket
+Conflicts=libvirtd-ro.socket
+After=libvirtd-ro.socket
+
+[Socket]
+ListenStream=/run/libvirt/virtinterfaced-sock-ro
+Service=virtinterfaced.service
+SocketMode=0666
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+Also=virtinterfaced.socket
+Also=virtinterfaced-admin.socket

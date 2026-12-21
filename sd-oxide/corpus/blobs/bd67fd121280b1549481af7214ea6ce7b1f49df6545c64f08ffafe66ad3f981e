@@ -1,0 +1,17 @@
+[Unit]
+Description=IPv6 firewall with ip6tables
+AssertPathExists=/etc/sysconfig/ip6tables
+Before=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/iptables/ip6tables.init start
+ExecReload=/usr/libexec/iptables/ip6tables.init reload
+ExecStop=/usr/libexec/iptables/ip6tables.init stop
+Environment=BOOTUP=serial
+Environment=CONSOLETYPE=serial
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+# Debian Edu Router Plugin: Content filter
+# See squid_d-e-r_acl_watcher.path
+
+[Service]
+# Just reload all Squids if .path got triggered.
+Type=oneshot
+ExecStart=/usr/sbin/debian-edu-router_acl-watcher
+
+[Unit]
+After=network-online.target
+# Do not fall into failed-state, when debugging ACLs.
+StartLimitIntervalSec=0
+StartLimitBurst=0

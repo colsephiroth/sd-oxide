@@ -1,0 +1,35 @@
+# You should not need to edit this file. Instead, use a drop-in file as described in:
+#   /usr/lib/systemd/system/dirsrv@.service.d/custom.conf
+
+[Unit]
+Description=389 Directory Server %i.
+PartOf=dirsrv.target
+After=chronyd.service ntpd.service network-online.target
+Before=radiusd.service
+
+[Service]
+Type=notify
+NotifyAccess=all
+EnvironmentFile=-/etc/default/dirsrv
+EnvironmentFile=-/etc/default/dirsrv-%i
+PIDFile=/run/dirsrv/slapd-%i.pid
+ExecStartPre=/usr/lib/389-ds-base/ds_systemd_ask_password_acl /etc/dirsrv/slapd-%i/dse.ldif
+ExecStartPre=/usr/lib/389-ds-base/ds_selinux_restorecon.sh /etc/dirsrv/slapd-%i/dse.ldif
+ExecStart=/usr/bin/ns-slapd -D /etc/dirsrv/slapd-%i -i /run/dirsrv/slapd-%i.pid
+PrivateTmp=on
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+ProtectSystem=full
+# Protectsystem full mounts /etc ro, so we need to allow /etc/dirsrv to be writeable here.
+ReadWritePaths=/etc/dirsrv
+ProtectHome=true
+PrivateDevices=true
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,44 @@
+[Unit]
+Description=Perfetto tracing service daemon
+Documentation=https://perfetto.dev/docs/
+
+[Service]
+# The service handles its own daemonization.
+Type=forking
+
+# Explicitly set socket paths to guarantee agreement between the service,
+# probes, and clients, overriding any internal build defaults.
+Environment=PERFETTO_PRODUCER_SOCK_NAME=/run/perfetto/traced-producer.sock
+Environment=PERFETTO_CONSUMER_SOCK_NAME=/run/perfetto/traced-consumer.sock
+
+# Define socket access controls:
+# Producer (0666): World-writable to allow any process to emit trace events.
+# Consumer (0660): Restricted to members of the 'perfetto' group.
+ExecStart=/usr/sbin/traced \
+    --background \
+    --set-socket-permissions perfetto:0666:perfetto:0660
+
+# Security: Run as a transient, unprivileged user.
+DynamicUser=yes
+# Grant the DynamicUser permission to set the group ownership of its
+# sockets to the static 'perfetto' group.
+SupplementaryGroups=perfetto
+
+# Create /run/perfetto before the service starts.
+RuntimeDirectory=perfetto
+# Mode 0755 (world-readable/executable) ensures standard clients can see
+# this directory exists, enabling them to auto-detect the secure sockets.
+RuntimeDirectoryMode=0755
+
+# Systemd hardening directives.
+PrivateTmp=no
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectSystem=yes
+ProtectHome=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

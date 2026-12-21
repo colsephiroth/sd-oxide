@@ -1,0 +1,10 @@
+[Unit]
+Description=Giis service
+After=local-fs.target
+
+[Service]
+ExecStart=/usr/bin/giis.daemon
+StandardOutput=syslog
+
+[Install]
+WantedBy=multi-user.target

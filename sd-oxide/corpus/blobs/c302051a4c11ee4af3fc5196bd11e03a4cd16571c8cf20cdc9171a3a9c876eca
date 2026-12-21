@@ -1,0 +1,22 @@
+[Unit]
+Description=OpenStack Panko API (panko-api)
+After=postgresql.service mysql.service keystone.service ntp.service rabbitmq-server.service 
+
+
+
+[Service]
+User=panko
+Group=panko
+Type=simple
+WorkingDirectory=~
+RuntimeDirectory=panko lock/panko
+CacheDirectory=panko
+ExecStart=/etc/init.d/panko-api systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+
+[Install]
+WantedBy=multi-user.target
+

@@ -1,0 +1,12 @@
+[Unit]
+Description=openSUSE Release Tools: metrics telegraf
+
+[Service]
+User=osrt-metrics
+SyslogIdentifier=osrt-metrics
+ExecStart=/usr/bin/telegraf \
+  --config /usr/share/openSUSE-release-tools/metrics/telegraf/agent.conf \
+  --config-directory /usr/share/openSUSE-release-tools/metrics/telegraf
+
+[Install]
+WantedBy=multi-user.target

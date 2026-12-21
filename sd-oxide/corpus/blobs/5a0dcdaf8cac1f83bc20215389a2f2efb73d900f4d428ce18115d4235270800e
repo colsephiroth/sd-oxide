@@ -1,0 +1,14 @@
+[Unit]
+Description=APT package caching proxy
+Documentation=man:apt-cacher(8)
+
+# Contributions of a more idiomatic systemd unit are welcome.
+[Service]
+Type=forking
+ExecStart=/etc/init.d/apt-cacher start
+ExecStop=/etc/init.d/apt-cacher start
+ExecReload=/etc/init.d/apt-cacher reload
+
+[Install]
+WantedBy=multi-user.target
+

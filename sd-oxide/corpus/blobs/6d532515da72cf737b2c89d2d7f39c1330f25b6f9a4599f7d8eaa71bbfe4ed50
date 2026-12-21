@@ -1,0 +1,15 @@
+[Unit]
+Description=Update a database for mlocate
+Documentation=man:updatedb.mlocate(8) man:updatedb.conf(5)
+ConditionACPower=true
+
+[Service]
+ExecStart=/usr/bin/updatedb.mlocate
+Nice=19
+IOSchedulingClass=idle
+IOSchedulingPriority=7
+
+PrivateTmp=true
+PrivateDevices=true
+PrivateNetwork=true
+ProtectSystem=true

@@ -1,0 +1,32 @@
+[Unit]
+Description=Shairport Sync - AirPlay Audio Receiver
+Documentation=man:shairport-sync(1)
+Documentation=file:/usr/share/doc/shairport-sync/README.md.gz
+Documentation=https://github.com/mikebrady/shairport-sync
+After=sound.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/shairport-sync
+Restart=on-failure
+RestartSec=5s
+
+# Sandboxing. Options that would need a private user namespace in a user
+# service are left out, so the unit also starts where unprivileged user
+# namespaces are unavailable. The system call filters below imply
+# NoNewPrivileges=yes in a user service, which is made explicit here: the
+# run_this_* hook commands from the configuration file cannot use sudo or
+# other setuid programs. See NEWS.Debian for how to relax this.
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=Libvirt secret admin socket
+Before=virtsecretd.service
+BindsTo=virtsecretd.socket
+After=virtsecretd.socket
+
+
+[Socket]
+ListenStream=/run/libvirt/virtsecretd-admin-sock
+Service=virtsecretd.service
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Docker Storage Setup
+After=cloud-init.service
+Before=docker-latest.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker-latest-storage-setup
+EnvironmentFile=-/etc/sysconfig/docker-latest-storage-setup
+
+[Install]
+WantedBy=multi-user.target

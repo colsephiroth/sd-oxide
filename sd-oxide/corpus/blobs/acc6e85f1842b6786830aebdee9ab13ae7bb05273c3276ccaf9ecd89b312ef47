@@ -1,0 +1,10 @@
+[Unit]
+PartOf=rss2email.service
+
+[Timer]
+OnBootSec=0
+OnUnitActiveSec=12h
+
+
+[Install]
+WantedBy=timers.target

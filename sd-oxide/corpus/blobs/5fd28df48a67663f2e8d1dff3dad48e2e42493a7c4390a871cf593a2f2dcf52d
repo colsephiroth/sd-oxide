@@ -1,0 +1,3 @@
+[Unit]
+After=foomaticrip-upgrade.service
+Wants=foomaticrip-upgrade.service

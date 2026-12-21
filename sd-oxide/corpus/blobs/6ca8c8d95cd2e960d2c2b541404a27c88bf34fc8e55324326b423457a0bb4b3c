@@ -1,0 +1,12 @@
+[Unit]
+Description=POP, IMAP and managesieve proxy
+After=syslog.target network.target
+
+[Service]
+Type=forking
+PIDFile=/var/run/perdition.imap4/perdition.imap4.pid
+EnvironmentFile=-/etc/sysconfig/perdition
+ExecStart=/usr/sbin/perdition.imap4 $FLAGS $IMAP4_FLAGS
+
+[Install]
+WantedBy=multi-user.target

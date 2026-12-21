@@ -1,0 +1,23 @@
+[Unit]
+Description=OpenStack Cinder Scheduler
+After=postgresql.service mysql.service keystone.service rabbitmq-server.service ntp.service 
+
+
+
+[Service]
+User=cinder
+Group=cinder
+Type=simple
+WorkingDirectory=/var/lib/cinder
+PermissionsStartOnly=true
+ExecStartPre=/bin/mkdir -p /var/lock/cinder /var/log/cinder /var/lib/cinder
+ExecStartPre=/bin/chown cinder:cinder /var/lock/cinder /var/lib/cinder
+ExecStartPre=/bin/chown cinder:adm /var/log/cinder
+ExecStart=/etc/init.d/cinder-scheduler systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
+

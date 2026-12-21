@@ -1,0 +1,20 @@
+[Unit]
+After=network.target
+Description=Amazon CloudWatch Agent
+
+[Service]
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+ExecStart=/nix/store/vd8zsy6l795ak76fny4d1x3fgcn0gzz0-amazon-cloudwatch-agent-1.300074.1/bin/amazon-cloudwatch-agent -config ${RUNTIME_DIRECTORY}/amazon-cloudwatch-agent.toml -envconfig ${RUNTIME_DIRECTORY}/env-config.json -otelconfig ${RUNTIME_DIRECTORY}/amazon-cloudwatch-agent.yaml -pidfile ${RUNTIME_DIRECTORY}/amazon-cloudwatch-agent.pid
+ExecStartPre=/nix/store/vd8zsy6l795ak76fny4d1x3fgcn0gzz0-amazon-cloudwatch-agent-1.300074.1/bin/config-translator -config /nix/store/hgg7v5blinsjhm3yg6k1hjs686d8w0sx-common-config.toml -input /nix/store/6yvlhpk6a7ihyzv2cd71and6ijrx71hh-amazon-cloudwatch-agent.json -input-dir /nix/store/1w140cf36x3ixxjk0kdxyxbr13l7r4mn-amazon-cloudwatch-agent.d -mode auto -output ${RUNTIME_DIRECTORY}/amazon-cloudwatch-agent.toml
+KillMode=process
+LogsDirectory=amazon-cloudwatch-agent
+Restart=on-failure
+RestartSec=60
+RuntimeDirectory=amazon-cloudwatch-agent
+Type=simple
+User=root
+
+[Install]
+WantedBy=multi-user.target

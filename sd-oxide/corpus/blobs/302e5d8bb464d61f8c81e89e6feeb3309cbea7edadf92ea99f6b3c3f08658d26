@@ -1,0 +1,11 @@
+[Unit]
+Description=Schedule incremental repairs on Cassandra
+
+[Timer]
+OnBootSec=3d
+OnUnitActiveSec=3d
+Persistent=true
+
+
+[Install]
+WantedBy=timers.target

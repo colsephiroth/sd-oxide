@@ -1,0 +1,95 @@
+[Unit]
+Description=Odysseus — self-hosted AI workspace
+Documentation=https://github.com/pewdiepie-archdaemon/odysseus
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=odysseus
+Group=odysseus
+WorkingDirectory=/var/lib/odysseus-ai
+# PYTHONHOME is needed because the shipped Python 3.12 binary's
+# compile-time lib-dynload path doesn't match the venv location. The
+# venv machinery overrides sys.prefix at Python level, but the C-level
+# lib-dynload lookup happens earlier and needs PYTHONHOME.
+Environment=PYTHONHOME=/usr/lib/odysseus-ai/venv
+# PYTHONPATH lets users drop extra Python packages into
+# /var/lib/odysseus-ai/python-extra via `odysseus-ai-install-extra` without
+# touching the read-only venv. The install-extra helper writes here and
+# the systemd unit prepends the path so the service picks up the new
+# packages on next start.
+Environment=PYTHONPATH=/var/lib/odysseus-ai/python-extra
+EnvironmentFile=-/etc/odysseus-ai/odysseus-ai.env
+
+# Security notice: this unit exposes an admin-only shell-execution surface
+# (POST /api/shell/exec, /api/shell/stream) that is NOT sandboxed. Do NOT
+# tighten SystemCallFilter/RestrictNamespaces below — the shell endpoint
+# would defeat those directives. Keep the bind at 127.0.0.1. See
+# /etc/odysseus-ai/odysseus-ai.env for the full threat model excerpt.
+
+ExecStart=/usr/lib/odysseus-ai/venv/bin/uvicorn app:app \
+  --app-dir /usr/lib/odysseus-ai/app \
+  --host 127.0.0.1 --port 7000
+
+ExecStartPost=/usr/bin/curl -fsS --max-time 30 \
+  --retry 30 --retry-delay 1 --retry-connrefused \
+  http://127.0.0.1:7000/api/health
+
+# First-boot setup (admin account, data dirs, sqlite schema) is performed
+# by the .install scriptlet as root, not by the unit. This keeps the
+# service free of unit-scope conditional logic.
+
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=300
+TimeoutStopSec=30
+
+# --- State directories (auto-created by systemd at boot) ---
+StateDirectory=odysseus-ai
+CacheDirectory=odysseus-ai
+LogsDirectory=odysseus-ai
+RuntimeDirectory=odysseus-ai
+
+# --- Hardening ---
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+PrivateTmp=yes
+# GPU device access for Cookbook hardware detection (nvidia-smi, rocminfo).
+# PrivateDevices=yes would block /dev/nvidia*, /dev/dri/, /dev/kfd.
+# Instead we allowlist specific device groups:
+#   /dev/nvidiactl /dev/nvidia[0-9]*  — NVIDIA control + per-GPU devices
+#   /dev/nvidia-modeset               — NVIDIA modesetting
+#   /dev/nvidia-uvm*                  — NVIDIA Unified Virtual Memory
+#   /dev/dri                          — AMD / Intel DRM (rocminfo)
+#   /dev/kfd                          — AMD ROCm kernel driver
+DeviceAllow=/dev/nvidiactl rw
+DeviceAllow=/dev/nvidia[0-9]* rw
+DeviceAllow=/dev/nvidia-modeset rw
+DeviceAllow=/dev/nvidia-uvm* rw
+DeviceAllow=/dev/dri rw
+DeviceAllow=/dev/kfd rw
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectHostname=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+ReadWritePaths=/var/lib/odysseus-ai /var/cache/odysseus-ai /var/log/odysseus-ai
+ReadOnlyPaths=/etc/odysseus-ai
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

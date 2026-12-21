@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily maintenance of news spool
+
+[Timer]
+OnCalendar=*-*-* 04:26:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target

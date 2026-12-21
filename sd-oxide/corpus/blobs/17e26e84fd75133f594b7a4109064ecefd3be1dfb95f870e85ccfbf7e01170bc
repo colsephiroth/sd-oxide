@@ -1,0 +1,16 @@
+[Unit]
+Description=xrdp (X Remote Desktop Protocol) session manager
+Documentation=man:xrdp-sesman(8)  man:sesman.ini(5)
+Requires=xrdp.service
+After=network.target xrdp.service
+
+[Service]
+Type=forking
+PIDFile=/run/xrdp/xrdp-sesman.pid
+EnvironmentFile=-/etc/sysconfig/xrdp
+EnvironmentFile=-/etc/default/xrdp
+ExecStart=/usr/sbin/xrdp-sesman $SESMAN_OPTIONS
+ExecStop=/usr/sbin/xrdp-sesman $SESMAN_OPTIONS --kill
+
+[Install]
+WantedBy=multi-user.target

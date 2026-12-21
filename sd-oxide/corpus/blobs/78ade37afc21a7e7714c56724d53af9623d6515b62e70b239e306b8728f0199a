@@ -1,0 +1,11 @@
+[Unit]
+Description=Opentracker torrent tracker (ipv6 version)
+Documentation=man:opentracker-ipv6.service(8) man:opentracker.conf(5) http://www.foo.org/docs/
+
+[Service]
+Type=forking
+EnvironmentFile=-/etc/sysconfig/opentracker-ipv6
+ExecStart=/usr/bin/opentracker-ipv6 -f /etc/opentracker/opentracker-ipv6.conf -m $OPTIONS
+
+[Install]
+WantedBy=network-online.target

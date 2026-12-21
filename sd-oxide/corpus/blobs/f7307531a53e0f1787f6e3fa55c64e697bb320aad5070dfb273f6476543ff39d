@@ -1,0 +1,14 @@
+[Unit]
+Description=uanytun service
+Documentation=man:uanytun(8)
+After=network.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecReload=/bin/true
+WorkingDirectory=/etc/uanytun
+
+[Install]
+WantedBy=multi-user.target

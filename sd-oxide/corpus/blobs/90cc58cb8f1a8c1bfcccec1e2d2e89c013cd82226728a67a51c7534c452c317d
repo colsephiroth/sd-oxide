@@ -1,0 +1,12 @@
+[Unit]
+Description=NightView HTTP daemon
+Documentation=man:nighthttpd(8)
+After=network.target
+
+[Service]
+User=nobody
+ExecStart=/usr/sbin/nighthttpd
+Type=forking
+
+[Install]
+WantedBy=multi-user.target

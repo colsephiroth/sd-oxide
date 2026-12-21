@@ -1,0 +1,9 @@
+[Unit]
+Description=Cockpit Web Service http instance
+Documentation=man:cockpit-ws(8)
+BindsTo=cockpit.service
+
+[Service]
+ExecStart=/usr/lib/cockpit/cockpit-ws --no-tls --port=0
+User=cockpit-wsinstance
+Group=cockpit-wsinstance

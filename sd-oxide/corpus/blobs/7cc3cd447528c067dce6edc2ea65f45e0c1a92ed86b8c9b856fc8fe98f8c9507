@@ -1,0 +1,9 @@
+[Unit]
+After=local-fs.target
+Description=CoCo RESTful API Server
+[Service]
+Environment=OPENSSL_CONF=/etc/ssl/openssl.cnf
+ExecStart=/usr/libexec/guest-components/api-server-rest 
+RemainAfterExit=true
+User=coco_api_server
+WorkingDirectory=~

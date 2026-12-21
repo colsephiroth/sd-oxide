@@ -1,0 +1,13 @@
+[Unit]
+Description=GlusterFS brick processes (stopping only)
+After=network.target glusterd.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/true
+RemainAfterExit=yes
+ExecStop=/bin/sh -c '/bin/killall --wait glusterfsd || /bin/true'
+ExecReload=/bin/sh -c '/bin/killall -HUP glusterfsd || /bin/true'
+
+[Install]
+WantedBy=multi-user.target

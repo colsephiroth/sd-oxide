@@ -1,0 +1,16 @@
+[Unit]
+Description=Libvirt secret local read-only socket
+Before=virtsecretd.service
+BindsTo=virtsecretd.socket
+After=virtsecretd.socket
+
+
+[Socket]
+# The directory must match the /etc/libvirt/virtsecretd.conf unix_sock_dir setting
+# when using systemd version < 227
+ListenStream=/run/libvirt/virtsecretd-sock-ro
+Service=virtsecretd.service
+SocketMode=0666
+
+[Install]
+WantedBy=sockets.target

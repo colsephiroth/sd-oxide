@@ -1,0 +1,20 @@
+[Unit]
+Description=Lomiri On-Screen Keyboard (via Maliit Server)
+After=lomiri-full-greeter.service lomiri-full-shell.service lomiri-greeter.service lomiri-shell.service lomiri.service
+
+[Service]
+Environment=QT_QPA_PLATFORM=wayland
+Environment=MALIIT_FORCE_DBUS_CONNECTION=1
+# needed to fix lp:1233550
+Environment=QML_BAD_GUI_RENDER_LOOP=1
+Environment=PULSE_PROP="media.role=feedbacksound"
+# Allow keyboard vibration to bypass "Other vibrations" settings.
+Environment=HFD_USE_PRIVILEGED_INTERFACE=1
+Environment=QT_QUICK_CONTROLS_STYLE=suru
+Restart=on-failure
+RestartSec=5
+
+ExecStart=maliit-server
+
+[Install]
+WantedBy=lomiri-full-greeter.service lomiri-full-shell.service lomiri-greeter.service lomiri-shell.service lomiri.service

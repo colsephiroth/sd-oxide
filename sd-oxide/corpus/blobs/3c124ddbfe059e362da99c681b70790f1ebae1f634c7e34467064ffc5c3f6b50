@@ -1,0 +1,11 @@
+[Unit]
+Description=The PHP 8.6 LiteSpeed
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/lsphp8.6 -b /run/php/lsphp8.6.sock
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

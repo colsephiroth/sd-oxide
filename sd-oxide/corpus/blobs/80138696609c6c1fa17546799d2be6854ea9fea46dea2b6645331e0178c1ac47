@@ -1,0 +1,22 @@
+[Unit]
+Description=OpenStack Masakari Process Monitor
+After=libvirtd.service masakari-api.service keystone.service rabbitmq-server.service ntp.service 
+
+
+
+[Service]
+User=masakarimonitors
+Group=masakarimonitors
+Type=simple
+WorkingDirectory=~
+RuntimeDirectory=masakarimonitors lock/masakarimonitors
+CacheDirectory=masakarimonitors
+ExecStart=/etc/init.d/masakari-process-monitor systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+
+[Install]
+WantedBy=multi-user.target
+

@@ -1,0 +1,24 @@
+[Unit]
+Description=Perfetto data sources for system tracing (ftrace and /proc pollers)
+Documentation=https://perfetto.dev/docs/
+# Ensure traced starts first and is running before probes attempts to connect.
+Requires=traced.service
+After=traced.service
+
+[Service]
+Type=forking
+
+# Tell probes to connect to the secure producer socket defined in traced.service.
+Environment=PERFETTO_PRODUCER_SOCK_NAME=/run/perfetto/traced-producer.sock
+ExecStart=/usr/sbin/traced_probes --background
+
+# Must run as root to access kernel tracing interfaces (tracefs).
+User=root
+Group=root
+
+# Basic hardening that does not interfere with kernel tracing.
+PrivateTmp=yes
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

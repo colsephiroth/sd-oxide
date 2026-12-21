@@ -1,0 +1,12 @@
+[Unit]
+Description=RPC Remote Quota Server
+Documentation=man:rpc.rquotad(8)
+BindsTo=rpcbind.service nfs-server.service
+After=rpcbind.service nfs-server.service
+ 
+[Service]
+Type=forking
+ExecStart=/usr/share/quota/quotarpc.sh
+ 
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,16 @@
+[Unit]
+Description=Libvirt libxl admin socket
+Before=virtxend.service
+BindsTo=virtxend.socket
+After=virtxend.socket
+ConditionPathExists=/proc/xen/capabilities
+
+[Socket]
+# The directory must match the /etc/libvirt/virtxend.conf unix_sock_dir setting
+# when using systemd version < 227
+ListenStream=/run/libvirt/virtxend-admin-sock
+Service=virtxend.service
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target

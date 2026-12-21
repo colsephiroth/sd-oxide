@@ -1,0 +1,8 @@
+[Unit]
+Description=Lomiri System Settings Notifications Preferences watcher
+
+[Path]
+PathModified=/usr/lib/lomiri-push-service/legacy-helpers/
+
+[Install]
+WantedBy=lomiri.service

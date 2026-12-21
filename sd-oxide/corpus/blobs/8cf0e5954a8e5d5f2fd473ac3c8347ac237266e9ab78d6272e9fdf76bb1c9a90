@@ -1,0 +1,13 @@
+[Unit]
+Description=high-level image processing
+Documentation=https://github.com/h2non/imaginary
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/imaginary -a 127.0.0.1 -p 9000
+ExecRestart=on-failure
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

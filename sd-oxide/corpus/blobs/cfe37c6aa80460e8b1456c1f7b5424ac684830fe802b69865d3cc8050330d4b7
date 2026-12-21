@@ -1,0 +1,24 @@
+[Unit]
+Description=ALSA emu10k1/2 patch loader
+Documentation=man:ld10k1(8) man:lo10k1(1) man:dl10k1(1)
+After=udev.service
+
+[Service]
+Type=forking
+Environment=STATE_FILE=/var/lib/alsa/ld10k1.state
+EnvironmentFile=/etc/default/ld10k1
+ExecCondition=/bin/sh -c '[ -n "$CARD" ]'
+ExecStart=/usr/sbin/ld10k1 $DAEMON_OPTS --daemon \
+ --pipe_name /run/ld10k1/ld10k1.socket \
+ --pidfile /run/ld10k1/ld10k1.pid \
+ --logfile /var/log/ld10k1 \
+ --card $CARD
+ExecStartPost=/bin/sh -c '[ -r "$STATE_FILE" ]' && /usr/bin/lo10k1 --restore "$STATE_FILE" >/dev/null 2>&1
+ExecStop=/bin/mkdir -p /var/lib/alsa && /usr/bin/lo10k1 --store "$STATE_FILE" >/dev/null 2>&1
+ExecStop=/bin/kill $MAINPID
+PIDFile=/run/ld10k1/ld10k1.pid
+RuntimeDirectory=ld10k1
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

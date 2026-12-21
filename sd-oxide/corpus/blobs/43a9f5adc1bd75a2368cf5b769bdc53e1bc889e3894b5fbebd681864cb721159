@@ -1,0 +1,12 @@
+[Unit]
+Description=Zabbix Agent 2
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/zabbix_agent2
+User=zabbix
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Lomiri Contacts-to-Birthday-Calendar Sync
+Wants=evolution-calendar-factory.service
+After=lomiri-full-greeter.service lomiri-full-shell.service lomiri-greeter.service lomiri-shell.service lomiri.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/lomiri-abook2cal-syncd
+Restart=always
+
+[Install]
+WantedBy=lomiri-full-greeter.service lomiri-full-shell.service lomiri-greeter.service lomiri-shell.service lomiri.service

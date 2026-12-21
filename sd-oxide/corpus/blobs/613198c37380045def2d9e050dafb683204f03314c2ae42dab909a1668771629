@@ -1,0 +1,14 @@
+[Unit]
+Description=zpool scrub on %i
+Documentation=man:zpool-scrub(8)
+Requires=zfs.target
+After=zfs.target
+ConditionACPower=true
+ConditionPathIsDirectory=/sys/module/zfs
+
+[Service]
+ExecStart=/bin/sh -c '\
+if /sbin/zpool status %i | grep "scrub in progress"; then\
+exec /sbin/zpool wait -t scrub %i;\
+else exec /sbin/zpool scrub -w %i; fi'
+ExecStop=-/bin/sh -c '/sbin/zpool scrub -p %i 2>/dev/null || true'

@@ -1,0 +1,9 @@
+[Unit]
+Description=mlmmj maintenance timer
+
+[Timer]
+OnUnitActiveSec=20min
+
+
+[Install]
+WantedBy=timers.target

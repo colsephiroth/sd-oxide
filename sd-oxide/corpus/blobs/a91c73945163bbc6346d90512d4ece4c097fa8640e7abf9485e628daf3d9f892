@@ -1,0 +1,25 @@
+[Unit]
+Description=Puppet data warehouse server
+After=postgresql.service
+Documentation=man:puppetdb(8)
+Documentation=file:/usr/share/doc/puppetdb/index.markdown
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/default/puppetdb
+User=puppetdb
+RuntimeDirectory=puppetdb
+ExecStart=/usr/bin/java ${JAVA_ARGS} -Djava.security.egd=/dev/urandom \
+  -XX:OnOutOfMemoryError="kill -9 %%p" \
+  -cp /usr/share/puppetdb/puppetdb.jar \
+  clojure.main \
+  -m puppetlabs.puppetdb.main \
+  --config "/etc/puppetdb/conf.d" \
+  --bootstrap-config "/etc/puppetdb/bootstrap.cfg" \
+  --restart-file "/run/puppetdb/restart"
+ExecReload=/bin/kill -HUP $MAINPID
+SuccessExitStatus=143
+StandardOutput=syslog
+
+[Install]
+WantedBy=multi-user.target

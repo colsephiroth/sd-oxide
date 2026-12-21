@@ -1,0 +1,10 @@
+[Unit]
+Description=KSM throttling daemon
+Documentation=https://github.com/kata-containers/ksm-throttler
+
+[Service]
+ExecStart=/usr/libexec/ksm-throttler/ksm-throttler -log debug
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

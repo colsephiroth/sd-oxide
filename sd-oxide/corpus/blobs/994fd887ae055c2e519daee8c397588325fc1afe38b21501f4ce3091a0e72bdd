@@ -1,0 +1,13 @@
+[Unit]
+Description=Icecream Distributed Compiler Scheduler
+Documentation=man:icecc-scheduler(1)
+
+[Service]
+Type=simple
+User=icecc
+Group=icecc
+SyslogIdentifier=icecc-scheduler
+ExecStart=/usr/libexec/icecc/icecc-scheduler-systemd-wrapper
+
+[Install]
+WantedBy=multi-user.target

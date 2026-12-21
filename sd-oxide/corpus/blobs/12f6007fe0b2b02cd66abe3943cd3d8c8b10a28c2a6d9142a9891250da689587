@@ -1,0 +1,14 @@
+[Unit]
+Description=OpenRGB SDK Server
+After=network.target lm_sensors.service
+Documentation=man:openrgb(1)
+ConditionUser=!root
+
+[Service]
+RemainAfterExit=yes
+ExecStart=/usr/bin/openrgb --server
+Restart=always
+
+[Install]
+WantedBy=default.target
+

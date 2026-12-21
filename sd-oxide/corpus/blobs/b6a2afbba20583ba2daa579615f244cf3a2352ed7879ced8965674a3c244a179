@@ -1,0 +1,15 @@
+[Unit]
+Description=BSD lpr/lpd line printer spooling system
+Documentation=man:lpd(8)
+# it might not want network at all, or it might need particular IP
+After=network.target
+
+[Service]
+Type=forking
+Environment=OPTIONS=
+EnvironmentFile=-/etc/default/lpd
+ExecStart=/usr/sbin/lpd $OPTIONS
+PIDFile=/run/lpd.pid
+
+[Install]
+WantedBy=multi-user.target

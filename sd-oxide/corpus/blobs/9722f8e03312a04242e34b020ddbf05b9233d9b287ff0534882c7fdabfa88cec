@@ -1,0 +1,15 @@
+[Unit]
+
+[Socket]
+Accept=false
+DirectoryMode=0755
+ListenStream=/run/postfix-tlspol/tlspol.sock
+SocketGroup=postfix-tlspol
+SocketMode=432
+SocketUser=postfix-tlspol
+
+
+
+
+[Install]
+WantedBy=sockets.target

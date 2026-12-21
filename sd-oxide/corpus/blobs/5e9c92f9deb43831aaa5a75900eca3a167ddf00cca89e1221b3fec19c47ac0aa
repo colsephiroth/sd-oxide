@@ -1,0 +1,12 @@
+[Unit]
+Description=SvxLink repeater control software GPIO setup
+Documentation=man:svxlink(1)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/svxlink_gpio_up
+ExecStop=/usr/sbin/svxlink_gpio_down
+#Restart=on-failure
+TimeoutStartSec=60
+WorkingDirectory=/etc/svxlink
+RemainAfterExit=True

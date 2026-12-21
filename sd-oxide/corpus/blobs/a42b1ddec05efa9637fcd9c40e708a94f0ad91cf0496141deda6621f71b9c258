@@ -1,0 +1,9 @@
+[Unit]
+Description=Hourly timer for mirmon
+Documentation=man:mirmon
+
+[Timer]
+OnCalendar=hourly
+
+[Install]
+WantedBy=timers.target

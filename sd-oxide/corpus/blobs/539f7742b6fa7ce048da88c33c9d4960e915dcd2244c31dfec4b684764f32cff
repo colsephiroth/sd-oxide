@@ -1,0 +1,19 @@
+[Unit]
+Description=OpenStack Neutron IPv6 BGP Injector (neutron-ipv6-bgp-injector)
+Requires=network-online.target
+After=network-online.target
+
+[Service]
+Type=notify
+User=neutron
+Group=neutron
+WorkingDirectory=/var/lib/neutron
+PermissionsStartOnly=true
+ExecStartPre=/bin/mkdir -p /var/lock/neutron /var/log/neutron-ipv6-bgp-injector /var/lib/neutron
+ExecStartPre=/bin/chown neutron:neutron /var/lock/neutron /var/lib/neutron
+ExecStartPre=/bin/chown neutron:adm /var/log/neutron-ipv6-bgp-injector
+ExecStart=/usr/bin/neutron-ipv6-bgp-injector
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

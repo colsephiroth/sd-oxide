@@ -1,0 +1,18 @@
+[Unit]
+Description=HylaFAX client-server protocol server
+Documentation=man:hfaxd
+After=hylafax.service
+PartOf=hylafax.service
+After=network-online.target
+Wants=network-online.target
+
+[Install]
+WantedBy=hylafax.service
+
+[Service]
+EnvironmentFile=/etc/hylafax/hfaxd.systemd.conf
+ExecStart=/usr/sbin/hfaxd -d $BINDTO $NEWPROT $SNPP
+BindPaths=/etc/hylafax:/var/spool/hylafax/etc
+WorkingDirectory=/var/spool/hylafax
+RestartSec=5s
+Restart=on-failure

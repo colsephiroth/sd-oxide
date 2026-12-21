@@ -1,0 +1,13 @@
+[Unit]
+Description=Socket for ClamAV daemon (clamd)
+
+[Socket]
+SocketGroup=clamav
+SocketMode=0666
+SocketUser=clamav
+
+ListenStream=/run/clamav/clamd.ctl
+
+
+[Install]
+WantedBy=sockets.target

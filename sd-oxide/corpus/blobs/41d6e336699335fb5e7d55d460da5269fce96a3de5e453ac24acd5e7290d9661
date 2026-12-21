@@ -1,0 +1,6 @@
+[Unit]
+Description=systemd-cron weekly target
+Documentation=man:systemd.cron(7)
+Requires=cron-weekly.service
+StopWhenUnneeded=yes
+

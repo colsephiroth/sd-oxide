@@ -1,0 +1,21 @@
+[Unit]
+Description=Openstack Fuel RabbitMQ-fence daemon
+After=rabbitmq-server.service ntp.service 
+
+
+[Service]
+User=root
+Group=root
+Type=simple
+WorkingDirectory=/var/lib/fuel
+PermissionsStartOnly=true
+ExecStartPre=/bin/mkdir -p /var/lock/fuel /var/log/fuel /var/lib/fuel
+ExecStartPre=/bin/chown root:root /var/lock/fuel /var/log/fuel /var/lib/fuel
+ExecStart=/etc/init.d/fuel-rabbit-fence systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
+

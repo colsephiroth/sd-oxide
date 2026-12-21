@@ -1,0 +1,12 @@
+[Unit]
+Description=3Dconnexion Input Devices Userspace Driver
+After=syslog.target
+
+[Service]
+Type=forking
+PIDFile=/var/run/spnavd.pid
+ExecStart=/nix/store/d7z5nzdjisjs0rppkhmm6sg2n1y63hhq-spacenavd-1.3.1/bin/spacenavd
+StandardError=syslog
+
+[Install]
+WantedBy=graphical.target

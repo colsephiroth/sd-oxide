@@ -1,0 +1,67 @@
+#  SPDX-License-Identifier: LGPL-2.1-or-later
+#
+#  This file is part of varlink-http-bridge.
+#
+#  systemd is free software; you can redistribute it and/or modify it
+#  under the terms of the GNU Lesser General Public License as published by
+#  the Free Software Foundation; either version 2.1 of the License, or
+#  (at your option) any later version.
+#  SPDX-License-Identifier: LGPL-2.1-or-later
+
+[Unit]
+Description=Varlink HTTP Bridge
+DefaultDependencies=no
+Conflicts=shutdown.target
+
+[Service]
+Type=simple
+# --auth= picks what authenticates a request; ssh matches the authorized keys
+# imported below. mTLS composes on top of it and is opt-in: provide a CA via
+# the trust credential and add --require-mtls with a drop-in.
+ExecStart=/usr/bin/varlink-httpd --auth=ssh
+Restart=on-failure
+RestartSec=5
+StateDirectory=varlink-httpd
+
+# Pass the FDs from both socket units in a single service start. Without
+# this, whichever socket triggers activation first wins the race; the
+# other socket's FD stays held by systemd and connections on that
+# transport never reach varlink-httpd.
+Sockets=varlink-httpd.socket varlink-httpd-vsock.socket
+
+# Hardening
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_VSOCK
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+MemoryDenyWriteExecute=yes
+LockPersonality=yes
+NoNewPrivileges=yes
+
+# TLS credentials: well-known names from the credstore, renamed to the
+# short names the service expects in $CREDENTIALS_DIRECTORY.
+# Place certs in /etc/credstore/ and keys in /etc/credstore.encrypted/.
+ImportCredential=varlink-httpd.tls.certificate:cert
+ImportCredential=varlink-httpd.tls.key:key
+ImportCredential=varlink-httpd.tls.trust:trust
+
+# SSH authorized keys (see systemd.system-credentials(7))
+ImportCredential=ssh.authorized_keys.root
+ImportCredential=ssh.ephemeral-authorized_keys-all
+ImportCredential=varlink-httpd.ssh.authorized-keys.*
+
+RefreshOnReload=credentials
+
+# API key hashes, only read with --auth=api-key.
+ImportCredential=varlink-httpd.api-keys
+ImportCredential=varlink-httpd.api-keys.*
+
+[Install]
+WantedBy=network.target

@@ -1,0 +1,7 @@
+[Unit]
+Description=DLRN service
+
+[Service]
+Type=simple
+User=dlrn
+ExecStart=/usr/bin/run-dlrn

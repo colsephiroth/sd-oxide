@@ -1,0 +1,13 @@
+[Unit]
+Description=MSN transport for XMPP
+
+[Service]
+ExecReload=/bin/kill -s HUP $MAINPID
+ExecStart=/usr/bin/python /usr/share/pymsnt/PyMSNt.py --config=/etc/pymsnt.conf.xml --log=/var/log/pymsnt/pymsnt.log -o spooldir=/var/lib/pymsnt
+Restart=always
+Type=simple
+User=pymsnt
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

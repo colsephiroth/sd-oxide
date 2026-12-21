@@ -1,0 +1,19 @@
+[Unit]
+Description=OpenStack Murano Agent
+After=postgresql.service mysql.service keystone.service rabbitmq-server.service ntp.service network-online.target local-fs.target remote-fs.target 
+Wants=network-online.target 
+
+[Service]
+User=root
+Group=root
+Type=simple
+WorkingDirectory=~
+RuntimeDirectory=murano-agent lock/murano-agent
+CacheDirectory=murano-agent
+ExecStart=/etc/init.d/murano-agent systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

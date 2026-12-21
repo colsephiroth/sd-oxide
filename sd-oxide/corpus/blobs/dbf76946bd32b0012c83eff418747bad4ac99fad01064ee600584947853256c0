@@ -1,0 +1,6 @@
+[Unit]
+Description=systemd-cron hourly target
+Documentation=man:systemd.cron(7)
+Requires=cron-hourly.service
+StopWhenUnneeded=yes
+

@@ -1,0 +1,19 @@
+[Unit]
+Description=uanytun tunnel %i
+Documentation=man:uanytun(8)
+PartOf=uanytun.service
+Wants=network-online.target
+After=network-online.target nss-lookup.target
+
+[Service]
+Type=exec
+ExecStart=/usr/libexec/uanytun-launcher %i
+Restart=on-failure
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full
+DeviceAllow=/dev/net/tun rw
+DevicePolicy=closed
+
+[Install]
+WantedBy=multi-user.target

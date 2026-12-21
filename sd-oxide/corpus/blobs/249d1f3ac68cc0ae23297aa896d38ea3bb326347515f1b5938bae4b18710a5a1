@@ -1,0 +1,7 @@
+[Unit]
+Description=Mrshd Server
+
+[Service]
+ExecStart=-@/usr/sbin/tcpd /usr/sbin/in.mrshd
+StandardInput=socket
+KillMode=process

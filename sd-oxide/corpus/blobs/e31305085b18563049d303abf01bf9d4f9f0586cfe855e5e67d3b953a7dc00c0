@@ -1,0 +1,15 @@
+[Unit]
+Description=libvirt interface daemon socket
+Conflicts=libvirtd.socket
+After=libvirtd.socket
+
+[Socket]
+ListenStream=/run/libvirt/virtinterfaced-sock
+Service=virtinterfaced.service
+SocketMode=0666
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+Also=virtinterfaced-ro.socket
+Also=virtinterfaced-admin.socket

@@ -1,0 +1,7 @@
+[Unit]
+DefaultDependencies=false
+Description=/%I attribute watcher
+
+[Path]
+PathExistsGlob=/%I
+

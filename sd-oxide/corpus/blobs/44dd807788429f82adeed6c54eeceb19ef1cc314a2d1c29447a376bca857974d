@@ -1,0 +1,21 @@
+[Unit]
+Description=Shishi Kerberos v5 KDC
+Documentation=man:shishid(8)
+After=network-online.target remote-fs.target nss-lookup.target time-sync.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/shishi-kdc
+ExecStart=/usr/sbin/shishid $DAEMON_ARGS $DAEMON_OPTS
+
+# Security hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes
+
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

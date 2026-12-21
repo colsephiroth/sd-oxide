@@ -1,0 +1,14 @@
+[Unit]
+Description=Kanku Dispatcher
+After=local-fs.target network.target
+Wants=rabbitmq-server.service
+ 
+[Service]
+User=kankurun
+Type=forking
+PIDFile=/run/kanku/kanku-dispatcher.pid
+ExecStart=/usr/sbin/kanku-dispatcher
+ExecStop=/usr/sbin/kanku-dispatcher --stop
+
+[Install]
+WantedBy=multi-user.target

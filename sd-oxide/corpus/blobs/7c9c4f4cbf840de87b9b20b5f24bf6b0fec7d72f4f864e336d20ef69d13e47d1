@@ -1,0 +1,19 @@
+[Unit]
+Description=Ceilometer IPMI Agent
+After=mongodb.service rabbitmq-server.service network-online.target local-fs.target remote-fs.target 
+Wants=network-online.target 
+
+[Service]
+User=ceilometer
+Group=ceilometer
+Type=simple
+WorkingDirectory=~
+RuntimeDirectory=ceilometer lock/ceilometer
+CacheDirectory=ceilometer
+ExecStart=/etc/init.d/ceilometer-agent-ipmi systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=Morse code daemon
+
+[Service]
+Type=simple
+Environment=ARGS="--system p"
+ExecStart=/usr/sbin/cwdaemon --nofork $ARGS
+
+[Install]
+WantedBy=default.target

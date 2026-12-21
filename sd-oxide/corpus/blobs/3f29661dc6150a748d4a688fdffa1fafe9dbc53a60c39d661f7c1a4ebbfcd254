@@ -1,0 +1,20 @@
+[Unit]
+Description=OsmoGGSN
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Restart=always
+StateDirectory=osmocom
+WorkingDirectory=%S/osmocom
+ExecStart=/usr/sbin/osmo-ggsn -c /etc/osmocom/osmo-ggsn.cfg
+RestartSec=2
+RestartPreventExitStatus=1
+User=osmocom
+Group=osmocom
+# For setting up the gtp0/tun0 devices
+AmbientCapabilities=CAP_NET_ADMIN
+
+[Install]
+WantedBy=multi-user.target

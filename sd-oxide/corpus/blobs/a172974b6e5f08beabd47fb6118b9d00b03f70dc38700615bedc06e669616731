@@ -1,0 +1,21 @@
+[Unit]
+Description=OpenStack Adjutant API (adjutant-api)
+After=postgresql.service mysql.service keystone.service rabbitmq-server.service ntp.service network-online.target local-fs.target remote-fs.target 
+Wants=postgresql.service mysql.service keystone.service rabbitmq-server.service ntp.service network-online.target 
+
+Documentation=man:adjutant-api(1)
+
+[Service]
+User=adjutant
+Group=adjutant
+Type=simple
+WorkingDirectory=~
+RuntimeDirectory=adjutant lock/adjutant
+CacheDirectory=adjutant
+ExecStart=/etc/init.d/adjutant-api systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

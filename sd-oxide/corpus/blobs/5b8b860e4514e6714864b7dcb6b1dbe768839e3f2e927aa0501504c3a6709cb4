@@ -1,0 +1,27 @@
+[Unit]
+Description=A distributed, fault-tolerant Jabber/XMPP server
+Documentation=https://www.process-one.net/en/ejabberd/docs/
+After=epmd.service network.target
+Requires=epmd.service
+
+[Service]
+User=ejabberd
+Group=ejabberd
+LimitNOFILE=32768
+RestartSec=5
+ExecStart=/usr/sbin/ejabberdctl start
+ExecStop=/usr/sbin/ejabberdctl stop
+Type=forking
+Restart=on-failure
+PIDFile=/run/ejabberd/ejabberd.pid
+# The CAP_DAC_OVERRIDE capability is required for pam authentication to work
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=full
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
+Alias=ejabberd.service

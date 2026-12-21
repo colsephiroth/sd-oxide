@@ -1,0 +1,32 @@
+[Unit]
+After=network.target epmd.socket
+Description=RabbitMQ Server
+Wants=network.target epmd.socket
+
+[Service]
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/nix/store/bsda9y0g5xc7kz4pbss2r3shq8aq7aai-rabbitmq-server-4.3.1/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/bsda9y0g5xc7kz4pbss2r3shq8aq7aai-rabbitmq-server-4.3.1/sbin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="RABBITMQ_CONFIG_FILE=/nix/store/mbhh6xaryr9xhax4a00p53mkn9sssgfr-rabbitmq.conf"
+Environment="RABBITMQ_ENABLED_PLUGINS_FILE=/nix/store/sdv80dy6z3zds9zfhp9233vip4wncnqv-enabled_plugins"
+Environment="RABBITMQ_LOGS=-"
+Environment="RABBITMQ_MNESIA_BASE=/var/lib/rabbitmq/mnesia"
+Environment="RABBITMQ_PLUGINS_DIR="
+Environment="SYS_PREFIX="
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+ExecStart=/nix/store/bsda9y0g5xc7kz4pbss2r3shq8aq7aai-rabbitmq-server-4.3.1/sbin/rabbitmq-server
+ExecStartPre=/nix/store/vvmyb1xyyhfa05qigc9hrbmc43vklxcj-unit-script-rabbitmq-pre-start/bin/rabbitmq-pre-start
+ExecStop=/nix/store/bsda9y0g5xc7kz4pbss2r3shq8aq7aai-rabbitmq-server-4.3.1/sbin/rabbitmqctl shutdown
+Group=rabbitmq
+LimitNOFILE=100000
+LogsDirectory=rabbitmq
+NotifyAccess=all
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=3600
+Type=notify
+UMask=0027
+User=rabbitmq
+WorkingDirectory=/var/lib/rabbitmq
+
+[Install]
+WantedBy=multi-user.target

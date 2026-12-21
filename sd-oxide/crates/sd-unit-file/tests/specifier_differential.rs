@@ -16,7 +16,8 @@
 //! - `SD_ORACLE_UNIT`: the oracle binary, built with
 //!   `tools/oracle/build-unit-oracle.sh`. The tests are skipped when it is
 //!   unset.
-//! - `SD_CORPUS`: an unpacked unit file corpus (the directory holding
+//! - `SD_CORPUS`: a unit file corpus, by default `sd-oxide/corpus` of
+//!   this repository (the directory holding
 //!   `provenance.jsonl` and `blobs/`). Every value in its unit files that
 //!   has a `%` is expanded for the unit the file is for. Skipped when
 //!   unset.
@@ -28,7 +29,7 @@
 
 mod common;
 
-use common::{report, Rng};
+use common::{corpus_dir, report, Rng};
 use sd_unit_file::facts::{self, FactsError, UnitInput};
 use sd_unit_file::lexer::{lex, Sections};
 use sd_unit_file::resolve::Scope;
@@ -879,8 +880,8 @@ fn matches_upstream_on_corpus_values() {
     let Some(bin) = oracle() else {
         return;
     };
-    let Some(corpus) = std::env::var_os("SD_CORPUS").map(PathBuf::from) else {
-        eprintln!("SD_CORPUS not set, not expanding the values of a corpus");
+    let Some(corpus) = corpus_dir() else {
+        eprintln!("SD_CORPUS not set and no corpus/ in the repository, not expanding the values of a corpus");
         return;
     };
     let provenance = std::fs::read_to_string(corpus.join("provenance.jsonl")).unwrap();

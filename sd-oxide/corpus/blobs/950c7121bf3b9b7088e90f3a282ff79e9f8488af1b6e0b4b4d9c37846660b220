@@ -1,0 +1,10 @@
+[Unit]
+
+[Path]
+PathChanged=/var/lib/hercules-ci-agent/secrets/cluster-join-token.key
+PathChanged=/var/lib/hercules-ci-agent/secrets/binary-caches.json
+Unit=hercules-ci-agent-restarter.service
+
+
+[Install]
+WantedBy=hercules-ci-agent.service

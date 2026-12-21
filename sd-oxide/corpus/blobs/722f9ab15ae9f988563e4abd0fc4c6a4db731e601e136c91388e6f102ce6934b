@@ -1,0 +1,10 @@
+[Unit]
+Description=Cron job to rotate LemonLDAP::NG OIDC keys
+After=network.target
+
+[Service]
+User=apache
+ExecStart=/usr/libexec/lemonldap-ng/bin/rotateOidcKeys
+
+[Install]
+WantedBy=multi-user.target

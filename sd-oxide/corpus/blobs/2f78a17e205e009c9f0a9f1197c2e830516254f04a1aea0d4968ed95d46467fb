@@ -1,0 +1,12 @@
+[Unit]
+After=pixelfed-data-setup.service
+Description=Pixelfed periodic tasks timer
+Requires=phpfpm-pixelfed.service
+
+[Timer]
+OnBootSec=1d
+OnUnitActiveSec=1d
+
+
+[Install]
+WantedBy=timers.target

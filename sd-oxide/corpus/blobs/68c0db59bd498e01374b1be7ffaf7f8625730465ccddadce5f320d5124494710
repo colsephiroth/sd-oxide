@@ -1,0 +1,16 @@
+[Unit]
+Description=Buildbot worker %I
+Documentation=man:buildbot-worker(1) https://docs.buildbot.net/
+ConditionDirectoryNotEmpty=/var/lib/buildbot/worker/%i
+ConditionFileNotEmpty=/var/lib/buildbot/worker/%i/buildbot.tac
+
+[Service]
+Type=simple
+WorkingDirectory=/var/lib/buildbot/worker/%i
+PrivateTmp=true
+User=buildbot-worker
+Group=buildbot-worker
+ExecStart=/usr/bin/buildbot-worker start --nodaemon
+
+[Install]
+WantedBy=multi-user.target

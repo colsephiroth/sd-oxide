@@ -1,0 +1,23 @@
+[Unit]
+Description=OpenStack Designate DNSaaS Agent
+After=postgresql.service mysql.service keystone.service rabbitmq-server.service ntp.service 
+
+
+
+[Service]
+User=designate
+Group=designate
+Type=simple
+WorkingDirectory=/var/lib/designate
+PermissionsStartOnly=true
+ExecStartPre=/bin/mkdir -p /var/lock/designate /var/log/designate /var/lib/designate
+ExecStartPre=/bin/chown designate:designate /var/lock/designate /var/lib/designate
+ExecStartPre=/bin/chown designate:adm /var/log/designate
+ExecStart=/etc/init.d/designate-agent systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
+

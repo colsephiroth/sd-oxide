@@ -1,0 +1,12 @@
+[Unit]
+Description=Fast bidirectional synchronization for QRESYNC-capable IMAP servers
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/interimap --watch=60
+RestartSec=10min
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

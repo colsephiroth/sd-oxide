@@ -1,0 +1,21 @@
+[Unit]
+Description=Enclosure LED Utilities
+
+[Install]
+WantedBy=multi-user.target
+
+[Service]
+# added automatically, for details please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+ProtectSystem=full
+ProtectHome=true
+ProtectHostname=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+# end of automatic additions 
+Type=simple
+User=root
+ExecStart=/usr/sbin/ledmon --foreground
+Restart=on-failure

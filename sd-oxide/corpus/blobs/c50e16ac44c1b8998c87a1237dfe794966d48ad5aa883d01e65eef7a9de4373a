@@ -1,0 +1,19 @@
+# tlp - systemd suspend/resume service
+#
+# Copyright (c) 2021 Thomas Koch <linrunner at gmx.net> and others.
+# This software is licensed under the GPL v2 or later.
+
+[Unit]
+Description=TLP suspend/resume
+Before=sleep.target
+StopWhenUnneeded=yes
+Documentation=https://linrunner.de/tlp
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/nix/store/mgbhn4dsbq17rpwdrj55i8d4pvw9wgnr-tlp-1.10.2/sbin/tlp suspend
+ExecStop=/nix/store/mgbhn4dsbq17rpwdrj55i8d4pvw9wgnr-tlp-1.10.2/sbin/tlp resume
+
+[Install]
+WantedBy=sleep.target

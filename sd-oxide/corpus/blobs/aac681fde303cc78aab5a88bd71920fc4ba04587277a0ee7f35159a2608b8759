@@ -1,0 +1,8 @@
+[Unit]
+Description=Update newsgroups descriptions for slrn
+Documentation=man:slrn_getdescs(8)
+After=network.target network-online.target systemd-networkd.service NetworkManager.service connman.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/slrn_getdescs

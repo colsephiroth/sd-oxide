@@ -1,0 +1,18 @@
+[Unit]
+Description=SuSEfirewall2 phase 1
+Before=network.service
+DefaultDependencies=false
+Requires=sysinit.target
+After=sysinit.target
+RequiresMountsFor=/dev/shm
+Conflicts=firewalld.service
+
+[Service]
+ExecStart=/usr/sbin/SuSEfirewall2 boot_init
+RemainAfterExit=true
+Type=oneshot
+
+[Install]
+WantedBy=multi-user.target
+Also=SuSEfirewall2.service
+

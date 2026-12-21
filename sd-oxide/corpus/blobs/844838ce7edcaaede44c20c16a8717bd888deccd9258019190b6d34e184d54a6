@@ -1,0 +1,12 @@
+[Unit]
+Description=Process archive logs
+Documentation=man:pmlogger_daily(1)
+ConditionPathExists=!/etc/cron.d/pcp-pmlogger
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/pcp/bin/pmlogger_daily
+User=pcp
+
+[Install]
+RequiredBy=pmlogger.service

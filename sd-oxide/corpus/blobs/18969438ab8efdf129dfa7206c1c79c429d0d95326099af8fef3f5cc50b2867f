@@ -1,0 +1,12 @@
+[Unit]
+Description=Last.fm reporting client for mpd
+Documentation=man:mpdscribble(1)
+After=remote-fs.target mpd.service
+
+[Service]
+User=mpdscribble
+ExecStart=/usr/bin/mpdscribble --no-daemon
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

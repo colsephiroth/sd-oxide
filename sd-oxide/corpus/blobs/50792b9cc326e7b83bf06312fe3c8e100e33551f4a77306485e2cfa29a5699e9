@@ -1,0 +1,24 @@
+[Unit]
+Description=Btrfs Assistant privileged helper
+
+[Service]
+Type=dbus
+BusName=org.btrfsassistant.Helper1
+ExecStart=/usr/lib/btrfs-assistant/btrfs-assistant-helper
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_CHOWN
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+# Files written by snapper and the restore code keep the same permissions they get when the GUI runs as root
+UMask=0022

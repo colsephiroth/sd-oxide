@@ -1,0 +1,22 @@
+[Unit]
+Description=OpenSCAP Daemon
+Documentation=http://open-scap.org/tools/openscap-daemon
+
+[Service]
+Type=dbus
+BusName=org.OpenSCAP.daemon
+# let's harden the service
+UMask=0027
+Environment="HOME=/var/lib/oscapd"
+SystemCallFilter=~@debug
+SystemCallFilter=~ptrace
+SystemCallFilter=~@clock
+SystemCallFilter=~@mount
+SystemCallFilter=~@obsolete
+ProtectSystem=full
+PrivateDevices=yes
+PrivateTmp=yes
+ExecStart=/usr/bin/oscapd
+
+[Install]
+WantedBy=multi-user.target

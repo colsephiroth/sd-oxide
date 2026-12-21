@@ -1,0 +1,14 @@
+[Unit]
+Description=Thinkfan, the minimalist fan control program
+After=sysinit.target
+
+[Service]
+EnvironmentFile=-/etc/sysconfig/thinkfan
+ExecStart=/usr/sbin/thinkfan -n $OPTIONS
+PIDFile=/run/thinkfan.pid
+ExecReload=/bin/kill -HUP $MAINPID
+
+[Install]
+WantedBy=multi-user.target
+Also=thinkfan-sleep.service
+Also=thinkfan-wakeup.service

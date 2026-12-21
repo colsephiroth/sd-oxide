@@ -1,0 +1,11 @@
+[Unit]
+Description=ARC cache index cache server
+After=network.target local_fs.target
+
+[Service]
+Type=forking
+PIDFile=/var/run/acix-cache.pid
+ExecStart=${datadir}/arc/acix-cache-start
+
+[Install]
+WantedBy=multi-user.target

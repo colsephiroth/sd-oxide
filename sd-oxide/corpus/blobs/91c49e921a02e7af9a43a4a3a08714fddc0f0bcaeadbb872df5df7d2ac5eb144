@@ -1,0 +1,44 @@
+# You should not need to edit this file. Instead, use a drop-in file:
+#   systemctl edit himmelblaud-tasks.service
+
+[Unit]
+Description=Himmelblau Local Tasks
+After=chronyd.service ntpd.service network-online.target suspend.target himmelblaud.service
+Requires=himmelblaud.service
+
+# This prevents starting himmelblaud-tasks before himmelblaud is running and
+# has created the socket necessary for communication.
+# We need the check so that fs namespacing used by `ReadWritePaths` has a
+# strict enough target to namespace. Without the check it fails in a more confusing way.
+ConditionPathExists=/run/himmelblaud/task_sock
+StartLimitIntervalSec=30s
+StartLimitBurst=8
+
+[Service]
+User=root
+Type=notify
+ExecStart=/usr/sbin/himmelblaud_tasks
+Restart=on-failure
+RestartSec=1s
+WatchdogSec=120s
+
+CacheDirectory=nss-himmelblau
+CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID
+AmbientCapabilities=CAP_SETUID CAP_SETGID
+# SystemCallFilter=@aio @basic-io @chown @file-system @io-event @network-io @sync
+ProtectSystem=strict
+ReadWritePaths=/home /run/himmelblaud /tmp /etc/krb5.conf.d /etc /var/lib /var/cache/nss-himmelblau /var/cache/himmelblau-policies
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+MemoryDenyWriteExecute=true
+PrivateDevices=true
+InaccessiblePaths=-/sys/firmware/efi/mok-variables
+
+[Install]
+WantedBy=multi-user.target

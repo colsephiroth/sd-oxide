@@ -1,0 +1,15 @@
+[Unit]
+Description=ConMan Console Manager
+Documentation=man:conmand(8)
+After=network.target
+After=time-sync.target
+
+[Service]
+Type=forking
+ExecStart=/usr/bin/conmand -P /run/conmand.pid
+PIDFile=/run/conmand.pid
+LimitNOFILE=infinity
+Restart=on-abort
+
+[Install]
+WantedBy=multi-user.target

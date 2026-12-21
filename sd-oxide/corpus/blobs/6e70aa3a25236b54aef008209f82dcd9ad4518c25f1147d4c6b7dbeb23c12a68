@@ -1,0 +1,4 @@
+# this snippets helps systemd-cron send a readable email
+
+[Service]
+Environment=CRON_MAIL_FORMAT=nometadata

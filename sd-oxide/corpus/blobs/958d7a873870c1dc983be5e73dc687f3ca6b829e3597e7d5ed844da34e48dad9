@@ -1,0 +1,8 @@
+[Unit]
+Description=Configure systemd timer schedule according to /etc/default/btrfsmaintenance
+Documentation="file:/usr/share/doc/btrfsmaintenance/README.man"
+Documentation="file:/usr/share/doc/packages/btrfsmaintenance/README.man"
+
+[Service]
+ExecStart=/usr/share/btrfsmaintenance/btrfsmaintenance-refresh-cron.sh systemd-timer
+Type=oneshot

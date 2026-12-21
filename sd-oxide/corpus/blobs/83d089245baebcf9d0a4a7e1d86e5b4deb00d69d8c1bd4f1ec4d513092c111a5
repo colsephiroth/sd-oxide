@@ -1,0 +1,16 @@
+[Unit]
+Description=Proxy for Performance Metrics Collector Daemon
+Documentation=man:pmproxy(1)
+After=network-online.target valkey.service redis.service pmcd.service
+BindsTo=pmproxy_check.timer pmproxy_daily.timer
+
+[Service]
+Type=notify
+NotifyAccess=all
+Restart=always
+ExecStart=/usr/libexec/pcp/services/pmproxy start-systemd
+Group=pcp
+User=pcp
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Internet Relay Chat Program Server
+After=network.target
+
+[Service]
+User=ircd
+Type=forking
+PIDFile=/run/ircd-ratbox/ircd.pid
+ExecStart=/usr/bin/ircd -pidfile /run/ircd-ratbox/ircd.pid
+
+[Install]
+WantedBy=multi-user.target

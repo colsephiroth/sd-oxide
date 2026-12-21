@@ -1,0 +1,34 @@
+[Unit]
+Description=OctoRPKI RPKI validator
+After=network.target
+
+[Service]
+EnvironmentFile=/etc/default/octorpki
+ExecStart=/usr/bin/octorpki $OCTORPKI_ARGS
+Type=exec
+User=_cfrpki
+CacheDirectory=octorpki
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target
+

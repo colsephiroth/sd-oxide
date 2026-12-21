@@ -1,0 +1,16 @@
+[Unit]
+Description=zrepl daemon
+Documentation=https://zrepl.github.io
+
+[Service]
+Type=simple
+ExecStartPre=/nix/store/cabw0yn2xbbkh26gbcyypq3inh1m5n32-zrepl-0.7.0/bin/zrepl --config /etc/zrepl/zrepl.yml configcheck
+ExecStart=/nix/store/cabw0yn2xbbkh26gbcyypq3inh1m5n32-zrepl-0.7.0/bin/zrepl --config /etc/zrepl/zrepl.yml daemon
+RuntimeDirectory=zrepl zrepl/stdinserver
+RuntimeDirectoryMode=0700
+
+# Make Go produce coredumps
+Environment=GOTRACEBACK='crash'
+
+[Install]
+WantedBy=multi-user.target

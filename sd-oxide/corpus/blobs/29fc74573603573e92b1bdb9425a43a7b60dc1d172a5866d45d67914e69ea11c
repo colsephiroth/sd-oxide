@@ -1,0 +1,36 @@
+# /usr/lib/systemd/system/sysstat.service
+# (C) 2012 Peter Schiffer (pschiffe <at> redhat.com)
+#
+# sysstat-12.8.1 systemd unit file:
+#	 Insert a dummy record in current daily data file.
+#	 This indicates that the counters have restarted from 0.
+
+[Unit]
+Description=Resets System Activity Logs
+After=remote-fs.target local-fs.target
+
+[Service]
+# added automatically, for details please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+ProtectSystem=full
+ProtectHome=true
+ProtectHostname=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+# end of automatic additions 
+Type=oneshot
+RemainAfterExit=yes
+User=root
+ExecStart=/usr/lib64/sa/sa1 --boot
+ExecStop=/usr/lib64/sa/sa1 1 1
+StandardOutput=null
+
+[Install]
+WantedBy=multi-user.target
+Also=sysstat-collect.timer
+Also=sysstat-summary.timer
+Also=sysstat-rotate.timer
+

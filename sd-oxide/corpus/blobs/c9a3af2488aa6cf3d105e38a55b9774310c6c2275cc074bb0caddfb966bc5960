@@ -1,0 +1,11 @@
+[Unit]
+After=phpfpm-cloudlog.service
+PartOf=cloudlog-update-sota.service
+
+[Timer]
+OnCalendar=monthly
+Persistent=true
+
+
+[Install]
+WantedBy=timers.target

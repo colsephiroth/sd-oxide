@@ -1,0 +1,53 @@
+# Copyright (C) 2023 Pädagogisches Landesinstitut Rheinland-Pfalz
+# Copyright (C) 2023 Daniel Teichmann <daniel.teichmann@das-netzwerkteam.de>
+#
+# This program is free software; you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation; either version 2 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program; if not, write to the
+# Free Software Foundation, Inc.,
+# 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA.
+
+#
+# Each configured internal network gets a config file for Squid.
+# Then there are systemd services using this template running Squid with the
+# specific config file. There is a master systemd target (squid_d-e-r) which
+# is used to orchestrate all squid-sub-services at once.
+#
+
+[Unit]
+Description=Squid Web Proxy Server (managed by Debian-Edu-Router '%i')
+Documentation=man:squid(8)
+BindsTo=squid_d-e-r.target
+# e2guardian provides ICAP for deep content introspection based on statistics and such.
+# If e2guardian fails to start, users in networks, with deep introspection enabled, will only see an ICAP error site anyway.
+# NOTE: Look in the 00_d-e-r-p.c-f_%i.conf file (or use command below) to see if e2guardian is actually needed and used via ICAP.
+# $ debconf-get-selections | grep debian-edu-router-plugin.content-filter/service-contentfilter-networks-enabled
+# If selection is empty, keep e2guardian running in the background, even if there is no load.
+Wants=e2guardian_d-e-r.service
+After=squid_d-e-r.target squid.service network-online.target
+Conflicts=squid.service
+
+[Service]
+Type=notify
+PIDFile=/run/squid_d-e-r-p.c-f_%i.pid
+Group=proxy
+RuntimeDirectory=squid
+RuntimeDirectoryMode=0775
+ExecStartPre=/usr/sbin/squid --foreground -z -f /etc/squid/conf.d/debian-edu-router-plugin.content-filter/00_d-e-r-p.c-f_%i.conf
+ExecStart=/usr/sbin/squid --foreground -sYCf /etc/squid/conf.d/debian-edu-router-plugin.content-filter/00_d-e-r-p.c-f_%i.conf
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+KillMode=mixed
+NotifyAccess=all
+
+[Install]
+WantedBy=squid_d-e-r.target

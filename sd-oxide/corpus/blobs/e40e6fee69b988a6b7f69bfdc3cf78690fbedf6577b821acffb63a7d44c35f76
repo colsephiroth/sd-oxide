@@ -1,0 +1,54 @@
+# This file is part of package postfix.
+#
+# Copyright (c) 2021 SuSE LINUX Products GmbH, Germany.
+# Authors: Werner Fink, Peter Varkoly
+# Please send feedback to https://bugs.opensuse.org/
+#
+# Description:
+#
+#  Used to start the postfix Mail Transport Agent service
+#  which handles all mails stored at /var/spool/postfix/ and
+#  all connections on port 25 aka smtp at localhost as well
+#  as on all other network interfaces.
+#
+
+[Unit]
+Description=Postfix Mail Transport Agent
+After=nss-lookup.target network.target time-sync.target
+After=amavis.service mysql.service dovecot.service ldap.service ypbind.service
+Conflicts=sendmail.service exim.service
+
+[Service]
+# added automatically, for details please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+
+# Needed write permissions for /etc/aliases.* or /etc/aliases.lmdb
+# https://bugzilla.opensuse.org/show_bug.cgi?id=1191988
+#ProtectSystem=full
+#ReadWritePaths=/etc/postfix
+
+ProtectHome=false
+PrivateDevices=true
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+# end of automatic additions 
+Type=forking
+PIDFile=/var/spool/postfix/pid/master.pid
+ExecStartPre=-/bin/echo 'Starting mail service (Postfix)'
+ExecStartPre=-/bin/sh -c '[ -x /sbin/restorecon ] && /sbin/restorecon -Rv /etc/aliases*'
+ExecStartPre=/usr/sbin/postalias /etc/aliases
+ExecStartPre=-/usr/bin/touch /var/spool/postfix/pid/master.pid
+ExecStartPre=-/bin/sh -c '[ -x /sbin/restorecon ] && /sbin/restorecon -Rv /var/spool/postfix/pid/master.pid'
+ExecStart=/usr/sbin/postfix start
+ExecStartPost=/usr/lib/postfix/systemd/wait_qmgr 60
+ExecReload=/usr/sbin/postfix reload
+ExecReload=/usr/sbin/postfix flush
+ExecStop=/usr/sbin/postfix stop
+
+[Install]
+WantedBy=multi-user.target

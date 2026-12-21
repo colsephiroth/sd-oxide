@@ -1,0 +1,20 @@
+[Unit]
+After=network.target
+Description=Buildbot Continuous Integration Server.
+
+[Service]
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/nix/store/b532kbnryf5cnyzrvbwvrzw0qp14vq5y-git-2.56.1/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/b532kbnryf5cnyzrvbwvrzw0qp14vq5y-git-2.56.1/sbin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="PYTHONPATH=/nix/store/z21sdspdsqjsdf1w2d0809pzz0yrin7g-python3-3.14.10-env/lib/python3.14/site-packages"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+ExecReload=/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin/ln -sf /nix/store/r6jhi62q85f3y0pcg1va00ksayabapvx-buildbot-master.tac /home/buildbot/master/buildbot.tac
+ExecReload=/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin/kill -HUP $MAINPID
+ExecStart=/nix/store/yxz2b3nds1dpyxbkhfb1i2bb24ljbjjp-python3.14-twisted-26.4.0/bin/twistd -o --nodaemon --pidfile= --logfile - --python /home/buildbot/master/buildbot.tac
+ExecStartPre=/nix/store/6wbiqazqxm0py7vjjizsvv5s563ys1z7-unit-script-buildbot-master-pre-start/bin/buildbot-master-pre-start
+Group=buildbot
+Type=simple
+User=buildbot
+WorkingDirectory=/home/buildbot
+
+[Install]
+WantedBy=multi-user.target

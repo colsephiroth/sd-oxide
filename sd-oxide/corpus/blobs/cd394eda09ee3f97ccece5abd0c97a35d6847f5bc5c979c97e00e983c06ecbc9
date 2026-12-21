@@ -1,0 +1,13 @@
+[Unit]
+Description=Ganglia Meta Daemon
+Documentation=man:gmetad(1)
+After=network.target
+
+[Service]
+Type=forking
+ExecStart=/usr/sbin/gmetad -c /etc/ganglia/gmetad.conf --pid-file=/var/lock/subsys/gmetad
+CapabilityBoundingSet=~CAP_SYS_PTRACE
+PIDFile=/var/lock/subsys/gmetad
+
+[Install]
+WantedBy=multi-user.target

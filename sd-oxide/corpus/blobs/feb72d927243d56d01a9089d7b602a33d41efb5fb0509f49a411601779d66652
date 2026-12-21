@@ -1,0 +1,29 @@
+[Unit]
+Description=Knot Resolver
+Documentation=man:knot-resolver.systemd(7)
+Wants=network-online.target
+After=network-online.target
+Before=nss-lookup.target
+Wants=nss-lookup.target
+
+[Service]
+Type=notify
+TimeoutStartSec=600s
+ExecStart=/usr/bin/knot-resolver --loglevel=notice --logtarget=syslog --config=/etc/knot-resolver/config.yaml
+ExecReload=/usr/bin/kresctl --config=/etc/knot-resolver/config.yaml reload
+KillSignal=SIGINT
+WorkingDirectory=/var/lib/knot-resolver
+StateDirectory=knot-resolver
+StateDirectoryMode=0750
+RuntimeDirectory=knot-resolver
+RuntimeDirectoryMode=0750
+CacheDirectory=knot-resolver
+CacheDirectoryMode=0750
+User=knot-resolver
+Group=knot-resolver
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_SETPCAP
+AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_SETPCAP
+OOMPolicy=continue
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,15 @@
+[Unit]
+Description=Shared Storage Lease Manager
+After=syslog.target
+Wants=wdmd.service
+
+[Service]
+Type=forking
+EnvironmentFile=-/etc/sysconfig/sanlock
+ExecStart=/usr/sbin/sanlock daemon $SANLOCKOPTS
+ExecStop=/bin/kill -TERM $MAINPID
+ExecReload=/bin/kill -HUP $MAINPID
+
+[Install]
+WantedBy=multi-user.target
+

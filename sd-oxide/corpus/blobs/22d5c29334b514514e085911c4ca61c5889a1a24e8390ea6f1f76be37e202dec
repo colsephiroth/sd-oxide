@@ -1,0 +1,11 @@
+[Unit]
+
+[Socket]
+FreeBind=true
+ReusePort=true
+
+ListenStream=8000
+
+
+[Install]
+WantedBy=sockets.target

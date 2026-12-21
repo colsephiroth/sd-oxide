@@ -1,0 +1,17 @@
+[Unit]
+Description=GRR %I
+PartOf=grr-server.service
+ReloadPropagatedFrom=grr-server.service
+After=network.target
+Documentation=https://github.com/google/grr
+
+[Service]
+Type=simple
+PrivateTmp=true
+Restart=on-failure
+ExecStart=/usr/bin/grr_server --component %i --disallow_missing_config_definitions -p StatsStore.process_id=%i_%m
+
+LimitNOFILE=8388608
+
+[Install]
+WantedBy=multi-user.target

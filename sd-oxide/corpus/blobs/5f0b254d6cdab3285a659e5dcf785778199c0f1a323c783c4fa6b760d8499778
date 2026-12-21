@@ -1,0 +1,12 @@
+[Unit]
+Description=Clockenstein notification agent
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/clockenstein-notification-agent
+Restart=on-failure
+RestartSec=2
+StandardOutput=append:%h/.xsession-errors
+StandardError=append:%h/.xsession-errors

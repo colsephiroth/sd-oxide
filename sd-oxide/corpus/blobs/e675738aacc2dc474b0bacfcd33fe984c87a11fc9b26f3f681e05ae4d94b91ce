@@ -1,0 +1,15 @@
+[Unit]
+Description=Dispatcher daemon for systemd-networkd
+
+
+
+[Service]
+Type=notify
+ExecStart=/nix/store/gnkrpvfhaxflbzrx1r9k2plrryv1s2jg-networkd-dispatcher-2.2.4/bin/networkd-dispatcher $networkd_dispatcher_args
+NotifyAccess=all
+
+# Load /etc/conf.d/networkd-dispatcher.conf
+EnvironmentFile=-/etc/conf.d/%p.conf
+
+[Install]
+WantedBy=multi-user.target

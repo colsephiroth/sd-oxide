@@ -1,0 +1,18 @@
+[Unit]
+Description=OpenNebula Web UI Server
+After=network.target
+After=opennebula.service
+After=opennebula-novnc.service
+BindTo=opennebula-novnc.service
+RequiresMountsFor=/var/lib/one/.one/sunstone_auth
+
+[Service]
+Type=simple
+Group=oneadmin
+User=oneadmin
+
+ExecStartPre=-/bin/sh -c '[ -s "/var/lib/one/.one/sunstone_auth" ] || /bin/sleep 2s'
+ExecStart=/usr/bin/ruby /usr/lib/one/sunstone/sunstone-server.rb
+
+[Install]
+WantedBy=multi-user.target

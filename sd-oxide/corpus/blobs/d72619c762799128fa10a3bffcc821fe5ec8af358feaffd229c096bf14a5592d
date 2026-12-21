@@ -1,0 +1,15 @@
+[Unit]
+Description=thinkfan 1.3.1
+After=sysinit.target
+After=systemd-modules-load.service
+
+[Service]
+EnvironmentFile=-/etc/sysconfig/thinkfan
+ExecStart=/usr/sbin/thinkfan -n $OPTIONS
+PIDFile=/run/thinkfan.pid
+ExecReload=/bin/kill -HUP $MAINPID
+
+[Install]
+WantedBy=multi-user.target
+Also=thinkfan-sleep.service
+Also=thinkfan-wakeup.service

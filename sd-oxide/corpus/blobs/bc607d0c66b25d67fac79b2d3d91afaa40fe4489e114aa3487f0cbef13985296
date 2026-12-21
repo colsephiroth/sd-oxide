@@ -1,0 +1,19 @@
+[Unit]
+Description=IRC Collaboration Bot
+After=syslog.target network.target
+
+[Service]
+Type=forking
+User=Fedora-kgb
+Group=Fedora-kgb
+ExecStartPre=/bin/mkdir -p /var/run/kgb-bot 
+ExecStartPre=/bin/chown Fedora-kgb:Fedora-kgb /var/run/kgb-bot
+ExecStartPre=/bin/touch Fedora-kgb:Fedora-kgb /var/log/kgb-bot.log
+ExecStartPre=/bin/chown Fedora-kgb:Fedora-kgb /var/log/kgb-bot.log
+PermissionsStartOnly=True
+PIDFile=/var/run/kgb-bot/kgb-bot.pid
+ExecStart=/usr/sbin/kgb-bot
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

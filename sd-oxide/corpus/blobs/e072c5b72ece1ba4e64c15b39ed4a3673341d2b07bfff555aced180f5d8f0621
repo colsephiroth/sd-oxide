@@ -1,0 +1,11 @@
+[Unit]
+Description=systemd-cron yearly script service
+Documentation=man:systemd.cron(7)
+PartOf=cron-yearly.target
+ConditionDirectoryNotEmpty=/etc/cron.yearly
+OnFailure=cron-failure@%i.service
+
+[Service]
+Type=oneshot
+IgnoreSIGPIPE=false
+ExecStart=/bin/run-parts --report /etc/cron.yearly

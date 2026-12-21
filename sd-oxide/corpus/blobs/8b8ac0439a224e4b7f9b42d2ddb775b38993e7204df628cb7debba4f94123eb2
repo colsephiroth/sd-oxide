@@ -1,0 +1,11 @@
+[Unit]
+Description=Automatically archive Matomo reports every hour
+
+[Timer]
+AccuracySec=10m
+OnCalendar=hourly
+Persistent=yes
+
+
+[Install]
+WantedBy=timers.target

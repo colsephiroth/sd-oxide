@@ -1,0 +1,18 @@
+[Unit]
+Description=RoarAudio PlayList Daemon
+Documentation=man:roarplaylistd(1)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/roarplaylistd --store-path /var/lib/roarplaylistd/ --unix --bind /tmp/.rpld
+User=roarplaylistd
+Group=audio
+PrivateTmp=false
+NonBlocking=yes
+ProtectSystem=full
+ProtectHome=no
+PrivateDevices=true
+LimitNOFILE=1024
+
+[Install]
+WantedBy=multi-user.target

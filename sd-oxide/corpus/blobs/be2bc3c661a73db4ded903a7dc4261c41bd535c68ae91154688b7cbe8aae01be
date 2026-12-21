@@ -1,0 +1,14 @@
+[Unit]
+Description=SKS reconciliation service
+BindsTo=sks.service
+After=sks.service
+Documentation=man:sks(8)
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/sks -stdoutlog recon
+User=debian-sks
+WorkingDirectory=/var/lib/sks
+
+[Install]
+WantedBy=multi-user.target

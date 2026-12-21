@@ -1,0 +1,23 @@
+[Unit]
+Description=OpenStack Sahara Api servers
+After=postgresql.service mysql.service keystone.service rabbitmq-server.service ntp.service 
+
+
+
+[Service]
+User=sahara
+Group=sahara
+Type=simple
+WorkingDirectory=/var/lib/sahara
+PermissionsStartOnly=true
+ExecStartPre=/bin/mkdir -p /var/lock/sahara /var/log/sahara /var/lib/sahara
+ExecStartPre=/bin/chown sahara:sahara /var/lock/sahara /var/lib/sahara
+ExecStartPre=/bin/chown sahara:adm /var/log/sahara
+ExecStart=/etc/init.d/sahara-api systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
+

@@ -1,0 +1,14 @@
+[Unit]
+Description=Libvirt vbox local read-only socket
+Before=virtvboxd.service
+BindsTo=virtvboxd.socket
+After=virtvboxd.socket
+
+
+[Socket]
+ListenStream=/run/libvirt/virtvboxd-sock-ro
+Service=virtvboxd.service
+SocketMode=0666
+
+[Install]
+WantedBy=sockets.target

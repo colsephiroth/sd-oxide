@@ -1,0 +1,16 @@
+[Unit]
+Description=NordVPN Daemon Socket
+PartOf=nordvpnd.service
+
+[Socket]
+DirectoryMode=0750
+NoDelay=true
+SocketGroup=nordvpn
+SocketMode=0660
+SocketUser=nordvpn
+
+ListenStream=/run/nordvpn/nordvpnd.sock
+
+
+[Install]
+WantedBy=sockets.target

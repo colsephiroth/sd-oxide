@@ -1,0 +1,19 @@
+[Unit]
+Description=amavisd-milter Daemon
+After=network.target
+
+[Service]
+Type=forking
+Restart=no
+TimeoutSec=5min
+IgnoreSIGPIPE=no
+KillMode=process
+GuessMainPID=no
+RemainAfterExit=yes
+SuccessExitStatus=0
+# Had to choose init.d wrapper mechanism due to amavisd-milter utilizing configurable daemon user which is not possible in systemd.
+ExecStart=/etc/init.d/amavisd-milter start
+ExecStop=/etc/init.d/amavisd-milter stop
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=Runs every 1h sbws generate
+
+[Timer]
+# Every day at minute 5am
+OnCalendar=*-*-* *:05:00
+
+[Install]
+WantedBy=timers.target

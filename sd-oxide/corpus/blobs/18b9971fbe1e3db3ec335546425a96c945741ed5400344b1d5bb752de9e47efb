@@ -1,0 +1,9 @@
+[Unit]
+Description=hdapsd hard drive active protection system daemon - %I
+Documentation=man:hdapsd(8)
+
+[Service]
+SyslogIdentifier=%p(%I)
+Nice=-5
+ExecStart=/nix/store/2s63nb334h0pajbvfvywdxjylydmvaq2-hdapsd-20250908/bin/hdapsd --syslog -d %I
+Restart=on-abort

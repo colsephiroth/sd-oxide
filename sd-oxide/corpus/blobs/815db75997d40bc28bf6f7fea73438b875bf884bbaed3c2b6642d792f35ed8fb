@@ -1,0 +1,8 @@
+[Unit]
+Description=Manage an category for dde-shell.
+
+[Service]
+ExecStart=/usr/bin/dde-shell -C %I
+
+[Install]
+WantedBy=multi-user.target

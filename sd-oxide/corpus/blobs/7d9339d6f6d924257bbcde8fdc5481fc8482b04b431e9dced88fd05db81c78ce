@@ -1,0 +1,13 @@
+[Unit]
+Description=GoBGP server
+Documentation=file:/usr/share/doc/gobgpd/getting-started.md
+After=network.target syslog.service
+ConditionPathExists=/etc/gobgpd.conf
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/gobgpd -f /etc/gobgpd.conf --disable-stdlog --syslog yes
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

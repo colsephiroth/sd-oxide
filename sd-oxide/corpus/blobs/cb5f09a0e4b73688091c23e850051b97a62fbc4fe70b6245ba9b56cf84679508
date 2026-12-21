@@ -1,0 +1,13 @@
+[Unit]
+Description=Moksha Hub
+Documentation=http://mokshaproject.net
+After=network.target
+
+[Service]
+User=moksha
+Type=forking
+PIDFile=/run/moksha/moksha-hub.pid
+ExecStart=/bin/moksha-hub --daemon
+
+[Install]
+WantedBy=multi-user.target

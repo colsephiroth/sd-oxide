@@ -1,0 +1,15 @@
+[Unit]
+Description=Firebird Database Server ( SuperServer )
+After=network.target
+Conflicts=firebird3.0-classic.socket
+
+[Service]
+User=firebird
+Group=firebird
+Type=forking
+ExecStart=/usr/sbin/fbguard -pidfile /run/firebird3.0/default.pid -daemon -forever
+RuntimeDirectory=firebird3.0
+StandardError=syslog
+
+[Install]
+WantedBy=multi-user.target

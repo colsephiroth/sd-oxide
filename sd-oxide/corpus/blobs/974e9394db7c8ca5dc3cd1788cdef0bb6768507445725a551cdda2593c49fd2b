@@ -1,0 +1,13 @@
+[Unit]
+After=network-online.target
+Description=Sync timer for Bitwarden Directory Connector
+Wants=network-online.target
+
+[Timer]
+OnCalendar=*:0,15,30,45
+Persistent=true
+Unit=bitwarden-directory-connector-cli.service
+
+
+[Install]
+WantedBy=timers.target

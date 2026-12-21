@@ -1,0 +1,17 @@
+[Unit]
+Description=radsecproxy %i
+ConditionPathExists=/etc/radsecproxy/instances.d/%i.conf
+After=network.target
+Documentation=man:radsecproxy(1)
+
+[Service]
+Type=forking
+ExecStart=/usr/sbin/radsecproxy -c /etc/radsecproxy/instances.d/%i.conf
+User=radsecproxy
+ProtectSystem=full
+PrivateDevices=true
+PrivateTmp=true
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

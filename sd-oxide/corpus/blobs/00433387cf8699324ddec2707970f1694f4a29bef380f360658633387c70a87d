@@ -1,0 +1,18 @@
+[Unit]
+Documentation=man:welcome2l(1)
+SourcePath=/usr/share/welcome2l/welcome2l-generator
+Description=Generate Linux ANSI boot logo for /etc/issue.welcome2l
+Before=multi-user.target graphical.target
+After=local-fs.target remote-fs.target
+ConditionPathExists=/usr/bin/welcome2l
+
+[Service]
+Type=oneshot
+ExecStart=/usr/share/welcome2l/welcome2l-generator
+
+# Hardening
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/etc
+NoNewPrivileges=yes

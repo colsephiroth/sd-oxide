@@ -1,0 +1,11 @@
+[Unit]
+Description=Nitter Daemon
+After=network.service valkey.service
+Requires=valkey.service
+
+[Service]
+User=nitter
+ExecStart=/usr/bin/nitter
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=Update testbed images
+Documentation=https://ci.debian.net/doc/
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+TasksMax=infinity
+LimitNPROC=infinity
+User=debci
+Group=debci
+WorkingDirectory=/usr/share/debci
+Type=exec
+ExecStart=/usr/share/debci/bin/debci update-worker

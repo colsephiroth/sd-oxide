@@ -1,0 +1,21 @@
+[Unit]
+Description=Cntlm Authentication Proxy
+Documentation=man:cntlm(1)
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/cntlm -f -c /etc/cntlm.conf
+Restart=on-failure
+User=cntlm
+Group=cntlm
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
+

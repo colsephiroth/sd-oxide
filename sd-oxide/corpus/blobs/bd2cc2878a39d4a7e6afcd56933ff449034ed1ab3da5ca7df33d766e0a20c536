@@ -1,0 +1,13 @@
+[Unit]
+Description=refresh asncounter metrics daily
+Documentation=man:asncounter(1)
+After=network.target
+
+[Timer]
+OnCalendar=weekly
+RandomizedDelaySec=7d
+FixedRandomDelay=true
+Persistent=true
+
+[Install]
+WantedBy=timers.target

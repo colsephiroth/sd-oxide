@@ -1,0 +1,22 @@
+[Unit]
+Description=OpenStack Compute novncproxy
+After=nova-consoleauth.service 
+
+
+
+[Service]
+User=nova
+Group=nova
+Type=simple
+WorkingDirectory=~
+RuntimeDirectory=nova lock/nova
+CacheDirectory=nova
+ExecStart=/etc/init.d/nova-novncproxy systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+
+[Install]
+WantedBy=multi-user.target
+

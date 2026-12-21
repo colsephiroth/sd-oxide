@@ -1,0 +1,8 @@
+[Unit]
+Description=DDE Control Center settings service
+
+[Service]
+ExecStart=/usr/bin/dde-control-center-settings
+Type=dbus
+BusName=org.deepin.dde.ControlCenter.Settings1
+Slice=app.slice

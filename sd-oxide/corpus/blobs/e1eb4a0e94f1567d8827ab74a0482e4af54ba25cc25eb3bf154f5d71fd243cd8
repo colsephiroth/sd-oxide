@@ -1,0 +1,9 @@
+[Unit]
+Description=Activate md array %I even though degraded
+DefaultDependencies=no
+ConditionPathExists=!/sys/devices/virtual/block/%i/md/sync_action
+Documentation=man:mdadm(8)
+
+[Service]
+Type=oneshot
+ExecStart=/nix/store/b8f6vkqzm2xx6vn7j53g0mdi05d6n7zg-mdadm-4.6/sbin/mdadm --run /dev/%i

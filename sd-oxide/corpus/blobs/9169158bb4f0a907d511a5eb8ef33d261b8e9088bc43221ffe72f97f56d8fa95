@@ -1,0 +1,46 @@
+[Unit]
+Description=Hybrid IRC server
+Documentation=file:/usr/share/doc/ircd-hybrid/README.Debian
+After=network-online.target nss-lookup.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=irc
+Group=irc
+ExecStart=/usr/sbin/ircd-hybrid -foreground -pidfile /run/ircd/ircd-hybrid.pid
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RuntimeDirectory=ircd
+
+# Sandboxing. ircd-hybrid only needs to write its databases, logs and
+# links cache; if you point ircd.conf at other locations, add them with
+#   systemctl edit ircd-hybrid
+#   [Service]
+#   ReadWritePaths=/some/other/path
+ProtectSystem=strict
+ReadWritePaths=/var/lib/ircd-hybrid /var/log/ircd /var/cache/ircd-hybrid
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

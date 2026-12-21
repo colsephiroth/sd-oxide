@@ -1,0 +1,6 @@
+[Unit]
+Description=Weekly update newsgroups descriptions for slrn
+Documentation=man:slrn_getdescs(8)
+
+[Timer]
+OnUnitActiveSec=1w

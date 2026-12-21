@@ -1,0 +1,12 @@
+[Unit]
+After=network.target network-online.target
+Description=Keepalive Daemon delay to avoid instant transition to MASTER state
+Requires=network-online.target
+
+[Timer]
+OnActiveSec=5s
+Unit=keepalived.service
+
+
+[Install]
+WantedBy=multi-user.target

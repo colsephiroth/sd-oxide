@@ -1,0 +1,13 @@
+[Unit]
+Description=ODCS backend service
+After=network.target remote-fs.target nss-lookup.target
+
+[Service]
+Type=simple
+User=odcs
+Group=apache
+ExecStart=/usr/bin/odcs-backend
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

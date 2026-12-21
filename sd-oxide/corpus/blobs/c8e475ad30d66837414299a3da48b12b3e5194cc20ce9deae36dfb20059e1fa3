@@ -1,0 +1,13 @@
+[Unit]
+Description=network daemon to collect metrics
+Documentation=https://github.com/etsy/statsd/
+Wants=network.target
+
+[Service]
+User=statsd
+Type=simple
+ExecStart=/usr/bin/node /usr/lib/node_modules/statsd/stats.js /etc/statsd/config.js
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

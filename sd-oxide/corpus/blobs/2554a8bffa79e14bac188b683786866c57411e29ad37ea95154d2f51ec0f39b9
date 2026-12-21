@@ -1,0 +1,23 @@
+[Unit]
+After=network.target
+Description=spark master service.
+StartLimitBurst=10
+
+[Service]
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/nix/store/ikqnks20bv9c28z43mzzph42idx2rydb-procps-4.0.7/bin:/nix/store/fhydhyv46w7dz1m0jm3bnvbxyim32xh0-openssh-10.6p2/bin:/nix/store/aykl5cmnijax3pxdb5cxgjv4gn3iqk6a-net-tools-2.10/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/ikqnks20bv9c28z43mzzph42idx2rydb-procps-4.0.7/sbin:/nix/store/fhydhyv46w7dz1m0jm3bnvbxyim32xh0-openssh-10.6p2/sbin:/nix/store/aykl5cmnijax3pxdb5cxgjv4gn3iqk6a-net-tools-2.10/sbin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="SPARK_CONF_DIR=/nix/store/zl8q2cir2j1xy2hrg2nc4q7wj3xw7916-spark-4.0.1/conf"
+Environment="SPARK_LOG_DIR=/var/log/spark"
+Environment="SPARK_MASTER_HOST=127.0.0.1"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+ExecStart=/nix/store/zl8q2cir2j1xy2hrg2nc4q7wj3xw7916-spark-4.0.1/sbin/start-master.sh
+ExecStop=/nix/store/zl8q2cir2j1xy2hrg2nc4q7wj3xw7916-spark-4.0.1/sbin/stop-master.sh
+Group=spark
+Restart=always
+TimeoutSec=300
+Type=forking
+User=spark
+WorkingDirectory=/nix/store/zl8q2cir2j1xy2hrg2nc4q7wj3xw7916-spark-4.0.1/
+
+[Install]
+WantedBy=multi-user.target

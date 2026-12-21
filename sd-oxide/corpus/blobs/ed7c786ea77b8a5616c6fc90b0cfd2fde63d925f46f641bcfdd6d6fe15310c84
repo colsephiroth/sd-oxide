@@ -1,0 +1,13 @@
+[Unit]
+Description=Live Syncing (Mirror) Daemon
+Documentation=man:lsyncd(1) https://axkibe.github.io/lsyncd/
+After=network.target
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/sysconfig/lsyncd
+ExecStart=/usr/bin/lsyncd -nodaemon $LSYNCD_OPTIONS
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

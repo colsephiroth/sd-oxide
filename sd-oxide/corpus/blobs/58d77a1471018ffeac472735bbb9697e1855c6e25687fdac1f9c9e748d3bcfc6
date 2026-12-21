@@ -1,0 +1,17 @@
+[Unit]
+Description=OpenTSDB Server
+Requires=hbase.service
+
+[Service]
+Environment="JAVA_HOME=/nix/store/riggdjaxhxdg4xglph67i55g8kwndv8l-openjdk-21.0.13.1+2"
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/nix/store/w9yk1rrv64qppb848w51bd301sshybpg-gnuplot-6.0.5/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/w9yk1rrv64qppb848w51bd301sshybpg-gnuplot-6.0.5/sbin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+ExecStart=/nix/store/6zyxvk0p0c9qhf26w57ajrb9fmfqmnjk-opentsdb-2.4.1/bin/tsdb tsd --staticroot=/nix/store/6zyxvk0p0c9qhf26w57ajrb9fmfqmnjk-opentsdb-2.4.1/share/opentsdb/static --cachedir=/tmp/opentsdb --port=4242 --config=/nix/store/0y9m5k3wl21pfp4h91x7yx44v5zkw77d-opentsdb.conf
+ExecStartPre=/nix/store/qrw2wvpbywvgv0f78wnhgf2qpa4fpfia-unit-script-opentsdb-pre-start/bin/opentsdb-pre-start
+Group=opentsdb
+PermissionsStartOnly=true
+User=opentsdb
+
+[Install]
+WantedBy=multi-user.target

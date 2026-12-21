@@ -1,0 +1,11 @@
+[Unit]
+PartOf=inventree.target
+
+[Socket]
+ListenStream=/run/inventree/gunicorn.socket
+
+
+
+
+[Install]
+WantedBy=sockets.target

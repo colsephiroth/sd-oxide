@@ -1,0 +1,15 @@
+[Unit]
+Description=Monado XR runtime service module 
+Requires=monado.socket
+ConditionUser=!root
+Conflicts=monado-dev.service
+
+[Service]
+ExecStart=monado-service
+Environment="XRT_COMPOSITOR_PRINT_DEBUG=on" "XRT_PRINT_OPTIONS=on" "IPC_EXIT_ON_DISCONNECT=OFF"
+# MemoryDenyWriteExecute=yes
+# NoNewPrivileges=yes
+Restart=no
+
+[Install]
+Also=monado.socket

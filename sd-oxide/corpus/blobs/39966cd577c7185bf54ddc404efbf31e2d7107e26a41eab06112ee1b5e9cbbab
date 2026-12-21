@@ -1,0 +1,12 @@
+[Unit]
+Description=game server for board games like GtkAtlantic
+Documentation=man:monopd(6)
+
+[Service]
+Type=notify
+ExecStart=/usr/sbin/monopd
+User=nobody
+Group=nogroup
+
+[Install]
+WantedBy=multi-user.target

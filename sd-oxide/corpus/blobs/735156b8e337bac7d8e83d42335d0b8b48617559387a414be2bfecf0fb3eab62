@@ -1,0 +1,10 @@
+[Unit]
+Description=mcollective server provisioner
+ConditionFileNotEmpty=/etc/mcollective/provisioner.yaml
+
+[Service]
+ExecStart=/bin/sh -c "RUBYLIB=/usr/local/lib/site_ruby/1.8:$RUBYLIB /usr/bin/mcprovision"
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

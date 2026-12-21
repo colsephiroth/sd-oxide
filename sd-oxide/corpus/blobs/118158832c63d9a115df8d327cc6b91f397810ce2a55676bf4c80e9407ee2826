@@ -1,0 +1,12 @@
+[Unit]
+Description=IP Bandwidth watchdog
+After=network.target
+Documentation=man:ipband
+
+[Service]
+Type=exec
+Restart=on-failure
+ExecStart=/usr/sbin/ipband -- -A -c /etc/ipband.conf
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=Sympa mailing list manager (task management)
+After=syslog.target
+BindsTo=sympa.service
+ 
+[Service]
+Type=forking
+PIDFile=/run/sympa/task_manager.pid
+ExecStart=/usr/sbin/task_manager.pl

@@ -1,0 +1,19 @@
+[Unit]
+Description=zVM SDK API Server
+After=postgresql.service mysql.service keystone.service ntp.service rabbitmq-server.service network-online.target local-fs.target remote-fs.target 
+Wants=network-online.target 
+
+[Service]
+User=zvmsdk
+Group=zvmsdk
+Type=simple
+WorkingDirectory=~
+RuntimeDirectory=sdkserver lock/sdkserver
+CacheDirectory=sdkserver
+ExecStart=/etc/init.d/sdkserver systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

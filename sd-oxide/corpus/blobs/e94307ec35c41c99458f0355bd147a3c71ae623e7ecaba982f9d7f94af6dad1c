@@ -1,0 +1,31 @@
+[Unit]
+Description=libvirt storage daemon
+Documentation=man:virtstoraged(8)
+Documentation=https://libvirt.org/
+BindsTo=virtstoraged.socket
+Wants=virtstoraged-ro.socket
+Wants=virtstoraged-admin.socket
+After=virtstoraged.socket
+After=virtstoraged-ro.socket
+After=virtstoraged-admin.socket
+Conflicts=libvirtd.service
+After=libvirtd.service
+After=network.target
+After=dbus.service
+After=apparmor.service
+After=iscsid.service
+After=remote-fs.target
+
+[Service]
+Type=notify-reload
+Environment=VIRTSTORAGED_ARGS="--timeout 120"
+EnvironmentFile=-/var/lib/sysconfig/virtstoraged
+ExecStart=/nix/store/6ynyk760dav4w2c9g13jx5w6ripr5cs3-libvirt-12.8.0/sbin/virtstoraged $VIRTSTORAGED_ARGS
+ExecReload=/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin/kill -HUP $MAINPID
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+Also=virtstoraged.socket
+Also=virtstoraged-ro.socket
+Also=virtstoraged-admin.socket

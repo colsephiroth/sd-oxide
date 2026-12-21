@@ -1,0 +1,8 @@
+[Unit]
+Description=ABRT Report Daemon
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.reportd
+ExecStart=/usr/libexec/reportd
+PrivateTmp=true

@@ -1,0 +1,30 @@
+[Unit]
+Description=Reverse proxy designed for Prometheus exporters
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=expexp
+Group=expexp
+Type=simple
+Environment="CONFIG_FILE=-config.file /etc/prometheus/expexp.yaml"
+Environment="CONFIG_DIR=-config.dirs /etc/prometheus/expexp.d"
+Environment="LISTEN_ADDRESS=-web.listen-address 127.0.0.1:9997"
+Environment="TLS_LISTEN_ADDRESS=''"
+Environment="TLS_CERT=''"
+Environment="TLS_CA_CERT=''"
+Environment="TLS_KEY=''"
+Environment="TLS_VERIFY=''"
+Environment="ALLOW_NET=''"
+Environment="EXPEXP_EXTRA_FLAGS=''"
+EnvironmentFile=-/etc/sysconfig/prometheus-exporter-exporter
+ExecStart=/usr/sbin/exporter_exporter $CONFIG_FILE $CONFIG_DIR $LISTEN_ADDRESS $TLS_LISTEN_ADDRESS $TLS_CERT $TLS_CA_CERT $TLS_KEY $TLS_VERIFY $ALLOW_NET $EXPEXP_EXTRA_FLAGS
+
+Restart=always
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target
+

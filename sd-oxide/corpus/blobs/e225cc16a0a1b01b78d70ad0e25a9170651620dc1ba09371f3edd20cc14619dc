@@ -1,0 +1,17 @@
+[Unit]
+Description=SaunaFS uraft high availability daemon
+Requires=saunafs-uraft-master.service
+After=network-online.target network.target
+After=saunafs-ha-master.service
+
+[Service]
+Type=simple
+TimeoutSec=0
+ExecStart=/usr/sbin/saunafs-uraft
+ExecStopPost=/usr/sbin/saunafs-uraft-helper demote
+Restart=on-failure
+RestartSec=60
+User=saunafs
+
+[Install]
+WantedBy=multi-user.target

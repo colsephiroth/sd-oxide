@@ -1,0 +1,14 @@
+# https://wiki.gbe0.com/en/linux/snippets/btrfs-deduplicate
+
+[Unit]
+Description=Deduplicate BTRFS directories weekly
+RefuseManualStart=no
+RefuseManualStop=no
+
+[Timer]
+OnCalendar=Sat 20:00
+Persistent=true
+Unit=dedupe.service
+
+[Install]
+WantedBy=timers.target

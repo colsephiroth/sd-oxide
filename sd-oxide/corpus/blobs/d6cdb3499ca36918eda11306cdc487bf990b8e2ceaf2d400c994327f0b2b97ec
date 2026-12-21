@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily NewsCache spool cleanup
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=3hours
+Persistent=true
+
+[Install]
+WantedBy=timers.target

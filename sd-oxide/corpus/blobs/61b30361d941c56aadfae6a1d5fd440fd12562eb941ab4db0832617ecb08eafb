@@ -1,0 +1,9 @@
+[Unit]
+Description=Alljoyn Daemon
+Documentation=man:alljoyn-daemon(8)
+
+[Service]
+ExecStart=/usr/bin/alljoyn-daemon --config-file=/etc/alljoyn-daemon/config.xml 
+
+[Install]
+WantedBy=multi-user.target

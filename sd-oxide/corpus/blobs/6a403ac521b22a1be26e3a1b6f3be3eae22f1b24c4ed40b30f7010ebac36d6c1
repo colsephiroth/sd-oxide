@@ -1,0 +1,15 @@
+[Unit]
+Description=High performance HTTP 1.1 webserver written in Erlang
+After=network.target remote-fs.target
+
+[Service]
+User=root
+Type=notify
+Environment="HOME=/var/lib/yaws"
+Type=simple
+ExecStart=/usr/bin/yaws --erlarg -noinput --daemon --conf /etc/yaws/.conf
+ExecReload=/usr/bin/yaws --hup
+ExecStop=/usr/bin/yaws --stop
+
+[Install]
+WantedBy=multi-user.target

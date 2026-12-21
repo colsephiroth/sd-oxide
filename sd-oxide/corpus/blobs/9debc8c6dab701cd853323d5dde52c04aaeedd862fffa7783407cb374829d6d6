@@ -1,0 +1,5 @@
+[Unit]
+Description=Script to update the system with PackageKit
+
+[Service]
+ExecStart=/usr/share/PackageKit/packagekit-background.sh

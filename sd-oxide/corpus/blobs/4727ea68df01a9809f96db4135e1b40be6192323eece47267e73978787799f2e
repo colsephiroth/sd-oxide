@@ -1,0 +1,11 @@
+[Unit]
+Description=Flush the dma mail transfer agent's queue every five minutes
+Documentation=man:dma(8)
+After=network.target network-online.target
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

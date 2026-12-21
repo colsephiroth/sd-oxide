@@ -1,0 +1,15 @@
+[Unit]
+Description=Color ANSI system logo for the login prompt
+Documentation=man:linux_logo(1)
+After=local-fs.target remote-fs.target
+Wants=getty-pre.target
+Before=getty-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/linuxlogo-update-issue
+ExecReload=/usr/libexec/linuxlogo-update-issue
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,22 @@
+[Unit]
+Description=Sympa mailing list manager
+After=syslog.target
+Wants=sympa-outgoing.service
+Before=sympa-outgoing.service
+Wants=sympa-archive.service
+Before=sympa-archive.service
+Wants=sympa-bounce.service
+Before=sympa-bounce.service
+Wants=sympa-task.service
+Before=sympa-task.service
+ 
+[Service]
+Type=forking
+PIDFile=/run/sympa/sympa_msg.pid
+ExecStartPre=/bin/mkdir -p /run/sympa
+ExecStartPre=/bin/chown sympa:sympa /run/sympa
+ExecStartPre=/usr/sbin/sympa check
+ExecStart=/usr/sbin/sympa_msg.pl
+ 
+[Install]
+WantedBy=multi-user.target

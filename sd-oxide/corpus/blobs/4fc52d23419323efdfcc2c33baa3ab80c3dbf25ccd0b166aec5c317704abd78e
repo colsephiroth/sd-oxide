@@ -1,0 +1,20 @@
+[Unit]
+Description=Warewulf cluster management daemon
+Documentation=https://warewulf.org/
+After=network-online.target
+AssertFileIsExecutable=/usr/bin/wwctl
+
+[Service]
+Type=simple
+User=root
+Group=root
+
+ExecStart=/usr/bin/wwctl server start
+ExecReload=/usr/bin/wwctl server reload
+ExecStop=/usr/bin/wwctl server stop
+
+PIDFile=/var/run/warewulfd.pid
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

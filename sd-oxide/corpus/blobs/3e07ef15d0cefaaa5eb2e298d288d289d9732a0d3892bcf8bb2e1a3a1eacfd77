@@ -1,0 +1,57 @@
+[Unit]
+Description=Service to wait for ESDM server being initially fully seeded
+
+Wants=esdm-server.service
+After=esdm-server.service
+
+[Service]
+Type=oneshot
+ExecStart=/nix/store/5v0b3l9fmmh3hsnijavq6avv4bww1qxp-esdm-1.2.3/bin/esdm-tool --wait-until-seeded -1 --use-syslog
+
+# Run as unprivileged dynamic user
+DynamicUser=yes
+RemoveIPC=yes
+
+# Filesystem
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+PrivateUsers=yes
+
+# Network — block everything since we only need Unix sockets
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+PrivateNetwork=yes
+
+# Process isolation
+ProtectProc=invisible
+ProcSubset=pid
+
+# Privilege hardening
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+# Syscall filtering
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@aio @chown @clock @cpu-emulation @debug @ipc @keyring @memlock @module @mount @obsolete @pkey @privileged @raw-io @reboot @resources @sandbox @setuid @swap
+
+# Misc hardening
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+UMask=0077
+
+[Install]
+WantedBy=basic.target
+Alias=esdm-wait-until-fully-seeded.service

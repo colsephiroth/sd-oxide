@@ -1,0 +1,16 @@
+[Unit]
+Description=Thermal Daemon Service
+ConditionVirtualization=no
+After=sys-class-powercap.device
+
+[Service]
+Type=dbus
+SuccessExitStatus=2
+BusName=org.freedesktop.thermald
+ExecStart=/usr/bin/thermald --systemd --dbus-enable --adaptive
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+Alias=dbus-org.freedesktop.thermald.service
+

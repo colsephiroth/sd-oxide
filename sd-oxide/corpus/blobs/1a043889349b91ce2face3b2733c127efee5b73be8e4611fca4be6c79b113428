@@ -1,0 +1,11 @@
+[Unit]
+Description=Collect SMART metrics for prometheus-node-exporter
+ConditionPathExistsGlob=|/dev/sd*
+ConditionPathExistsGlob=|/dev/hd*
+# TODO: Figure out if NVMe returns usable metrics through smartmon.sh.
+#ConditionPathExistsGlob=|/dev/nvme*
+
+[Service]
+Type=oneshot
+Environment=TMPDIR=/var/lib/prometheus/node-exporter
+ExecStart=/bin/sh -o pipefail -c "/usr/share/prometheus-node-exporter-collectors/smartmon.sh | sponge /var/lib/prometheus/node-exporter/smartmon.prom"

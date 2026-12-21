@@ -1,0 +1,21 @@
+[Unit]
+After=network.target
+Description=Deluge BitTorrent Daemon
+
+[Service]
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/nix/store/bxxri9pv61z1ddrp3gvlhjlhhnmdrdji-python3.14-deluge-gtk-2.2.0/bin:/nix/store/7aicikkzmfxrl2fyfnzg8w1wxs0fswgw-unzip-6.0/bin:/nix/store/ql4l8iprlq91my11iqq053qhxcqgvqsi-gnutar-1.35/bin:/nix/store/ma0dzb01zsbqgbcipbzb37k97i803xlq-xz-5.8.4-bin/bin:/nix/store/lq8qjndzf2pm65gmd0bbbnvpsshfbg5j-bzip2-1.0.8-bin/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/bxxri9pv61z1ddrp3gvlhjlhhnmdrdji-python3.14-deluge-gtk-2.2.0/sbin:/nix/store/7aicikkzmfxrl2fyfnzg8w1wxs0fswgw-unzip-6.0/sbin:/nix/store/ql4l8iprlq91my11iqq053qhxcqgvqsi-gnutar-1.35/sbin:/nix/store/ma0dzb01zsbqgbcipbzb37k97i803xlq-xz-5.8.4-bin/sbin:/nix/store/lq8qjndzf2pm65gmd0bbbnvpsshfbg5j-bzip2-1.0.8-bin/sbin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+ExecStart=/nix/store/bxxri9pv61z1ddrp3gvlhjlhhnmdrdji-python3.14-deluge-gtk-2.2.0/bin/deluged \
+  --do-not-daemonize \
+  --config /var/lib/deluge/.config/deluge
+
+ExecStartPre=/nix/store/mq849avk3f1fvnzbqpf57qlxvrdsyy8w-unit-script-deluged-pre-start/bin/deluged-pre-start
+Group=deluge
+LimitNOFILE=4096
+Restart=on-success
+UMask=0002
+User=deluge
+
+[Install]
+WantedBy=multi-user.target

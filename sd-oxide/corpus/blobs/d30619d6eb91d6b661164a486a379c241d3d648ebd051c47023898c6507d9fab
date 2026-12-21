@@ -1,0 +1,13 @@
+[Unit]
+Description=NCID client using the Speak Module
+Documentation=man:ncid-speak(1)
+Requires=ncidd.service
+After=network.target network-online.target ncidd.service
+
+[Service]
+Type=simple
+PIDFile=/run/ncid-speak.pid
+ExecStart=/usr/bin/ncid --no-gui --pidfile /run/ncid-speak.pid -m ncid-speak
+
+[Install]
+WantedBy=multi-user.target

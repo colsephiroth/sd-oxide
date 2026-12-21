@@ -1,0 +1,25 @@
+[Unit]
+Description=NVIDIA fabric manager service
+After=network-online.target
+Requires=network-online.target
+
+[Service]
+User=root
+PrivateTmp=false
+Type=forking
+TimeoutStartSec=720
+LimitCORE=infinity
+
+Environment="FM_CONFIG_FILE=/usr/share/nvidia/nvswitch/fabricmanager.cfg"
+Environment="FM_PID_FILE=/var/run/nvidia-fabricmanager/nv-fabricmanager.pid"
+Environment="NVLSM_CONFIG_FILE=/usr/share/nvidia/nvlsm/nvlsm.conf"
+Environment="NVLSM_PID_FILE=/var/run/nvidia-fabricmanager/nvlsm.pid"
+
+PIDFile=/var/run/nvidia-fabricmanager/nv-fabricmanager.pid
+
+ExecStartPre=/usr/bin/nvidia-fabricmanager-start.sh --mode precheck
+ExecStart=/usr/bin/nvidia-fabricmanager-start.sh --mode start
+ExecStop=/usr/bin/nvidia-fabricmanager-start.sh --mode stop
+
+[Install]
+WantedBy=multi-user.target

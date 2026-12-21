@@ -1,0 +1,3 @@
+[Unit]
+# This is required to avoid dependency loops with cloud-init.
+DefaultDependencies=no

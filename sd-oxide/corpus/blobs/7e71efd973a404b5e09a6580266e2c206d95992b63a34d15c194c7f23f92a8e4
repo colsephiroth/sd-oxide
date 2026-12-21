@@ -1,0 +1,14 @@
+[Unit]
+Description=Libvirt qemu local socket
+Before=virtqemud.service
+
+
+[Socket]
+# The directory must match the /etc/libvirt/virtqemud.conf unix_sock_dir setting
+# when using systemd version < 227
+ListenStream=/run/libvirt/virtqemud-sock
+Service=virtqemud.service
+SocketMode=0666
+
+[Install]
+WantedBy=sockets.target

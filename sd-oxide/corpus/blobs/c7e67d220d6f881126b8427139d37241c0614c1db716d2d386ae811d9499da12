@@ -1,0 +1,28 @@
+[Unit]
+Description=Veyon Service
+After=network-online.target dbus.service systemd-logind.service
+Wants=network-online.target
+Requires=dbus.service systemd-logind.service
+Documentation=man:veyon-service(1)
+
+[Service]
+# added automatically, for details please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+ProtectSystem=full
+ProtectHome=true
+ProtectHostname=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+# end of automatic additions 
+ExecStart=/usr/bin/veyon-service
+Type=simple
+Restart=always
+StartLimitInterval=60
+StartLimitBurst=10
+
+[Install]
+WantedBy=multi-user.target
+

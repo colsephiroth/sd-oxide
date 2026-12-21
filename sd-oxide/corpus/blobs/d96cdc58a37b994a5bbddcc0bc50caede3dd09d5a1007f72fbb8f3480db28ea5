@@ -1,0 +1,27 @@
+[Unit]
+Description=Credentials Fetcher Service
+After=network.target
+
+[Service]
+StandardError=journal
+StandardOutput=journal
+StandardInput=null
+Type=notify
+ExecStartPre=/bin/mkdir -p /var/credentials-fetcher/krbdir /var/credentials-fetcher/socket /var/credentials-fetcher/logging
+ExecStartPre=/bin/chmod 755 /var/credentials-fetcher /var/credentials-fetcher/krbdir /var/credentials-fetcher/socket /var/credentials-fetcher/logging
+ExecStart=/usr/bin/credentials-fetcherd
+ExecStartPost=/bin/chmod 644 /var/credentials-fetcher/socket/credentials_fetcher.sock
+Restart=on-failure
+RestartSec=5
+WatchdogSec=120s
+NotifyAccess=main
+Environment=LOG_LEVEL=debug
+Environment="PATH=/usr/bin:/usr/sbin:/bin:/sbin"
+
+# Security options
+ProtectSystem=full
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

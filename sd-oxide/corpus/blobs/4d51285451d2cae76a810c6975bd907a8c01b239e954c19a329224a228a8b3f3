@@ -1,0 +1,15 @@
+[Unit]
+Description=Start argonaut-client
+Documentation=man:argonaut-client(1)
+ConditionPathExists=/usr/sbin/argonaut-client
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=forking
+ExecStart=/usr/sbin/argonaut-client
+PIDFile=/run/argonaut/argonaut-client.pid
+
+[Install]
+WantedBy=multi-user.target
+

@@ -1,0 +1,11 @@
+[Unit]
+Description=Tell Plymouth To Write Out Runtime Data
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target
+ConditionPathExists=!/etc/initrd-release
+
+[Service]
+ExecStart=-/nix/store/f2slhi9bpzbykc4w6khywzxym3b26hzw-plymouth-26.134.222/bin/plymouth update-root-fs --read-write
+Type=oneshot
+RemainAfterExit=yes

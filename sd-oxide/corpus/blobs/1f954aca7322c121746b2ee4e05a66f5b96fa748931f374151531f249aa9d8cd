@@ -1,0 +1,51 @@
+[Unit]
+After=nss-lookup.target network-online.target postfix-tlspol.socket
+BindsTo=postfix-tlspol.socket
+Description=Postfix DANE/MTA-STS TLS policy socketmap service
+Documentation=https://github.com/Zuplu/postfix-tlspol
+Wants=nss-lookup.target network-online.target
+X-Restart-Triggers=/nix/store/xly1mdzjjd44zbz7niys92kpznvza93p-X-Restart-Triggers-postfix-tlspol
+
+[Service]
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+CacheDirectory=postfix-tlspol
+CapabilityBoundingSet=
+ExecReload=/nix/store/6ip5xrzh2ssp9l3fzbq5s6186kbsijgb-util-linux-2.42.4-bin/bin/kill -HUP $MAINPID
+ExecStart=/nix/store/bg02jvbgmdygm42qbn820d15wwr744hg-postfix-tlspol-1.16.0/bin/postfix-tlspol -config /etc/postfix-tlspol/config.yaml
+Group=postfix-tlspol
+LockPersonality=true
+MemoryDenyWriteExecute=true
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+PrivateUsers=true
+ProcSubset=pid
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHome=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectProc=invisible
+ProtectSystem=strict
+ReadOnlyPaths=/etc/postfix-tlspol/config.yaml
+RemoveIPC=true
+Restart=always
+RestartSec=5
+RestrictAddressFamilies=AF_INET
+RestrictAddressFamilies=AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SecureBits=noroot
+SecureBits=noroot-locked
+SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+User=postfix-tlspol
+WorkingDirectory=/var/cache/postfix-tlspol

@@ -1,0 +1,13 @@
+[Unit]
+Description=LogCentral Log Server for distributed applications
+After=syslog.target
+Requires=omniNames.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/LogCentral -config /etc/sysconfig/LogCentral 
+User=LogCentral
+Group=LogCentral
+
+[Install]
+WantedBy=multi-user.target

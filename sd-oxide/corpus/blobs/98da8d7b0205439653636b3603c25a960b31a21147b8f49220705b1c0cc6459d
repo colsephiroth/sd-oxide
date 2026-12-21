@@ -1,0 +1,30 @@
+[Unit]
+Description=A simple CalDAV (calendar) and CardDAV (contact) server served via uWSGI
+Documentation=man:radicale(1) file:/usr/share/doc/radicale/README.Debian man:uwsgi(1) file:/usr/share/doc/uwsgi/README.Debian
+Requires=radicale-uwsgi.socket
+After=radicale-uwsgi.socket
+
+[Service]
+ExecStart=/usr/bin/uwsgi-core --ini /etc/uwsgi/apps-available/radicale.ini
+KillSignal=SIGQUIT
+Type=notify
+
+User=radicale
+LogsDirectory=radicale
+StateDirectory=radicale
+CacheDirectory=radicale
+
+# Deny other users access to the calendar data
+UMask=0027
+# Optional security settings
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+NoNewPrivileges=true
+
+[Install]
+Also=radicale-uwsgi.socket

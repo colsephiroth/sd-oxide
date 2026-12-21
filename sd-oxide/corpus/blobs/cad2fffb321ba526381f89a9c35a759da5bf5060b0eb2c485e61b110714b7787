@@ -1,0 +1,9 @@
+[Unit]
+Description=build cache for daily AIDE check
+Documentation=file:/usr/share/doc/aide/README.Debian.gz
+
+[Service]
+Type=oneshot
+Restart=no
+ExecStart=/usr/share/aide/bin/buildcache
+RemainAfterExit=no

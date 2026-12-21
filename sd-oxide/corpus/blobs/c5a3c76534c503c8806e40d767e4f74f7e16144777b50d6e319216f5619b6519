@@ -1,0 +1,11 @@
+[Unit]
+Description=Speedtest Tracker scheduler timer
+X-Restart-Triggers=/nix/store/wligqgm1z8lx73qs3jlqngqipz8v12i6-X-Restart-Triggers-speedtest-tracker-scheduler
+
+[Timer]
+OnCalendar=minutely
+Persistent=true
+
+
+[Install]
+WantedBy=timers.target

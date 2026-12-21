@@ -1,0 +1,8 @@
+[Unit]
+Description=Python/asyncio reimplementation of the apt-mirror
+Documentation=man:apt-mirror2(1)
+
+[Service]
+Type=oneshot
+User=apt-mirror2
+ExecStart=/usr/bin/apt-mirror2

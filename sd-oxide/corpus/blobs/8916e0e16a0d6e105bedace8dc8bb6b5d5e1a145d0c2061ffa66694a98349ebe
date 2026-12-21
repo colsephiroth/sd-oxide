@@ -1,0 +1,11 @@
+[Unit]
+Description=Kanboard daily maintenance
+Documentation=https://docs.kanboard.org/en/latest/admin_guide/cronjob.html
+
+[Timer]
+OnCalendar=daily
+AccuracySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

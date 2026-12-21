@@ -1,0 +1,14 @@
+[Unit]
+Description=Load kdump kernel and initrd
+After=local-fs.target network.service YaST2-Second-Stage.service YaST2-Firstboot.service kdump-early.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/kdump/load.sh --update
+ExecStop=/usr/lib/kdump/unload.sh
+RemainAfterExit=true
+
+[Install]
+WantedBy=multi-user.target
+Also=kdump-early.service
+Also=kdump-notify.service

@@ -1,0 +1,11 @@
+[Unit]
+Description=harmonia binary cache socket
+
+[Socket]
+ListenStream=[::]:5000
+
+
+
+
+[Install]
+WantedBy=sockets.target

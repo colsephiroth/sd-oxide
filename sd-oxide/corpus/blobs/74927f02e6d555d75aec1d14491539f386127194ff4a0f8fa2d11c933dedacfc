@@ -1,0 +1,12 @@
+[Unit]
+Description=NNTP socket activation for InterNetNews
+
+[Socket]
+BindIPv6Only=ipv6-only
+ListenStream=0.0.0.0:119
+ListenStream=[::]:119
+Service=inn2.service
+
+[Install]
+WantedBy=sockets.target
+

@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 Agathe Porte
+#
+# SPDX-License-Identifier: GPL-3.0-only
+
+[Unit]
+Description=Export hdparm stats for Prometheus
+After=network.target
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/prometheus-diskspin-exporter "" 28101
+ProtectSystem=strict
+DynamicUser=true
+SupplementaryGroups=disk
+
+[Install]
+WantedBy=multi-user.target

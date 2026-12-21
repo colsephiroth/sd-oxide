@@ -1,0 +1,7 @@
+[Unit]
+Description=bootkit daemon
+
+[Service]
+Type=dbus
+BusName=org.opensuse.bootkit
+ExecStart=/usr/sbin/bootkitd

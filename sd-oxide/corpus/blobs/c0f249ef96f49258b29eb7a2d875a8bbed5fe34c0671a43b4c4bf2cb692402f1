@@ -1,0 +1,10 @@
+[Unit]
+Description=Run	paccache-leave3.service weekly
+
+[Timer]
+OnCalendar=weekly
+AccuracySec=24h
+Persistent=yes
+
+[Install]
+WantedBy=multi-user.target

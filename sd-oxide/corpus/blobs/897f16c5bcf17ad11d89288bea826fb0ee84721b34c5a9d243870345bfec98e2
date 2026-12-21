@@ -1,0 +1,11 @@
+[Unit]
+Description=offlineimap timer
+
+[Timer]
+OnCalendar=*:0/3
+Persistent=true
+Unit=offlineimap.service
+
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,6 @@
+[Unit]
+Description=Google drive sync 
+After=network-online.target
+
+[Service]
+ExecStart=/usr/lib64/grive2/grive-sync.sh sync "%i"

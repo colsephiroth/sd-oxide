@@ -1,0 +1,25 @@
+[Unit]
+Description=rebuilderd-worker: build service
+
+[Service]
+# Depending on the build system, you may need to set this to root,
+# or configure sudo access
+User=rebuilderd-worker
+ExecStart=/usr/bin/rebuilderd-worker -n %i connect
+
+# Hardening - only very little can be restricted here,
+# because setting up sandboxes still requires high
+# privileges
+ProtectSystem=strict
+ReadWritePaths=/var/lib/rebuilderd-worker
+
+# Be respectful with resources
+CPUSchedulingPolicy=idle
+IOSchedulingClass=3
+
+# Restart configuration
+Restart=always
+RestartSec=0
+
+[Install]
+WantedBy=multi-user.target

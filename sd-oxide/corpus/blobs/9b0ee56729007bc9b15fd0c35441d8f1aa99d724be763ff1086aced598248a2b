@@ -1,0 +1,23 @@
+[Unit]
+Description=HA Web Konsole
+Wants=hawk-backend.service
+After=network.target hawk-backend.service
+PropagatesReloadTo=hawk-backend.service
+
+[Service]
+Type=simple
+User=hacluster
+Group=haclient
+WorkingDirectory=/usr/share/hawk
+Restart=always
+RestartSec=5
+Environment="HAWK_ENV=production"
+EnvironmentFile=-/etc/sysconfig/hawk
+
+# Run ExecStartPre with root-permissions
+PermissionsStartOnly=true
+ExecStartPre=/usr/share/hawk/bin/generate-ssl-cert
+ExecStart=/usr/sbin/hawk-apiserver -key ${HAWK_KEY} -cert ${HAWK_CERT} -port ${HAWK_PORT} -config /etc/hawk/server.json
+
+[Install]
+WantedBy=multi-user.target

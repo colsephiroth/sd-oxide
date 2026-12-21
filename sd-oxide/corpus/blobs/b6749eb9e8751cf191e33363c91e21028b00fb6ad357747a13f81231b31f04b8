@@ -1,0 +1,35 @@
+[Unit]
+Description=RailControl - Control and automate your model railway
+StartLimitInterval=15
+StartLimitBurst=4
+Documentation=file:///usr/share/doc/railcontrol/README.Debian
+Documentation=man:railcontrol.1
+Documentation=https://www.railcontrol.org/index.php/en/documentation-en
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# An absolute path to an SQLite database file does not work in railcontrol.conf.
+# Therefore we set $HOME and set the SQLite base filename without an absolute
+# path to work around that limitation.
+#WorkingDirectory=/var/lib/railcontrol
+ExecStart=/usr/bin/railcontrol --config=/etc/railcontrol.conf --logfile=/dev/null
+Type=exec
+User=_railcontrol
+Group=_railcontrol
+#Restart=on-failure
+Restart=always
+RestartSec=1
+TimeoutStopSec=2min
+CPUWeight=10000
+Nice=-20
+IOSchedulingClass=realtime
+IOSchedulingPriority=0
+
+# Hardening
+SystemCallArchitectures=native
+MemoryDenyWriteExecute=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

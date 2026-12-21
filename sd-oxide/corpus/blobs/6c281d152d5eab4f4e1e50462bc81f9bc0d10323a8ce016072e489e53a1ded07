@@ -1,0 +1,11 @@
+[Unit]
+Description=RPS-aware IRQ balancing daemon
+Conflicts=irq_balancer.service
+ConditionVirtualization=!container
+
+[Service]
+Type=forking
+ExecStart=/usr/sbin/irqd
+
+[Install]
+WantedBy=multi-user.target

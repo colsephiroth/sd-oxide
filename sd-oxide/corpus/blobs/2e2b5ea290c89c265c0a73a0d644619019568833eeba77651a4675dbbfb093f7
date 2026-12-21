@@ -1,0 +1,16 @@
+[Unit]
+Description=Bitten build slave
+After=network.target
+
+[Service]
+Type=simple
+User=bitten-slave
+EnvironmentFile=/etc/sysconfig/bitten-slave
+WorkingDirectory=/var/lib/bitten-slave
+ExecStart=/usr/bin/bitten-slave -f /etc/bitten-slave.conf --work-dir=/var/lib/bitten-slave $BITTEN_SLAVE_ARGS $BITTEN_SLAVE_URLS
+Restart=always
+# Do not restart if no URL is configured
+RestartPreventExitStatus=2
+
+[Install]
+WantedBy=multi-user.target

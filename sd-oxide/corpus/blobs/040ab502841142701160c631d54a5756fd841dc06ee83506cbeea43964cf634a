@@ -1,0 +1,8 @@
+[Unit]
+Description=leafnode: Expire old news articles
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=news
+ExecStart=/usr/sbin/texpire

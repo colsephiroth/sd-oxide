@@ -1,0 +1,6 @@
+[Unit]
+Description=NewsCache spool cleanup
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/newscacheclean

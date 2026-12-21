@@ -1,0 +1,21 @@
+[Unit]
+Description = Ganeti node daemon (noded)
+Documentation = man:ganeti-noded(8)
+After = ganeti-common.service
+Requires = ganeti-common.service
+PartOf = ganeti-node.target
+ConditionPathExists = /var/lib/ganeti/server.pem
+
+[Service]
+Type = simple
+User = root
+Group = root
+EnvironmentFile = -/etc/default/ganeti
+EnvironmentFile = -/var/lib/ganeti/ganeti-noded.onetime.conf
+ExecStart = /usr/sbin/ganeti-noded -f $NODED_ARGS $ONETIME_ARGS
+Restart = on-failure
+# Important: do not kill any KVM processes
+KillMode = process
+
+[Install]
+WantedBy = ganeti-node.target ganeti.target

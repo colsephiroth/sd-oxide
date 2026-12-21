@@ -1,0 +1,21 @@
+[Unit]
+Description=The Xen xenstore
+Requires=proc-xen.mount var-lib-xenstored.mount
+After=proc-xen.mount var-lib-xenstored.mount
+Before=libvirtd.service libvirt-guests.service
+RefuseManualStop=true
+ConditionPathExists=/proc/xen/capabilities
+
+[Service]
+Type=notify
+NotifyAccess=all
+RemainAfterExit=true
+Environment=XENSTORED=/usr/sbin/xenstored
+ExecStartPre=/bin/grep -q control_d /proc/xen/capabilities
+ExecStart=/etc/xen/scripts/launch-xenstore
+ExecStartPost=-/usr/libexec/xen/bin/xen-init-dom0
+
+[Install]
+WantedBy=multi-user.target
+Also=proc-xen.mount
+Also=var-lib-xenstored.mount

@@ -1,0 +1,40 @@
+# Example systemd configuration file for sydent. Copy to
+# /etc/systemd/system/matrix-sydent.service, update the paths if necessary,
+# then:
+#
+#    systemctl enable matrix-sydent
+#    systemctl start matrix-sydent
+
+[Unit]
+Description="Sydent Matrix Identity Server"
+Documentation="file:/usr/share/doc/matrix-sydent/README.rst"
+
+[Service]
+WorkingDirectory=/var/lib/matrix-sydent
+EnvironmentFile=/etc/default/matrix-sydent
+ExecStart=/usr/bin/python3 -m sydent.sydent
+RuntimeDirectory=matrix-sydent
+
+User=matrix-sydent
+Group=matrix-sydent
+Restart=always
+
+# sandboxing
+ConfigurationDirectory=matrix-sydent
+LockPersonality=yes
+LogsDirectory=matrix-sydent
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectSystem=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictRealtime=yes
+StateDirectory=matrix-sydent
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=default.target

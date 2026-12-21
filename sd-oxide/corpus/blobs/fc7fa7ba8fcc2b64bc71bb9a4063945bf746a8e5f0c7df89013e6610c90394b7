@@ -1,0 +1,30 @@
+[Unit]
+Description=libvirt network daemon
+Documentation=man:virtnetworkd(8)
+Documentation=https://libvirt.org/
+BindsTo=virtnetworkd.socket
+Wants=virtnetworkd-ro.socket
+Wants=virtnetworkd-admin.socket
+After=virtnetworkd.socket
+After=virtnetworkd-ro.socket
+After=virtnetworkd-admin.socket
+Conflicts=libvirtd.service
+After=libvirtd.service
+After=network.target
+After=dbus.service
+After=apparmor.service
+
+[Service]
+Type=notify-reload
+Environment=VIRTNETWORKD_ARGS="--timeout 120"
+EnvironmentFile=-/var/lib/sysconfig/virtnetworkd
+ExecStart=/nix/store/6ynyk760dav4w2c9g13jx5w6ripr5cs3-libvirt-12.8.0/sbin/virtnetworkd $VIRTNETWORKD_ARGS
+ExecReload=/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin/kill -HUP $MAINPID
+Restart=on-failure
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target
+Also=virtnetworkd.socket
+Also=virtnetworkd-ro.socket
+Also=virtnetworkd-admin.socket

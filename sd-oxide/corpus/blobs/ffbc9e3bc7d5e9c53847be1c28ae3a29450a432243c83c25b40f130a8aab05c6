@@ -1,0 +1,27 @@
+[Unit]
+Description=NetFlow Collector (fprobe)
+Documentation=man:fprobe(8)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=forking
+
+# fprobe daemon and options
+ExecStart=/usr/sbin/fprobe -i${INTERFACE} ${OTHER_ARGS} ${FLOW_COLLECTOR}
+
+# PID handling
+PIDFile=/run/fprobe.pid
+
+# Load /etc/default/fprobe if present
+EnvironmentFile=-/etc/default/fprobe
+
+# Restart behaviour similar to SysV restart
+Restart=on-failure
+
+# Minimal hardening, safe for legacy daemon
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,6 @@
+[Unit]
+Before=ayatana-indicator-session.service ayatana-indicator-display.service ayatana-indicator-messages.service ayatana-indicator-power.service ayatana-indicator-bluetooth.service ayatana-indicator-sound.service
+Description=Target representing the lifecycle of the Ayatana Indicators. Each indicator should be bound to it in its individual service file
+PartOf=graphical-session.target
+Wants=ayatana-indicator-session.service ayatana-indicator-display.service ayatana-indicator-messages.service ayatana-indicator-power.service ayatana-indicator-bluetooth.service ayatana-indicator-sound.service
+

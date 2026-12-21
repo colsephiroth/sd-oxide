@@ -1,0 +1,26 @@
+[Unit]
+Description=Video Disk Recorder
+Documentation=man:vdr(1)
+Documentation=file:///usr/share/doc/vdr/INSTALL
+After=sound.target
+# This can be removed if no plugins bind to IP other than 0.0.0.0 or 127.0.0.1
+After=network.target
+
+[Service]
+Type=notify
+User=vdr
+Group=video
+# /run/vdr only carries the next-timer handoff from vdr-shutdown.sh to
+# vdr-set-wakeup; systemd creates it at start and removes it at stop.
+RuntimeDirectory=vdr
+# '+' = runs as root: chowns channels.conf
+ExecStartPre=+/usr/lib64/vdr/bin/vdr-check-setup
+ExecStart=/usr/bin/runvdr
+# '+' = runs as root: rtcwake; '-' = a failure does not fail the stop job
+ExecStop=-+/usr/lib64/vdr/bin/vdr-set-wakeup
+WatchdogSec=60
+Restart=on-failure
+RestartPreventExitStatus=2
+
+[Install]
+WantedBy=multi-user.target

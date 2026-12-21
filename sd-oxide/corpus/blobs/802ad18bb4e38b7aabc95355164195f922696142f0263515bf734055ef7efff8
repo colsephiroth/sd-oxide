@@ -1,0 +1,11 @@
+[Unit]
+Description=Daemon which manages cryptographic hardware tokens for the openCryptoki package
+After=local-fs.target
+
+[Service]
+Type=forking
+PIDFile=/run/pkcsslotd.pid
+ExecStart=/usr/sbin/pkcsslotd
+
+[Install]
+WantedBy=multi-user.target

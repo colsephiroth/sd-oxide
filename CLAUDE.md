@@ -69,7 +69,8 @@ Run from `sd-oxide/`:
   when their oracle is named: `SD_ORACLE_EXTRACT`, `SD_ORACLE_ANALYZE` and
   `SD_ORACLE_SYSTEMCTL`, `SD_ORACLE_UNIT` (see the README). The typed
   settings test (`settings_differential`) needs the last three together,
-  and `SD_CORPUS` for its corpus half.
+  and for its corpus half the unit file corpus, `sd-oxide/corpus` unless
+  `SD_CORPUS` names another.
 - `cargo clippy --all-targets`: must be clean.
 - `tools/verus.sh`: checks the proofs in the `verus!` blocks, crate by
   crate: all of `sd-verified` (shared primitives; general helpers on bytes

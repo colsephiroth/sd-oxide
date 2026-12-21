@@ -1,0 +1,12 @@
+[Unit]
+Description=Tang Server socket
+Requires=tangd-update.service
+Requires=tangd-update.path
+After=tangd-update.service
+
+[Socket]
+ListenStream=80
+Accept=true
+
+[Install]
+WantedBy=multi-user.target

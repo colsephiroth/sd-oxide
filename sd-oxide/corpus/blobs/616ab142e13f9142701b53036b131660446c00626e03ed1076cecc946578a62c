@@ -1,0 +1,15 @@
+[Unit]
+Description=Open-FCoE initiator daemon
+Documentation=man:fcoemon(8)
+After=lldpad.service
+Before=network.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/fcoe/config
+ExecStartPre=/sbin/modprobe -qa $SUPPORTED_DRIVERS
+ExecStart=/usr/sbin/fcoemon --foreground --syslog $FCOEMON_OPTS
+
+[Install]
+WantedBy=multi-user.target
+Also=fcoemon.socket

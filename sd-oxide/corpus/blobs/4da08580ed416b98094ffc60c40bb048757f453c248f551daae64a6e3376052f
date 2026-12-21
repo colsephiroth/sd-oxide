@@ -1,0 +1,23 @@
+[Unit]
+Description=Fail2Ban Service
+Documentation=man:fail2ban(1)
+After=network.target iptables.service firewalld.service ip6tables.service ipset.service nftables.service
+PartOf=iptables.service firewalld.service ip6tables.service ipset.service nftables.service
+
+[Service]
+Type=simple
+Environment="PYTHONNOUSERSITE=1"
+RuntimeDirectory=fail2ban
+# prevents socket created by fail2ban.socket from being removed
+RuntimeDirectoryPreserve=yes
+StateDirectory=fail2ban
+ExecStart=/nix/store/2ar42m77f04b8rn478chra9ram9waykj-fail2ban-1.1.1/bin/fail2ban-server -xf start
+# if should be logged in systemd journal, use following line or set logtarget to sysout in fail2ban.local
+# ExecStart=/nix/store/2ar42m77f04b8rn478chra9ram9waykj-fail2ban-1.1.1/bin/fail2ban-server -xf --logtarget=sysout start
+ExecStop=/nix/store/2ar42m77f04b8rn478chra9ram9waykj-fail2ban-1.1.1/bin/fail2ban-client stop
+ExecReload=/nix/store/2ar42m77f04b8rn478chra9ram9waykj-fail2ban-1.1.1/bin/fail2ban-client reload
+Restart=on-failure
+RestartPreventExitStatus=0 255
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=PostgreSQL %i replication management and monitoring daemon
+ConditionPathExists=/etc/repmgr/%i/repmgr.conf
+After=network.target postgresql.service
+Documentation=https://www.repmgr.org/docs/current/index.html
+
+[Service]
+ExecStart=/usr/bin/repmgrd --config-file /etc/repmgr/%i/repmgr.conf
+User=postgres
+Group=postgres
+PIDFile=/run/repmgrd-%i.pid
+
+[Install]
+WantedBy=multi-user.target

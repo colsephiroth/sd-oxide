@@ -1,0 +1,8 @@
+[Unit]
+Description=Limba helper daemon
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.Limba
+User=root
+ExecStart=/usr/lib/x86_64-linux-gnu/limba/limba-daemon

@@ -1,0 +1,30 @@
+[Unit]
+Description=📮Playback Event Dispatcher for Beetbrainz
+Documentation=https://codeberg.org/gbcox/beetpost/
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/beetpost
+Restart=always
+RestartSec=5s
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=beetpost
+
+Environment="BEETPOST_LOG_LEVEL=info"
+
+Environment="MPRISPOST_ENABLE=true"
+Environment="MPRIS_ALLOWLIST=qmmp,elisa"
+Environment="BEETBRAINZ_URL_MPRIS=http://localhost:5000/mpris"
+
+Environment="MPDPOST_ENABLE=true"
+# Optional: monitor selected MPD partitions concurrently.
+# Environment="MPD_PARTITIONS=default,yuletide"
+Environment="MPD_PORT=6600"
+Environment="MPD_HOST=192.168.1.10"
+Environment="BEETBRAINZ_URL_MPD=http://localhost:5000/mpd"
+
+[Install]
+WantedBy=default.target

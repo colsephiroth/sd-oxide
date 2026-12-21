@@ -1,0 +1,10 @@
+[Unit]
+Description=Auxiliary vdsm service for running helper functions as root
+Requires=libvirtd.service
+
+[Service]
+Type=simple
+LimitCORE=infinity
+EnvironmentFile=-/etc/sysconfig/supervdsmd
+ExecStart=/usr/share/vdsm/daemonAdapter "/usr/share/vdsm/supervdsmServer" --sockfile "/var/run/vdsm/svdsm.sock"
+Restart=always

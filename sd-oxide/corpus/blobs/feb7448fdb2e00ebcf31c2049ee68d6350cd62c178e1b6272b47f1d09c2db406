@@ -1,0 +1,12 @@
+[Unit]
+Description=weblug - webhook Service
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/var/lib/empty
+ExecStart=/usr/bin/weblug /etc/weblug.yml
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

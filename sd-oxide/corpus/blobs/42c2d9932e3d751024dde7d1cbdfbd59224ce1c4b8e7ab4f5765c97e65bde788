@@ -1,0 +1,8 @@
+[Unit]
+Description=Lomiri URL dispatcher directory watcher
+
+[Path]
+PathChanged=%h/.config/lomiri-url-dispatcher/urls/
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,24 @@
+[Unit]
+Description=OpenRGB SDK Server
+After=network.target lm_sensors.service
+Documentation=man:openrgb(1)
+ConditionUser=!root
+
+[Service]
+ExecStart=/usr/bin/openrgb --server --config /etc/openrgb
+Restart=always
+RuntimeDirectory=openrgb
+WorkingDirectory=/run/openrgb
+
+ProtectSystem=strict
+ProtectHome=true
+
+PrivateDevices=false
+ProtectKernelTunables=false
+ProtectControlGroups=false
+
+ReadWritePaths=/etc/openrgb
+ReadWritePaths=/run/openrgb
+
+[Install]
+WantedBy=default.target

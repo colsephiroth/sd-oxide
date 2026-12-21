@@ -1,0 +1,51 @@
+[Unit]
+Description=PC/SC Smart Card Daemon
+Requires=pcscd.socket
+
+Documentation=man:pcscd(8)
+
+[Service]
+ExecStart=/nix/store/82mbaj9f9b1ncl35sab7pya6sfz41bcp-pcsclite-2.5.3/sbin/pcscd --foreground --auto-exit $PCSCD_ARGS
+ExecReload=/nix/store/82mbaj9f9b1ncl35sab7pya6sfz41bcp-pcsclite-2.5.3/sbin/pcscd --hotplug
+EnvironmentFile=-/etc/default/pcscd
+User=pcscd
+RuntimeDirectory=pcscd
+RuntimeDirectoryPreserve=yes
+PIDFile=/run/pcscd/pcscd.pid
+
+# Paths
+ProtectProc=invisible
+
+# Capabilities
+CapabilityBoundingSet=
+
+# Security
+NoNewPrivileges=yes
+
+# Process Properties
+UMask=0077
+
+# Sandboxing
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateUsers=full
+ProtectHostname=yes
+ProtectClock=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+
+# System Call Filtering
+SystemCallFilter=@system-service
+SystemCallFilter=~@resources @privileged
+SystemCallArchitectures=native
+
+[Install]
+Also=pcscd.socket

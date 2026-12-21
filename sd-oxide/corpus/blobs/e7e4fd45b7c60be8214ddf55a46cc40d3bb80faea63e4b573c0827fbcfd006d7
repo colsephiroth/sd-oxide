@@ -1,0 +1,8 @@
+[Unit]
+Description=debci update-worker timer
+
+[Timer]
+OnCalendar=daily
+
+[Install]
+WantedBy=timers.target

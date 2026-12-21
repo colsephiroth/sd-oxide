@@ -1,0 +1,10 @@
+[Unit]
+Description=RTags daemon
+
+Requires=rdm.socket
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/rtags-rdm --verbose --inactivity-timeout 300 --log-flush
+Nice=19
+CPUSchedulingPolicy=idle

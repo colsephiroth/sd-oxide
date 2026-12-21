@@ -1,0 +1,25 @@
+[Unit]
+Description=ProFTPd FTP server
+After=systemd-user-sessions.service network.target nss-lookup.target local-fs.target remote-fs.target
+
+[Service]
+# added automatically, for details please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+PrivateDevices=true
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+# end of automatic additions 
+Type=forking
+Environment=PROFTPD_OPTIONS=
+EnvironmentFile=-/etc/sysconfig/proftpd
+ExecStartPre=/usr/sbin/proftpd --configtest
+ExecStart=/usr/sbin/proftpd $PROFTPD_OPTIONS
+ExecReload=/bin/kill -HUP $MAINPID
+
+[Install]
+WantedBy=multi-user.target

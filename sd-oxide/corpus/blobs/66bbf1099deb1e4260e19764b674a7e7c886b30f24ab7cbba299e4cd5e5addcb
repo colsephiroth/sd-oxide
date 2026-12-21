@@ -1,0 +1,46 @@
+#
+# SPDX-FileCopyrightText: 2020-2026 EasyCoding Team and contributors
+#
+# SPDX-License-Identifier: MIT
+#
+
+[Unit]
+Description=Command-line tool to control the zswap kernel module options
+Documentation=man:zswap-cli(1) https://github.com/xvitaly/zswap-cli
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/zswap-cli --system
+ExecStop=/usr/bin/zswap-cli --enable N
+RemainAfterExit=yes
+
+# Hardening
+CapabilityBoundingSet=CAP_SYS_ADMIN
+IPAddressDeny=any
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=true
+PrivateDevices=yes
+PrivateNetwork=true
+PrivateTmp=yes
+PrivateUsers=yes
+ProcSubset=pid
+ProtectClock=yes
+ProtectControlGroups=true
+ProtectHome=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=yes
+ProtectProc=invisible
+ProtectSystem=strict
+RestrictAddressFamilies=none
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=auto-upgrade-tester-jenkins-slave: distributed job control
+After=network.target
+
+[Service]
+EnvironmentFile=/etc/default/auto-upgrade-tester-jenkins-slave
+ExecStart=/usr/bin/auto-upgrade-tester-jenkins-slave $OPTS $HUDSON_MASTER
+
+[Install]
+WantedBy=multi-user.target

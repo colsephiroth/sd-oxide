@@ -1,0 +1,11 @@
+[Unit]
+Description=TermySequence Per-User Local Socket
+Documentation=man:termy-server(1) https://termysequence.io/doc
+
+[Socket]
+ListenStream=%t/termy-server/sock
+SocketMode=0600
+DirectoryMode=0700
+
+[Install]
+WantedBy=sockets.target

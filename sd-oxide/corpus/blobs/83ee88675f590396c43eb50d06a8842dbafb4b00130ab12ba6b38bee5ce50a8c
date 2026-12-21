@@ -1,0 +1,19 @@
+[Unit]
+After=network.target local-fs.target remote-fs.target
+Description=motionEye Server
+X-Restart-Triggers=/nix/store/4pgk9jbvlyrr908f67a3shjpjrik0pwd-X-Restart-Triggers-motioneye
+
+[Service]
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/nix/store/7pnv9ki1bgxwxgr7smw03x5diiii3c26-which-2.25/bin:/nix/store/3i706jgfr8hi0hlc385k8awp600xzxv3-v4l-utils-1.32.0/bin:/nix/store/rqh0p31i6y1z50v5qnv1cplxzzbn1hhk-motion-4.7.1/bin:/nix/store/5snxwx7scf85ndba4lcxirg2idqpxw15-ffmpeg-headless-9.0.2-bin/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/7pnv9ki1bgxwxgr7smw03x5diiii3c26-which-2.25/sbin:/nix/store/3i706jgfr8hi0hlc385k8awp600xzxv3-v4l-utils-1.32.0/sbin:/nix/store/rqh0p31i6y1z50v5qnv1cplxzzbn1hhk-motion-4.7.1/sbin:/nix/store/5snxwx7scf85ndba4lcxirg2idqpxw15-ffmpeg-headless-9.0.2-bin/sbin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+ExecStart=/nix/store/j1fck3722jjh257815r3k3mzv1fwdfdm-motioneye-0.44.0/bin/meyectl startserver -c /etc/motioneye/motioneye.conf
+Group=motioneye
+LogsDirectory=motioneye
+Restart=on-abort
+RuntimeDirectory=motioneye
+StateDirectory=motioneye
+User=motioneye
+
+[Install]
+WantedBy=multi-user.target

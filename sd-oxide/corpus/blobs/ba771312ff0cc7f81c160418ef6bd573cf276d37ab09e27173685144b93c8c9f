@@ -1,0 +1,10 @@
+# Debian Edu Router Plugin: Content filter
+# See squid_d-e-r_acl_watcher.service
+
+[Path]
+# Do not listen to write operations but rather on close-after-write operations.
+# Trigger squid_d-e-r_acl_watcher.service then.
+PathChanged=/var/lib/debian-edu-router/filterlists.d/
+
+[Install]
+WantedBy=multi-user.target

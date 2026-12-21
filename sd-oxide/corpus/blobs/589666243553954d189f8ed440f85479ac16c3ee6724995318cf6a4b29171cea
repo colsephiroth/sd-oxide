@@ -1,0 +1,11 @@
+[Unit]
+Description=PC/SC Smart Card Daemon
+Requires=pcscd.socket
+Documentation=man:pcscd(8)
+
+[Service]
+ExecStart=/usr/bin/pcscd --foreground --auto-exit
+ExecReload=/usr/bin/pcscd --hotplug
+
+[Install]
+Also=pcscd.socket

@@ -1,0 +1,18 @@
+[Unit]
+Description=localkdc PAM authentication (per-connection instance)
+Requires=localkdc-pam-auth.socket
+
+[Service]
+Environment=LC_ALL=C.UTF-8
+# RADIUS_SECRET must match the secret in kdc.conf's [otp] section.
+# lkdcctl setup writes this file; override with a drop-in if needed.
+EnvironmentFile=/etc/localkdc/radius.env
+# Empty socket path ("") triggers stdin/stdout mode: the binary handles
+# exactly one RADIUS packet and exits.  Systemd (Accept=yes) has already
+# accepted the connection and wired it to stdin/stdout.
+ExecStart=/usr/libexec/localkdc/localkdc-pam-auth "" ${RADIUS_SECRET} --pam localkdc-otp
+# The process holds plaintext passwords. Keep them out of core files.
+LimitCORE=0
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal

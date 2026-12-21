@@ -1,0 +1,13 @@
+[Unit]
+Description=Gromox event service
+Documentation=man:event(8gx)
+
+[Service]
+Type=simple
+Restart=on-failure
+User=gromox
+ExecStart=/usr/libexec/gromox/event
+ProtectSystem=yes
+
+[Install]
+WantedBy=multi-user.target

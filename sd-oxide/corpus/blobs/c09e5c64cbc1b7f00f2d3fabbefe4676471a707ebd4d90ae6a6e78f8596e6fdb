@@ -1,0 +1,20 @@
+[Unit]
+Description=Forgejo Runner
+Documentation=https://forgejo.org/docs/latest/admin/actions/
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/forgejo-runner daemon -c /etc/forgejo-runner/config.yml
+ExecReload=/bin/kill -s HUP $MAINPID
+EnvironmentFile=-/etc/sysconfig/forgejo-runner
+
+# This user and working directory must already exist
+User=forgejo-runner
+WorkingDirectory=/var/lib/forgejo-runner
+Restart=on-failure
+# allow configured shutdown_timeout to be effective, rather than overridden by systemd
+TimeoutStopSec=infinity
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

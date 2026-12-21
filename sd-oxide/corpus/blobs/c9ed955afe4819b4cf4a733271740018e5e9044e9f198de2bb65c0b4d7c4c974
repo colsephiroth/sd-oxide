@@ -1,0 +1,9 @@
+[Unit]
+Description=Check PMIE instances are running
+Documentation=man:pmie_check(1)
+ConditionPathExists=!/etc/cron.d/pcp-pmie
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/pcp/bin/pmie_check -C
+User=pcp

@@ -1,0 +1,14 @@
+[Unit]
+Description=Load ocfs2 Modules
+Requires=o2cb.service
+After=o2cb.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/etc/init.d/ocfs2 start
+ExecStop=/etc/init.d/ocfs2 stop
+ExecReload=/etc/init.d/ocfs2 restart
+
+[Install]
+WantedBy=multi-user.target

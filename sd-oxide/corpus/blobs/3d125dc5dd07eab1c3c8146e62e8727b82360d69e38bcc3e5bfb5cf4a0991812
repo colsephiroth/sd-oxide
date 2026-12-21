@@ -1,0 +1,11 @@
+[Unit]
+Description=rasplit daemon
+Documentation=man:rasplit(8)
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/rasplit
+
+[Install]
+WantedBy=multi-user.target
+

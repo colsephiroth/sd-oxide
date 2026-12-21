@@ -1,0 +1,19 @@
+[Unit]
+Description=SYMPA mailing list manager
+Wants=sympa-bulk.service sympa-archived.service sympa-bounced.service sympa-task_manager.service
+
+[Service]
+User=sympa
+Group=sympa
+
+PermissionsStartOnly=true
+ExecStartPre=-/bin/mkdir -p /run/sympa
+ExecStartPre=-/bin/chown -R sympa:sympa /run/sympa
+
+Type=forking
+ExecStart=/usr/lib/sympa/bin/sympa.pl
+PIDFile=/run/sympa/sympa.pid
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

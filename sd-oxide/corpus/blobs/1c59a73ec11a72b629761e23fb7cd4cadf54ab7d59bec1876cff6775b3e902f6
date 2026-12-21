@@ -1,0 +1,17 @@
+[Unit]
+Description=Timekpr-nExT daemon service
+Documentation=file:/etc/timekpr/timekpr.conf
+After=multi-user.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/nix/store/03iyp4xq65yp27hzr3bwsfvpf55a1xhr-timekpr-0.5.10/lib/python3.14/site-packages/timekpr/
+ExecStart=/nix/store/03iyp4xq65yp27hzr3bwsfvpf55a1xhr-timekpr-0.5.10/bin/timekprd
+StandardOutput=journal
+StandardError=journal
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

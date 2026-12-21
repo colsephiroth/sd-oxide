@@ -1,0 +1,13 @@
+[Unit]
+Description=Edubuntu management web interface
+Requires=network.target
+After=network.target
+ConditionPathExists=/etc/edubuntu-server/manager.cfg
+
+[Service]
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=edubuntu-server-manager
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,17 @@
+[Unit]
+Description=bluemon, bluemon
+Documentation=man:bluemon(1)
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/default/bluemon
+EnvironmentFile=-/etc/bluemon/bluemon.config
+EnvironmentFile=-/etc/bluemon.config
+Environment=DAEMON=/usr/sbin/bluemon
+ExecStart=-/bin/sh -c 'if [ "$BLUEMON_ENABLE" = "yes" ]; then BTIDS=""; for i in $BLUETOOTHID; do BTIDS="$BTIDS -b $i"; done; $DAEMON -t $THRESHOLD $BTIDS -i $VERBOSE $DISCONNECTHACK $QUALITY; else echo "disabled in /etc/default/bluemon"; exit 0; fi;'
+Restart=on-failure
+SyslogFacility=bluemon
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

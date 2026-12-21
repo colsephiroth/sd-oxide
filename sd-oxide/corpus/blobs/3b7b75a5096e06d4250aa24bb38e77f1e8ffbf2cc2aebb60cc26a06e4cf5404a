@@ -1,0 +1,17 @@
+[Unit]
+Description=xrdp session manager
+Documentation=man:xrdp-sesman(8) man:sesman.ini(5)
+Wants=network-online.target nss-lookup.target nss-user-lookup.target
+After=network-online.target nss-lookup.target nss-user-lookup.target
+StopWhenUnneeded=true
+BindsTo=xrdp.service
+
+[Service]
+Type=exec
+EnvironmentFile=-/etc/sysconfig/xrdp
+EnvironmentFile=-/etc/default/xrdp
+ExecStart=/usr/bin/xrdp-sesman $SESMAN_OPTIONS --nodaemon
+ExecReload=kill -HUP $MAINPID
+
+[Install]
+WantedBy=multi-user.target

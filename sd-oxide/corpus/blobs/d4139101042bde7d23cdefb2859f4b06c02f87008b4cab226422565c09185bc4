@@ -1,0 +1,9 @@
+[Unit]
+Description=Stud
+
+[Service]
+Type=forking
+ExecStart=/usr/sbin/stud --config=/etc/stud/stud.cfg
+
+[Install]
+WantedBy=multi-user.target

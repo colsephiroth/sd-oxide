@@ -1,0 +1,15 @@
+[Unit]
+Description=libvirt proxy daemon socket
+Conflicts=libvirtd.socket
+After=libvirtd.socket
+
+[Socket]
+ListenStream=/run/libvirt/libvirt-sock
+Service=virtproxyd.service
+SocketMode=0666
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+Also=virtproxyd-ro.socket
+Also=virtproxyd-admin.socket

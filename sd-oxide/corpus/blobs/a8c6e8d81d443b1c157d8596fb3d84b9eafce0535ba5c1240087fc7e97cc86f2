@@ -1,0 +1,11 @@
+[Unit]
+Description=Mod Gearman worker
+
+[Service]
+User=nagios
+Restart=always
+ExecStart=/usr/sbin/mod_gearman_worker --config=/etc/mod-gearman/worker.conf
+StandardOutput=syslog
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,9 @@
+[Unit]
+Before=virtsecretd.service
+Before=libvirtd.service
+ConditionPathExists=!/var/lib/libvirt/secrets/secrets-encryption-key
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/nix/store/yjpygrp6kdz99n6zc8wyy5wfcfm8szd3-virt-secret-init-encryption-sh/bin/virt-secret-init-encryption-sh -c 'dd if=/dev/random status=none bs=32 count=1 | systemd-creds encrypt --name=secrets-encryption-key - /var/lib/libvirt/secrets/secrets-encryption-key'

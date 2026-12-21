@@ -1,0 +1,13 @@
+[Unit]
+Description=Fishpoll's Daemon that runs scripts when triggered from the network
+After=syslog.target network.target
+
+[Service]
+Type=forking
+EnvironmentFile=/etc/sysconfig/fishpolld
+PIDFile=/var/run/fishpolld.pid
+ExecStart=/usr/sbin/fishpolld $OPTIONS
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

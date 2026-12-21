@@ -1,0 +1,12 @@
+[Unit]
+Description=Radicale uWSGI socket
+Documentation=man:uwsgi(1) file:/usr/share/doc/uwsgi/README.Debian
+
+[Socket]
+ListenStream=/run/uwsgi/radicale.sock
+SocketUser=www-data
+SocketGroup=www-data
+SocketMode=0660
+
+[Install]
+WantedBy=sockets.target

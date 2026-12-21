@@ -1,0 +1,10 @@
+[Unit]
+Description=Run fetch-crl every 6 hours
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=6h
+RandomizedDelaySec=6min
+
+[Install]
+WantedBy=timers.target

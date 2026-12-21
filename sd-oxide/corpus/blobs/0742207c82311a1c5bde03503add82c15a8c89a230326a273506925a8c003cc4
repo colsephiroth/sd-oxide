@@ -1,0 +1,24 @@
+[Unit]
+Description=Hybrid Open Proxy Monitor
+Documentation=file:/etc/hopm/reference.conf
+After=network.target
+
+[Service]
+Type=forking
+User=irc
+Group=irc
+RuntimeDirectory=hopm
+PIDFile=/run/hopm/hopm.pid
+ExecStart=/usr/bin/hopm
+ExecReload=/usr/bin/kill -HUP $MAINPID
+Restart=on-failure
+
+ProtectSystem=yes
+ProtectHome=yes
+PrivateUsers=yes
+PrivateTmp=yes
+RestrictSUIDSGID=yes
+ProtectHostname=yes
+
+[Install]
+WantedBy=multi-user.target

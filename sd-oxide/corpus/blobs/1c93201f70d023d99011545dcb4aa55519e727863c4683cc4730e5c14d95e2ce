@@ -1,0 +1,2 @@
+[Service]
+CapabilityBoundingSet=CAP_LINUX_IMMUTABLE CAP_SYS_CHROOT

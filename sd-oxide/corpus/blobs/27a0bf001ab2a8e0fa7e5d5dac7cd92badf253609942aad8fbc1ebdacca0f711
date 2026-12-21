@@ -1,0 +1,15 @@
+[Unit]
+Description=System monitoring daemon
+Documentation=man:mon(8)
+After=network.target
+
+[Service]
+User=mon
+ExecStart=/usr/sbin/mon
+IgnoreSIGPIPE=false
+KillMode=process
+RestartSec=2
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

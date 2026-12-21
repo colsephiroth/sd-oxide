@@ -1,0 +1,9 @@
+[Unit]
+Description=Control monitor parameters, like brightness, contrast, and other...
+Documentation=man:ddccontrol(1)
+
+[Service]
+Type=dbus
+BusName=ddccontrol.DDCControl
+ExecStart=/usr/libexec/ddccontrol/ddccontrol_service
+User=root

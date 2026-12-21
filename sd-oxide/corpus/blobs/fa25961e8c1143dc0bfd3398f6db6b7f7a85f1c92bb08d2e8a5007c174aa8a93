@@ -1,0 +1,33 @@
+[Unit]
+Description=Daemon to access passwd, shadow and for authentication
+Documentation=man:pwaccessd(8)
+
+[Service]
+Type=notify
+Environment="PWACCESSD_OPTS="
+EnvironmentFile=-/etc/default/account-utils
+ExecStart=/nix/store/fxmri5sl6rnizv03pz6vkc74kl8frh52-account-utils-1.4.0/libexec/pwaccessd -s $PWACCESSD_OPTS
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProcSubset=pid
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProtectSystem=strict
+ReadWritePaths=/run/account /etc
+RestrictNamespaces=yes
+RestrictRealtime=true
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+# This don't work with NIS, LDAP, ...
+#IPAddressDeny=any
+#PrivateNetwork=yes
+#RestrictAddressFamilies=AF_UNIX

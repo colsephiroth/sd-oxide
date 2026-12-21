@@ -1,0 +1,15 @@
+#  SPDX-License-Identifier: LGPL-2.1-or-later
+#
+#  This file is part of bluechi-agent.
+#
+[Unit]
+Description=BlueChi proxy service
+Documentation=man:bluechi-proxy(1)
+StopWhenUnneeded=yes
+
+[Service]
+ExecStart=/usr/libexec/bluechi-proxy --user create %i.service
+ExecStop=/usr/libexec/bluechi-proxy --user remove %i.service
+RemainAfterExit=yes
+Type=oneshot
+KillMode=mixed

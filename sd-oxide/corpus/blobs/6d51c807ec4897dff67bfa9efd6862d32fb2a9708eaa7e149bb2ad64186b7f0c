@@ -1,0 +1,10 @@
+[Unit]
+ConditionPathExists=!/var/lib/GeoIP
+
+[Timer]
+OnActiveSec=0
+Unit=geoipupdate.service
+
+
+[Install]
+WantedBy=timers.target

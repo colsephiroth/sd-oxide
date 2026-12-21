@@ -1,0 +1,17 @@
+[Unit]
+Description=yggdrasil user service
+Documentation=https://github.com/RedHatInsights/yggdrasil
+
+[Service]
+Type=dbus
+BusName=com.redhat.Yggdrasil1
+NotifyAccess=main
+WatchdogSec=300
+ExecStart=/usr/bin/yggd
+PrivateTmp=true
+StateDirectory=yggdrasil
+ConfigurationDirectory=yggdrasil
+CacheDirectory=yggdrasil
+
+[Install]
+WantedBy=default.target

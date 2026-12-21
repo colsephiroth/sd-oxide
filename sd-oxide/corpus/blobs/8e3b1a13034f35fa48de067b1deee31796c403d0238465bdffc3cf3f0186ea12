@@ -1,0 +1,7 @@
+[Unit]
+Description=personal information management synchronization service
+
+[Service]
+Type=dbus
+BusName=org.syncevolution
+ExecStart=/usr/lib/x86_64-linux-gnu/syncevolution/syncevo-dbus-server 

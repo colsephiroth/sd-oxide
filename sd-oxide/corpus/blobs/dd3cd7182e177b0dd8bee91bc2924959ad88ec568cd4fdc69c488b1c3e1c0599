@@ -1,0 +1,8 @@
+[Unit]
+Description=Vtun Activation Socket
+
+[Socket]
+ListenStream=5000
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=Indicator Transfer Backend
+PartOf=graphical-session.target
+PartOf=lomiri-indicators.target
+
+[Service]
+ExecStart=/usr/libexec/indicator-transfer/indicator-transfer-service
+Restart=on-failure
+
+[Install]
+WantedBy=lomiri-indicators.target

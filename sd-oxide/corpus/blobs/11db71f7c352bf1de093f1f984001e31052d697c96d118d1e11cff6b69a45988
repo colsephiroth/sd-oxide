@@ -1,0 +1,15 @@
+[Unit]
+Description=libvirt VirtualBox daemon socket
+Conflicts=libvirtd.socket
+After=libvirtd.socket
+
+[Socket]
+ListenStream=/run/libvirt/virtvboxd-sock
+Service=virtvboxd.service
+SocketMode=0666
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+Also=virtvboxd-ro.socket
+Also=virtvboxd-admin.socket

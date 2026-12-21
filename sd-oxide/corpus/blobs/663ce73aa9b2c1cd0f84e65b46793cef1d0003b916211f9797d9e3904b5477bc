@@ -1,0 +1,9 @@
+[Unit]
+Description=WINGs display manager
+Documentation=man:wdm(1x)
+Conflicts=getty@tty7.service
+After=systemd-user-sessions.service getty@tty7.service plymouth-quit.service
+
+[Service]
+ExecStartPre=/bin/sh -c 'if grep -qs '^auto-update-wmlist' /etc/X11/wdm/wdm.options; then update_wdm_wmlist; fi'
+ExecStart=/usr/bin/wdm -nodaemon

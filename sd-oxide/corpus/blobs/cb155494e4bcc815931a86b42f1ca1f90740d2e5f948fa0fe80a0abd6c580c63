@@ -1,0 +1,14 @@
+[Unit]
+Description=saned incoming socket
+
+[Socket]
+Accept=true
+BindIPv6Only=ipv6-only
+MaxConnections=64
+
+ListenStream=0.0.0.0:6566
+ListenStream=[::]:6566
+
+
+[Install]
+WantedBy=sockets.target

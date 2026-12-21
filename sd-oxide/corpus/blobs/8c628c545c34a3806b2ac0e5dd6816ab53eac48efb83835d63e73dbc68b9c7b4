@@ -1,0 +1,16 @@
+[Unit]
+Description=Gross policy server
+After=network.target
+Wants=network.target
+
+[Service]
+Type=forking
+User=gross
+Group=gross
+PIDFile=/run/gross/gross.pid
+ExecStartPre=/usr/bin/install -d -o gross -g gross -m 755 /run/gross
+ExecStart=/usr/sbin/grossd -p /run/gross/gross.pid
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

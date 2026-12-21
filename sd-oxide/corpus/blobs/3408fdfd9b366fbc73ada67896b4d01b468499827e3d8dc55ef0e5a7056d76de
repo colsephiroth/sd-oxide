@@ -1,0 +1,14 @@
+[Unit]
+Description="Chrome Remote Desktop host daemon"
+
+[Service]
+User=%i
+Environment=HOME=%h
+ExecStart=/usr/lib64/chrome-remote-desktop/chrome-remote-desktop --start --foreground
+ExecStop=/usr/lib64/chrome-remote-desktop/chrome-remote-desktop --stop
+ExecReload=/usr/lib64/chrome-remote-desktop/chrome-remote-desktop --reload
+Restart=always
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

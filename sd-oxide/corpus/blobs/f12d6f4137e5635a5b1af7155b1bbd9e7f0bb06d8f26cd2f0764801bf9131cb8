@@ -1,0 +1,23 @@
+[Unit]
+Description=The PHP 8.6 FastCGI Process Manager
+Documentation=man:php-fpm8.6(8)
+After=network.target
+
+[Service]
+Type=notify
+ExecStart=/usr/sbin/php-fpm8.6 --nodaemonize --fpm-config /etc/php/8.6/fpm/php-fpm.conf
+ExecStartPost=-+/usr/lib/php/php-fpm-socket-helper install /run/php/php-fpm.sock /etc/php/8.6/fpm/pool.d/www.conf 86
+ExecStopPost=-+/usr/lib/php/php-fpm-socket-helper remove /run/php/php-fpm.sock /etc/php/8.6/fpm/pool.d/www.conf 86
+ExecReload=/bin/kill -USR2 $MAINPID
+Restart=on-failure
+ProtectSystem=full
+PrivateDevices=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX
+RestrictNamespaces=true
+
+[Install]
+WantedBy=multi-user.target

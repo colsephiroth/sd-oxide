@@ -1,0 +1,8 @@
+[Unit]
+Description=Charybdis Inter Relay Chat server
+[Service]
+ExecStart=/usr/lib/charybdis/ircd -foreground
+User=charybdis
+Group=charybdis
+[Install]
+WantedBy=multi-user.target

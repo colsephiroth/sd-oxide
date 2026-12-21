@@ -1,0 +1,3 @@
+[Unit]
+After=lprint-conf-upgrade.service
+Wants=lprint-conf-upgrade.service

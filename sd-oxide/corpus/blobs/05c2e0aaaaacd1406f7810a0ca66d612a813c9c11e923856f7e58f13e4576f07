@@ -1,0 +1,30 @@
+[Unit]
+Description=Gerbera Media Server with SQLite3 and MySQL and PostgreSQL
+After=postgresql.service mysql.target network.target network-online.target
+Wants=network-online.target
+
+[Service]
+# added automatically, for details please see
+# https://en.opensuse.org/openSUSE:Security_Features#Systemd_hardening_effort
+ProtectSystem=full
+ProtectHome=true
+PrivateDevices=true
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictRealtime=true
+ReadWritePaths=/usr/share/gerbera/ /etc/gerbera/ /var/log/gerbera
+# end of automatic additions 
+Type=simple
+NotifyAccess=all
+User=gerbera
+Group=gerbera
+ExecStart=/usr/bin/gerbera -c /etc/gerbera/config.xml --syslog
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

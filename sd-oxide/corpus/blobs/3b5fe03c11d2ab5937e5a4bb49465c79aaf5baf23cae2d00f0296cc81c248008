@@ -1,0 +1,22 @@
+[Unit]
+Description=OpenStack Neutron Macvtap L2 agent
+After=mysql.service postgresql.service rabbitmq-server.service keystone.service 
+
+
+
+[Service]
+User=neutron
+Group=neutron
+Type=simple
+WorkingDirectory=~
+RuntimeDirectory=neutron lock/neutron
+CacheDirectory=neutron
+ExecStart=/etc/init.d/neutron-macvtap-agent systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+
+[Install]
+WantedBy=multi-user.target
+

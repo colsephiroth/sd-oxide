@@ -1,0 +1,11 @@
+[Unit]
+Description=ReplaySorcery KMS service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/replay-sorcery kms-service
+TimeoutStopSec=60
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

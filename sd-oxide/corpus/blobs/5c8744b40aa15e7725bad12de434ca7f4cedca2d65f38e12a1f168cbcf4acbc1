@@ -1,0 +1,20 @@
+[Unit]
+Description=Lightweight headless Squeezebox emulator
+Documentation=man:squeezelite(1)
+After=network.target remote-fs.target
+Requires=network.target remote-fs.target
+
+[Service]
+Type=simple
+
+EnvironmentFile=-/etc/default/squeezelite
+
+# Intentionally launch in the foreground without -z
+ExecStart=/bin/sh -c '[ -r /etc/default/squeezelite ] && . /etc/default/squeezelite; \
+  CMD="/usr/bin/squeezelite ${SL_NAME:+-n $SL_NAME} ${SL_SOUNDCARD:+-o $SL_SOUNDCARD} ${SB_SERVER_IP:+-s $SB_SERVER_IP} $SB_EXTRA_ARGS"; \
+  echo "Starting squeezelite: $CMD"; \
+  exec $CMD'
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

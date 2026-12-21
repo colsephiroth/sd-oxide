@@ -1,0 +1,14 @@
+[Unit]
+Description=Poll log processing
+Documentation=man:pmlogger_daily(1)
+ConditionPathExists=!/etc/cron.d/pcp-pmlogger
+
+[Service]
+Type=oneshot
+KillMode=none
+Environment="PMLOGGER_DAILY_POLL_PARAMS=-p"
+EnvironmentFile=-/etc/default/pmlogger_timers
+ExecStart=/usr/lib/pcp/bin/pmlogger_daily $PMLOGGER_DAILY_POLL_PARAMS
+WorkingDirectory=/var/lib/pcp
+Group=pcp
+User=pcp

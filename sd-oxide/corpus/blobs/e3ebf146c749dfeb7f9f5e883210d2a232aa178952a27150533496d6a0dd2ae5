@@ -1,0 +1,10 @@
+[Unit]
+Description=hourly logwatch dmeventd run
+Documentation=man:logwatch(8) man:logwatch.conf(5)
+
+[Timer]
+OnCalendar=*-*-* *:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,13 @@
+[Unit]
+Description=Netfoil DNS proxy socket
+
+[Socket]
+ListenDatagram=127.0.0.1:53
+ListenStream=127.0.0.1:53
+Service=netfoil.service
+
+
+
+
+[Install]
+WantedBy=sockets.target

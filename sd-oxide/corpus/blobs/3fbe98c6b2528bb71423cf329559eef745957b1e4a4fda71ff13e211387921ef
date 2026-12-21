@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+# SPDX-FileCopyrightText: 2025 Thomas Duckworth <tduck@filotimoproject.org>
+
+[Unit]
+Description=Dynamic Hibernation Error Notifier
+After=graphical-session.target dbus.service dynamic-hibernate-prepare.service
+Wants=dynamic-hibernate-prepare.service
+Requires=dbus.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/dynamic-hibernate-notifier
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

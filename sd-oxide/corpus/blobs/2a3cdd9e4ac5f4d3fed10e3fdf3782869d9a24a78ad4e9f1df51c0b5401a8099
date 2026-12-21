@@ -1,0 +1,10 @@
+[Unit]
+Description=DualShock 4 Battery Monitor Tray Icon
+After=network.target bluetooth.target
+
+[Service]
+ExecStart=/usr/bin/ds4-battery-monitor
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,16 @@
+[Unit]
+After=hydra-init.service
+Requires=hydra-init.service
+
+[Service]
+Environment="HYDRA_CONFIG=/var/lib/hydra/hydra.conf"
+Environment="HYDRA_DATA=/var/lib/hydra"
+Environment="HYDRA_DATABASE_URL=postgres://hydra@%%2Frun%%2Fpostgresql:5432/hydra?application_name=hydra-update-gc-roots"
+Environment="HYDRA_PROGRAM_SENDMAIL=/run/wrappers/bin/sendmail"
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="NIX_REMOTE=daemon"
+Environment="PGPASSFILE=/var/lib/hydra/pgpass"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+ExecStart=@/nix/store/azfgl0vk7mnz9gx6wynbb30xrh7fc6v1-hydra-env/bin/hydra-update-gc-roots hydra-update-gc-roots
+Slice=system-hydra.slice
+User=hydra

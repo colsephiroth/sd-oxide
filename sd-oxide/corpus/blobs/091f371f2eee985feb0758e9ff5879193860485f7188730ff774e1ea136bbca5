@@ -1,0 +1,9 @@
+[Unit]
+Description=Moodle cron timer
+
+[Timer]
+OnCalendar=minutely
+
+
+[Install]
+WantedBy=timers.target

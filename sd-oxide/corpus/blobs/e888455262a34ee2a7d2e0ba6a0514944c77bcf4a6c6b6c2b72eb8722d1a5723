@@ -1,0 +1,33 @@
+[Unit]
+Description=Diaspora Sidekiq worker
+Documentation=https://wiki.debian.org/Diaspora
+PartOf=diaspora.service
+Requires=redis-server.service
+Wants=postgresql.service
+After=network.target redis-server.service postgresql.service
+
+[Service]
+Type=exec
+User=diaspora
+WorkingDirectory=/usr/share/diaspora
+Environment=RAILS_ENV=production
+EnvironmentFile=-/etc/diaspora/diaspora.conf
+SyslogIdentifier=diaspora-sidekiq
+ExecStart=/usr/bin/bundle exec sidekiq
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=300
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native

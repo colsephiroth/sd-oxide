@@ -1,0 +1,14 @@
+[Unit]
+Description=Greenbone Security Assistant
+After=network.target
+
+[Service]
+Type=forking
+EnvironmentFile=-/usr/etc/default/gsad
+ExecStart=/usr/bin/gsad --listen $GSA_ADDRESS --port $GSA_PORT
+Restart=always
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target
+Alias=greenbone-security-assistant.service

@@ -1,0 +1,13 @@
+[Unit]
+Description=Performance Metrics Archive Logger
+Documentation=man:pmlogger(1)
+After=network-online.target pmcd.service
+
+[Service]
+Type=oneshot
+ExecStart=/etc/init.d/pmlogger start
+ExecStop=/etc/init.d/pmlogger stop
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

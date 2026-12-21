@@ -1,0 +1,16 @@
+[Unit]
+Description=Local network file caching management daemon
+Before=remote-fs.target
+Before=autofs.service
+
+[Service]
+Restart=no
+IgnoreSIGPIPE=no
+KillMode=process
+RemainAfterExit=yes
+RuntimeDirectory=cachefilesd
+ExecStartPre=-/sbin/modprobe -qab cachefiles
+ExecStart=/usr/sbin/cachefilesd -s -n
+
+[Install]
+WantedBy=multi-user.target

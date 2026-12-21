@@ -1,0 +1,29 @@
+[Unit]
+Description=libvirt nodedev daemon
+Documentation=man:virtnodedevd(8)
+Documentation=https://libvirt.org/
+BindsTo=virtnodedevd.socket
+Wants=virtnodedevd-ro.socket
+Wants=virtnodedevd-admin.socket
+After=virtnodedevd.socket
+After=virtnodedevd-ro.socket
+After=virtnodedevd-admin.socket
+Conflicts=libvirtd.service
+After=libvirtd.service
+After=network.target
+After=dbus.service
+After=apparmor.service
+
+[Service]
+Type=notify-reload
+Environment=VIRTNODEDEVD_ARGS="--timeout 120"
+EnvironmentFile=-/var/lib/sysconfig/virtnodedevd
+ExecStart=/nix/store/6ynyk760dav4w2c9g13jx5w6ripr5cs3-libvirt-12.8.0/sbin/virtnodedevd $VIRTNODEDEVD_ARGS
+ExecReload=/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin/kill -HUP $MAINPID
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+Also=virtnodedevd.socket
+Also=virtnodedevd-ro.socket
+Also=virtnodedevd-admin.socket

@@ -1,0 +1,6 @@
+[Unit]
+Before=ayatana-indicator-session.service lomiri-indicator-datetime.service ayatana-indicator-display.service ayatana-indicator-messages.service ayatana-indicator-power.service ayatana-indicator-bluetooth.service ayatana-indicator-sound.service lomiri-indicator-telephony-service.service lomiri-indicator-network.service
+Description=Target representing the lifecycle of the Ayatana/Lomiri Indicators that shall be run in Lomiri. Each indicator should be bound to it in its individual service file
+PartOf=graphical-session.target
+Wants=ayatana-indicator-session.service lomiri-indicator-datetime.service ayatana-indicator-display.service ayatana-indicator-messages.service ayatana-indicator-power.service ayatana-indicator-bluetooth.service ayatana-indicator-sound.service lomiri-indicator-telephony-service.service lomiri-indicator-network.service
+

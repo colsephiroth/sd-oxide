@@ -1,0 +1,17 @@
+[Unit]
+Description=IPA key daemon
+
+[Service]
+Environment=LC_ALL=C.UTF-8
+EnvironmentFile=/etc/sysconfig/ipa-dnskeysyncd
+ExecStartPre=/bin/sh -c '/bin/sed -e "s,@DNSSEC_TOKENS_DIR@,${DNSSEC_TOKENS_DIR},g;s,@DNSSEC_SOFTHSM_PIN@,${DNSSEC_SOFTHSM_PIN},g" /usr/share/ipa/ipa-dnssec.conf | /usr/bin/systemd-tmpfiles --create -'
+ExecStart=/usr/libexec/ipa/ipa-dnskeysyncd
+User=ods
+Group=named
+SupplementaryGroups=ods
+PrivateTmp=yes
+Restart=on-failure
+RestartSec=60s
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,18 @@
+[Unit]
+Description=OpenNebula Cloud Controller Daemon
+Documentation=man:oned
+After=network.target
+After=remote-fs.target
+After=mysql.service
+Before=opennebula-scheduler.service
+BindTo=opennebula-scheduler.service
+
+[Service]
+Type=simple
+Group=oneadmin
+User=oneadmin
+ExecStart=/usr/bin/oned -f
+ExecStop=/bin/kill -TERM $MAINPID
+
+[Install]
+WantedBy=multi-user.target

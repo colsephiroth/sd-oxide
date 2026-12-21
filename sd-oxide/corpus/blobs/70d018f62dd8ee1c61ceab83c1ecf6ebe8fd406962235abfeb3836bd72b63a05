@@ -1,0 +1,19 @@
+[Unit]
+Documentation=man:rotter(1)
+SourcePath=/etc/init.d/rotter
+Description=LSB: init-Script for system wide rotter daemon
+Before=multi-user.target
+Before=graphical.target
+After=remote-fs.target
+
+[Service]
+Type=forking
+Restart=no
+TimeoutSec=5min
+IgnoreSIGPIPE=no
+KillMode=process
+GuessMainPID=no
+RemainAfterExit=yes
+SuccessExitStatus=5 6
+ExecStart=/etc/init.d/rotter start
+ExecStop=/etc/init.d/rotter stop

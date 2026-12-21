@@ -1,0 +1,15 @@
+[Unit]
+Description=Phosh OS Update Notifier
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionEnvironment=WAYLAND_DISPLAY
+ConditionUser=!@system
+After=gnome-session-initialized.target
+
+[Service]
+ExecStart=/usr/libexec/phosh-os-updater
+Restart=on-abnormal
+RestartSec=10s
+
+[Install]
+WantedBy=mobi.phosh.Shell.target

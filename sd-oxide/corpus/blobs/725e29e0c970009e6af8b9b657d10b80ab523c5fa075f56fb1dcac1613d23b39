@@ -1,0 +1,14 @@
+[Unit]
+Description=Exchange Information between BMC and OS
+After=network.target
+AssertFileIsExecutable=/usr/bin/ipmitool
+AssertPathExistsGlob=/dev/ipmi*
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/exchange-bmc-os-info start
+ExecStop=/usr/sbin/exchange-bmc-os-info stop
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=RPM-OSTree System Management Daemon
+Documentation=man:rpm-ostree(1)
+ConditionPathExists=/ostree
+
+[Service]
+Type=dbus
+BusName=org.projectatomic.rpmostree1
+NotifyAccess=main
+ExecStart=/usr/bin/rpm-ostree start-daemon
+ExecReload=/usr/bin/rpm-ostree reload

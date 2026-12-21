@@ -1,0 +1,86 @@
+[Unit]
+After=auditd.service network.target
+AssertPathExists=/dev/sgx_enclave
+Description=Intel Architectural Enclave Service Manager
+
+[Service]
+Environment="AESM_PATH=/nix/store/qk3aqrn9vxl8wsfa6ra9y7rhyv4vi3hj-sgx-psw-2.29.100.1/aesm"
+Environment="LD_LIBRARY_PATH="
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="NAME=aesm_service"
+Environment="PATH=/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+BindPaths=%t/aesmd:/var/run/aesmd
+BindPaths=%S/aesmd:/var/opt/aesmd
+BindReadOnlyPaths=/nix/store
+BindReadOnlyPaths=/nix/store/w0l9qhlv1hz2q1bqkhg2y61p2s4y7s43-aesmd.conf:/etc/aesmd.conf
+CapabilityBoundingSet=
+DeviceAllow=/dev/sgx_enclave rw
+DeviceAllow=/dev/sgx_provision rw
+DevicePolicy=closed
+DynamicUser=true
+ExecReload=/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin/kill -SIGHUP "$MAINPID"
+ExecStart=/nix/store/qk3aqrn9vxl8wsfa6ra9y7rhyv4vi3hj-sgx-psw-2.29.100.1/bin/aesm_service --no-daemon
+ExecStartPre=+/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin/mkdir -p -m 755 /var/opt/aesmd/data
+Group=sgx
+KeyringMode=private
+LockPersonality=true
+MemoryDenyWriteExecute=false
+NoNewPrivileges=true
+NotifyAccess=none
+PrivateDevices=false
+PrivateMounts=true
+PrivateNetwork=false
+PrivateTmp=true
+PrivateUsers=true
+ProcSubset=pid
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHome=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectProc=invisible
+ProtectSystem=strict
+RemoveIPC=true
+Restart=on-failure
+RestartSec=15s
+RestrictAddressFamilies=AF_UNIX
+RestrictAddressFamilies=AF_INET
+RestrictAddressFamilies=AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RootDirectory=%t/aesmd
+RuntimeDirectory=aesmd
+RuntimeDirectoryMode=0750
+StateDirectory=aesmd
+StateDirectoryMode=0700
+SupplementaryGroups=sgx_prv
+SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+SystemCallFilter=@system-service
+SystemCallFilter=~@aio
+SystemCallFilter=~@chown
+SystemCallFilter=~@clock
+SystemCallFilter=~@cpu-emulation
+SystemCallFilter=~@debug
+SystemCallFilter=~@keyring
+SystemCallFilter=~@memlock
+SystemCallFilter=~@module
+SystemCallFilter=~@mount
+SystemCallFilter=~@privileged
+SystemCallFilter=~@raw-io
+SystemCallFilter=~@reboot
+SystemCallFilter=~@resources
+SystemCallFilter=~@setuid
+SystemCallFilter=~@swap
+SystemCallFilter=~@sync
+SystemCallFilter=~@timer
+Type=simple
+UMask=0066
+WorkingDirectory=/nix/store/qk3aqrn9vxl8wsfa6ra9y7rhyv4vi3hj-sgx-psw-2.29.100.1/aesm
+
+[Install]
+WantedBy=multi-user.target

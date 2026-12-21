@@ -1,0 +1,7 @@
+[Unit]
+Description=BitlBee Per-Connection Server
+
+[Service]
+ExecStart=/usr/sbin/bitlbee -I
+StandardInput=socket
+User=bitlbee

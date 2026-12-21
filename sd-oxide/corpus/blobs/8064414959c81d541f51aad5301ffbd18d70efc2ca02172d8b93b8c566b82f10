@@ -1,0 +1,19 @@
+[Unit]
+Description = Ganeti instance metadata daemon (metad)
+Requires = ganeti-common.service
+After = ganeti-common.service
+PartOf = ganeti-noded.target
+
+[Service]
+Type = simple
+User = gnt-metad
+Group = gnt-metad
+EnvironmentFile = -/etc/default/ganeti
+EnvironmentFile = -/var/lib/ganeti/ganeti-metad.onetime.conf
+ExecStart = /usr/sbin/ganeti-metad -f $METAD_ARGS $ONETIME_ARGS
+Restart = on-failure
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+
+# ganeti-metad is started on-demand by noded, so there must be no Install
+# section.

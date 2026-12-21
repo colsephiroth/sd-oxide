@@ -1,0 +1,8 @@
+[Unit]
+Description=Tang Server key generation script
+ConditionDirectoryNotEmpty=|!/var/db/tang
+Requires=tangd-update.path
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/x86_64-linux-gnu/tangd-keygen /var/db/tang

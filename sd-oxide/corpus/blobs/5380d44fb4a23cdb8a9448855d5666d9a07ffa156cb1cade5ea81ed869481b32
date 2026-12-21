@@ -1,0 +1,10 @@
+[Unit]
+Description=Start overlay-boot subhost instance %i
+Documentation=man:overlay-boot(8)
+
+[Service]
+ExecStart=/usr/sbin/overlay-boot %i
+ExecStop=/usr/sbin/overlay-stop %i
+
+[Install]
+WantedBy=multi-user.target

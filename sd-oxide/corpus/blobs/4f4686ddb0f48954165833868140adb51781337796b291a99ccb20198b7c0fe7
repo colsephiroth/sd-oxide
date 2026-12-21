@@ -1,0 +1,17 @@
+[Unit]
+Description=deepin-service-manager
+Requisite=dde-session-core.target
+PartOf=dde-session-initialized.target
+Before=dde-session-initialized.target
+
+After=dbus.service dde-session-core.target
+StartLimitBurst=5
+StartLimitIntervalSec=60
+
+[Service]
+ExecStart=/usr/bin/deepin-service-manager
+Restart=on-failure
+RestartSec=3
+Slice=session.slice
+
+

@@ -1,0 +1,18 @@
+[Unit]
+Description=Nagios Core 4.4.6
+Documentation=https://www.nagios.org/documentation
+After=network.target local-fs.target
+
+[Service]
+Type=forking
+User=nagios
+Group=nagios
+ExecStartPre=/usr/sbin/nagios -v /etc/nagios/nagios.cfg
+ExecStart=/usr/sbin/nagios -d /etc/nagios/nagios.cfg
+ExecStop=/usr/bin/kill -s TERM ${MAINPID}
+ExecStopPost=/usr/bin/rm -f /var/spool/nagios/cmd/nagios.cmd
+ExecReload=/usr/sbin/nagios -v /etc/nagios/nagios.cfg
+ExecReload=/usr/bin/kill -s HUP ${MAINPID}
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,11 @@
+[Unit]
+After=phpfpm-cloudlog.service
+PartOf=cloudlog-upload-qrz.service
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+
+
+[Install]
+WantedBy=timers.target

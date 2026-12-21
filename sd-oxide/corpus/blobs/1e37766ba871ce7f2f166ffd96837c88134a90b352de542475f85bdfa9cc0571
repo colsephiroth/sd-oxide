@@ -1,0 +1,8 @@
+[Unit]
+Description=History service to store messages and calls
+Wants=address-book-service.service
+
+[Service]
+Type=dbus
+BusName=com.lomiri.HistoryService
+ExecStart=/usr/libexec/history-daemon

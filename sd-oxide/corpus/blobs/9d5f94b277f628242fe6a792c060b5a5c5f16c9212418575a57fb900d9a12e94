@@ -1,0 +1,62 @@
+[Unit]
+After=network-online.target crowdsec-setup.service
+Description=CrowdSec Security Engine
+Wants=network-online.target crowdsec-setup.service
+X-Reload-Triggers=/nix/store/h027dpwicsbgnb5ryzyvg138lw1qvzrv-X-Reload-Triggers-crowdsec
+
+[Service]
+Environment="LANG=C"
+Environment="LC_ALL=C"
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+DynamicUser=true
+ExecPaths=/etc/crowdsec/plugins
+ExecReload=/nix/store/k46jgi80qghqzqnfacwmx251z2d797xl-crowdsec-1.8.2/bin/crowdsec -t -error
+ExecReload=/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin/kill -HUP $MAINPID
+ExecStart=/nix/store/k46jgi80qghqzqnfacwmx251z2d797xl-crowdsec-1.8.2/bin/crowdsec
+ExecStartPre=/nix/store/k46jgi80qghqzqnfacwmx251z2d797xl-crowdsec-1.8.2/bin/crowdsec -t -error
+Group=crowdsec
+LockPersonality=true
+PrivateDevices=true
+ProtectClock=true
+ProtectControlGroups=strict
+ProtectHome=true
+ProtectHostname=true:nixos
+ProtectKernelLogs=false
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectProc=invisible
+ReadWritePaths=/etc/crowdsec
+ReadWritePaths=/var/lib/crowdsec/data
+ReadWritePaths=/var/lib/crowdsec/data/hub
+ReadWritePaths=/etc/crowdsec/notifications
+ReadWritePaths=/etc/crowdsec/plugins
+ReadWritePaths=/etc/crowdsec/acquis.d
+ReadWritePaths=/etc/crowdsec/console
+ReadWritePaths=/etc/crowdsec/appsec-configs
+ReadWritePaths=/etc/crowdsec/scenarios
+ReadWritePaths=/etc/crowdsec/parsers
+ReadWritePaths=/etc/crowdsec/parsers/s00-raw
+ReadWritePaths=/etc/crowdsec/parsers/s01-parse
+ReadWritePaths=/etc/crowdsec/parsers/s02-enrich
+ReadWritePaths=/etc/crowdsec/postoverflows
+ReadWritePaths=/etc/crowdsec/postoverflows/s00-enrich
+ReadWritePaths=/etc/crowdsec/postoverflows/s01-whitelist
+ReadWritePaths=/etc/crowdsec/contexts
+Restart=always
+RestartSec=60
+RestrictAddressFamilies=AF_UNIX
+RestrictAddressFamilies=AF_INET
+RestrictAddressFamilies=AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+SystemCallFilter=@system-service
+Type=notify
+UMask=0077
+User=crowdsec
+
+[Install]
+WantedBy=multi-user.target

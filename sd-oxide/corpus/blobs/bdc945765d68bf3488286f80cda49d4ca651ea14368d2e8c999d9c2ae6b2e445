@@ -1,0 +1,21 @@
+[Unit]
+Description=OpenStack Fuel Reciever Daemon
+After=postgresql.service mysql.service keystone.service rabbitmq-server.service ntp.service apache2.service astute.service 
+
+
+[Service]
+User=nailgun
+Group=nailgun
+Type=simple
+WorkingDirectory=/var/lib/nailgun
+PermissionsStartOnly=true
+ExecStartPre=/bin/mkdir -p /var/lock/nailgun /var/log/nailgun /var/lib/nailgun
+ExecStartPre=/bin/chown nailgun:nailgun /var/lock/nailgun /var/log/nailgun /var/lib/nailgun
+ExecStart=/etc/init.d/nailgun-reciever systemd-start
+Restart=on-failure
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
+

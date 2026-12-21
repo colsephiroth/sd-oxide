@@ -1,0 +1,11 @@
+[Unit]
+Description=Telescope mount server
+Documentation=man:telescoped(8)
+After=network.target
+
+[Service]
+ExecStart=/usr/sbin/telescoped
+Type=forking
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,32 @@
+[Unit]
+Description=Kresus service
+After=network.target
+
+[Service]
+User=kresus
+Group=kresus
+Type=simple
+WorkingDirectory=~
+StateDirectory=kresus
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/kresus -c /etc/webapps/kresus/config.ini
+Restart=always
+CapabilityBoundingSet=
+NoNewPrivileges=true
+#SecureBits=noroot-locked
+PrivateUsers=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectControlGroups=yes
+ProtectKernelTunables=true
+ProtectKernelModules=yes
+LockPersonality=true
+#MemoryDenyWriteExecute=true
+RestrictRealtime=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

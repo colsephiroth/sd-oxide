@@ -1,0 +1,15 @@
+[Unit]
+Description=Network Block Device Clid Daemon
+Wants=network-online.target nbd-runner.service
+After=network-online.target nbd-runner.service
+
+[Service]
+Type=simple
+PIDFile=/run/nbd-clid.pid
+EnvironmentFile=-/etc/sysconfig/nbd-clid
+ExecStart=/usr/sbin/nbd-clid
+KillMode=process
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

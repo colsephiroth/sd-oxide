@@ -1,0 +1,11 @@
+[Unit]
+Description=STUN server to help clients with their NAT
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=true
+ExecStart=/usr/sbin/stund -p 3479 -o 3479
+
+[Install]
+WantedBy=multi-user.target

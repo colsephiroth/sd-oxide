@@ -1,0 +1,20 @@
+[Unit]
+After=postgresql.target
+Description=Zabbix Server
+
+[Service]
+Environment="LOCALE_ARCHIVE=/nix/store/k3lzq8q5d8dvav0r57qkf3nyz0rq2y6s-glibc-locales-2.44-79/lib/locale/locale-archive"
+Environment="PATH=/run/wrappers/bin:/nix/store/aykl5cmnijax3pxdb5cxgjv4gn3iqk6a-net-tools-2.10/bin:/nix/store/l3gplc48bwskshs9qdrxi4q1q01v3wkm-nmap-7.991/bin:/nix/store/zl1pq0zx79j16ycxz37xi64ikwkf9zrl-traceroute-2.1.6/bin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/bin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/bin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/bin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/bin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/bin:/run/wrappers/sbin:/nix/store/aykl5cmnijax3pxdb5cxgjv4gn3iqk6a-net-tools-2.10/sbin:/nix/store/l3gplc48bwskshs9qdrxi4q1q01v3wkm-nmap-7.991/sbin:/nix/store/zl1pq0zx79j16ycxz37xi64ikwkf9zrl-traceroute-2.1.6/sbin:/nix/store/dq6g7c4js4914pngiy51mj19jj1fnd27-coreutils-9.12/sbin:/nix/store/m1zh4kxi9s7ybkngk8lhxvsvjss4nr9s-findutils-4.11.0/sbin:/nix/store/pmdmv5gj97smzc0c41x1lf7qvw57qjgq-gnugrep-3.12/sbin:/nix/store/iii7kfaszyigq4df062cai17w6bns5rx-gnused-4.10/sbin:/nix/store/n33w496givjhnhbz9k4175n2cj6sqwaq-systemd-262.2/sbin"
+Environment="TZDIR=/nix/store/iwd7kh1qhwy4zchb8bgf8kv1jhhgl62c-tzdata-2026f/share/zoneinfo"
+ExecStart=@/nix/store/s42r2yasp82i15nxkh5y59m07d2fdwi3-zabbix-server-7.4.16/sbin/zabbix_server zabbix_server -f --config /nix/store/xhh1k54mkl63flnia94hr4pnd714l1a5-zabbix_server.conf
+ExecStartPre=/nix/store/2v6j5icjvrvxlznh03m25wx1al63mhdg-unit-script-zabbix-server-pre-start/bin/zabbix-server-pre-start
+Group=zabbix
+PrivateTmp=true
+Restart=always
+RestartSec=2
+RuntimeDirectory=zabbix
+StateDirectory=zabbix
+User=zabbix
+
+[Install]
+WantedBy=multi-user.target

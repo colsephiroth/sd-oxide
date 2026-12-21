@@ -1,0 +1,12 @@
+[Unit]
+After=network.target
+Description=U9fs Listening Socket
+
+[Socket]
+Accept=yes
+
+ListenStream=564
+
+
+[Install]
+WantedBy=sockets.target

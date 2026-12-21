@@ -1,0 +1,13 @@
+[Unit]
+Description=Restore the current clock
+Documentation=man:fake-hwclock(8)
+DefaultDependencies=no
+Before=sysinit.target
+
+[Service]
+EnvironmentFile=-/etc/default/fake-hwclock
+Type=oneshot
+ExecStart=/usr/sbin/fake-hwclock load $FORCE
+
+[Install]
+WantedBy=sysinit.target

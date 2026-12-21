@@ -1,0 +1,11 @@
+# started via /usr/lib/udev/rules.d/hv_vss_daemon.rules
+[Unit]
+Description=Hyper-V VSS Daemon
+ConditionVirtualization=microsoft
+
+[Service]
+ExecStart=/usr/lib/hyper-v/bin/hv_vss_daemon --no-daemon
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

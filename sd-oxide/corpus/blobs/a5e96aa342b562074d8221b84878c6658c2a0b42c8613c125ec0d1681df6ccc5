@@ -1,0 +1,12 @@
+[Unit]
+Description=systemd-cron weekly timer
+Documentation=man:systemd.cron(7)
+PartOf=cron.target
+RefuseManualStart=yes
+RefuseManualStop=yes
+
+[Timer]
+Persistent=true
+OnCalendar=weekly
+Unit=cron-weekly.target
+

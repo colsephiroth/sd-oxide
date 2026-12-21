@@ -1,0 +1,12 @@
+[Unit]
+Description=DBMail Imap Server
+After=network.target network-online.target mysqld.service postgresql.service
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/dbmail-imapd -D
+Restart=always
+RestartSec=3s
+
+[Install]
+WantedBy=multi-user.target

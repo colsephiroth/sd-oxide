@@ -1,0 +1,15 @@
+[Unit]
+Description=chkrootkit
+Documentation=man:chkrootkit(8)
+#ConditionACPower=true
+
+[Service]
+Type=oneshot
+Nice=10
+Environment=STARTED_BY_SYSTEMD=true
+ExecStart=chkrootkit-daily
+
+# The next line needed to ensure exim does not freeze the mail
+ExecStart=sleep 0.5s
+
+LogsDirectory=chkrootkit

@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily maintenance script for koji db
+Documentation=https://koji.readthedocs.io/en/latest/index.html
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+
+[Install]
+WantedBy=timers.target

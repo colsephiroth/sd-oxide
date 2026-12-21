@@ -1,0 +1,7 @@
+[Socket]
+RuntimeDirectory=localkdc
+ListenStream=/run/localkdc/kdc.sock
+SocketMode=0666
+
+[Install]
+WantedBy=sockets.target

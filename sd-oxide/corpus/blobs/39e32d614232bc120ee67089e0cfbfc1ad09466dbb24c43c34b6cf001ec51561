@@ -1,0 +1,17 @@
+[Unit]
+Description=Pro activation service
+Documentation=https://documentation.ubuntu.com/pro/
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=30
+StartLimitBurst=3
+
+[Service]
+User=root
+Group=root
+Type=simple
+ExecStart=/usr/libexec/dgx-desktop-pro-activation.sh
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

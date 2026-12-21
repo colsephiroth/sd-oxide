@@ -1,0 +1,14 @@
+[Unit]
+Description=Qt Message Framework Message Server for Dekko
+PartOf=ubuntu-touch-session.target lomiri.service
+Before=ubuntu-touch-session.target lomiri.service
+
+[Service]
+Type=dbus
+BusName=org.qt.messageserver
+ExecCondition=/usr/lib/dekko/qmf-have-account
+ExecStart=/usr/bin/messageserver5
+Restart=on-failure
+
+[Install]
+WantedBy=ubuntu-touch-session.target lomiri.service

@@ -1,0 +1,25 @@
+[Unit]
+Description=Kopano Groupware Core Storage Server
+After=network.target
+After=local-fs.target
+After=remote-fs.target
+After=mysql.service
+Documentation=man:kopano-server(8) man:kopano-server.cfg(5) man:kopano-admin(8)
+
+[Service]
+Type=simple
+PermissionsStartOnly=true
+# The RuntimeDirectory things isn't working now, make the directory by hand.
+#User=kopano
+#RuntimeDirectory=kopano
+ExecStartPre=/bin/mkdir -p /var/run/kopano
+ExecStartPre=/bin/chown kopano /var/run/kopano
+ExecStartPre=/bin/chown kopano /var/lib/kopano
+ExecStartPre=/bin/chown kopano /var/lib/kopano/attachments
+ExecStart=/usr/sbin/kopano-server -F -c /etc/kopano/server.cfg
+KillMode=process
+ExecReload=/bin/kill -HUP $MAINPID
+
+[Install]
+WantedBy=multi-user.target
+

@@ -1,0 +1,14 @@
+[Unit]
+Description=Libvirt network local read-only socket
+Before=virtnetworkd.service
+BindsTo=virtnetworkd.socket
+After=virtnetworkd.socket
+
+
+[Socket]
+ListenStream=/run/libvirt/virtnetworkd-sock-ro
+Service=virtnetworkd.service
+SocketMode=0666
+
+[Install]
+WantedBy=sockets.target

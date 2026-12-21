@@ -1,0 +1,12 @@
+[Unit]
+Description=OpenNTPd Network Time Protocol
+After=network.target
+
+[Service]
+Type=forking
+EnvironmentFile=-/etc/default/openntpd
+ExecStart=/usr/sbin/ntpd $DAEMON_OPTS
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

@@ -94,6 +94,8 @@ for Rust" below.
   `src/core/load-fragment-gperf.gperf` into `settings_table.rs`.
 - `docs/upstream-issues.md`: things in upstream that look like bugs, for
   Cole to verify before anything is reported.
+- `corpus/`: real unit files from distributions, stored by hash, with where
+  each came from; `tools/corpus/` has the scripts that collected them.
 - `upstream-repro/`: a reproducer script per entry of that list, run
   against v263 and upstream main, with transcripts; see its README.
 - `tools/verus.sh`: checks the Verus proofs.
@@ -111,14 +113,16 @@ for Rust" below.
     SD_ORACLE_EXTRACT=build/sd-oxide-extract-word-oracle cargo test --test words_differential
     SD_ORACLE_ANALYZE=build/systemd-analyze SD_ORACLE_SYSTEMCTL=build/systemctl \
         cargo test --test resolve_differential
-    SD_ORACLE_UNIT=build/sd-oxide-unit-oracle SD_CORPUS=/path/to/corpus \
-        cargo test --test specifier_differential
-                                                # SD_CORPUS is optional
+    SD_ORACLE_UNIT=build/sd-oxide-unit-oracle cargo test --test specifier_differential
+                                                # SD_CORPUS=/path names another corpus
     SD_ORACLE_UNIT=build/sd-oxide-unit-oracle SD_ORACLE_ANALYZE=build/systemd-analyze \
-        SD_ORACLE_SYSTEMCTL=build/systemctl SD_CORPUS=/path/to/corpus \
-        cargo test --test settings_differential
-                                                # needs all three; SD_CORPUS is optional
+        SD_ORACLE_SYSTEMCTL=build/systemctl cargo test --test settings_differential
+                                                # needs all three
     tools/stats.sh && tools/stats.sh --show
+
+The corpus of real unit files is `corpus/` (see its README); the corpus
+halves of the specifier and settings tests and `tools/stats.sh` use it
+unless `SD_CORPUS` names another directory of the same layout.
 
 The settings test loads units into the oracle's manager, as the system and
 as the user manager, and compares what 263's `systemctl show` prints for
