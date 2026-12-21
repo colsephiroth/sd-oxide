@@ -60,6 +60,29 @@ Rust").
 - Manager code must not panic. Return errors, log, and carry on. The workspace
   lints deny `unwrap`, `expect` and `panic!` outside tests.
 
+## Branches and merging
+
+`sd-oxide` is the main branch. Work is merged into it as it is completed and
+tested as far as this environment allows; there is no long-running work
+branch.
+
+- One short-lived branch per area (`libsystemd/sd-bus-message`,
+  `docs/merge-workflow`), branched from `sd-oxide`, with its own pull request
+  into `sd-oxide` on `colsephiroth/systemd`. Open it as a draft, and keep it
+  small enough to review.
+- The gate, run on the pull request's head commit before it is merged:
+  `tools/verus.sh` with no errors, `cargo clippy --all-targets` clean,
+  `cargo test --release` passing with every `SD_ORACLE_*` variable set and
+  every differential test at 0 differences, `tools/progress.py --check`,
+  `tools/miri.sh`, and, where the change touches swapped code, upstream's
+  tests with `-Dsd-oxide=true` against the option off.
+- The pull request's description lists what was tested, with the numbers,
+  and what was not. Write both before merging.
+- Merge with a merge commit, so branches built on top stay valid. Never
+  amend, rebase or force-push anything that was pushed.
+- A pull request that cannot pass the gate is not merged: stop and report.
+- Nothing is filed, commented on or opened on `systemd/systemd`.
+
 ## Commands
 
 Run from `sd-oxide/`:
