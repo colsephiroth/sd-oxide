@@ -4,14 +4,18 @@
 //! Compatibility reference: systemd v263. Each module names the upstream
 //! source file it follows.
 
+pub mod command;
 pub mod env_file;
 pub mod escape;
 pub mod facts;
 pub mod lexer;
 pub mod lookup;
 pub mod resolve;
+pub mod settings;
+pub mod settings_table;
 pub mod specifier;
 pub mod name;
+pub mod parse;
 mod path;
 mod siphash;
 pub mod unit;

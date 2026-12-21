@@ -27,24 +27,38 @@ unchanged, and serves as read-only reference: source, tests and fuzz corpora.
   `facts.rs` for reading what the host, the user and the manager look like;
   follows `src/shared/specifier.c`, `src/core/unit-printf.c` and
   `src/shared/install-printf.c`), with the parser for os-release style
-  files that needs (`env_file.rs`, follows `src/basic/env-file.c`). One
-  dependency, `vstd`, which erases the Verus annotations in a plain build.
+  files that needs (`env_file.rs`, follows `src/basic/env-file.c`). Typed
+  settings: what the manager makes of `[Unit]`, `[Install]` and `[Service]`
+  (`settings.rs` for loading a unit with its drop-ins and for each
+  `config_parse_*()` function, with upstream's table of keys converted to
+  `settings_table.rs`; `parse.rs` for booleans, numbers, time spans, sizes
+  and prefixes, and `command.rs` for `ExecStart=` command lines, both
+  verified with Verus; follows `src/core/load-fragment.c`,
+  `src/shared/conf-parser.c`, `src/core/unit.c` and `src/core/service.c`).
+  The header of `settings.rs` says which keys are read and which are not.
+  One dependency, `vstd`, which erases the Verus annotations in a plain build.
 - `crates/sd-unit`: CLI. `sd-unit show FILE`, `sd-unit lex FILE...`,
   `sd-unit escape [-p] [-u] STRING...`, `sd-unit name NAME...`,
   `sd-unit unit-paths`, `sd-unit unit-files`, `sd-unit resolve NAME...`
-  and `sd-unit printf UNIT STRING...`, each with
-  `[--user|--global] [--root DIR]`.
+  `sd-unit printf UNIT STRING...` and `sd-unit settings UNIT...` (the
+  loaded unit as `Key=value` lines, the way `systemctl show` prints them),
+  each with `[--user|--global] [--root DIR]`.
 - `tools/oracle/`: small C programs linked against a v263 build.
   `extract-word-oracle.c` runs upstream's `extract_first_word()` for the
   word splitting differential test; `build-extract-word-oracle.sh BUILD_DIR`
   builds it. `unit-oracle.c` is a v263 manager in test mode, as the system
   or the user manager, that takes commands on stdin: make or load a unit,
   expand a string for it (`unit_full_printf()`, `unit_name_printf()`,
-  `install_name_printf()`, `specifier_printf()`), dump it (`unit_dump()`).
+  `install_name_printf()`, `specifier_printf()`), dump it (`unit_dump()`),
+  list its dependencies and conditions, and serve the manager's private
+  D-Bus socket, so that 263's `systemctl show` can read the properties of
+  the units it loaded.
   It needs neither root nor a booted systemd; `build-unit-oracle.sh
   BUILD_DIR` builds it. The file's header has the protocol.
 - `tools/convert-extract-word-test.py`: turns upstream's
   `src/test/test-extract-word.c` into `tests/extract_word_upstream.rs`.
+- `tools/convert-load-fragment-table.py`: turns the build's
+  `src/core/load-fragment-gperf.gperf` into `settings_table.rs`.
 - `docs/upstream-issues.md`: things in upstream that look like bugs, for
   Cole to verify before anything is reported.
 - `tools/verus.sh`: checks the Verus proofs.
@@ -65,7 +79,18 @@ unchanged, and serves as read-only reference: source, tests and fuzz corpora.
     SD_ORACLE_UNIT=build/sd-oxide-unit-oracle SD_CORPUS=/path/to/corpus \
         cargo test --test specifier_differential
                                                 # SD_CORPUS is optional
+    SD_ORACLE_UNIT=build/sd-oxide-unit-oracle SD_ORACLE_ANALYZE=build/systemd-analyze \
+        SD_ORACLE_SYSTEMCTL=build/systemctl SD_CORPUS=/path/to/corpus \
+        cargo test --test settings_differential
+                                                # needs all three; SD_CORPUS is optional
     tools/stats.sh && tools/stats.sh --show
+
+The settings test loads units into the oracle's manager, as the system and
+as the user manager, and compares what 263's `systemctl show` prints for
+them over the manager's private socket, the dependencies and conditions the
+manager holds, and the file and line of every complaint of `systemd-analyze
+verify`, for generated units and for every unit of the corpus. It also
+plants eight kinds of bugs in our result and expects each to be noticed.
 
 The oracle should be systemd 263. Older versions differ: 255 accepts `\x00`
 in `systemd-escape --unescape`, for example. To build 263 oracles from this
@@ -111,6 +136,15 @@ checks, match theirs. Each header lists what is proved and what is not: the
 lexer's driver loop, names built from paths and `siphash.rs` are proved not
 to panic and no more.
 
+`parse.rs` holds the parsers for single values: `parse_boolean()`,
+`strtoull()`, `parse_time()` and `parse_size()` match written
+specifications (a size's fraction, which upstream computes in floating
+point, is left open), and so do the prefixes of command lines and
+conditions. `command.rs`, the loop that splits an `ExecStart=` line into
+commands, is proved not to panic; what it returns is compared with 263.
+`settings.rs`, which applies them key by key, is plain Rust and only
+compared.
+
 `cargo build` does not need Verus: the `vstd` crate's macro drops
 specifications and proofs.
 
@@ -120,7 +154,7 @@ to install with rustup), then:
 
     VERUS=/path/to/verus tools/verus.sh
 
-It takes about three seconds. A change to the code inside `verus!` must keep this
+It takes about six seconds. A change to the code inside `verus!` must keep this
 passing as well as `cargo test`.
 
 Licence: LGPL-2.1-or-later, see `LICENSE.LGPL2.1` at the repository root.

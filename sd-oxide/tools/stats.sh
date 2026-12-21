@@ -22,6 +22,8 @@
 #                     resolution row, skipped if the first is unset
 #   SD_ORACLE_UNIT    manager oracle from tools/oracle/build-unit-oracle.sh;
 #                     the specifier rows are skipped if unset
+#                     (the settings rows need it, SD_ORACLE_ANALYZE and
+#                     SD_ORACLE_SYSTEMCTL)
 #   SD_REF            checkout of upstream systemd, for its unit corpora
 #                     (default: the repository root, which is upstream at v263)
 set -u
@@ -115,6 +117,29 @@ if [ -n "${SD_ORACLE_UNIT:-}" ]; then
             record specifier-diff "$what" "${oracle:-unknown} libsystemd-core" "$counts${given:+,$given}"
         else
             echo "specifier differential test produced no result for $t:" >&2
+            printf '%s\n' "$out" | tail -5 >&2
+        fi
+    done
+fi
+
+# 3d. Typed settings against a v263 manager in test mode, read with 263's
+#     systemctl show and systemd-analyze verify: generated units, and every
+#     unit of the collected distro corpus under both managers.
+if [ -n "${SD_ORACLE_UNIT:-}" ] && [ -n "${SD_ORACLE_ANALYZE:-}" ] && [ -n "${SD_ORACLE_SYSTEMCTL:-}" ]; then
+    for t in generated_units corpus_units; do
+        if [ "$t" = generated_units ]; then
+            what="generated seed=${SD_ORACLE_SEED:-default}"
+        else
+            [ -n "${SD_CORPUS:-}" ] || continue
+            what=$(cat "$SD_CORPUS/ID" 2>/dev/null || basename "$SD_CORPUS")
+        fi
+        out=$(cargo test --release --quiet --test settings_differential "matches_upstream_on_$t" -- --nocapture 2>&1)
+        counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+        given=$(printf '%s\n' "$out" | sed -n 's/^[a-z]*: [0-9]* units, \([0-9]*\) properties, \([0-9]*\) dependencies, \([0-9]*\) conditions, \([0-9]*\) complaints.*$/"properties":\1,"dependencies":\2,"conditions":\3,"complaints":\4/p' | head -1)
+        if [ -n "$counts" ]; then
+            record settings-diff "$what" "${oracle:-unknown} libsystemd-core systemctl analyze" "$counts${given:+,$given}"
+        else
+            echo "settings differential test produced no result for $t:" >&2
             printf '%s\n' "$out" | tail -5 >&2
         fi
     done

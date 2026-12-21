@@ -274,3 +274,139 @@ entries at the end.
   that is too long.
 - **Status:** the limit is confirmed against 263; the line number is read in
   the source (the message is only logged with `CONFIG_PARSE_WARN`).
+
+## 16. `systemctl show` fails for a never-started unit with `StateDirectoryAccounting=yes`
+
+- **Where:** `src/core/dbus-execute.c`, `property_get_quota_usage()` returns
+  the error of `unit_get_exec_quota_stats()` (`src/core/unit.c`), which opens
+  the first directory of the list with `xopenat()`. v263.
+- **Input:** a service with `StateDirectory=foo` and
+  `StateDirectoryAccounting=yes` (or `Cache`/`Logs`, or a `…DirectoryQuota=`)
+  that has not run, so `/var/lib/foo` is not there.
+- **Upstream:** `systemctl show foo.service` prints nothing and fails with
+  `Failed to get properties: No such file or directory`: one unreadable
+  property fails `GetAll` for the unit.
+- **Expected:** `StateDirectoryQuotaUsage` reads as unset (both values
+  `UINT64_MAX`), as it does when no directory is configured, and the other
+  properties are shown.
+- **Status:** confirmed against 263 (`systemctl` 263 talking to a 263 manager
+  over its private socket).
+
+## 17. `parse_size()` takes a minus sign after `\v` or `\f`
+
+- **Where:** `src/basic/parse-util.c`, `parse_size()`: it skips `WHITESPACE`
+  (space, tab, newline, carriage return), calls `strtoull()`, and then
+  refuses a negative number with `if (*p == '-') return -ERANGE`. `strtoull()`
+  skips everything `isspace()` accepts, so after a vertical tab or form feed
+  `p` does not point at the sign. v263.
+- **Input:** `MemoryMax=\v-18446744073709540000`, `MemoryLow=\f-18446744073709551611K`
+  (with the control characters themselves).
+- **Upstream:** `MemoryMax=11616` and `MemoryLow=5120`: the negated value
+  modulo 2^64.
+- **Expected:** refused like `MemoryHigh=-5` is.
+- **Status:** confirmed against 263. `safe_atou_full()` and friends check for
+  the sign after skipping the same characters `strtoull()` skips.
+
+## 18. `parse_size()`'s overflow check wraps for `18446744073709551615` with a fraction
+
+- **Where:** `src/basic/parse-util.c`, `parse_size()`:
+  `if (l + (frac > 0) > ULLONG_MAX / table[i].factor) return -ERANGE;`.
+  With `l == ULLONG_MAX` and a fraction the left side wraps to 0. v263.
+- **Input:** `MemorySwapMax=18446744073709551615.5K`.
+- **Upstream:** `MemorySwapMax=18446744073709551104` (`l * 1024` wrapped,
+  plus 512).
+- **Expected:** `-ERANGE`, as for `18446744073709551615K`.
+- **Status:** confirmed against 263.
+
+## 19. `PIDFile=` with a refused path fails the whole unit
+
+- **Where:** `src/core/load-fragment.c`, `config_parse_pid_file()`:
+  `r = path_simplify_and_warn(…); if (r < 0) return r;`. The other path
+  settings return 0 there, which ignores the line; a negative return from a
+  parser without `CONFIG_PARSE_RELAXED` ends the parse of the file. v263.
+- **Input:** `PIDFile=/proc/foo` (or `/sys/…`, `/dev/…`, or a path with `..`)
+  in a service.
+- **Upstream:** the unit's load state is `error` (`Invalid argument`), where
+  `ReadWritePaths=`, `WorkingDirectory=` and the rest log "ignoring" and
+  load the unit.
+- **Expected:** the line is ignored, as its log message says.
+- **Status:** confirmed against 263.
+
+## 20. `WatchdogUSec` reads as `infinity` until the service has been started
+
+- **Where:** `src/core/dbus-service.c`, `property_get_watchdog_usec()` →
+  `service_get_watchdog_usec()` (`src/core/service.h`) reads
+  `watchdog_original_usec`, which `service_init()` sets to `USEC_INFINITY`
+  and which is copied from `watchdog_usec` only when the service is started
+  (`src/core/service.c`). v263.
+- **Input:** a loaded, never started service with `WatchdogSec=30`.
+- **Upstream:** `systemctl show -p WatchdogUSec` says `infinity`; the
+  varlink description of the same unit reports `watchdog_usec` (30s).
+- **Expected:** the configured value, as for the other timeouts.
+- **Status:** confirmed against 263 for D-Bus; the varlink side is read in
+  the source.
+
+## 21. One argument with a colon makes `systemd-analyze verify` look at none of them
+
+- **Where:** `src/analyze/analyze-verify.c`, `process_aliases()`: every
+  argument with a `:` is taken as `FILE:ALIAS` and copied; when the copy
+  fails, `verify_units()` returns before any unit is loaded. v263.
+- **Input:** `systemd-analyze verify a.service 'systemd-backlight@backlight:acpi_video0.service'`
+  with both found on the unit path (the second is a name the backlight
+  rules really make).
+- **Upstream:** only `Couldn't process aliases: No such file or directory`;
+  nothing is said about `a.service`.
+- **Expected:** probably intentional for the `FILE:ALIAS` form, but a unit
+  whose name has a colon cannot be verified by name at all, and the message
+  does not say which argument it is about.
+- **Status:** confirmed against 263.
+
+## 22. Booleans: `y`, `n`, `t` and `f` are accepted and not documented
+
+- **Where:** `src/basic/parse-util.c`, `parse_boolean()`, against
+  `man/systemd.syntax.xml`, "Boolean arguments used in configuration files
+  can be written in various formats": it names `1`, `yes`, `true`, `on` and
+  `0`, `no`, `false`, `off`. v263.
+- **Input:** `RemainAfterExit=T`, `GuessMainPID=F`, `PrivateNetwork=Y`,
+  `NoNewPrivileges=oN`.
+- **Upstream:** all four are taken (yes, no, yes, yes): the code also knows
+  `y`, `t`, `n` and `f`, and compares without regard to case, which the page
+  does not say either.
+- **Expected:** the page lists what is accepted, or says the list is not
+  complete.
+- **Status:** confirmed against 263. Documentation only; in `parse.rs` the
+  set of words is proved (`parse_boolean_spec()`, `lemma_boolean_case()`).
+
+## 23. Sizes: `P`, `E`, `B`, fractions and sums are accepted where the pages name `K`, `M`, `G`, `T`
+
+- **Where:** `src/basic/parse-util.c`, `parse_size()`, as
+  `config_parse_memory_limit()` uses it, against
+  `man/systemd.resource-control.xml`, `MemoryMin=` to `MemoryZSwapMax=`: "If
+  the value is suffixed with K, M, G or T, the specified memory size is
+  parsed as Kilobytes, Megabytes, Gigabytes, or Terabytes (with the base
+  1024)". (`man/systemd.exec.xml` does name P and E for `Limit*=`.) v263.
+- **Input:** `MemoryMax=1P`, `MemoryMin=2B`, `MemoryLow=1.5G`,
+  `MemoryHigh=1G 512M`, `MemorySwapMax=512M 1G`.
+- **Upstream:** 1125899906842624, 2, 1610612736 and 1610612736; the last is
+  refused with "Invalid argument", because the suffixes of a sum must come in
+  falling order. None of this is in the page.
+- **Expected:** the page describes the syntax `parse_size()` takes, as
+  `systemd.time(7)` does for time spans.
+- **Status:** confirmed against 263. Documentation only.
+
+## 24. Time spans: fractions, `µs` (U+00B5) and the `INT64_MAX` limit are not in `systemd.time(7)`
+
+- **Where:** `src/basic/time-util.c`, `parse_time()` and
+  `extract_multiplier()`, against `man/systemd.time.xml`, "Parsing Time
+  Spans". v263.
+- **Input:** `RestartSec=1.5h`; `RuntimeMaxSec=3µs` with the micro sign
+  U+00B5 (the page writes `μs` with the Greek letter U+03BC, the code takes
+  both); `TimeoutStartSec=9223372036854775808us`.
+- **Upstream:** 1h 30min; 3us; and "Numerical result out of range" for the
+  third, which is 2^63 microseconds, half of what the 64 bit result could
+  hold: the number is read with `strtoll()`. The page mentions neither
+  decimal fractions nor the second spelling nor a limit, and `infinity` is
+  described with the single settings only.
+- **Expected:** the page names fractions and `infinity`; the limit is
+  probably fine as it is, a number that large having no use.
+- **Status:** confirmed against 263. Documentation only.

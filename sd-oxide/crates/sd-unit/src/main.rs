@@ -3,6 +3,7 @@
 
 use sd_unit_file::facts::{self, UnitInput};
 use sd_unit_file::resolve::{Scope, Target};
+use sd_unit_file::settings::LoadState;
 use sd_unit_file::specifier::{self, Table, LONG_LINE_MAX};
 use sd_unit_file::{load_file, name, LookupPaths, NameKind, UnitFiles, UnitName, UnitView};
 use std::ffi::OsString;
@@ -28,6 +29,10 @@ Usage:
   sd-unit printf [--user|--global] [--root DIR] UNIT STRING...
                                 Expand the specifiers in each STRING as a setting of UNIT would
                                 have them; print the result, or STRING<TAB>error<TAB>REASON
+  sd-unit settings [--user] [--root DIR] UNIT...
+                                Load each UNIT as the manager would and print its settings as
+                                Key=value, the way systemctl show does, then its dependencies,
+                                conditions and [Install]; diagnostics go to stderr
 ";
 
 fn main() -> ExitCode {
@@ -41,6 +46,7 @@ fn main() -> ExitCode {
         Some("unit-files") => unit_files(args.collect()),
         Some("resolve") => resolve(args.collect()),
         Some("printf") => printf(args.collect()),
+        Some("settings") => settings(args.collect()),
         _ => {
             eprint!("{USAGE}");
             return ExitCode::from(2);
@@ -330,4 +336,75 @@ fn printf(args: Vec<OsString>) -> io::Result<bool> {
     }
     io::stdout().lock().write_all(&out)?;
     Ok(all_expanded)
+}
+
+fn settings(args: Vec<OsString>) -> io::Result<bool> {
+    let scope = args.iter().fold(Scope::System, |scope, a| match a.to_str() {
+        Some("--user") => Scope::User,
+        Some("--system") => Scope::System,
+        _ => scope,
+    });
+    let Some((lp, units)) = lookup_paths(args)? else {
+        return Ok(false);
+    };
+    if units.is_empty() || scope == Scope::Global {
+        eprint!("{USAGE}");
+        return Ok(false);
+    }
+    let files = UnitFiles::load(&lp);
+    let mut all_loaded = true;
+    let mut out = Vec::new();
+    for (i, name) in units.iter().enumerate() {
+        let unit = match sd_unit_file::settings::load(&files, scope, name.as_bytes(), &facts::process_env) {
+            Ok(u) => u,
+            Err(e) => {
+                eprintln!("sd-unit: {}: {e}", name.to_string_lossy());
+                all_loaded = false;
+                continue;
+            }
+        };
+        for d in &unit.diagnostics {
+            eprintln!("{}:{}: {}", d.file.display(), d.line, d.message);
+        }
+        all_loaded &= matches!(unit.load_state, LoadState::Loaded | LoadState::Masked);
+        if i > 0 {
+            out.push(b'\n');
+        }
+        let mut line = |key: &str, value: &[u8]| {
+            out.extend_from_slice(key.as_bytes());
+            out.push(b'=');
+            out.extend_from_slice(value);
+            out.push(b'\n');
+        };
+        line("Id", &unit.name);
+        for (key, value) in unit.show() {
+            line(&key, &value);
+        }
+        for (kind, other) in unit.dependencies.iter().chain(&unit.mounts_for) {
+            line(kind, other);
+        }
+        for (list, what) in [(&unit.conditions, "Condition"), (&unit.asserts, "Assert")] {
+            for c in list {
+                let marks = format!("{}{}", if c.trigger { "|" } else { "" }, if c.negate { "!" } else { "" });
+                line(&format!("{what}{}", c.kind), &[marks.as_bytes(), &c.parameter].concat());
+            }
+        }
+        let install = &unit.install;
+        for (key, list) in [
+            ("Alias", &install.aliases),
+            ("WantedBy", &install.wanted_by),
+            ("RequiredBy", &install.required_by),
+            ("UpheldBy", &install.upheld_by),
+            ("Also", &install.also),
+        ] {
+            for v in list {
+                line(&format!("Install.{key}"), v);
+            }
+        }
+        if let Some(v) = &install.default_instance {
+            line("Install.DefaultInstance", v);
+        }
+    }
+    io::stdout().lock().write_all(&out)?;
+    Ok(all_loaded)
 }
