@@ -123,6 +123,21 @@ if [ -n "${SD_ORACLE_ANALYZE:-}" ]; then
     fi
 fi
 
+# 3b2. Calendar expressions against systemd-analyze calendar, in UTC:
+#      error, normalized form and the next five elapses.
+if [ -n "${SD_ORACLE_ANALYZE:-}" ]; then
+    out=$(cargo test --release --quiet --test calendar_differential -- --nocapture 2>&1)
+    printf '%s\n' "$out" >>"$log"
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    given=$(printf '%s\n' "$out" | sed -n 's/^[0-9]* expressions: \([0-9]*\) rejected, \([0-9]*\) with elapses, \([0-9]*\) that never elapse, \([0-9]*\) in another time zone.*/"rejected":\1,"elapsing":\2,"never":\3,"other_zone":\4/p' | head -1)
+    if [ -n "$counts" ]; then
+        record calendar-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} analyze" "$counts${given:+,$given}"
+    else
+        echo "calendar differential test produced no result:" >&2
+        printf '%s\n' "$out" | tail -5 >&2
+    fi
+fi
+
 # 3c. Specifier expansion against a v263 manager in test mode, on generated
 #     strings and on every value with a % in the collected distro corpus.
 if [ -n "${SD_ORACLE_UNIT:-}" ]; then

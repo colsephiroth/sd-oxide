@@ -20,7 +20,9 @@ in [`docs/tasks.md`](docs/tasks.md).
 - `crates/sd-verified`: verified primitives that the other crates share,
   and nothing about unit files: byte strings (`bytes.rs`: compare, copy,
   append, search), ASCII classes, case and stripping (`ascii.rs`), hex
-  digits (`hex.rs`), `strtoull()` (`num.rs`) and UTF-8 (`utf8.rs`); and
+  digits (`hex.rs`), `strtoull()` (`num.rs`), UTF-8 (`utf8.rs`) and UTC
+  broken-down time, `timegm()` and `gmtime()` with the days-from-civil
+  arithmetic proved to round-trip (`civil.rs`); and
   for the public library SHA-256 (`sha256.rs`, follows
   `src/fundamental/sha256.c`), HMAC-SHA256 (`hmac.rs`, follows
   `src/basic/hmac.c`) and the pure part of sd-id128 (`id128.rs`); and of
@@ -58,6 +60,10 @@ in [`docs/tasks.md`](docs/tasks.md).
   verified with Verus; follows `src/core/load-fragment.c`,
   `src/shared/conf-parser.c`, `src/core/unit.c` and `src/core/service.c`).
   The header of `settings.rs` says which keys are read and which are not.
+  Calendar expressions, the values of `OnCalendar=`: parsing,
+  normalisation, printing and the next elapse in UTC (`calendar.rs`,
+  verified with Verus; follows `src/shared/calendarspec.c`). The next
+  elapse in local time or a named time zone is not there yet.
   Dependencies: `sd-verified`, and `vstd`, which erases the Verus
   annotations in a plain build.
 - `crates/sd-oxide-ffi`: the C interface: finished ports exported under
@@ -79,7 +85,9 @@ in [`docs/tasks.md`](docs/tasks.md).
   `sd-unit unit-paths`, `sd-unit unit-files`, `sd-unit resolve NAME...`
   `sd-unit printf UNIT STRING...` and `sd-unit settings UNIT...` (the
   loaded unit as `Key=value` lines, the way `systemctl show` prints them),
-  each with `[--user|--global] [--root DIR]`.
+  each with `[--user|--global] [--root DIR]`; and `sd-unit calendar
+  [--base-time USEC] [--iterations N] SPEC...` (normalized form and next
+  elapses, with `TZ=UTC`).
 - `tools/oracle/`: small C programs linked against a v263 build.
   `extract-word-oracle.c` runs upstream's `extract_first_word()` for the
   word splitting differential test; `build-extract-word-oracle.sh BUILD_DIR`
@@ -126,6 +134,8 @@ in [`docs/tasks.md`](docs/tasks.md).
     SD_ORACLE_EXTRACT=build/sd-oxide-extract-word-oracle cargo test --test words_differential
     SD_ORACLE_ANALYZE=build/systemd-analyze SD_ORACLE_SYSTEMCTL=build/systemctl \
         cargo test --test resolve_differential
+    SD_ORACLE_ANALYZE=build/systemd-analyze cargo test --test calendar_differential
+                                                # systemd-analyze calendar, in UTC
     SD_ORACLE_UNIT=build/sd-oxide-unit-oracle cargo test --test specifier_differential
                                                 # SD_CORPUS=/path names another corpus
     SD_ORACLE_UNIT=build/sd-oxide-unit-oracle SD_ORACLE_ANALYZE=build/systemd-analyze \
@@ -197,6 +207,18 @@ commands, is proved not to panic; what it returns is compared with 263.
 `settings.rs`, which applies them key by key, is plain Rust and only
 compared.
 
+`calendar.rs` is in `verus!` except for the look at the time zone database.
+Proved: no panics and no overflow anywhere, the search for the next elapse
+included; a normalized chain is sorted and holds the values that were
+given; the validity check is equivalent to a written specification, which
+includes upstream's way of counting a list of days from the end of the
+month (entry 30 of `docs/upstream-issues.md`). That the printed form
+parses back to the same expression, and that the next elapse is the
+earliest matching time, are compared with 263 and not proved;
+`docs/properties/calendar.md` lists both kinds. `civil.rs` proves that
+the day count and the civil date are inverses of each other and that
+`timegm()` of a normal time is the count of its seconds.
+
 `cargo build` does not need Verus: the `vstd` crate's macro drops
 specifications and proofs.
 
@@ -206,7 +228,7 @@ to install with rustup), then:
 
     VERUS=/path/to/verus tools/verus.sh
 
-It takes about six seconds. A change to the code inside `verus!` must keep this
+It takes under half a minute. A change to the code inside `verus!` must keep this
 passing as well as `cargo test`.
 
 The script checks the crates one after the other, in the order of their
