@@ -1,0 +1,23 @@
+# 29-listen-fdnames-backslash.sh
+# build under test: /home/claude/upstream-main/build
+# systemd-analyze --version: systemd 264 (264~devel-gd478e6a)
+# scratch directory: /tmp/sd-repro.AkXzTQ (printed as $S below)
+# building harness/listen-names.c against libsystemd.so.0
+# control: two sockets with the names web and db
+$ systemd-socket-activate -l 127.0.0.1:38412 -l 127.0.0.1:38413 --fdname=web:db $S/listen-names   # and one connection to port 38412
+Executing: $S/listen-names
+sd_listen_fds_with_names() = 2
+name of fd 3: "web"
+name of fd 4: "db"
+[exit status 0]
+# the case: the name a\b, and the name ab\ (both valid: systemd-socket-activate takes them)
+$ systemd-socket-activate -l 127.0.0.1:38414 --fdname=a\\b $S/listen-names   # and one connection to port 38414
+Executing: $S/listen-names
+sd_listen_fds_with_names() = 1
+name of fd 3: "ab"
+[exit status 0]
+$ systemd-socket-activate -l 127.0.0.1:38416 --fdname=ab\\ $S/listen-names   # and one connection to port 38416
+Executing: $S/listen-names
+sd_listen_fds_with_names() = -22
+[exit status 0]
+RESULT: present

@@ -817,3 +817,101 @@ entries at the end.
   the tool knows. What does hold is proved: `escape::lemma_roundtrip`,
   `escape::lemma_path_roundtrip` and `name::lemma_escape_is_prefix` in
   `docs/properties/escape.md`.
+
+## 28. `id128_read_fd()` returns `-EINVAL`, not `-EUCLEAN`, for an invalid ID file of 13 or 14 bytes
+
+- **Where:** `src/libsystemd/sd-id128/id128-util.c:99-101`,
+  `id128_read_fd()` (v263; `:100-102` at main `d478e6a6fd`):
+  `case STRLEN("uninitialized"): case STRLEN("uninitialized\n"): return
+  strneq(buffer, "uninitialized\n", l) ? -ENOPKG : -EINVAL;`. It is under
+  `sd_id128_get_machine()`, `sd_id128_get_boot()`, `id128_get_machine()`
+  and every other reader of an ID file.
+- **Input:** a file with `0123456789abc` (13 bytes), or the same and a
+  newline (14 bytes); next to it files with invalid contents of 12 and of
+  33 bytes.
+- **Upstream:** `-EINVAL` for 13 and 14 bytes, `-EUCLEAN` for 12 and 33.
+- **Why it is a bug:** the comment at the head of the same function
+  (`:86-89`) lists what it returns: "-ENOMEDIUM: an empty string, -ENOPKG:
+  "uninitialized" or "uninitialized\n", -EUCLEAN: other invalid strings".
+  sd_id128_get_machine(3), Errors: "-EUCLEAN: Returned by any of the
+  functions described here when the configured value has invalid format."
+  The line came with `057bf780e9` ("sd-id128: make id128_read() or friends
+  return -ENOPKG when the file contents is "uninitialized""), which added
+  the two `case` labels for the new word and gave everything else of that
+  length `-EINVAL`, where the `default:` branch below says `-EUCLEAN`.
+- **Impact:** small: a caller that tells "corrupt machine ID"
+  (`-EUCLEAN`) from a programming error (`-EINVAL`) is told the wrong one
+  for a truncated `/etc/machine-id` of exactly these lengths. No caller in
+  the tree branches on `-EUCLEAN` (the `ERRNO_IS_MACHINE_ID_UNSET()` users
+  look for `-ENOENT`, `-ENOMEDIUM`, `-ENOPKG`), so today it changes a log
+  message only.
+- **Might be intended?** No: comment, man page and the other lengths
+  agree with each other.
+- **Known upstream:** none found. Searched issues and pull requests of
+  systemd/systemd for `id128_read_fd EINVAL` and `machine-id EUCLEAN
+  EINVAL uninitialized` (2026-12-20).
+- **Reproducer:** `upstream-repro/28-id128-read-einval.sh`. It calls
+  `id128_read_at()` of the build's libsystemd-shared through
+  `harness/id128-read.c`, with the flags `sd_id128_get_machine()` passes:
+  `/etc/machine-id` itself cannot be replaced without root. Transcripts:
+  `results/28-id128-read-einval.v263.txt` (this tree's build without
+  `-Dsd-oxide=true`), `….main-d478e6a6.txt`. A maintainer would rather add
+  one `ASSERT_ERROR(id128_read_fd(…), EUCLEAN)` to `test-id128.c`.
+- **In sd-oxide:** `id128::read_contents()` follows the code;
+  `docs/properties/id128.md` has the row as contradicted.
+- **Status:** reproduced; still present on main `d478e6a6fd` (2026-12-20).
+  Low impact: a one-line patch. Awaits Cole's review.
+
+## 29. A backslash in a file descriptor name is lost in `sd_listen_fds_with_names()`, and one at the end fails the call
+
+- **Where:** `src/libsystemd/sd-daemon/sd-daemon.c:124`,
+  `sd_listen_fds_with_names()` (the same line at v263 and at main
+  `d478e6a6fd`): `n_names = strv_split_full(&l, e, ":",
+  EXTRACT_DONT_COALESCE_SEPARATORS);`. `strv_split_full()` is
+  `extract_first_word()`, which without `EXTRACT_RETAIN_ESCAPE` drops a
+  backslash and keeps the character after it, and returns `-EINVAL` for a
+  backslash at the end of the string. The same call reads the manager's
+  own descriptors at `src/core/main.c:3335`. The names are joined without
+  any escaping: `src/core/exec-invoke.c:2527`, `strv_join(p->fd_names,
+  ":")`.
+- **Input:** `systemd-socket-activate --fdname='a\b'` and `--fdname='ab\'`;
+  in a unit, `FileDescriptorName=a\b` or a descriptor stored with
+  `FDNAME=ab\`.
+- **Upstream:** the service gets the name `ab` for `a\b`. For `ab\`,
+  `sd_listen_fds_with_names()` returns `-EINVAL` and no descriptors, where
+  `sd_listen_fds()` in the same process returns 1. A name `a\:b` cannot be
+  set, but `LISTEN_FDNAMES=a\:b` from any other source is one name,
+  `a:b`, not two.
+- **Why it is a bug:** a backslash is a valid character of such a name:
+  `src/basic/fd-util.c:555-574`, `fdname_is_valid_full()`, "Names and
+  globs allow printable ASCII except ':' (the $LISTEN_FDNAMES separator),
+  up to 255 characters", and systemd.socket(5) for `FileDescriptorName=`
+  says the same. sd_listen_fds(3) calls `$LISTEN_FDNAMES` "a
+  colon-separated list of names" and knows no escaping. So a name that
+  every check accepts does not arrive, and the only forbidden character
+  can arrive after all.
+- **Impact:** a service that looks for its descriptors by name
+  (`FileDescriptorName=`, or the fd store after a restart) does not find
+  the one whose name has a backslash; with a backslash at the end it gets
+  an error and none of its descriptors. Rare: such names are unusual.
+- **Might be intended?** Unlikely: the flag was chosen for empty names
+  (`8dd4c05b54`, "core: add support for naming file descriptors passed
+  using socket activation"), nothing says names are escaped, and the
+  writer does not escape.
+- **Known upstream:** none found. Searched issues and pull requests of
+  systemd/systemd for `LISTEN_FDNAMES backslash`,
+  `sd_listen_fds_with_names backslash` and `FileDescriptorName backslash`
+  (2026-12-20).
+- **Reproducer:** `upstream-repro/29-listen-fdnames-backslash.sh` (the
+  build's `systemd-socket-activate` and `libsystemd.so.0`, and
+  `harness/listen-names.c`, which prints what
+  `sd_listen_fds_with_names()` returns). Transcripts:
+  `results/29-listen-fdnames-backslash.v263.txt` (this tree's build
+  without `-Dsd-oxide=true`), `….main-d478e6a6.txt`.
+- **Candidate fix:** `EXTRACT_RETAIN_ESCAPE` added to the flags at both
+  call sites; not written or tested as a patch here.
+- **In sd-oxide:** `daemon::split_names()` follows the code;
+  `docs/properties/daemon.md` has the row as contradicted, and the
+  differential test generates such names.
+- **Status:** reproduced; still present on main `d478e6a6fd` (2026-12-20).
+  Awaits Cole's review.

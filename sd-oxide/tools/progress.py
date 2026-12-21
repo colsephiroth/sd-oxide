@@ -19,11 +19,20 @@ much of our Rust is verified.
   tools/progress.py --libsystemd-scope BUILD [OBJDIR...]
                                 recompute tools/libsystemd-scope.txt from a
                                 v263 build
+  tools/progress.py --public-libsystemd-scope BUILD
+                                recompute tools/libsystemd-public-scope.txt
+                                (the scope of the libsystemd track: the
+                                public library libsystemd.so.0) from a v263
+                                build
+  tools/progress.py --api       the exported symbols of libsystemd.so.0, one
+                                per line with its API and status
 
 The README section "Progress numbers" says what is counted and how.
 
 Converted. Every function defined in the in-scope upstream C files (see
-scope_files()) is a row of port-map.tsv. A function counts as ported when a
+scope_files()) is a row of port-map.tsv, and every function of the second
+scope, the public library libsystemd.so.0 (see public_scope_files()), a row
+of port-map-libsystemd.tsv; a function in both scopes is in both. A function counts as ported when a
 Rust item carries an annotation naming it:
 
     // port: src/basic/unit-name.c unit_name_is_valid tested=name_differential
@@ -55,6 +64,25 @@ PROPERTIES = os.path.join(OXIDE, "docs", "properties")
 INDEX_BEGIN = "<!-- index: written by tools/progress.py --write -->"
 INDEX_END = "<!-- end of index -->"
 LIBSYSTEMD_SCOPE = os.path.join(TOOLS, "libsystemd-scope.txt")
+# The second scope, the libsystemd track: the public library libsystemd.so.0.
+PUBLIC_PORT_MAP = os.path.join(OXIDE, "port-map-libsystemd.tsv")
+PUBLIC_SCOPE = os.path.join(TOOLS, "libsystemd-public-scope.txt")
+PUBLIC_SYM = os.path.join(ROOT, "src", "libsystemd", "libsystemd.sym")
+# The Rust that makes up our libsystemd.so.0, for the "verified" numbers of
+# the track: every module of these crates, and the modules of the other
+# crates that they name (`sd_verified::hex`), followed through those crates
+# (`crate::bytes`). See track_files().
+LIBSYSTEMD_TRACK_CRATES = ("libsystemd",)
+# Symbols of libsystemd.sym that are not rows of the port map, with the API
+# they belong to (the directory of the file that defines them): one is data,
+# two come from a macro the scanner does not expand
+# (_DEFINE_STRING_TABLE_LOOKUP in sd-json.c). They count as exported and can
+# never count as ported; the summary names them.
+EXPORTED_NOT_ROWS = {
+    "sd_bus_object_vtable_format": "sd-bus",
+    "sd_json_variant_type_from_string": "sd-json",
+    "sd_json_variant_type_to_string": "sd-json",
+}
 
 # ---------------------------------------------------------------------------
 # Upstream side: the functions of the in-scope C files.
@@ -99,6 +127,48 @@ def scope_files():
 
 def scope_dir(rel):
     return rel.split("/")[1]
+
+
+def public_scope_sources():
+    """The .c files of tools/libsystemd-public-scope.txt."""
+    with open(PUBLIC_SCOPE) as f:
+        return [line.strip() for line in f if line.strip() and not line.startswith("#")]
+
+
+def public_scope_files():
+    """Sorted list of the .c and .h files of the libsystemd track: every
+    source of src/libsystemd, as the PID 1 scope counts a whole directory,
+    and the sources of the other directories whose objects the exported
+    symbols reach, each with the header of its name."""
+    files = []
+    for dirpath, _, names in os.walk(os.path.join(ROOT, "src/libsystemd")):
+        for n in names:
+            if n.endswith((".c", ".h")):
+                rel = os.path.relpath(os.path.join(dirpath, n), ROOT)
+                if not excluded(rel):
+                    files.append(rel)
+    for rel in public_scope_sources():
+        files.append(rel)
+        header = rel[:-2] + ".h"
+        if os.path.exists(os.path.join(ROOT, header)):
+            files.append(header)
+    return sorted(set(files))
+
+
+def all_scope_files():
+    return sorted(set(scope_files()) | set(public_scope_files()))
+
+
+def exported_symbols():
+    """[(symbol, version node)] of src/libsystemd/libsystemd.sym, in the
+    file's order."""
+    with open(PUBLIC_SYM, encoding="utf-8") as f:
+        text = c_clean(f.read())
+    out = []
+    for node, body in re.findall(r"(LIBSYSTEMD_\w+)\s*\{(.*?)\}", text, re.S):
+        for name in re.findall(r"\b([A-Za-z_]\w*)\s*;", body):
+            out.append((name, node))
+    return out
 
 
 def c_clean(text):
@@ -353,12 +423,12 @@ class CFile:
                 self.functions.append((fn, first, last, self.loc(first, last), "macro"))
 
 
-def upstream_functions():
+def upstream_functions(files=None):
     """{(file, function): lines}; a name defined twice in a file (under
     different #if branches) is one row with the lines added up."""
     table = {}
     others = {}
-    for rel in scope_files():
+    for rel in (scope_files() if files is None else files):
         cf = CFile(rel)
         for name, _, _, loc, _ in cf.functions:
             table[(rel, name)] = table.get((rel, name), 0) + loc
@@ -474,13 +544,114 @@ def derive_libsystemd_scope(build, extra):
         sum(1 for o in seen if info[o][0] == "shared"), len(groups["shared"])))
 
 
+def objects_of(directory):
+    """Every object of a meson target directory. The names of objects built
+    from another directory start with `..`, which glob's `*` skips."""
+    return sorted(os.path.join(directory, n) for n in os.listdir(directory) if n.endswith(".o")) \
+        if os.path.isdir(directory) else []
+
+
+def derive_public_scope(build):
+    """The sources of the public library, libsystemd.so.0: it is linked
+    from all of libsystemd_static.a (--whole-archive) and what that needs of
+    libbasic.a and libc-wrapper.a, with libsystemd.sym as the version
+    script and --gc-sections. Start from the libsystemd objects that define
+    a symbol of libsystemd.sym, follow undefined symbols to the objects of
+    the three archives that define them, and repeat. The sources of the
+    objects reached are the scope."""
+    groups = {
+        "libsystemd": objects_of(build + "/src/libsystemd/libsystemd_static.a.p"),
+        "basic": objects_of(build + "/src/basic/libbasic.a.p"),
+        "libc": objects_of(build + "/src/libc/libc-wrapper.a.p"),
+    }
+    if not groups["libsystemd"] or not groups["basic"]:
+        sys.exit("no objects of libsystemd_static.a or libbasic.a in " + build)
+    info, defs = {}, {}
+    for group, objs in groups.items():
+        for obj in objs:
+            defined, undefined = set(), set()
+            out = subprocess.run(["nm", "-g", obj], capture_output=True, text=True).stdout
+            for line in out.splitlines():
+                parts = line.split()
+                if len(parts) == 2 and parts[0] == "U":
+                    undefined.add(parts[1])
+                elif len(parts) == 3:
+                    defined.add(parts[2])
+            info[obj] = (group, undefined)
+            for s in defined:
+                defs.setdefault(s, obj)
+    exported = [name for name, _ in exported_symbols()]
+    missing = [name for name in exported if name not in defs or info[defs[name]][0] != "libsystemd"]
+    if missing:
+        sys.exit("symbols of libsystemd.sym that no libsystemd object defines: " + " ".join(missing))
+    seen = {defs[name] for name in exported}
+    starts = len(seen)
+    work = list(seen)
+    while work:
+        for s in info[work.pop()][1]:
+            target = defs.get(s)
+            if target and target not in seen:
+                seen.add(target)
+                work.append(target)
+
+    def source(obj):
+        group = info[obj][0]
+        base = os.path.basename(obj)[: -len(".o")]
+        if group == "libsystemd":
+            directory, _, name = base.partition("_")
+            return "src/libsystemd/%s/%s" % (directory, name)
+        if base.startswith(".._"):  # ../fundamental/sha256.c
+            directory, _, name = base[3:].partition("_")
+            return "src/%s/%s" % (directory, name)
+        if base.startswith("meson-generated_"):
+            return None  # written by the build, not a source of the tree
+        return "src/%s/%s" % (group, base)
+
+    sources, generated = [], []
+    for obj in seen:
+        rel = source(obj)
+        if rel is None:
+            generated.append(os.path.basename(obj))
+        elif not os.path.exists(os.path.join(ROOT, rel)):
+            sys.exit("no such source: %s (for %s)" % (rel, obj))
+        else:
+            sources.append(rel)
+    count = lambda g, which: sum(1 for o in which if info[o][0] == g)  # noqa: E731
+    with open(PUBLIC_SCOPE, "w") as f:
+        f.write("# The sources of the public library libsystemd.so.0 at v263: the scope of\n")
+        f.write("# the libsystemd track. Written by tools/progress.py\n")
+        f.write("# --public-libsystemd-scope BUILD; see the README.\n")
+        f.write("#\n")
+        f.write("# Method: the library is linked from all of libsystemd_static.a and what\n")
+        f.write("# that needs of libbasic.a (which holds the objects of src/basic and\n")
+        f.write("# src/fundamental) and libc-wrapper.a (src/libc). Starting from the\n")
+        f.write("# libsystemd objects that define one of the %d symbols of\n" % len(exported))
+        f.write("# src/libsystemd/libsystemd.sym (%d objects), undefined symbols are\n" % starts)
+        f.write("# followed to the objects of the three archives that define them, one\n")
+        f.write("# object at a time. Reached: %d of %d objects of libsystemd, %d of %d of\n" % (
+            count("libsystemd", seen), len(groups["libsystemd"]), count("basic", seen), len(groups["basic"])))
+        f.write("# libbasic, %d of %d of libc-wrapper. Each line is the source of one\n" % (
+            count("libc", seen), len(groups["libc"])))
+        f.write("# object; an object the build generates has none (%s).\n" % (", ".join(sorted(generated)) or "there is none"))
+        f.write("# The scope counts all of src/libsystemd in any case, and with each\n")
+        f.write("# source the header of its name.\n")
+        for rel in sorted(sources):
+            f.write(rel + "\n")
+    for g in groups:
+        print("%s: %d of %d objects reached" % (g, count(g, seen), len(groups[g])))
+    print("start: %d objects define the %d exported symbols; %d sources written" % (starts, len(exported), len(sources)))
+    not_reached = sorted(source(o) for o in groups["libsystemd"] if o not in seen)
+    if not_reached:
+        print("libsystemd objects not reached (in the scope all the same): " + " ".join(not_reached))
+
+
 # ---------------------------------------------------------------------------
 # Rust side: functions, what Verus checks of them, and port annotations.
 
 ITEM_START = {
     "#", "pub", "fn", "spec", "proof", "open", "closed", "uninterp", "exec", "broadcast", "impl", "mod",
     "const", "struct", "enum", "use", "type", "static", "trait", "unsafe", "macro_rules", "}", "extern",
-    "verus", "async", "union", "default",
+    "verus", "async", "union", "default", "shim",
 }
 MODIFIERS = {"pub", "unsafe", "async", "open", "closed", "uninterp", "spec", "proof", "exec", "broadcast", "default", "extern"}
 SIGNATURE_CLAUSES = {"requires", "ensures", "recommends", "decreases", "returns", "opens_invariants", "no_unwind"}
@@ -1080,9 +1251,12 @@ def index_parts():
     return lines[:a + 1], lines[a + 1:b], lines[b:]
 
 
-def verified(files, covered):
-    """Line counts for the "verified" metric."""
+def verified(files, covered, only=None):
+    """Line counts for the "verified" metric, of all the files or of the
+    files `only` among them."""
     spec_names = {f.name for rf in files for f in rf.fns if f.mode == "spec" and not f.test}
+    if only is not None:
+        files = only
     count = {"exec": 0, "panic_free": 0, "property": 0, "mirror": 0, "in_verus_unchecked": 0, "outside_verus": 0,
              "spec_proof": 0, "declarations": 0, "test": 0}
     per_fn = {}
@@ -1255,25 +1429,34 @@ def port_map(files, table):
 
 
 def swapped_functions():
-    """What the build with -Dsd-oxide=true takes from Rust, read from both
-    sides: the functions that crates/sd-oxide-ffi exports (one per `shim!`,
-    as tools/ffi-symbols.sh lists them for the linker), and per upstream
+    """The one place that says which functions are swapped, for both scopes.
+    What the build with -Dsd-oxide=true takes from Rust, read from both
+    sides: the functions that crates/sd-oxide-ffi and crates/libsystemd
+    export (one per `shim!`, as tools/ffi-symbols.sh and
+    tools/libsystemd-symbols.sh --public list them for the linker, the
+    latter with the three of variadic.c), and per upstream
     file the functions defined between `#ifndef SD_OXIDE` and its `#endif`.
     A function is swapped when it is in both; port_map() reports the rest."""
     exported = set()
-    for path in sorted(glob.glob(os.path.join(OXIDE, "crates", "sd-oxide-ffi", "src", "*.rs"))):
-        with open(path, encoding="utf-8") as f:
-            inside = False
-            for line in f:
-                if line.startswith("shim! {"):
-                    inside = True
-                elif inside:
-                    m = re.match(r"    fn ([a-z0-9_]+)<", line)
-                    if m:
-                        exported.add(m.group(1))
-                        inside = False
+    for crate in ("sd-oxide-ffi", "libsystemd"):
+        for path in sorted(glob.glob(os.path.join(OXIDE, "crates", crate, "src", "*.rs"))):
+            with open(path, encoding="utf-8") as f:
+                inside = False
+                for line in f:
+                    if line.startswith("shim! {"):
+                        inside = True
+                    elif inside:
+                        m = re.match(r"    fn ([a-z0-9_]+)<", line)
+                        if m:
+                            # sd_oxide_*: between the crate and its variadic.c.
+                            if not m.group(1).startswith("sd_oxide_"):
+                                exported.add(m.group(1))
+                            inside = False
+    # The printf-style functions of the library are C in front of Rust.
+    with open(os.path.join(OXIDE, "crates", "libsystemd", "src", "variadic.c"), encoding="utf-8") as f:
+        exported.update(re.findall(r"^_public_ [^\n(]*?\b([a-z0-9_]+)\(", f.read(), re.M))
     guarded = {}
-    for file in scope_files():
+    for file in all_scope_files():
         with open(os.path.join(ROOT, file), encoding="utf-8", errors="replace") as f:
             text = f.read()
         if "#ifndef SD_OXIDE" not in text:
@@ -1284,6 +1467,104 @@ def swapped_functions():
     return exported, guarded
 
 
+def port_maps(files):
+    """The rows of port-map.tsv (the PID 1 scope) and of
+    port-map-libsystemd.tsv (the public library), the problems with the
+    annotations, and the macro invocations of each scope that are not rows.
+    The annotations are judged once, against the functions of both scopes;
+    a function in both is a row of both, with the same status."""
+    pid1, public = set(scope_files()), set(public_scope_files())
+    table, others = {}, [{}, {}]
+    for rel in sorted(pid1 | public):
+        cf = CFile(rel)
+        for name, _, _, loc, _ in cf.functions:
+            table[(rel, name)] = table.get((rel, name), 0) + loc
+        for name, _ in cf.other_macros:
+            for k, scope in enumerate((pid1, public)):
+                if rel in scope:
+                    others[k][name] = others[k].get(name, 0) + 1
+    rows, errors = port_map(files, table)
+    return [r for r in rows if r[0] in pid1], [r for r in rows if r[0] in public], errors, others
+
+
+def api_of(rel):
+    """The API a file of src/libsystemd belongs to: its directory."""
+    parts = rel.split("/")
+    return parts[2] if len(parts) > 3 and parts[1] == "libsystemd" else None
+
+
+def exported_api(public_rows):
+    """One entry per symbol of libsystemd.sym: (symbol, version node, API,
+    file, status). The API is the directory of the file of src/libsystemd
+    that defines the function; a symbol the scanner finds no definition of
+    (data, or a function a macro defines under a name it does not derive)
+    has API, file and status None."""
+    where = {}
+    for file, function, _, status, _, _ in public_rows:
+        if api_of(file) and file.endswith(".c"):
+            where.setdefault(function, (file, status))
+    out = []
+    for name, node in exported_symbols():
+        file, status = where.get(name, (None, None))
+        out.append((name, node, api_of(file) if file else EXPORTED_NOT_ROWS.get(name), file, status))
+    return out
+
+
+def api_table(public_rows):
+    """{API: [exported, ported, tested, swapped]}, and the symbols that are
+    not rows of the port map: (those of EXPORTED_NOT_ROWS, which the table
+    counts as exported; any other, which it leaves out). Swapped functions count as ported, and as tested when they
+    have a test, as in converted()."""
+    tested_swapped = {(r[0], r[1]) for r in public_rows if r[3] == "swapped" and r[5]}
+    apis, known, unknown = {}, [], []
+    for name, _, api, file, status in exported_api(public_rows):
+        if api is None:
+            unknown.append(name)
+            continue
+        if file is None:
+            known.append(name)
+        row = apis.setdefault(api, [0, 0, 0, 0])
+        row[0] += 1
+        if status in ("ported", "tested", "swapped"):
+            row[1] += 1
+        if status == "tested" or (file, name) in tested_swapped:
+            row[2] += 1
+        if status == "swapped":
+            row[3] += 1
+    return apis, (known, unknown)
+
+
+def track_files(files):
+    """The Rust files of the libsystemd track: the crates of
+    LIBSYSTEMD_TRACK_CRATES, and the modules of the other crates of the
+    workspace that those name as `CRATE::MODULE` (or `use CRATE::{A, B}`),
+    with the modules of the same crate these in turn name as
+    `crate::MODULE` or `super::MODULE`. Empty while the crates do not
+    exist."""
+    crates = {c.replace("-", "_") for c in LIBSYSTEMD_TRACK_CRATES}
+    by_module = {(rf.crate, rf.module[0] if rf.module else ""): rf for rf in files}
+    all_crates = {rf.crate for rf in files}
+    seen = [rf for rf in files if rf.crate in crates]
+    work = list(seen)
+
+    def named(rf):
+        out = set()
+        for prefix, crate in [(c, c) for c in all_crates - {rf.crate}] + [("crate", rf.crate), ("super", rf.crate)]:
+            for m in re.finditer(r"\b%s\s*::\s*(\{[^}]*\}|\w+)" % prefix, rf.src):
+                group = m.group(1)
+                parts = group[1:-1].split(",") if group.startswith("{") else [group]
+                out.update((crate, part.split("::")[0].strip()) for part in parts)
+        return out
+
+    while work:
+        for key in named(work.pop()):
+            rf = by_module.get(key)
+            if rf is not None and rf not in seen:
+                seen.append(rf)
+                work.append(rf)
+    return sorted(seen, key=lambda rf: rf.rel)
+
+
 def render_map(rows):
     out = ["# Written by tools/progress.py --write from the `// port:` annotations in the Rust code. Do not edit.\n",
            "# file\tfunction\tlines\tstatus\trust\ttest\n"]
@@ -1292,13 +1573,13 @@ def render_map(rows):
     return "".join(out)
 
 
-def converted(rows):
+def converted(rows, key_of=scope_dir):
     dirs = {}
     for file, _, lines, status, _, tests in rows:
         swapped = status == "swapped"
         if swapped:
             status = "tested" if tests else "ported"
-        for key in (scope_dir(file), "total"):
+        for key in (key_of(file), "total"):
             d = dirs.setdefault(key, {"files": set(), "functions": 0, "lines": 0, "ported_functions": 0,
                                       "ported_lines": 0, "tested_functions": 0, "tested_lines": 0, "partial_functions": 0,
                                       "swapped_functions": 0, "swapped_lines": 0})
@@ -1351,45 +1632,104 @@ def percent(part, whole):
     return round(100.0 * part / whole, 2) if whole else 0.0
 
 
+def converted_json(total):
+    return ",".join('"%s":%s' % kv for kv in (
+        ("in_scope_files", len(total["files"])),
+        ("in_scope_functions", total["functions"]),
+        ("in_scope_lines", total["lines"]),
+        ("ported_functions", total["ported_functions"]),
+        ("ported_lines", total["ported_lines"]),
+        ("tested_functions", total["tested_functions"]),
+        ("tested_lines", total["tested_lines"]),
+        ("partial_functions", total["partial_functions"]),
+        ("swapped_functions", total["swapped_functions"]),
+        ("swapped_lines", total["swapped_lines"]),
+        ("ported_percent", percent(total["ported_lines"], total["lines"])),
+        ("tested_percent", percent(total["tested_lines"], total["lines"])),
+        ("swapped_percent", percent(total["swapped_lines"], total["lines"])),
+    ))
+
+
+def verified_json(count):
+    return ",".join('"%s":%s' % kv for kv in (
+        ("exec_lines", count["exec"]),
+        ("panic_free_lines", count["panic_free"]),
+        ("property_lines", count["property"]),
+        ("mirror_spec_lines", count["mirror"]),
+        ("unchecked_in_verus_lines", count["in_verus_unchecked"]),
+        ("spec_proof_lines", count["spec_proof"]),
+        ("exec_functions", count["functions"]["exec"]),
+        ("panic_free_functions", count["functions"]["panic_free"]),
+        ("property_functions", count["functions"]["property"]),
+        ("mirror_spec_functions", count["functions"]["mirror"]),
+    ))
+
+
+def public_summary(dirs, other_macros, apis, unknown_api, track, count):
+    """The second half of the summary: the libsystemd track."""
+    total = dirs["total"]
+    print()
+    print("libsystemd track: the public library libsystemd.so.0 (src/libsystemd and what its exported symbols reach)")
+    print("Converted: upstream functions at v263 with a Rust port (lines of code per function)")
+    print("  %-11s %6s %9s %8s   %-16s %-16s %s" % ("", "files", "functions", "lines", "ported", "of them tested", "partial"))
+    for key in ("libsystemd", "basic", "fundamental", "libc", "total"):
+        d = dirs.get(key)
+        if d:
+            print("  %-11s %6d %9d %8d   %4d fn %6d l  %4d fn %6d l  %4d fn" % (
+                key, len(d["files"]), d["functions"], d["lines"], d["ported_functions"], d["ported_lines"],
+                d["tested_functions"], d["tested_lines"], d["partial_functions"]))
+    print("  ported: %.2f%% of the lines, tested against 263: %.2f%%" % (
+        percent(total["ported_lines"], total["lines"]), percent(total["tested_lines"], total["lines"])))
+    print("  swapped: %d functions, %d lines, %.2f%% of the lines" % (
+        total["swapped_functions"], total["swapped_lines"], percent(total["swapped_lines"], total["lines"])))
+    print("  not rows: %d invocations of macros that define functions under names the scanner does not derive" % sum(other_macros.values()))
+    print("Exported symbols of src/libsystemd/libsystemd.sym, by API (the directory that defines the function)")
+    print("  %-12s %8s %7s %7s %8s" % ("", "exported", "ported", "tested", "swapped"))
+    sums = [0, 0, 0, 0]
+    for api, row in sorted(apis.items()):
+        print("  %-12s %8d %7d %7d %8d" % ((api,) + tuple(row)))
+        sums = [a + b for a, b in zip(sums, row)]
+    print("  %-12s %8d %7d %7d %8d" % (("all",) + tuple(sums)))
+    known, unknown = unknown_api
+    if known:
+        print("  exported, but not functions the scanner has rows for (data, or defined by a macro): %s" % " ".join(known))
+    if unknown:
+        print("  not in the table: %d symbols the scanner finds no definition of: %s" % (len(unknown), " ".join(unknown)))
+    print("Verified: lines of executable Rust functions that Verus checks, in the Rust of the library")
+    if not track:
+        print("  no crate of the track exists yet (%s)" % ", ".join("crates/" + c for c in LIBSYSTEMD_TRACK_CRATES))
+        return
+    fn = count["functions"]
+    print("  files: " + " ".join(rf.rel for rf in track))
+    print("  executable:                %6d lines in %d functions" % (count["exec"], fn["exec"]))
+    print("  proved not to panic:       %6d lines in %d functions, %.2f%%" % (
+        count["panic_free"], fn["panic_free"], percent(count["panic_free"], count["exec"])))
+    print("  and an independent property: %4d lines in %d functions, %.2f%%" % (
+        count["property"], fn["property"], percent(count["property"], count["exec"])))
+    print("  (matches a mirror spec:    %6d lines in %d functions, %.2f%%: the ensures calls a spec fn)" % (
+        count["mirror"], fn["mirror"], percent(count["mirror"], count["exec"])))
+    print("  in verus!, not checked:    %6d lines" % count["in_verus_unchecked"])
+    print("  outside verus!:            %6d lines" % count["outside_verus"])
+
+
 def summary(as_json):
     files = rust_files()
-    table, other_macros = upstream_functions()
-    rows, errors = port_map(files, table)
+    rows, public_rows, errors, (other_macros, public_other_macros) = port_maps(files)
     dirs = converted(rows)
+    public_dirs = converted(public_rows)
     props, covered, property_errors = properties(files)
     errors += property_errors
     count, _, _ = verified(files, covered)
+    track = track_files(files)
+    track_count, _, _ = verified(files, covered, track)
+    apis, unknown_api = api_table(public_rows)
     tally = lambda status, documented=None: sum(  # noqa: E731
         1 for r in props if r["status"] == status and documented in (None, r["documented"]))
     verus = run_verus(files)
     total = dirs["total"]
     if as_json:
-        print("converted " + ",".join('"%s":%s' % kv for kv in (
-            ("in_scope_files", len(total["files"])),
-            ("in_scope_functions", total["functions"]),
-            ("in_scope_lines", total["lines"]),
-            ("ported_functions", total["ported_functions"]),
-            ("ported_lines", total["ported_lines"]),
-            ("tested_functions", total["tested_functions"]),
-            ("tested_lines", total["tested_lines"]),
-            ("partial_functions", total["partial_functions"]),
-            ("swapped_functions", total["swapped_functions"]),
-            ("swapped_lines", total["swapped_lines"]),
-            ("ported_percent", percent(total["ported_lines"], total["lines"])),
-            ("tested_percent", percent(total["tested_lines"], total["lines"])),
-            ("swapped_percent", percent(total["swapped_lines"], total["lines"])),
-        )))
-        print("verified " + ",".join('"%s":%s' % kv for kv in (
-            ("exec_lines", count["exec"]),
-            ("panic_free_lines", count["panic_free"]),
-            ("property_lines", count["property"]),
-            ("mirror_spec_lines", count["mirror"]),
-            ("unchecked_in_verus_lines", count["in_verus_unchecked"]),
-            ("spec_proof_lines", count["spec_proof"]),
-            ("exec_functions", count["functions"]["exec"]),
-            ("panic_free_functions", count["functions"]["panic_free"]),
-            ("property_functions", count["functions"]["property"]),
-            ("mirror_spec_functions", count["functions"]["mirror"]),
+        print("converted " + converted_json(total))
+        print("verified " + verified_json(count) + "," + ",".join('"%s":%s' % kv for kv in (
             ("properties_proved", tally("proved")),
             ("properties_proved_documented", tally("proved", True)),
             ("properties_wanted", tally("wanted") + tally("stated")),
@@ -1400,6 +1740,18 @@ def summary(as_json):
             ("mirror_spec_percent", percent(count["mirror"], count["exec"])),
             ("verus", '"%s"' % verus),
         )))
+        # The libsystemd track: the public library.
+        print("converted-libsystemd " + converted_json(public_dirs["total"]))
+        print("verified-libsystemd " + verified_json(track_count) + "," + ",".join('"%s":%s' % kv for kv in (
+            ("files", len(track)),
+            ("panic_free_percent", percent(track_count["panic_free"], track_count["exec"])),
+            ("property_percent", percent(track_count["property"], track_count["exec"])),
+            ("mirror_spec_percent", percent(track_count["mirror"], track_count["exec"])),
+            ("verus", '"%s"' % verus),
+        )))
+        for api, (exported, ported, tested, swapped) in sorted(apis.items()):
+            print('api-libsystemd "api":"%s","exported":%d,"ported":%d,"tested":%d,"swapped":%d' % (
+                api, exported, ported, tested, swapped))
         return
     print("Converted: upstream functions at v263 with a Rust port (lines of code per function)")
     print("  %-11s %6s %9s %8s   %-16s %-16s %s" % ("", "files", "functions", "lines", "ported", "of them tested", "partial"))
@@ -1433,28 +1785,31 @@ def summary(as_json):
     todo = unannotated(files)
     if todo:
         print("%d pub fns without a port annotation in files that have some (--unannotated lists them)" % len(todo))
+    public_summary(public_dirs, public_other_macros, apis, unknown_api, track, track_count)
     for e in errors:
         print("error: " + e, file=sys.stderr)
 
 
 def check():
     files = rust_files()
-    table, _ = upstream_functions()
-    rows, errors = port_map(files, table)
+    rows, public_rows, errors, _ = port_maps(files)
     prop_rows, _, prop_errors = properties(files)
     errors += prop_errors
+    for name in api_table(public_rows)[1][1]:
+        errors.append("libsystemd.sym exports `%s`, which no file of src/libsystemd defines as far as the scanner sees" % name)
     parts = index_parts()
     if parts is None:
         errors.append("docs/properties/README.md is missing, or has no index between its two marker lines")
     elif parts[1] != property_index(prop_rows):
         errors.append("the index of docs/properties/README.md is out of date: run tools/progress.py --write")
-    try:
-        with open(PORT_MAP) as f:
-            current = f.read()
-    except FileNotFoundError:
-        current = None
-    if current != render_map(rows):
-        errors.append("port-map.tsv is out of date: run tools/progress.py --write")
+    for path, its_rows in ((PORT_MAP, rows), (PUBLIC_PORT_MAP, public_rows)):
+        try:
+            with open(path) as f:
+                current = f.read()
+        except FileNotFoundError:
+            current = None
+        if current != render_map(its_rows):
+            errors.append("%s is out of date: run tools/progress.py --write" % os.path.basename(path))
     for e in errors:
         print("error: " + e, file=sys.stderr)
     return 1 if errors else 0
@@ -1462,14 +1817,15 @@ def check():
 
 def write():
     files = rust_files()
-    table, _ = upstream_functions()
-    rows, errors = port_map(files, table)
+    rows, public_rows, errors, _ = port_maps(files)
     for e in errors:
         print("error: " + e, file=sys.stderr)
     if errors:
         return 1
     with open(PORT_MAP, "w") as f:
         f.write(render_map(rows))
+    with open(PUBLIC_PORT_MAP, "w") as f:
+        f.write(render_map(public_rows))
     parts = index_parts()
     if parts is None:
         print("error: docs/properties/README.md is missing, or has no index between its two marker lines",
@@ -1485,6 +1841,8 @@ def main(argv):
         nm_check(argv[1])
     elif argv[:1] == ["--libsystemd-scope"] and len(argv) >= 2:
         derive_libsystemd_scope(argv[1], argv[2:])
+    elif argv[:1] == ["--public-libsystemd-scope"] and len(argv) == 2:
+        derive_public_scope(argv[1])
     elif argv == ["--functions"]:
         files = rust_files()
         covered = properties(files)[1]
@@ -1495,6 +1853,9 @@ def main(argv):
                     level, mirror = f.level(covered, spec_names)
                     print("%s\t%d\t%s%s%s" % (f.item, per_fn.get(f, 0), ("not checked", "panic-free", "property")[level],
                                               ", mirror spec" if mirror else "", "" if f.in_verus else ", outside verus!"))
+    elif argv == ["--api"]:
+        for name, node, api, file, status in exported_api(port_maps(rust_files())[1]):
+            print("%s\t%s\t%s\t%s\t%s" % (name, node, api or "-", file or "-", status or "-"))
     elif argv == ["--unannotated"]:
         print("\n".join(unannotated(rust_files())))
     elif argv == ["--write"]:

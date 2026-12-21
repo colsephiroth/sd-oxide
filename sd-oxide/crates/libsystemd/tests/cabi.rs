@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! Tests of the side that faces the C caller on its own: the argument
+//! types of `cabi` and the exported functions that make no system call.
+//! `tools/miri.sh` runs these under Miri, so the unsafe code in `cabi.rs`
+//! is executed with its checks, not only read. The functions that reach
+//! the kernel are compared with upstream by the differential tests.
+#![forbid(unsafe_code)]
+#![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
+
+use sd_libsystemd::cabi::{
+    names_out, ret_out, AddrLen, Arg, FdsPtr, Id128, NamesSlot, OptStr, Out, OutBuf, PathPtr, SockAddrPtr, UnixPath,
+};
+use sd_libsystemd::sd_id128::{
+    sd_id128_from_string, sd_id128_get_app_specific, sd_id128_string_equal, sd_id128_to_string, sd_id128_to_uuid_string,
+};
+use std::ffi::CString;
+
+const EINVAL: i32 = 22;
+const ENXIO: i32 = 6;
+
+fn id(n: u8) -> Id128 {
+    let mut b = [0u8; 16];
+    for (i, x) in b.iter_mut().enumerate() {
+        *x = n.wrapping_mul(17).wrapping_add(i as u8);
+    }
+    Id128::from_bytes(b)
+}
+
+#[test]
+fn an_id_is_formatted_into_the_callers_buffer() {
+    let mut buf = [b'Z'; 33];
+    let p = sd_id128_to_string(Id128::from_bytes([0xab; 16]), OutBuf::from_mut(Some(&mut buf)));
+    assert!(!p.is_null());
+    assert_eq!(&buf[..32], [b"ab".as_slice(); 16].concat());
+    assert_eq!(buf[32], 0);
+
+    let mut buf = [b'Z'; 37];
+    let p = sd_id128_to_uuid_string(Id128::from_bytes([0x01; 16]), OutBuf::from_mut(Some(&mut buf)));
+    assert!(!p.is_null());
+    assert_eq!(&buf[..36], b"01010101-0101-0101-0101-010101010101");
+    assert_eq!(buf[36], 0);
+
+    // NULL comes back as NULL.
+    assert!(sd_id128_to_string(id(1), OutBuf::from_mut(None)).is_null());
+    assert!(sd_id128_to_uuid_string(id(1), OutBuf::from_mut(None)).is_null());
+}
+
+#[test]
+fn a_string_is_parsed_into_the_out_parameter_or_leaves_it_alone() {
+    for n in 0..8 {
+        let mut buf = [0u8; 33];
+        sd_id128_to_string(id(n), OutBuf::from_mut(Some(&mut buf)));
+        let s = CString::new(&buf[..32]).unwrap();
+        let mut ret = Id128::from_bytes([0xee; 16]);
+        assert_eq!(sd_id128_from_string(OptStr::from_cstr(Some(&s)), Out::from_mut(Some(&mut ret))), 0);
+        assert_eq!(ret.bytes(), id(n).bytes());
+        // "If ret is passed as NULL the function will validate the passed
+        // ID string, but not actually return it in parsed form."
+        assert_eq!(sd_id128_from_string(OptStr::from_cstr(Some(&s)), Out::from_mut(None)), 0);
+        assert_eq!(sd_id128_string_equal(OptStr::from_cstr(Some(&s)), id(n)), 1);
+        assert_eq!(sd_id128_string_equal(OptStr::from_cstr(Some(&s)), id(n + 1)), 0);
+    }
+    let bad = CString::new("0123456789abcdef0123456789abcdeg").unwrap();
+    let mut ret = Id128::from_bytes([0xee; 16]);
+    assert_eq!(sd_id128_from_string(OptStr::from_cstr(Some(&bad)), Out::from_mut(Some(&mut ret))), -EINVAL);
+    assert_eq!(ret.bytes(), [0xee; 16]);
+    assert_eq!(sd_id128_from_string(OptStr::from_cstr(None), Out::from_mut(Some(&mut ret))), -EINVAL);
+    assert_eq!(ret.bytes(), [0xee; 16]);
+    assert_eq!(sd_id128_string_equal(OptStr::from_cstr(None), id(0)), 0);
+}
+
+#[test]
+fn an_app_specific_id_is_a_v4_uuid() {
+    let mut ret = Id128::from_bytes([0; 16]);
+    assert_eq!(sd_id128_get_app_specific(id(3), id(4), Out::from_mut(Some(&mut ret))), 0);
+    let b = ret.bytes();
+    assert_eq!((b[6] >> 4, b[8] >> 6), (4, 2));
+    let mut again = Id128::from_bytes([0; 16]);
+    assert_eq!(sd_id128_get_app_specific(id(3), id(4), Out::from_mut(Some(&mut again))), 0);
+    assert_eq!(again.bytes(), b);
+    // A null application ID is refused, and nothing is written.
+    let mut untouched = Id128::from_bytes([0xee; 16]);
+    assert_eq!(sd_id128_get_app_specific(id(4), Id128::from_bytes([0; 16]), Out::from_mut(Some(&mut untouched))), -ENXIO);
+    assert_eq!(untouched.bytes(), [0xee; 16]);
+}
+
+#[test]
+fn a_result_goes_out_whole_or_not_at_all() {
+    let mut v = 7u64;
+    assert_eq!(ret_out(1, Ok(9u64), Out::from_mut(Some(&mut v)).take()), 1);
+    assert_eq!(v, 9);
+    assert_eq!(ret_out(1, Err::<u64, i32>(EINVAL), Out::from_mut(Some(&mut v)).take()), -EINVAL);
+    assert_eq!(v, 9);
+    assert_eq!(ret_out(2, Ok(1u64), Out::from_mut(None).take()), 2);
+    // An error outside the errno range becomes EIO rather than a
+    // non-negative return value.
+    assert_eq!(ret_out(0, Err::<u64, i32>(0), Out::from_mut(Some(&mut v)).take()), -5);
+    assert_eq!(ret_out(0, Err::<u64, i32>(-3), Out::from_mut(None).take()), -5);
+}
+
+#[test]
+fn names_go_out_all_or_none() {
+    let names = vec![b"a".to_vec(), Vec::new(), b"http".to_vec(), vec![0xff, b':']];
+    let mut slot = NamesSlot::new();
+    {
+        let mut out = slot.arg().take().unwrap();
+        assert_eq!(names_out(&names, &mut out), Ok(()));
+    }
+    assert_eq!(slot.take(), Some(names));
+    assert_eq!(slot.take(), None);
+
+    // No names: an array that holds only its NULL.
+    {
+        let mut out = slot.arg().take().unwrap();
+        assert_eq!(names_out(&Vec::new(), &mut out), Ok(()));
+    }
+    assert_eq!(slot.take(), Some(Vec::new()));
+
+    // A name with a NUL cannot be a C string: nothing is handed out, and
+    // what was allocated for the names before it is freed (Miri checks).
+    {
+        let mut out = slot.arg().take().unwrap();
+        assert_eq!(names_out(&vec![b"ok".to_vec(), b"a\0b".to_vec()], &mut out), Err(EINVAL));
+    }
+    assert_eq!(slot.take(), None);
+    assert!(NamesSlot::null().take().is_none());
+
+    // A slot that is dropped with names in it frees them.
+    let mut slot = NamesSlot::new();
+    let mut out = slot.arg().take().unwrap();
+    assert_eq!(names_out(&vec![b"x".to_vec()], &mut out), Ok(()));
+}
+
+#[test]
+fn descriptor_and_address_arguments() {
+    let fds = [3, 4, 5];
+    let (p, count, size) = FdsPtr::from_slice(&fds);
+    assert!(!p.is_null());
+    assert_eq!(p.with_count(count), Some(&fds[..]));
+    let (p, _, _) = FdsPtr::from_slice(&fds);
+    assert_eq!(p.with_size(size), Some(&fds[..]));
+    // NULL with a count of 0 is no descriptors; with another count it is
+    // the caller's error.
+    let (p, count, _) = FdsPtr::null(0);
+    assert_eq!(p.with_count(count), Some(&[][..]));
+    let (p, count, _) = FdsPtr::null(2);
+    assert_eq!(p.with_count(count), None);
+
+    let addr = [2u8, 0, 0, 80, 127, 0, 0, 1];
+    let (p, len) = SockAddrPtr::from_slice(&addr);
+    assert_eq!(p.with_len(len), Some(&addr[..]));
+    let (p, len): (SockAddrPtr<'_>, AddrLen) = SockAddrPtr::null(16);
+    assert_eq!(p.with_len(len), None);
+}
+
+#[test]
+fn the_path_of_sd_is_socket_unix() {
+    let (p, len) = PathPtr::null();
+    assert!(matches!(p.with_len(len), UnixPath::Null));
+
+    // A length of 0: a C string.
+    let s = CString::new("/run/x").unwrap();
+    let (p, len) = PathPtr::from_cstr(&s);
+    assert!(matches!(p.with_len(len), UnixPath::Str(c) if c.to_bytes() == b"/run/x"));
+
+    // A path with its length: the byte after it is read only if the name
+    // of the socket is long enough to be compared with it.
+    let (p, len) = PathPtr::from_slice(b"/run/x\0");
+    let UnixPath::Path(bytes) = p.with_len(len) else { panic!("not a path") };
+    assert_eq!(bytes.if_fits(7), Some(&b"/run/x\0"[..]));
+    assert_eq!(bytes.if_fits(100), Some(&b"/run/x\0"[..]));
+    assert_eq!(bytes.if_fits(6), None);
+    assert_eq!(bytes.if_fits(0), None);
+
+    // An abstract name: exactly its bytes.
+    let (p, len) = PathPtr::from_slice(b"\0name");
+    assert!(matches!(p.with_len(len), UnixPath::Abstract(b) if b == b"\0name"));
+}

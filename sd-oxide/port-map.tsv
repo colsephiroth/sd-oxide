@@ -538,8 +538,8 @@ src/basic/errno-util.h	ERRNO_IS_NEG_DISCONNECT	18	not-started
 src/basic/errno-util.h	ERRNO_IS_NEG_DISK_SPACE	6	not-started
 src/basic/errno-util.h	ERRNO_IS_NEG_FS_WRITE_REFUSED	3	not-started
 src/basic/errno-util.h	ERRNO_IS_NEG_IOCTL_NOT_SUPPORTED	3	not-started
-src/basic/errno-util.h	ERRNO_IS_NEG_NOT_SUPPORTED	11	not-started
-src/basic/errno-util.h	ERRNO_IS_NEG_PRIVILEGE	5	not-started
+src/basic/errno-util.h	ERRNO_IS_NEG_NOT_SUPPORTED	11	ported	libsystemd::sd_id128::errno_is_not_supported
+src/basic/errno-util.h	ERRNO_IS_NEG_PRIVILEGE	5	ported	libsystemd::sd_id128::errno_is_privilege
 src/basic/errno-util.h	ERRNO_IS_NEG_RESOURCE	6	not-started
 src/basic/errno-util.h	ERRNO_IS_NEG_TRANSIENT	5	not-started
 src/basic/errno-util.h	ERRNO_IS_NEG_XATTR_ABSENT	5	not-started
@@ -611,7 +611,7 @@ src/basic/fd-util.c	close_many_and_free	5	not-started
 src/basic/fd-util.c	close_many_unset	5	not-started
 src/basic/fd-util.c	close_nointr	8	not-started
 src/basic/fd-util.c	fclose_nointr	9	not-started
-src/basic/fd-util.c	fd_cloexec	11	not-started
+src/basic/fd-util.c	fd_cloexec	11	partial	libsystemd::sys::fd_cloexec
 src/basic/fd-util.c	fd_cloexec_many	10	not-started
 src/basic/fd-util.c	fd_dup_or_reopen_stdio_nonblock	12	not-started
 src/basic/fd-util.c	fd_get_diskseq	12	not-started
@@ -624,7 +624,7 @@ src/basic/fd-util.c	fd_nonblock	13	not-started
 src/basic/fd-util.c	fd_reopen	46	not-started
 src/basic/fd-util.c	fd_reopen_condition	22	not-started
 src/basic/fd-util.c	fd_reopen_propagate_append_and_position	22	not-started
-src/basic/fd-util.c	fd_validate	7	not-started
+src/basic/fd-util.c	fd_validate	7	ported	libsystemd::sys::fd_validate
 src/basic/fd-util.c	fd_verify_safe_flags_full	13	not-started
 src/basic/fd-util.c	fd_vet_accmode	18	not-started
 src/basic/fd-util.c	fdname_glob_is_valid	3	not-started
@@ -1014,7 +1014,7 @@ src/basic/hexdecoct.c	urlsafe_base64char	4	not-started
 src/basic/hexdecoct.h	base64mem	3	not-started
 src/basic/hexdecoct.h	unbase64mem	3	not-started
 src/basic/hexdecoct.h	unhexmem	3	not-started
-src/basic/hmac.c	hmac_sha256	36	not-started
+src/basic/hmac.c	hmac_sha256	36	ported	sd_verified::hmac::hmac_sha256
 src/basic/hostname-util.c	etc_hostname	6	not-started
 src/basic/hostname-util.c	etc_machine_info	6	not-started
 src/basic/hostname-util.c	get_default_hostname_raw	19	not-started
@@ -1130,7 +1130,7 @@ src/basic/io-uring-util.h	io_uring_prep_sendmsg	4	not-started
 src/basic/io-uring-util.h	io_uring_prep_write	3	not-started
 src/basic/io-uring-util.h	io_uring_prep_writev	3	not-started
 src/basic/io-uring-util.h	io_uring_sqe_set_data	4	not-started
-src/basic/io-util.c	fd_wait_for_event	11	not-started
+src/basic/io-util.c	fd_wait_for_event	11	partial	libsystemd::sys::wait_for_event
 src/basic/io-util.c	flush_fd	27	not-started
 src/basic/io-util.c	loop_read	40	not-started
 src/basic/io-util.c	loop_read_exact	9	not-started
@@ -1138,7 +1138,7 @@ src/basic/io-util.c	loop_write_full	72	not-started
 src/basic/io-util.c	nul_length	12	not-started
 src/basic/io-util.c	pipe_eof	7	not-started
 src/basic/io-util.c	poll_events_to_epoll	8	not-started
-src/basic/io-util.c	ppoll_usec_full	17	not-started
+src/basic/io-util.c	ppoll_usec_full	17	partial	libsystemd::sys::wait_for_event
 src/basic/io-util.c	pwrite_full	5	not-started
 src/basic/io-util.c	pwritev_full	31	not-started
 src/basic/io-util.c	sparse_write	36	not-started
@@ -1199,7 +1199,7 @@ src/basic/iovec-wrapper.h	iovw_put_string_field	3	not-started
 src/basic/iovec-wrapper.h	iovw_replace_string_field	3	not-started
 src/basic/keyring-util.c	key_matches	9	not-started
 src/basic/keyring-util.c	keyring_add_asymmetric	14	not-started
-src/basic/keyring-util.c	keyring_describe	21	not-started
+src/basic/keyring-util.c	keyring_describe	21	ported	libsystemd::sys::keyring_describe
 src/basic/keyring-util.c	keyring_describe_full	43	not-started
 src/basic/keyring-util.c	keyring_find_by_name	3	not-started
 src/basic/keyring-util.c	keyring_find_by_name_at	16	not-started
@@ -1415,7 +1415,7 @@ src/basic/mountpoint-util.c	fstype_is_ro	8	not-started
 src/basic/mountpoint-util.c	fstype_needs_quota	9	not-started
 src/basic/mountpoint-util.c	fstype_norecovery_option	18	not-started
 src/basic/mountpoint-util.c	is_mount_point_at	32	not-started
-src/basic/mountpoint-util.c	is_name_to_handle_at_fatal_error	8	not-started
+src/basic/mountpoint-util.c	is_name_to_handle_at_fatal_error	8	ported	libsystemd::sd_daemon::handle_error_is_fatal
 src/basic/mountpoint-util.c	mount_fd	16	not-started
 src/basic/mountpoint-util.c	mount_new_api_supported	10	not-started
 src/basic/mountpoint-util.c	mount_nofollow	13	not-started
@@ -1425,7 +1425,7 @@ src/basic/mountpoint-util.c	mount_propagation_flag_is_valid	3	not-started
 src/basic/mountpoint-util.c	mount_propagation_flag_to_string	13	not-started
 src/basic/mountpoint-util.c	name_to_handle_at_loop	73	not-started
 src/basic/mountpoint-util.c	name_to_handle_at_try_fid	14	not-started
-src/basic/mountpoint-util.c	name_to_handle_at_u64	13	not-started
+src/basic/mountpoint-util.c	name_to_handle_at_u64	13	partial	libsystemd::sys::fd_handle_u64
 src/basic/mountpoint-util.c	path_below_api_vfs	4	tested	sd_unit_file::settings::below_api_vfs	settings_differential
 src/basic/mountpoint-util.c	path_get_mnt_id_at	11	not-started
 src/basic/mountpoint-util.c	path_get_mnt_id_at_internal	16	not-started
@@ -1534,7 +1534,7 @@ src/basic/parse-util.c	parse_mode	15	tested	sd_unit_file::parse::parse_mode	sett
 src/basic/parse-util.c	parse_mtu	24	not-started
 src/basic/parse-util.c	parse_nice	11	not-started
 src/basic/parse-util.c	parse_oom_score_adjust	12	not-started
-src/basic/parse-util.c	parse_pid	17	not-started
+src/basic/parse-util.c	parse_pid	17	tested	libsystemd::daemon::pid_of	daemon_differential
 src/basic/parse-util.c	parse_range	27	not-started
 src/basic/parse-util.c	parse_sector_size	15	not-started
 src/basic/parse-util.c	parse_size	87	tested	sd_unit_file::parse::parse_size	settings_differential
@@ -1561,7 +1561,7 @@ src/basic/parse-util.h	safe_atou	3	not-started
 src/basic/parse-util.h	safe_atou16	3	not-started
 src/basic/parse-util.h	safe_atou32	3	not-started
 src/basic/parse-util.h	safe_atou32_full	4	not-started
-src/basic/parse-util.h	safe_atou64	3	not-started
+src/basic/parse-util.h	safe_atou64	3	tested	libsystemd::daemon::env_u64	daemon_differential
 src/basic/parse-util.h	safe_atou64_full	4	not-started
 src/basic/parse-util.h	safe_atou8	3	not-started
 src/basic/parse-util.h	safe_atoux16	3	not-started
@@ -1648,12 +1648,12 @@ src/basic/percent-util.h	UINT32_SCALE_FROM_PERMYRIAD	3	not-started
 src/basic/percent-util.h	UINT32_SCALE_TO_PERCENT	7	not-started
 src/basic/percent-util.h	UINT32_SCALE_TO_PERMILLE	7	not-started
 src/basic/percent-util.h	UINT32_SCALE_TO_PERMYRIAD	7	not-started
-src/basic/pidfd-util.c	pidfd_check_pidfs	12	not-started
+src/basic/pidfd-util.c	pidfd_check_pidfs	12	partial	libsystemd::sd_daemon::own_pidfd_id
 src/basic/pidfd-util.c	pidfd_get_cgroupid	12	not-started
 src/basic/pidfd-util.c	pidfd_get_info	15	not-started
-src/basic/pidfd-util.c	pidfd_get_inode_id	10	not-started
-src/basic/pidfd-util.c	pidfd_get_inode_id_impl	23	not-started
-src/basic/pidfd-util.c	pidfd_get_inode_id_self_cached	21	not-started
+src/basic/pidfd-util.c	pidfd_get_inode_id	10	partial	libsystemd::sd_daemon::own_pidfd_id
+src/basic/pidfd-util.c	pidfd_get_inode_id_impl	23	partial	libsystemd::sd_daemon::pidfd_inode_id
+src/basic/pidfd-util.c	pidfd_get_inode_id_self_cached	21	partial	libsystemd::sd_daemon::own_pidfd_id
 src/basic/pidfd-util.c	pidfd_get_namespace	17	not-started
 src/basic/pidfd-util.c	pidfd_get_pid	8	not-started
 src/basic/pidfd-util.c	pidfd_get_pid_fdinfo	19	not-started
@@ -1851,7 +1851,7 @@ src/basic/pthread-util.h	pthread_mutex_unlock_assertp	4	not-started
 src/basic/random-util.c	crypto_random_bytes	17	not-started
 src/basic/random-util.c	crypto_random_bytes_allocate_iovec	13	not-started
 src/basic/random-util.c	fallback_random_bytes	35	not-started
-src/basic/random-util.c	random_bytes	19	not-started
+src/basic/random-util.c	random_bytes	19	partial	libsystemd::sd_id128::random_id
 src/basic/random-util.c	random_bytes_allocate_iovec	9	not-started
 src/basic/random-util.c	random_pool_size	10	not-started
 src/basic/random-util.c	random_u64_range	12	not-started
@@ -1978,7 +1978,7 @@ src/basic/socket-util.c	connect_unix_inode	5	not-started
 src/basic/socket-util.c	connect_unix_path	18	not-started
 src/basic/socket-util.c	connect_unix_path_simple	13	not-started
 src/basic/socket-util.c	fd_set_rcvbuf	18	not-started
-src/basic/socket-util.c	fd_set_sndbuf	18	not-started
+src/basic/socket-util.c	fd_set_sndbuf	18	partial	libsystemd::sd_daemon::fd_inc_sndbuf
 src/basic/socket-util.c	flush_accept	28	not-started
 src/basic/socket-util.c	flush_mqueue	33	not-started
 src/basic/socket-util.c	getpeercred	14	not-started
@@ -1988,7 +1988,7 @@ src/basic/socket-util.c	getpeerpidfd_full	12	not-started
 src/basic/socket-util.c	getpeerpidref	16	not-started
 src/basic/socket-util.c	getpeersec	22	not-started
 src/basic/socket-util.c	getsockname_pretty	9	not-started
-src/basic/socket-util.c	getsockopt_int	12	not-started
+src/basic/socket-util.c	getsockopt_int	12	ported	libsystemd::sys::getsockopt_int
 src/basic/socket-util.c	ifname_valid_char	12	not-started
 src/basic/socket-util.c	ifname_valid_full	27	not-started
 src/basic/socket-util.c	ip_tos_from_string	1	not-started
@@ -2006,19 +2006,19 @@ src/basic/socket-util.c	sockaddr_equal	16	not-started
 src/basic/socket-util.c	sockaddr_in_addr	13	not-started
 src/basic/socket-util.c	sockaddr_len	19	not-started
 src/basic/socket-util.c	sockaddr_ll_len	11	not-started
-src/basic/socket-util.c	sockaddr_port	18	not-started
+src/basic/socket-util.c	sockaddr_port	18	partial	libsystemd::daemon::inet_match
 src/basic/socket-util.c	sockaddr_pretty	107	not-started
 src/basic/socket-util.c	sockaddr_set_in_addr	26	not-started
 src/basic/socket-util.c	sockaddr_un_len	7	not-started
-src/basic/socket-util.c	sockaddr_un_set_path	23	not-started
+src/basic/socket-util.c	sockaddr_un_set_path	23	tested	libsystemd::daemon::unix_address	daemon_differential
 src/basic/socket-util.c	sockaddr_un_unlink	16	not-started
 src/basic/socket-util.c	socket_address_can_accept	5	not-started
 src/basic/socket-util.c	socket_address_equal	57	not-started
 src/basic/socket-util.c	socket_address_equal_unix	13	not-started
 src/basic/socket-util.c	socket_address_get_path	9	not-started
 src/basic/socket-util.c	socket_address_matches_fd	21	not-started
-src/basic/socket-util.c	socket_address_parse_unix	16	not-started
-src/basic/socket-util.c	socket_address_parse_vsock	44	not-started
+src/basic/socket-util.c	socket_address_parse_unix	16	tested	libsystemd::daemon::unix_address	daemon_differential
+src/basic/socket-util.c	socket_address_parse_vsock	44	tested	libsystemd::daemon::vsock_address	daemon_differential
 src/basic/socket-util.c	socket_address_print	19	not-started
 src/basic/socket-util.c	socket_address_type_from_string	1	not-started
 src/basic/socket-util.c	socket_address_type_to_string	1	not-started
@@ -2039,8 +2039,8 @@ src/basic/socket-util.c	socket_xattr_supported	15	not-started
 src/basic/socket-util.c	socknameinfo_pretty	18	not-started
 src/basic/socket-util.c	tos_to_priority	18	not-started
 src/basic/socket-util.c	validate_source_port	27	not-started
-src/basic/socket-util.c	vsock_parse_cid	16	not-started
-src/basic/socket-util.c	vsock_parse_port	14	not-started
+src/basic/socket-util.c	vsock_parse_cid	16	tested	libsystemd::daemon::vsock_cid	daemon_differential
+src/basic/socket-util.c	vsock_parse_port	14	tested	libsystemd::daemon::vsock_address	daemon_differential
 src/basic/socket-util.h	VSOCK_CID_IS_REGULAR	7	not-started
 src/basic/socket-util.h	fd_inc_sndbuf	3	not-started
 src/basic/socket-util.h	fd_increase_rxbuf	3	not-started
@@ -2115,8 +2115,8 @@ src/basic/stat-util.c	mode_verify_socket	9	not-started
 src/basic/stat-util.c	null_or_empty_path_with_root	24	not-started
 src/basic/stat-util.c	path_is_read_only_fs	8	not-started
 src/basic/stat-util.c	path_is_temporary_fs	6	not-started
-src/basic/stat-util.c	proc_mounted	8	not-started
-src/basic/stat-util.c	stat_inode_same	6	not-started
+src/basic/stat-util.c	proc_mounted	8	ported	libsystemd::sd_id128::proc_mounted
+src/basic/stat-util.c	stat_inode_same	6	ported	libsystemd::sd_daemon::inode_same
 src/basic/stat-util.c	stat_inode_unmodified	9	not-started
 src/basic/stat-util.c	stat_is_empty	4	not-started
 src/basic/stat-util.c	stat_may_be_dev_null	4	not-started
@@ -2314,7 +2314,7 @@ src/basic/strv.c	strv_split	6	not-started
 src/basic/strv.c	strv_split_and_extend	3	not-started
 src/basic/strv.c	strv_split_and_extend_full	13	not-started
 src/basic/strv.c	strv_split_colon_pairs	39	not-started
-src/basic/strv.c	strv_split_full	26	not-started
+src/basic/strv.c	strv_split_full	26	partial	libsystemd::daemon::split_names
 src/basic/strv.c	strv_split_newlines	6	not-started
 src/basic/strv.c	strv_split_newlines_full	17	not-started
 src/basic/strv.c	strv_uniq	5	tested	sd_unit_file::resolve::uniq	resolve_differential
@@ -2738,7 +2738,7 @@ src/basic/user-util.c	lookup_pwent_in_files	30	not-started
 src/basic/user-util.c	mangle_gecos	20	not-started
 src/basic/user-util.c	maybe_setgroups	26	not-started
 src/basic/user-util.c	merge_gid_lists	19	not-started
-src/basic/user-util.c	parse_uid	17	tested	sd_unit_file::settings::parse_uid	settings_differential
+src/basic/user-util.c	parse_uid	17	tested	libsystemd::daemon::id_of,sd_unit_file::settings::parse_uid	settings_differential
 src/basic/user-util.c	parse_uid_range	30	not-started
 src/basic/user-util.c	putgrent_sane	8	not-started
 src/basic/user-util.c	putpwent_sane	8	not-started
@@ -6112,11 +6112,11 @@ src/fundamental/sha1.c	sha1_do_transform	100	not-started
 src/fundamental/sha1.c	sha1_finish_ctx	19	not-started
 src/fundamental/sha1.c	sha1_init_ctx	8	not-started
 src/fundamental/sha1.c	sha1_process_bytes	18	not-started
-src/fundamental/sha256.c	sha256_direct	6	not-started
-src/fundamental/sha256.c	sha256_finish_ctx	16	not-started
-src/fundamental/sha256.c	sha256_init_ctx	13	not-started
-src/fundamental/sha256.c	sha256_process_block	67	not-started
-src/fundamental/sha256.c	sha256_process_bytes	44	not-started
+src/fundamental/sha256.c	sha256_direct	6	ported	sd_verified::sha256::sha256
+src/fundamental/sha256.c	sha256_finish_ctx	16	ported	sd_verified::sha256::Sha256::finish
+src/fundamental/sha256.c	sha256_init_ctx	13	ported	sd_verified::sha256::Sha256::new
+src/fundamental/sha256.c	sha256_process_block	67	ported	sd_verified::sha256::process_block
+src/fundamental/sha256.c	sha256_process_bytes	44	ported	sd_verified::sha256::Sha256::update
 src/fundamental/sha256.h	sha256_process_bytes_and_size	4	not-started
 src/fundamental/string-util.c	endswith_internal	14	not-started
 src/fundamental/string-util.c	endswith_no_case_internal	14	not-started
@@ -6783,32 +6783,32 @@ src/libsystemd/sd-bus/sd-bus.c	skip_address_key	7	not-started
 src/libsystemd/sd-bus/sd-bus.c	synthesize_connected_signal	27	not-started
 src/libsystemd/sd-bus/sd-bus.c	time_callback	10	not-started
 src/libsystemd/sd-bus/sd-bus.c	timeout_compare	8	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	is_socket_internal	27	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	pid_notify_with_fds_internal	123	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	sd_booted	9	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	sd_is_fifo	18	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	sd_is_mq	27	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	sd_is_socket	18	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	sd_is_socket_inet	27	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	sd_is_socket_sockaddr	42	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	sd_is_socket_unix	30	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	sd_is_special	22	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	sd_listen_fds	52	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	sd_listen_fds_with_names	32	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	sd_notify	3	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	sd_notify_barrier	3	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	sd_notifyf	18	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	sd_pid_notify	3	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	sd_pid_notify_barrier	22	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	sd_pid_notify_with_fds	11	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	sd_pid_notifyf	18	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	sd_pid_notifyf_with_fds	22	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	sd_pidfd_get_inode_id	13	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	sd_watchdog_enabled	34	not-started
+src/libsystemd/sd-daemon/sd-daemon.c	is_socket_internal	27	tested	libsystemd::sd_daemon::is_socket_internal	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	pid_notify_with_fds_internal	123	tested	libsystemd::sd_daemon::pid_notify_with_fds_internal	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_booted	9	swapped	libsystemd::sd_daemon::sd_booted	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_is_fifo	18	swapped	libsystemd::sd_daemon::is_fifo	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_is_mq	27	swapped	libsystemd::sd_daemon::is_mq	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_is_socket	18	swapped	libsystemd::sd_daemon::is_socket	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_is_socket_inet	27	swapped	libsystemd::daemon::inet_match	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_is_socket_sockaddr	42	swapped	libsystemd::daemon::sockaddr_match	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_is_socket_unix	30	swapped	libsystemd::daemon::unix_match	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_is_special	22	swapped	libsystemd::sd_daemon::is_special	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_listen_fds	52	swapped	libsystemd::daemon::listen_decide	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_listen_fds_with_names	32	swapped	libsystemd::daemon::listen_names	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_notify	3	swapped	libsystemd::sd_daemon::sd_notify	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_notify_barrier	3	swapped	libsystemd::sd_daemon::sd_notify_barrier	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_notifyf	18	swapped	libsystemd::sd_daemon::sd_oxide_pid_notify
+src/libsystemd/sd-daemon/sd-daemon.c	sd_pid_notify	3	swapped	libsystemd::sd_daemon::sd_pid_notify	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_pid_notify_barrier	22	swapped	libsystemd::sd_daemon::pid_notify_barrier	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_pid_notify_with_fds	11	swapped	libsystemd::sd_daemon::sd_pid_notify_with_fds	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_pid_notifyf	18	swapped	libsystemd::sd_daemon::sd_oxide_pid_notify
+src/libsystemd/sd-daemon/sd-daemon.c	sd_pid_notifyf_with_fds	22	swapped	libsystemd::sd_daemon::sd_oxide_pid_notify
+src/libsystemd/sd-daemon/sd-daemon.c	sd_pidfd_get_inode_id	13	swapped	libsystemd::sd_daemon::pidfd_get_inode_id	daemon_differential
+src/libsystemd/sd-daemon/sd-daemon.c	sd_watchdog_enabled	34	swapped	libsystemd::daemon::watchdog_decide	daemon_differential
 src/libsystemd/sd-daemon/sd-daemon.c	unsetenv_listen	8	not-started
 src/libsystemd/sd-daemon/sd-daemon.c	unsetenv_notify	5	not-started
 src/libsystemd/sd-daemon/sd-daemon.c	unsetenv_watchdog	6	not-started
-src/libsystemd/sd-daemon/sd-daemon.c	vsock_bind_privileged_port	13	not-started
+src/libsystemd/sd-daemon/sd-daemon.c	vsock_bind_privileged_port	13	ported	libsystemd::sd_daemon::vsock_bind_privileged_port
 src/libsystemd/sd-device/device-enumerator.c	device_compare	17	not-started
 src/libsystemd/sd-device/device-enumerator.c	device_enumerator_add_device	17	not-started
 src/libsystemd/sd-device/device-enumerator.c	device_enumerator_add_match_is_initialized	7	not-started
@@ -7482,31 +7482,31 @@ src/libsystemd/sd-id128/id128-util.c	id128_get_product	24	not-started
 src/libsystemd/sd-id128/id128-util.c	id128_get_var_fs_uuid	10	not-started
 src/libsystemd/sd-id128/id128-util.c	id128_hash_func	4	not-started
 src/libsystemd/sd-id128/id128-util.c	id128_is_valid	19	not-started
-src/libsystemd/sd-id128/id128-util.c	id128_make_v4_uuid	5	not-started
-src/libsystemd/sd-id128/id128-util.c	id128_read_at	9	not-started
-src/libsystemd/sd-id128/id128-util.c	id128_read_fd	47	partial	sd_unit_file::facts::id128_read
+src/libsystemd/sd-id128/id128-util.c	id128_make_v4_uuid	5	tested	sd_verified::id128::make_v4_uuid	id128_differential
+src/libsystemd/sd-id128/id128-util.c	id128_read_at	9	partial	libsystemd::sd_id128::read_id_file
+src/libsystemd/sd-id128/id128-util.c	id128_read_fd	47	ported	sd_verified::id128::read_contents
 src/libsystemd/sd-id128/id128-util.c	id128_write_at	9	not-started
 src/libsystemd/sd-id128/id128-util.c	id128_write_fd	26	not-started
 src/libsystemd/sd-id128/id128-util.h	ERRNO_IS_MACHINE_ID_UNSET	1	not-started
 src/libsystemd/sd-id128/id128-util.h	id128_read	3	not-started
 src/libsystemd/sd-id128/id128-util.h	id128_write	3	not-started
-src/libsystemd/sd-id128/sd-id128.c	get_invocation_from_environment	10	not-started
-src/libsystemd/sd-id128/sd-id128.c	get_invocation_from_keyring	64	not-started
-src/libsystemd/sd-id128/sd-id128.c	id128_get_boot	8	not-started
+src/libsystemd/sd-id128/sd-id128.c	get_invocation_from_environment	10	tested	libsystemd::sd_id128::invocation_from_environment	id128_differential
+src/libsystemd/sd-id128/sd-id128.c	get_invocation_from_keyring	64	partial	libsystemd::daemon::invocation_key_check
+src/libsystemd/sd-id128/sd-id128.c	id128_get_boot	8	ported	libsystemd::sd_id128::get_boot
 src/libsystemd/sd-id128/sd-id128.c	id128_get_machine	9	not-started
 src/libsystemd/sd-id128/sd-id128.c	id128_get_machine_at	14	not-started
-src/libsystemd/sd-id128/sd-id128.c	sd_id128_from_string	39	tested	sd_unit_file::facts::id128_from_string	specifier_differential
-src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_app_specific	12	not-started
-src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_boot	12	not-started
-src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_boot_app_specific	9	not-started
-src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_invocation	16	not-started
-src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_invocation_app_specific	9	not-started
-src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_machine	12	not-started
-src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_machine_app_specific	9	not-started
-src/libsystemd/sd-id128/sd-id128.c	sd_id128_randomize	7	not-started
-src/libsystemd/sd-id128/sd-id128.c	sd_id128_string_equal	10	not-started
-src/libsystemd/sd-id128/sd-id128.c	sd_id128_to_string	11	not-started
-src/libsystemd/sd-id128/sd-id128.c	sd_id128_to_uuid_string	13	not-started
+src/libsystemd/sd-id128/sd-id128.c	sd_id128_from_string	39	swapped	sd_unit_file::facts::id128_from_string,sd_verified::id128::from_string	id128_differential,specifier_differential
+src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_app_specific	12	swapped	sd_verified::id128::app_specific	id128_differential
+src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_boot	12	swapped	libsystemd::sd_id128::get_boot	id128_differential
+src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_boot_app_specific	9	swapped	libsystemd::sd_id128::sd_id128_get_boot_app_specific	id128_differential
+src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_invocation	16	swapped	libsystemd::sd_id128::get_invocation	id128_differential
+src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_invocation_app_specific	9	swapped	libsystemd::sd_id128::sd_id128_get_invocation_app_specific	id128_differential
+src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_machine	12	swapped	libsystemd::sd_id128::get_machine
+src/libsystemd/sd-id128/sd-id128.c	sd_id128_get_machine_app_specific	9	swapped	libsystemd::sd_id128::sd_id128_get_machine_app_specific
+src/libsystemd/sd-id128/sd-id128.c	sd_id128_randomize	7	swapped	libsystemd::sd_id128::sd_id128_randomize	id128_differential
+src/libsystemd/sd-id128/sd-id128.c	sd_id128_string_equal	10	swapped	libsystemd::sd_id128::sd_id128_string_equal	id128_differential
+src/libsystemd/sd-id128/sd-id128.c	sd_id128_to_string	11	swapped	sd_verified::id128::to_string	id128_differential
+src/libsystemd/sd-id128/sd-id128.c	sd_id128_to_uuid_string	13	swapped	sd_verified::id128::to_uuid_string	id128_differential
 src/libsystemd/sd-journal/journal-authenticate-internal.c	journal_auth_set_ops	5	not-started
 src/libsystemd/sd-journal/journal-authenticate-internal.c	journal_auth_supported	3	not-started
 src/libsystemd/sd-journal/journal-authenticate-internal.c	journal_file_auth_append_tag	10	not-started

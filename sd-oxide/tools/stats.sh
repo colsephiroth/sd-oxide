@@ -26,6 +26,10 @@
 #                     SD_ORACLE_SYSTEMCTL)
 #   VERUS             the verus binary; without it the "verified" row says
 #                     that the proofs were not checked
+#   SD_ORACLE_LIBSYSTEMD
+#                     directory with v263's libsystemd.so.0, built without
+#                     -Dsd-oxide=true; the rows of the Rust library
+#                     (differential, ABI, programs) are skipped if unset
 #   SD_SWAP_BUILD_ON, SD_SWAP_BUILD_OFF
 #                     build directories of this tree configured with and
 #                     without -Dsd-oxide=true, in which `meson test` has run
@@ -262,6 +266,38 @@ PY
     ) && record swap-tests "upstream ${tag:-v263} meson test" "the same tests with -Dsd-oxide=false" "$counts"
 fi
 
+# 5c. The libsystemd track: the Rust libsystemd.so.0 (sd-daemon and
+#     sd-id128 so far) against v263's, by the same generated calls into
+#     both (tools/oracle/libsystemd-driver.c), by its ELF interface, and by
+#     real programs run on both.
+if [ -n "${SD_ORACLE_LIBSYSTEMD:-}" ]; then
+    for api in id128 daemon; do
+        out=$(cargo test --release --quiet -p libsystemd --test "${api}_differential" -- --nocapture 2>&1)
+        counts=$(printf '%s\n' "$out" | awk '/compared [0-9]+ cases, [0-9]+ differences$/ { c += $(NF-3); d += $(NF-1); n++ } END { if (n) printf "\"cases\":%d,\"differences\":%d,\"tests\":%d", c, d, n }')
+        if [ -n "$counts" ] && ! printf '%s\n' "$out" | grep -q 'test result: FAILED'; then
+            record "libsystemd-$api-diff" "generated seed=${SD_ORACLE_SEED:-default}" "${tag:-v263} libsystemd.so.0" "$counts"
+        else
+            echo "libsystemd $api differential test produced no result or failed:" >&2
+            printf '%s\n' "$out" | tail -5 >&2
+        fi
+    done
+    if out=$(tools/build-libsystemd.sh >/dev/null && tools/check-libsystemd-abi.sh "$SD_ORACLE_LIBSYSTEMD/libsystemd.so.0"); then
+        counts=$(printf '%s\n' "$out" | sed -n 's/^abi: soname \([^,]*\), \([0-9]*\) of upstream.s \([0-9]*\) functions exported, \([0-9]*\) version nodes, \([0-9]*\) differences$/"soname":"\1","exported":\2,"upstream_exported":\3,"version_nodes":\4,"differences":\5/p')
+        [ -n "$counts" ] && record libsystemd-abi "target/libsystemd/libsystemd.so.0" "readelf of ${tag:-v263} libsystemd.so.0" "$counts"
+    else
+        echo "the ABI check of the Rust libsystemd.so.0 failed" >&2
+    fi
+    if [ -n "${SD_SWAP_BUILD_ON:-}" ] && [ -n "${SD_SWAP_BUILD_OFF:-}" ]; then
+        out=$(tools/libsystemd-programs.py "$SD_SWAP_BUILD_OFF" "$SD_SWAP_BUILD_ON" 2>&1 | tail -1)
+        counts=$(printf '%s\n' "$out" | sed -n 's/^programs: \([0-9]*\) runs compared, \([0-9]*\) differences$/"runs":\1,"differences":\2/p')
+        if [ -n "$counts" ]; then
+            record libsystemd-programs "man example, systemd-notify, systemd-socket-activate with a service" "the same runs on ${tag:-v263} C" "$counts"
+        else
+            echo "tools/libsystemd-programs.py produced no result: $out" >&2
+        fi
+    fi
+fi
+
 # 6. Progress: how much of upstream has a port, and how much of our Rust
 #    Verus checks. tools/progress.py counts both; the README section
 #    "Progress numbers" says how.
@@ -271,5 +307,10 @@ tools/progress.py --json | while read -r kind rest; do
     case "$kind" in
         converted) record converted "upstream ${tag:-v263} basic core fundamental shared libsystemd-for-pid1" "port annotations" "$rest" ;;
         verified) record verified "sd-oxide crates" "verus" "$rest" ;;
+        # The libsystemd track: the public library libsystemd.so.0, its
+        # Rust, and its exported symbols API by API.
+        converted-libsystemd) record converted "upstream ${tag:-v263} public libsystemd.so.0" "port annotations" "$rest" ;;
+        verified-libsystemd) record verified "sd-oxide libsystemd crates" "verus" "$rest" ;;
+        api-libsystemd) record exported-api "upstream ${tag:-v263} libsystemd.sym" "port annotations" "$rest" ;;
     esac
 done

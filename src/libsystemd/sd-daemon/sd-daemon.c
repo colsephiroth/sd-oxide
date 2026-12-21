@@ -31,6 +31,7 @@
 
 #define SNDBUF_SIZE (8*1024*1024)
 
+#ifndef SD_OXIDE /* sd-oxide: with -Dsd-oxide=true these come from sd-oxide/crates/libsystemd */
 static void unsetenv_listen(bool unset_environment) {
         if (!unset_environment)
                 return;
@@ -864,3 +865,4 @@ finish:
         unsetenv_watchdog(unset_environment);
         return r;
 }
+#endif /* SD_OXIDE */

@@ -80,6 +80,15 @@ Run on 2026-12-20 on x86-64 Arch Linux in an unprivileged container (uid
 | `19-pidfile-refused-path` | 19 | stock | present | present | absent |
 | `20-watchdog-usec-before-start` | 20 | harness | present | present | absent |
 | `21-verify-colon-in-unit-name` | 21 | stock | present | present | no patch |
+| `28-id128-read-einval` | 28 | harness | present | present | no patch |
+| `29-listen-fdnames-backslash` | 29 | stock and harness | present | present | no patch |
+
+28 and 29 were run on this tree's `build-ref` (v263 plus sd-oxide, configured
+without `-Dsd-oxide=true`, so every function is upstream's C) and on the same
+main build, in which `systemd-socket-activate` and `libsystemd.so.0` had to be
+built for 29. Both link a few lines of C (`harness/id128-read.c`,
+`harness/listen-names.c`) against a library of the build and need a build
+directory.
 
 ## patches/
 

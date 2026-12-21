@@ -1,0 +1,42 @@
+# 28-id128-read-einval.sh
+# build under test: /home/claude/systemd/build-ref
+# systemd-analyze --version: systemd 263 (263-gb0d4e91^)
+# scratch directory: /tmp/sd-repro.uAmUoT (printed as $S below)
+# building harness/id128-read.c against src/shared/libsystemd-shared-263.so
+# controls: a valid ID, the word 'uninitialized', and invalid contents of 12 and 33 bytes
+--- valid (cat -v)
+0123456789abcdef0123456789abcdef
+---
+$ $S/id128-read $S/valid
+id128_read_at() = 0
+[exit status 0]
+--- uninitialized (cat -v)
+uninitialized
+---
+$ $S/id128-read $S/uninitialized
+id128_read_at() = -65 (-ENOPKG)
+[exit status 0]
+--- invalid12 (cat -v)
+0123456789ab---
+$ $S/id128-read $S/invalid12
+id128_read_at() = -117 (-EUCLEAN)
+[exit status 0]
+--- invalid33 (cat -v)
+0123456789abcdef0123456789abcdeg
+---
+$ $S/id128-read $S/invalid33
+id128_read_at() = -117 (-EUCLEAN)
+[exit status 0]
+# the case: invalid contents of 13 and of 14 bytes
+--- invalid13 (cat -v)
+0123456789abc---
+$ $S/id128-read $S/invalid13
+id128_read_at() = -22 (-EINVAL)
+[exit status 0]
+--- invalid14 (cat -v)
+0123456789abc
+---
+$ $S/id128-read $S/invalid14
+id128_read_at() = -22 (-EINVAL)
+[exit status 0]
+RESULT: present
