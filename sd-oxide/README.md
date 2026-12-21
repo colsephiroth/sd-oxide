@@ -20,9 +20,13 @@ in [`docs/tasks.md`](docs/tasks.md).
 - `crates/sd-verified`: verified primitives that the other crates share,
   and nothing about unit files: byte strings (`bytes.rs`: compare, copy,
   append, search), ASCII classes, case and stripping (`ascii.rs`), hex
-  digits (`hex.rs`), `strtoull()` (`num.rs`), UTF-8 (`utf8.rs`) and UTC
+  digits (`hex.rs`), `strtoull()` (`num.rs`), UTF-8 (`utf8.rs`), UTC
   broken-down time, `timegm()` and `gmtime()` with the days-from-civil
-  arithmetic proved to round-trip (`civil.rs`); and
+  arithmetic proved to round-trip (`civil.rs`), and local time: the
+  reader of TZif files, the `TZ` string and its rules, `localtime_r()`
+  and `mktime()` with the state it keeps between calls, ported from
+  glibc 2.39, the C library of the oracle (`tz.rs`, follows glibc's
+  `time/tzfile.c`, `tzset.c`, `offtime.c` and `mktime.c`); and
   for the public library SHA-256 (`sha256.rs`, follows
   `src/fundamental/sha256.c`), HMAC-SHA256 (`hmac.rs`, follows
   `src/basic/hmac.c`) and the pure part of sd-id128 (`id128.rs`); and of
@@ -61,14 +65,20 @@ in [`docs/tasks.md`](docs/tasks.md).
   `src/shared/conf-parser.c`, `src/core/unit.c` and `src/core/service.c`).
   The header of `settings.rs` says which keys are read and which are not.
   Calendar expressions, the values of `OnCalendar=`: parsing,
-  normalisation, printing and the next elapse in UTC (`calendar.rs`,
-  verified with Verus; follows `src/shared/calendarspec.c`). The next
-  elapse in local time or a named time zone is not there yet. Time spans
+  normalisation, printing and the next elapse, in UTC, in local time or
+  in the zone the expression names (`calendar.rs`, verified with Verus;
+  follows `src/shared/calendarspec.c`). Time spans
   and timestamps as text: `format_timespan()`, `format_timestamp_style()`,
   the relative form and `parse_timestamp()`, with the conversions of
   glibc's `strptime()` that upstream relies on written out
-  (`timestamp.rs`, in `verus!`; follows `src/basic/time-util.c`). They
-  compute in UTC too.
+  (`timestamp.rs`, in `verus!`; follows `src/basic/time-util.c`), in
+  local time as well. `localtime.rs` is what stands in for the C
+  library's time zone state: `Clock`, which reads `TZ`, `TZDIR` and the
+  zone's file the way glibc's `tzset()` does, and hands the state to
+  `sd_verified::tz`. Not followed: a `TZ` string that names daylight
+  saving time without its rules, which glibc completes from the file
+  `posixrules` anew on every call; the functions answer `Unsupported`
+  for it.
   Dependencies: `sd-verified`, and `vstd`, which erases the Verus
   annotations in a plain build.
 - `crates/sd-oxide-ffi`: the C interface: finished ports exported under
@@ -92,12 +102,14 @@ in [`docs/tasks.md`](docs/tasks.md).
   loaded unit as `Key=value` lines, the way `systemctl show` prints them),
   each with `[--user|--global] [--root DIR]`; and `sd-unit calendar
   [--base-time USEC] [--iterations N] SPEC...` (normalized form and next
-  elapses, with `TZ=UTC`).
+  elapses, in the time zone of `TZ`).
 - `tools/oracle/`: small C programs linked against a v263 build.
   `extract-word-oracle.c` runs upstream's `extract_first_word()` for the
   word splitting differential test; `build-extract-word-oracle.sh BUILD_DIR`
   builds it. `time-oracle.c` runs upstream's functions for time spans and
-  timestamps (`build-time-oracle.sh BUILD_DIR`). `unit-oracle.c` is a v263 manager in test mode, as the system
+  timestamps, and the C library's `localtime_r()`, `gmtime_r()`,
+  `mktime()` and `timegm()`, all in the time zone of its `TZ`, which a
+  line of input can change (`build-time-oracle.sh BUILD_DIR`). `unit-oracle.c` is a v263 manager in test mode, as the system
   or the user manager, that takes commands on stdin: make or load a unit,
   expand a string for it (`unit_full_printf()`, `unit_name_printf()`,
   `install_name_printf()`, `specifier_printf()`), dump it (`unit_dump()`),
@@ -141,9 +153,14 @@ in [`docs/tasks.md`](docs/tasks.md).
     SD_ORACLE_ANALYZE=build/systemd-analyze SD_ORACLE_SYSTEMCTL=build/systemctl \
         cargo test --test resolve_differential
     SD_ORACLE_ANALYZE=build/systemd-analyze cargo test --test calendar_differential
-                                                # systemd-analyze calendar, in UTC
+                                                # systemd-analyze calendar, under 21 values of TZ
     SD_ORACLE_TIME=build/sd-oxide-time-oracle cargo test --test time_differential
-                                                # time spans and timestamps, in UTC
+                                                # time spans and timestamps, under 12 values of TZ
+    SD_ORACLE_TIME=build/sd-oxide-time-oracle cargo test --test tz_differential
+                                                # localtime_r(), mktime() and the like against
+                                                # glibc, in sequences of calls: the zones of
+                                                # /usr/share/zoneinfo, TZ strings, generated
+                                                # and damaged zone files
     SD_ORACLE_UNIT=build/sd-oxide-unit-oracle cargo test --test specifier_differential
                                                 # SD_CORPUS=/path names another corpus
     SD_ORACLE_UNIT=build/sd-oxide-unit-oracle SD_ORACLE_ANALYZE=build/systemd-analyze \
@@ -226,7 +243,13 @@ parses back to the same expression, and that the next elapse is the
 earliest matching time, are compared with 263 and not proved;
 `docs/properties/calendar.md` lists both kinds. `civil.rs` proves that
 the day count and the civil date are inverses of each other and that
-`timegm()` of a normal time is the count of its seconds.
+`timegm()` of a normal time is the count of its seconds. `tz.rs`, the
+port of glibc's time zone code, is proved not to panic and to end, for
+any bytes of a zone file and any `TZ` string; that it answers as glibc
+does is compared (`tz_differential`), call sequence by call sequence,
+since `mktime()` remembers the offset it found last. Where glibc itself
+computes with an overflow or reads over its own arrays, the port stops
+and says so (`Tz::unsupported`), and the test ends that sequence.
 
 `timestamp.rs` is in `verus!` and proved not to panic: no index out of
 bounds, no overflow, every loop ends. What it returns is compared with 263

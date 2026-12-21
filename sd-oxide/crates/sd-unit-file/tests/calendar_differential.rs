@@ -8,9 +8,17 @@
 //! row, each from the one before, so that a wrong fraction of a second
 //! shows as a wrong second later).
 //!
-//! Both sides run with `TZ=UTC`: local time is not ported. For an
-//! expression that names another time zone only the parse and the
-//! normalized form are compared.
+//! Both sides run with the same `TZ`, one of [`TZS`]: UTC, zones with and
+//! without daylight saving time, with offsets that are not whole hours,
+//! and `TZ` strings that spell out the rules (none with leap seconds:
+//! the system has no such zone files). Our side
+//! keeps one [`Clock`] per case, as the oracle has one C library per
+//! process, so the state `mktime()` carries from one call to the next is
+//! compared too. The times are compared as `systemd-analyze` prints them
+//! without the name of the zone, which is `format_timestamp()`'s and
+//! compared in `time_differential.rs`: the line `(in UTC)` where it prints
+//! one (where it takes local time not to be UTC), the local time
+//! otherwise.
 //!
 //! The expressions are those of upstream's own test
 //! (`src/test/test-calendarspec.c`), the examples of systemd.time(7), and
@@ -18,7 +26,9 @@
 //! bytes changed, and strings of random pieces.
 //!
 //! The test also plants six kinds of bugs in our result and expects each
-//! to be noticed.
+//! to be noticed, and two in the computation (local time taken for UTC,
+//! the zone an expression names ignored), which show wherever the zone
+//! matters.
 //!
 //! Environment:
 //! - `SD_ORACLE_ANALYZE`: `systemd-analyze` of the v263 build. The test is
@@ -32,8 +42,8 @@
 mod common;
 
 use common::{parallel, report, Rng};
-use sd_unit_file::calendar::{self, LocalZone};
-use sd_verified::civil::gmtime;
+use sd_unit_file::calendar;
+use sd_unit_file::localtime::Clock;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::process::Command;
@@ -45,6 +55,8 @@ struct Case {
     input: Vec<u8>,
     /// Microseconds since the epoch.
     base: u64,
+    /// `$TZ`
+    tz: &'static str,
 }
 
 /// What either side makes of a case.
@@ -57,7 +69,8 @@ enum Outcome {
         /// The day of the week of the date, where the warning says that the
         /// expression names another one and never elapses.
         conflict: Option<String>,
-        /// `None` where our side does not compute it (a named time zone).
+        /// `None` where our side does not compute it (a state of the time
+        /// zone code that is not ported).
         next: Option<Next>,
     },
 }
@@ -80,11 +93,15 @@ fn strerror(e: i32) -> String {
     }
 }
 
-/// `Thu 2026-01-29 12:00:00 UTC`
-fn timestamp(usec: u64) -> String {
-    let tm = gmtime(usec / 1_000_000).expect("a time within range");
+/// `Thu 2026-01-29 12:00:00`, in UTC as `gmtime_r()` has it or in local
+/// time. The clock is a copy: upstream formats after everything else.
+fn timestamp(clock: &Clock, usec: u64, utc: bool) -> String {
+    let mut clock = clock.clone();
+    let secs = (usec / 1_000_000) as i64;
+    let l = if utc { clock.gmtime(secs) } else { clock.localtime(secs) }.expect("a time within range");
+    let tm = l.tm;
     format!(
-        "{} {:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
+        "{} {:04}-{:02}-{:02} {:02}:{:02}:{:02}",
         ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][tm.wday as usize],
         tm.year + 1900,
         tm.mon + 1,
@@ -95,31 +112,59 @@ fn timestamp(usec: u64) -> String {
     )
 }
 
-fn ours(case: &Case) -> Outcome {
-    let zone = LocalZone::utc();
-    let spec = match calendar::from_string(&case.input, &zone) {
+/// `utc_lines`: for each elapse, whether the oracle printed an `(in UTC)`
+/// line with it. That is `in_utc_timezone()` of `systemd-analyze`, which
+/// is not ported: it reads `timezone` and `daylight`, and those follow
+/// the last time the C library converted (Africa/Casablanca has months
+/// without an offset).
+fn ours(case: &Case, utc_lines: &[bool], bug: Option<Bug>) -> Outcome {
+    let mut clock = Clock::new(Some(case.tz.as_bytes()), None);
+    let zone = clock.local_zone();
+    let mut spec = match calendar::from_string(&case.input, &zone) {
         Ok(s) => s,
         Err(e) => return Outcome::ParseError(strerror(e)),
     };
+    let zone = clock.local_zone();
     let normalized = String::from_utf8_lossy(&calendar::calendar_spec_to_string(&spec, &zone)).into_owned();
     let conflict = calendar::calendar_spec_weekday_conflicts(&spec)
         .map(|d| ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][d as usize].to_owned());
-    if !calendar::calendar_spec_in_utc(&spec, true) {
-        return Outcome::Parsed { normalized, conflict, next: None };
+    match bug {
+        // Local time taken for UTC.
+        Some(Bug::AsUtc) => {
+            spec.utc = true;
+            spec.timezone = None;
+        }
+        // The zone the expression names, or says the daylight saving
+        // time of, ignored.
+        Some(Bug::NoZone) => {
+            spec.timezone = None;
+            spec.dst = -1;
+        }
+        None => {}
     }
     let mut at = Vec::new();
     let mut n = case.base;
-    for _ in 0..ITERATIONS {
-        match calendar::calendar_spec_next_usec(&spec, n) {
-            Ok(next) => {
-                at.push(timestamp(next));
+    for i in 0..ITERATIONS {
+        match calendar::calendar_spec_next_usec(&spec, n, &mut clock) {
+            calendar::Next::At(next) => {
+                at.push(timestamp(&clock, next, utc_lines.get(i).copied().unwrap_or(false)));
                 n = next;
             }
-            Err(calendar::ENOENT) => break,
-            Err(e) => return Outcome::Parsed { normalized, conflict, next: Some(Next::Error(strerror(e))) },
+            calendar::Next::Err(calendar::ENOENT) => break,
+            calendar::Next::Err(e) => {
+                return Outcome::Parsed { normalized, conflict, next: Some(Next::Error(strerror(e))) }
+            }
+            calendar::Next::Unsupported => return Outcome::Parsed { normalized, conflict, next: None },
         }
     }
     Outcome::Parsed { normalized, conflict, next: Some(Next::At(at)) }
+}
+
+/// A bug planted in the computation, not in its result.
+#[derive(Clone, Copy)]
+enum Bug {
+    AsUtc,
+    NoZone,
 }
 
 /// The text after the last `: ` of an error message.
@@ -128,9 +173,11 @@ fn message(stderr: &str, prefix: &str) -> Option<String> {
     Some(line.rsplit_once(": ")?.1.to_owned())
 }
 
-fn theirs(analyze: &str, case: &Case) -> Outcome {
+/// The oracle's result, and for each elapse whether it is the one of an
+/// `(in UTC)` line.
+fn theirs(analyze: &str, case: &Case) -> (Outcome, Vec<bool>) {
     let out = Command::new(analyze)
-        .env("TZ", "UTC")
+        .env("TZ", case.tz)
         .env("SYSTEMD_COLORS", "0")
         .env("SYSTEMD_LOG_LEVEL", "warning")
         .arg("calendar")
@@ -143,20 +190,31 @@ fn theirs(analyze: &str, case: &Case) -> Outcome {
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     if let Some(m) = message(&stderr, "Failed to parse calendar specification") {
-        return Outcome::ParseError(m);
+        return (Outcome::ParseError(m), Vec::new());
     }
+    // Without the name of the zone.
+    let time = |v: &str| v.rsplit_once(' ').map_or(v, |x| x.0).to_owned();
     let mut normalized = None;
     let mut at = Vec::new();
+    let mut utc_lines = Vec::new();
     for line in stdout.lines() {
         let line = line.trim_start();
         if let Some(v) = line.strip_prefix("Normalized form: ") {
             normalized = Some(v.to_owned());
         } else if let Some(v) = line.strip_prefix("Next elapse: ") {
             if v != "never" {
-                at.push(v.to_owned());
+                at.push(time(v));
+                utc_lines.push(false);
             }
         } else if line.starts_with("Iteration #") {
-            at.push(line.split_once(": ").expect("an iteration with a time").1.to_owned());
+            at.push(time(line.split_once(": ").expect("an iteration with a time").1));
+            utc_lines.push(false);
+        } else if let Some(v) = line.strip_prefix("(in UTC): ") {
+            // In place of the local time before it.
+            at.pop();
+            utc_lines.pop();
+            at.push(time(v));
+            utc_lines.push(true);
         }
     }
     let normalized = normalized
@@ -170,7 +228,7 @@ fn theirs(analyze: &str, case: &Case) -> Outcome {
         .lines()
         .find(|l| l.starts_with("Weekday constraint does not match the fixed date"))
         .and_then(|l| Some(l.split_once("(which is a ")?.1.split_once(')')?.0.to_owned()));
-    Outcome::Parsed { normalized, conflict, next: Some(next) }
+    (Outcome::Parsed { normalized, conflict, next: Some(next) }, utc_lines)
 }
 
 /// `None` where the two agree, as far as ours goes.
@@ -183,7 +241,12 @@ fn compare(case: &Case, ours: &Outcome, theirs: &Outcome) -> Option<String> {
         (a, b) => a == b,
     };
     (!same).then(|| {
-        format!("{:?} after {}:\n  ours   {ours:?}\n  theirs {theirs:?}", String::from_utf8_lossy(&case.input), case.base)
+        format!(
+            "TZ={:?} {:?} after {}:\n  ours   {ours:?}\n  theirs {theirs:?}",
+            case.tz,
+            String::from_utf8_lossy(&case.input),
+            case.base
+        )
     })
 }
 
@@ -268,8 +331,51 @@ const DAYS: &[&str] = &[
 ];
 
 const ZONES: &[&str] = &[
-    "", "", "", "", "", "", " UTC", " utc", " Europe/Berlin", " Asia/Tokyo", " America/New_York", " Foo/Bar", " UTC UTC",
-    " CET", " GMT", "UTC",
+    "", "", "", "", "", "", "", "", "", " UTC", " utc", " Europe/Berlin", " Asia/Tokyo", " America/New_York", " Foo/Bar",
+    " UTC UTC", " CET", " GMT", "UTC", " CEST", " EST", " EDT", " IST", " NZDT", " Australia/Lord_Howe", " cet",
+];
+
+/// The values of `TZ` the cases run with: half of them UTC, then zones
+/// north and south of the equator, with half hours, with a summer time
+/// of half an hour, with a winter time (Dublin), a name
+/// that is not a zone (UTC then), and strings with rules.
+const TZS: &[&str] = &[
+    "UTC",
+    "UTC",
+    "UTC",
+    "UTC",
+    "UTC",
+    "UTC",
+    "UTC",
+    "UTC",
+    "UTC",
+    "UTC",
+    "UTC",
+    "UTC",
+    "UTC",
+    "UTC",
+    "Europe/Berlin",
+    "Europe/Berlin",
+    "America/New_York",
+    "America/New_York",
+    "Asia/Kolkata",
+    "Australia/Lord_Howe",
+    "America/St_Johns",
+    "Pacific/Auckland",
+    "Europe/Dublin",
+    "Africa/Casablanca",
+    "Asia/Tokyo",
+    "Europe/Lisbon",
+    "America/Sao_Paulo",
+    "GMT",
+    "Foo/Bar",
+    "",
+    ":Europe/London",
+    "CET-1CEST,M3.5.0,M10.5.0/3",
+    "EST5EDT,M3.2.0,M11.1.0",
+    "<+0330>-3:30",
+    "AEST-10AEDT,M10.1.0,M4.1.0/3",
+    "XXX3YYY,J60/0,J300/25",
 ];
 
 /// A value of a field that runs from `min` to `max`, as a number and as
@@ -440,7 +546,7 @@ fn long_chains() -> Vec<Vec<u8>> {
 
 fn base_time(rng: &mut Rng) -> u64 {
     const DAY: u64 = 86_400_000_000;
-    match rng.below(8) {
+    match rng.below(11) {
         // 2026-01-01 00:00:00 UTC
         0 => 1_767_225_600_000_000,
         // The end of February of a leap year and of another year.
@@ -448,6 +554,15 @@ fn base_time(rng: &mut Rng) -> u64 {
         2 => 1_772_236_800_000_000 + rng.next() % (2 * DAY),
         // The last years upstream goes to.
         3 => 7_258_118_400_000_000 - rng.next() % (400 * DAY),
+        // Around the days of 2026 on which clocks change somewhere:
+        // 8 and 29 March, 5 April, 27 September, 4 and 25 October,
+        // 1 November.
+        6 | 7 => {
+            const CHANGES: &[u64] =
+                &[1_772_928_000, 1_774_742_400, 1_775_347_200, 1_790_467_200, 1_791_072_000, 1_792_886_400, 1_793_491_200];
+            let day = CHANGES[rng.below(CHANGES.len())];
+            (day - 86_400) * 1_000_000 + rng.next() % (2 * DAY)
+        }
         4 => rng.next() % 1_000_000,
         5 => (rng.next() % 4_102_444_800) * 1_000_000 + 999_999,
         _ => rng.next() % 4_102_444_800_000_000,
@@ -474,7 +589,7 @@ fn cases(n: usize, seed: u64) -> Vec<Case> {
         // An argument cannot hold a NUL, and the table of systemd-analyze
         // puts a line break of the expression into its output.
         .filter(|i| !i.contains(&0) && !i.contains(&b'\n'))
-        .map(|input| Case { input, base: base_time(&mut rng) })
+        .map(|input| Case { input, base: base_time(&mut rng), tz: rng.pick(TZS) })
         .collect()
 }
 
@@ -515,7 +630,7 @@ fn plant(bug: usize, o: &Outcome) -> Option<Outcome> {
         // An elapse too many.
         (3, Outcome::Parsed { normalized, conflict, next: Some(Next::At(at)) }) if at.len() < ITERATIONS => {
             let mut at = at.clone();
-            at.push(timestamp(1_767_225_600_000_000));
+            at.push("Thu 2026-01-01 00:00:00".to_owned());
             Some(Outcome::Parsed { normalized: normalized.clone(), conflict: conflict.clone(), next: Some(Next::At(at)) })
         }
         // The second elapse again in place of the third.
@@ -534,7 +649,7 @@ fn plant(bug: usize, o: &Outcome) -> Option<Outcome> {
     }
 }
 
-const BUGS: usize = 6;
+const BUGS: usize = 8;
 
 #[test]
 fn calendar_matches_upstream() {
@@ -560,10 +675,16 @@ fn calendar_matches_upstream() {
     // which planted bugs the comparison noticed.
     let results: Vec<(Option<String>, Outcome, [Option<bool>; BUGS])> = {
         let rows = parallel(&cases, |case| {
-            let (a, b) = (ours(case), theirs(&analyze, case));
+            let (b, utc_lines) = theirs(&analyze, case);
+            let a = ours(case, &utc_lines, None);
             let mut noticed = [None; BUGS];
             for (bug, slot) in noticed.iter_mut().enumerate() {
-                if let Some(wrong) = plant(bug, &a) {
+                let wrong = match bug {
+                    6 => Some(ours(case, &utc_lines, Some(Bug::AsUtc))),
+                    7 => Some(ours(case, &utc_lines, Some(Bug::NoZone))),
+                    _ => plant(bug, &a),
+                };
+                if let Some(wrong) = wrong {
                     *slot = Some(compare(case, &wrong, &b).is_some());
                 }
             }
@@ -615,7 +736,7 @@ fn calendar_matches_upstream() {
 
     let count = |f: &dyn Fn(&Outcome) -> bool| results.iter().filter(|r| f(&r.1)).count();
     eprintln!(
-        "{} expressions: {} rejected, {} with elapses, {} that never elapse, {} in another time zone (normalized form only)",
+        "{} expressions: {} rejected, {} with elapses, {} that never elapse, {} in a state of the time zone code that is not ported (normalized form only)",
         results.len(),
         count(&|o| matches!(o, Outcome::ParseError(_))),
         count(&|o| matches!(o, Outcome::Parsed { next: Some(Next::At(at)), .. } if !at.is_empty())),
@@ -629,6 +750,12 @@ fn calendar_matches_upstream() {
         let noticed = results.iter().filter(|r| r.2[bug] == Some(true)).count();
         eprintln!("planted bug {bug}: noticed in {noticed} of {planted} expressions");
         assert!(planted > 0, "planted bug {bug} fits no expression");
-        assert_eq!(noticed, planted, "planted bug {bug} went unnoticed");
+        if bug >= 6 {
+            // A bug in the computation shows only where local time is
+            // not UTC, or the expression names a zone.
+            assert!(noticed > planted / 20, "planted bug {bug} went unnoticed");
+        } else {
+            assert_eq!(noticed, planted, "planted bug {bug} went unnoticed");
+        }
     }
 }

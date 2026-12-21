@@ -2472,21 +2472,21 @@ src/basic/time-util.c	extract_multiplier	47	tested	sd_unit_file::parse::multipli
 src/basic/time-util.c	extract_nsec_multiplier	50	not-started
 src/basic/time-util.c	format_timespan	79	tested	sd_unit_file::timestamp::format_timespan_buf	time_differential
 src/basic/time-util.c	format_timestamp_relative_full	74	tested	sd_unit_file::timestamp::format_timestamp_relative	time_differential
-src/basic/time-util.c	format_timestamp_style	76	partial	sd_unit_file::timestamp::format_timestamp_style
+src/basic/time-util.c	format_timestamp_style	76	tested	sd_unit_file::timestamp::format_timestamp_style	time_differential
 src/basic/time-util.c	get_timezone	16	not-started
 src/basic/time-util.c	get_timezone_prefer_env	7	not-started
 src/basic/time-util.c	get_timezones	20	not-started
 src/basic/time-util.c	get_timezones_from_tzdata_zi	35	not-started
 src/basic/time-util.c	get_timezones_from_zone1970_tab	30	not-started
-src/basic/time-util.c	get_tzname	5	not-started
+src/basic/time-util.c	get_tzname	5	tested	sd_unit_file::localtime::Clock::tzname	time_differential
 src/basic/time-util.c	in_utc_timezone	4	not-started
 src/basic/time-util.c	jiffies_to_usec	4	not-started
 src/basic/time-util.c	kernel_timespec_store	7	not-started
-src/basic/time-util.c	localtime_or_gmtime_usec	15	partial	sd_unit_file::calendar::gmtime_usec
+src/basic/time-util.c	localtime_or_gmtime_usec	15	tested	sd_unit_file::calendar::localtime_or_gmtime_usec	calendar_differential
 src/basic/time-util.c	map_clock_id	10	not-started
 src/basic/time-util.c	map_clock_usec	7	not-started
 src/basic/time-util.c	map_clock_usec_raw	13	not-started
-src/basic/time-util.c	mktime_or_timegm_usec	19	partial	sd_unit_file::calendar::timegm_usec
+src/basic/time-util.c	mktime_or_timegm_usec	19	tested	sd_unit_file::calendar::mktime_or_timegm_usec	calendar_differential
 src/basic/time-util.c	now	8	not-started
 src/basic/time-util.c	now_nsec	8	not-started
 src/basic/time-util.c	parse_calendar_date_full	33	not-started
@@ -2496,10 +2496,10 @@ src/basic/time-util.c	parse_sec	3	tested	sd_unit_file::parse::parse_sec	settings
 src/basic/time-util.c	parse_sec_def_infinity	10	not-started
 src/basic/time-util.c	parse_sec_fix_0	11	tested	sd_unit_file::parse::parse_sec_fix_0	settings_differential
 src/basic/time-util.c	parse_time	67	tested	sd_unit_file::parse::parse_time	settings_differential
-src/basic/time-util.c	parse_timestamp	35	partial	sd_unit_file::timestamp::parse_timestamp
-src/basic/time-util.c	parse_timestamp_impl	231	partial	sd_unit_file::timestamp::parse_timestamp_impl
-src/basic/time-util.c	reset_timezonep	6	not-started
-src/basic/time-util.c	save_timezone	9	not-started
+src/basic/time-util.c	parse_timestamp	35	tested	sd_unit_file::timestamp::parse_timestamp_in	time_differential
+src/basic/time-util.c	parse_timestamp_impl	231	tested	sd_unit_file::timestamp::parse_timestamp_impl	time_differential
+src/basic/time-util.c	reset_timezonep	6	tested	sd_unit_file::calendar::calendar_spec_next_usec	calendar_differential
+src/basic/time-util.c	save_timezone	9	tested	sd_unit_file::calendar::calendar_spec_next_usec	calendar_differential
 src/basic/time-util.c	sysconf_clock_ticks_cached	9	not-started
 src/basic/time-util.c	time_change_fd	21	not-started
 src/basic/time-util.c	timespec_load	10	not-started
@@ -9187,8 +9187,8 @@ src/shared/bus-wait-for-units.h	bus_wait_for_units_freep	1	not-started
 src/shared/calendarspec.c	_format_chain	24	tested	sd_unit_file::calendar::format_chain	calendar_differential
 src/shared/calendarspec.c	calendar_spec_free	13	not-started
 src/shared/calendarspec.c	calendar_spec_from_string_full	198	tested	sd_unit_file::calendar::calendar_spec_from_string	calendar_differential
-src/shared/calendarspec.c	calendar_spec_next_usec	12	partial	sd_unit_file::calendar::calendar_spec_next_usec
-src/shared/calendarspec.c	calendar_spec_next_usec_impl	23	partial	sd_unit_file::calendar::calendar_spec_next_usec
+src/shared/calendarspec.c	calendar_spec_next_usec	12	tested	sd_unit_file::calendar::calendar_spec_next_usec	calendar_differential
+src/shared/calendarspec.c	calendar_spec_next_usec_impl	23	tested	sd_unit_file::calendar::calendar_spec_next_usec_impl	calendar_differential
 src/shared/calendarspec.c	calendar_spec_normalize	18	tested	sd_unit_file::calendar::calendar_spec_normalize	calendar_differential
 src/shared/calendarspec.c	calendar_spec_to_string	38	tested	sd_unit_file::calendar::calendar_spec_to_string	calendar_differential
 src/shared/calendarspec.c	calendar_spec_valid	18	tested	sd_unit_file::calendar::calendar_spec_valid	calendar_differential
@@ -9201,13 +9201,13 @@ src/shared/calendarspec.c	chain_valid	25	tested	sd_unit_file::calendar::chain_va
 src/shared/calendarspec.c	component_compare	12	tested	sd_unit_file::calendar::normalize_chain	calendar_differential
 src/shared/calendarspec.c	component_is_single_fixed	3	tested	sd_unit_file::calendar::component_is_single_fixed	calendar_differential
 src/shared/calendarspec.c	const_chain	15	tested	sd_unit_file::calendar::const_chain	calendar_differential
-src/shared/calendarspec.c	find_end_of_month	9	partial	sd_unit_file::calendar::find_end_of_month
-src/shared/calendarspec.c	find_matching_component	43	partial	sd_unit_file::calendar::find_matching_component
-src/shared/calendarspec.c	find_next	109	partial	sd_unit_file::calendar::find_next
+src/shared/calendarspec.c	find_end_of_month	9	tested	sd_unit_file::calendar::find_end_of_month	calendar_differential
+src/shared/calendarspec.c	find_matching_component	43	tested	sd_unit_file::calendar::find_matching_component	calendar_differential
+src/shared/calendarspec.c	find_next	109	tested	sd_unit_file::calendar::find_next	calendar_differential
 src/shared/calendarspec.c	fix_year	13	tested	sd_unit_file::calendar::fix_year	calendar_differential
 src/shared/calendarspec.c	format_chain	3	tested	sd_unit_file::calendar::format_chain	calendar_differential
 src/shared/calendarspec.c	format_weekdays	29	tested	sd_unit_file::calendar::format_weekdays	calendar_differential
-src/shared/calendarspec.c	matches_weekday	15	partial	sd_unit_file::calendar::matches_weekday
+src/shared/calendarspec.c	matches_weekday	15	tested	sd_unit_file::calendar::matches_weekday	calendar_differential
 src/shared/calendarspec.c	normalize_chain	32	tested	sd_unit_file::calendar::normalize_chain	calendar_differential
 src/shared/calendarspec.c	parse_calendar_time	48	tested	sd_unit_file::calendar::parse_calendar_time	calendar_differential
 src/shared/calendarspec.c	parse_chain	25	tested	sd_unit_file::calendar::parse_chain	calendar_differential
@@ -9217,7 +9217,7 @@ src/shared/calendarspec.c	parse_one_number	16	tested	sd_unit_file::calendar::par
 src/shared/calendarspec.c	parse_weekdays	75	tested	sd_unit_file::calendar::parse_weekdays	calendar_differential
 src/shared/calendarspec.c	prepend_component	49	tested	sd_unit_file::calendar::parse_components	calendar_differential
 src/shared/calendarspec.c	tm_compare	21	tested	sd_unit_file::calendar::tm_compare	calendar_differential
-src/shared/calendarspec.c	tm_within_bounds	33	partial	sd_unit_file::calendar::tm_within_bounds
+src/shared/calendarspec.c	tm_within_bounds	33	tested	sd_unit_file::calendar::tm_within_bounds	calendar_differential
 src/shared/calendarspec.h	calendar_spec_freep	1	not-started
 src/shared/calendarspec.h	calendar_spec_from_string	3	not-started
 src/shared/cgroup-setup.c	access_callback	17	not-started

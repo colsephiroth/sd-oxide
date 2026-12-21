@@ -8,7 +8,7 @@ promises of upstream's documentation.
 
 There is one file per Rust module, named after it, each with one table:
 the modules of `sd_unit_file`, those of `sd_verified`, the crate of
-shared primitives (`ascii`, `bytes`, `hex`, `num`, `utf8`, and for the
+shared primitives (`ascii`, `bytes`, `hex`, `num`, `utf8`, `civil`, `tz`, and for the
 library `sha256`, `hmac`, `id128`, `bus_signature`, `bus_names`,
 `bus_wire`), those of `sd_oxide_ffi`, the C
 interface (`cmem`, `extract_word`, `unit_name`), and those of
@@ -79,8 +79,9 @@ when it no longer matches the tables.
 | [specifier](specifier.md) | 2 | 0 | 3 | 0 | 0 |
 | [sys](sys.md) | 1 | 0 | 1 | 0 | 2 |
 | [timestamp](timestamp.md) | 1 | 0 | 3 | 0 | 0 |
+| [tz](tz.md) | 0 | 0 | 4 | 0 | 0 |
 | [unit_name](unit_name.md) | 2 | 0 | 1 | 0 | 0 |
 | [utf8](utf8.md) | 2 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 3 | 0 | 5 | 1 | 0 |
-| all | 102 | 0 | 58 | 15 | 14 |
+| all | 102 | 0 | 62 | 15 | 14 |
 <!-- end of index -->

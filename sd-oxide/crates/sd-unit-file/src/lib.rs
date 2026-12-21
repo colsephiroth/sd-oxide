@@ -12,6 +12,7 @@ pub mod env_file;
 pub mod escape;
 pub mod facts;
 pub mod lexer;
+pub mod localtime;
 pub mod lookup;
 pub mod resolve;
 pub mod settings;

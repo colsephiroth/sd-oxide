@@ -2,15 +2,20 @@
 //! Differential test for time spans and timestamps: generated cases go
 //! through `format_timespan()`, `parse_time()`, `format_timestamp_style()`,
 //! `format_timestamp_relative_full()` and `parse_timestamp()` of a systemd
-//! v263 build (`tools/oracle/time-oracle.c`, run with `TZ=UTC`) and through
-//! ours.
+//! v263 build (`tools/oracle/time-oracle.c`) and through ours.
+//!
+//! The cases are dealt out to the values of `TZ` in [`TZS`], one oracle
+//! process for each: UTC, zones with and without daylight saving time,
+//! and `TZ` strings. Our side keeps a [`Clock`] per process and gives it
+//! every call in the oracle's order, so that the state the C library
+//! carries from one call to the next (the offset `mktime()` starts its
+//! search from, `tzname[]`) is compared too.
 //!
 //! A timestamp may depend on the time it is read at ("now", "today",
 //! "16:34"). The oracle reads its own clock, so such a case is compared
 //! with our result for the time just before the oracle started and for the
 //! time just after it ended: every form grows with the clock, so upstream's
-//! result has to lie between the two. A timestamp that ends in the name of
-//! a time zone file is not compared; ours returns `ENOTSUP` for it.
+//! result has to lie between the two.
 //!
 //! `format_timestamp_relative_full()` reads the clock twice, once in the
 //! oracle and once in the function. The spans asked for are whole seconds
@@ -21,7 +26,7 @@
 //! `src/test/test-time-util.c`, generated timestamps of well-formed parts,
 //! the same with bytes changed, and relative forms.
 //!
-//! The test also plants four kinds of bugs in our result and expects each
+//! The test also plants six kinds of bugs in our result and expects each
 //! to be noticed.
 //!
 //! Environment:
@@ -37,16 +42,42 @@
 mod common;
 
 use common::{report, Rng};
-use sd_unit_file::calendar::{self, LocalZone};
+use sd_unit_file::localtime::Clock;
 use sd_unit_file::parse::parse_time;
 use sd_unit_file::timestamp::{
-    format_timespan, format_timestamp_relative, format_timestamp_style, parse_timestamp, TimestampStyle, ENOTSUP,
+    format_timespan, format_timestamp_relative, format_timestamp_style, parse_timestamp, Parsed, TimestampStyle,
 };
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::process::{Command, Stdio};
 
-const BUGS: usize = 4;
+const BUGS: usize = 6;
+
+/// What our side answers where the time zone code is in a state that is
+/// not ported.
+const UNSUPPORTED: &str = "unsupported";
+
+/// The values of `TZ`, one oracle process each: UTC three times, zones
+/// north and south of the equator, with half hours, with a summer time of
+/// half an hour, with a winter time (Dublin), with months without an
+/// offset (Casablanca), a name that is no zone (UTC then), and strings
+/// with rules.
+const TZS: &[&str] = &[
+    "UTC",
+    "Europe/Berlin",
+    "UTC",
+    "America/New_York",
+    "Asia/Kolkata",
+    "Australia/Lord_Howe",
+    "UTC",
+    "Europe/Dublin",
+    "Africa/Casablanca",
+    "CET-1CEST,M3.5.0,M10.5.0/3",
+    "<+0330>-3:30",
+    "Foo/Bar",
+    "Pacific/Auckland",
+    "",
+];
 
 enum Case {
     Span { t: u64, accuracy: u64 },
@@ -91,9 +122,12 @@ fn number(r: Result<u64, i32>) -> String {
     }
 }
 
-/// Whether the text after the last space names a time zone file.
-fn last_word_is_zone(input: &[u8]) -> bool {
-    input.iter().rposition(|&c| c == b' ').is_some_and(|sp| calendar::timezone_is_valid(&input[sp + 1..]))
+fn parsed(r: Parsed) -> String {
+    match r {
+        Parsed::At(v) => format!("ok {v}"),
+        Parsed::Err(e) => format!("err {e}"),
+        Parsed::Unsupported => UNSUPPORTED.to_owned(),
+    }
 }
 
 impl Case {
@@ -118,9 +152,10 @@ impl Case {
     }
 
     /// Our answers in the oracle's format: for the clock just before the
-    /// oracle ran and just after. `bug` plants one of the bugs; `None`
-    /// where that bug does not fit the case.
-    fn ours(&self, before: u64, after: u64, bug: Option<usize>) -> Option<(String, String)> {
+    /// oracle ran and just after, each with a time zone state of its own.
+    /// `bug` plants one of the bugs; `None` where that bug does not fit
+    /// the case.
+    fn ours(&self, clocks: &mut (Clock, Clock), before: u64, after: u64, bug: Option<usize>) -> Option<(String, String)> {
         let same = |s: String| Some((s.clone(), s));
         match self {
             Case::Span { t, accuracy } => {
@@ -144,9 +179,16 @@ impl Case {
                     // Planted bug 1: microseconds where none were asked
                     // for, and none where they were.
                     Some(1) => [1, 0, 3, 2, 4, 5][*style],
+                    // Planted bug 4: local time is taken to be UTC.
+                    Some(4) => {
+                        *clocks = (Clock::new(Some(b"UTC"), None), Clock::new(Some(b"UTC"), None));
+                        *style
+                    }
                     Some(_) => return None,
                 };
-                same(text(format_timestamp_style(*t, style_of(style), *size, b"UTC")))
+                let a = text(format_timestamp_style(*t, style_of(style), *size, clocks.0.state()));
+                let b = text(format_timestamp_style(*t, style_of(style), *size, clocks.1.state()));
+                Some((a, b))
             }
             Case::Relative { ago, implicit_left, delta } => {
                 if bug.is_some() {
@@ -178,13 +220,15 @@ impl Case {
                         }
                         input.drain(..=sp);
                     }
+                    // Planted bug 5: local time is taken to be UTC.
+                    Some(5) => {
+                        *clocks = (Clock::new(Some(b"UTC"), None), Clock::new(Some(b"UTC"), None));
+                    }
                     Some(_) => return None,
                 }
-                let zone = last_word_is_zone(&input);
-                let local = LocalZone::utc();
-                let a = parse_timestamp(&input, before, &local, zone);
-                let b = parse_timestamp(&input, after, &local, zone);
-                Some((number(a), number(b)))
+                let a = parse_timestamp(&input, before, &mut clocks.0);
+                let b = parse_timestamp(&input, after, &mut clocks.1);
+                Some((parsed(a), parsed(b)))
             }
         }
     }
@@ -239,7 +283,13 @@ const MONTHS: &[&str] = &["Jan", "feb", "March", "apr", "May", "june", "Jul", "A
 const ZONES: &[&str] = &[
     " UTC", "Z", " Z", "+00:00", "-08:00", "+0530", " +05", " -03:00", " +0900", " -1200", " +2400", " +2500", "+05:60",
     " utc", " GMT", " Asia/Tokyo", " Europe/Berlin", " CET", " UTC UTC", " +5", "-0800", " -00:30", "+09", " \t+02",
+    " CEST", " EST", " EDT", " IST", " NZDT", " America/New_York", " Australia/Lord_Howe", " Europe/Dublin", " cest",
+    " +0330", " CET", " CEST", " EDT", " Europe/Berlin", " America/New_York",
 ];
+
+/// Days of 2026 on which clocks change somewhere: year, month, day.
+const CHANGES: &[(usize, usize, usize)] =
+    &[(2026, 3, 8), (2026, 3, 29), (2026, 4, 5), (2026, 9, 27), (2026, 10, 4), (2026, 10, 25), (2026, 11, 1)];
 const RELATIVE: &[&str] = &[
     "now", "today", "yesterday", "tomorrow", "+5min", "-5days", "+1y 2month", "3h ago", "2 days left", "1us ago",
     "@0", "@1", "@1700000000", "@2147483647.5", "@infinity", "@", "@-1", "+", "-", " ago", " left", "infinity ago",
@@ -269,6 +319,9 @@ fn timestamp_text(rng: &mut Rng) -> Vec<u8> {
     };
     let mday_max = if rng.below(20) == 0 { 33 } else { 28 };
     let (mon, mday) = (1 + rng.below(12), 1 + rng.below(mday_max));
+    // One time in five, the small hours of a day on which clocks change.
+    let near = rng.below(5) == 0;
+    let (year, mon, mday) = if near { CHANGES[rng.below(CHANGES.len())] } else { (year, mon, mday) };
     let form = rng.below(10);
     if rng.below(3) == 0 {
         // The right day now and then, else any.
@@ -281,6 +334,7 @@ fn timestamp_text(rng: &mut Rng) -> Vec<u8> {
                 min: 0,
                 sec: 0,
                 wday: 0,
+                isdst: 0,
             })
             .map_or(0, |r| r.1.wday as usize);
             // tm_wday counts from Sunday, the table from Monday.
@@ -312,7 +366,13 @@ fn timestamp_text(rng: &mut Rng) -> Vec<u8> {
         if form < 7 {
             s.push_str(rng.pick(&[" ", " ", " ", "T", "T", "  ", "\t", ""]));
         }
-        let hour_max = if rng.below(20) == 0 { 25 } else { 23 };
+        let hour_max = if near {
+            3
+        } else if rng.below(20) == 0 {
+            25
+        } else {
+            23
+        };
         let _ = write!(s, "{}:{}", two(rng, hour_max, loose), two(rng, 59, loose));
         if rng.below(3) != 0 {
             let sec_max = if rng.below(10) == 0 { 62 } else { 59 };
@@ -452,31 +512,51 @@ fn time_matches_upstream() {
     let n = std::env::var("SD_ORACLE_CASES").ok().and_then(|s| s.parse().ok()).unwrap_or(20000);
     let seed = std::env::var("SD_ORACLE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0x5d0c_1de5);
     let cases = cases(n, seed);
-    let input: String = cases.iter().map(Case::line).collect();
 
-    let before = clock();
-    let mut child = Command::new(&oracle)
-        .env("TZ", "UTC")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| panic!("cannot run oracle {oracle}: {e}"));
-    let mut stdin = child.stdin.take().unwrap();
-    let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
-    let out = child.wait_with_output().unwrap();
-    writer.join().unwrap().unwrap();
-    let after = clock();
-    assert!(out.status.success(), "oracle {oracle} failed: {}", out.status);
-    let theirs: Vec<&str> = std::str::from_utf8(&out.stdout).unwrap().lines().collect();
-    assert_eq!(theirs.len(), cases.len(), "the oracle answered {} of {} cases", theirs.len(), cases.len());
+    // One oracle process per value of TZ, with every case whose number
+    // falls to it: its answers, and the clock before and after.
+    let mut theirs: Vec<String> = vec![String::new(); cases.len()];
+    let mut clock_of = Vec::new();
+    for (j, tz) in TZS.iter().enumerate() {
+        let mine: Vec<usize> = (0..cases.len()).filter(|i| i % TZS.len() == j).collect();
+        let input: String = mine.iter().map(|&i| cases[i].line()).collect();
+        let before = clock();
+        let mut child = Command::new(&oracle)
+            .env("TZ", tz)
+            .env_remove("TZDIR")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap_or_else(|e| panic!("cannot run oracle {oracle}: {e}"));
+        let mut stdin = child.stdin.take().unwrap();
+        let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
+        let out = child.wait_with_output().unwrap();
+        writer.join().unwrap().unwrap();
+        let after = clock();
+        assert!(out.status.success(), "oracle {oracle} failed: {}", out.status);
+        let lines: Vec<&str> = std::str::from_utf8(&out.stdout).unwrap().lines().collect();
+        assert_eq!(lines.len(), mine.len(), "the oracle answered {} of {} cases", lines.len(), mine.len());
+        for (&i, line) in mine.iter().zip(lines) {
+            theirs[i] = line.to_owned();
+        }
+        clock_of.push((before, after));
+    }
+    let mut clocks: Vec<(Clock, Clock)> = TZS
+        .iter()
+        .map(|tz| (Clock::new(Some(tz.as_bytes()), None), Clock::new(Some(tz.as_bytes()), None)))
+        .collect();
 
     let mut failures = Vec::new();
     let mut counts = [0usize; 5];
     let (mut accepted, mut other_zone, mut clock_bound) = (0, 0, 0);
     let mut planted = [0usize; BUGS];
     let mut noticed = [0usize; BUGS];
-    for (case, theirs) in cases.iter().zip(&theirs) {
-        let ours = case.ours(before, after, None).unwrap();
+    for (i, (case, theirs)) in cases.iter().zip(&theirs).enumerate() {
+        let (before, after) = clock_of[i % TZS.len()];
+        let clocks = &mut clocks[i % TZS.len()];
+        // A planted bug starts from the state this case starts from.
+        let start = clocks.clone();
+        let ours = case.ours(clocks, before, after, None).unwrap();
         let kind = match case {
             Case::Span { .. } => 0,
             Case::ParseTime { .. } => 1,
@@ -485,11 +565,11 @@ fn time_matches_upstream() {
             Case::Timestamp { .. } => 4,
         };
         counts[kind] += 1;
+        if ours.0 == UNSUPPORTED || ours.1 == UNSUPPORTED {
+            other_zone += 1;
+            continue;
+        }
         if kind == 4 {
-            if ours.0 == format!("err {ENOTSUP}") {
-                other_zone += 1;
-                continue;
-            }
             if theirs.starts_with("ok ") {
                 accepted += 1;
             }
@@ -498,10 +578,16 @@ fn time_matches_upstream() {
             }
         }
         if !agrees(theirs, &ours) {
-            failures.push(format!("{}\n    upstream: {theirs}\n    ours:     {} .. {}", case.show(), ours.0, ours.1));
+            failures.push(format!(
+                "TZ={:?} {}\n    upstream: {theirs}\n    ours:     {} .. {}",
+                TZS[i % TZS.len()],
+                case.show(),
+                ours.0,
+                ours.1
+            ));
         }
         for bug in 0..BUGS {
-            if let Some(wrong) = case.ours(before, after, Some(bug)) {
+            if let Some(wrong) = case.ours(&mut start.clone(), before, after, Some(bug)) {
                 if wrong != ours {
                     planted[bug] += 1;
                     if !agrees(theirs, &wrong) {
@@ -512,7 +598,7 @@ fn time_matches_upstream() {
         }
     }
     eprintln!(
-        "{} time spans printed, {} parsed, {} timestamps printed, {} relative, {} parsed: {} accepted, {} that depend on the clock, {} in another time zone (not compared)",
+        "{} time spans printed, {} parsed, {} timestamps printed, {} relative, {} parsed: {} accepted, {} that depend on the clock; {} cases in a state of the time zone code that is not ported (not compared)",
         counts[0], counts[1], counts[2], counts[3], counts[4], accepted, clock_bound, other_zone
     );
     report("time cases", cases.len(), &failures, "systemd 263");

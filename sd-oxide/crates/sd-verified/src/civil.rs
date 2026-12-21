@@ -46,8 +46,11 @@ use vstd::prelude::*;
 
 verus! {
 
-/// `struct tm` without the fields that only local time has. As in C,
-/// `year` counts from 1900, `mon` from 0, and `wday` 0 is Sunday.
+/// `struct tm` without the day of the year, the offset and the name of
+/// the zone. As in C, `year` counts from 1900, `mon` from 0, and `wday` 0
+/// is Sunday. `isdst` is `tm_isdst`: what `mktime()` is asked for
+/// (negative: either) and what the time turned out to be; the functions
+/// of this module, which are UTC's, return it as 0 and do not read it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Tm {
     pub year: i32,
@@ -57,6 +60,7 @@ pub struct Tm {
     pub min: i32,
     pub sec: i32,
     pub wday: i32,
+    pub isdst: i32,
 }
 
 /// The days between 0000-03-01 and 1970-01-01.
@@ -152,6 +156,8 @@ pub proof fn lemma_days_epoch()
 }
 
 /// The day after a date, in the calendar's own terms.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
 pub proof fn lemma_days_next(y: int, m: int, d: int)
     requires
         date_spec(y, m, d),
@@ -171,14 +177,31 @@ pub proof fn lemma_days_next(y: int, m: int, d: int)
         assert(y == era * 400 + yoe + 1);
         if yoe == 399 {
             assert(y % 400 == 0);
+            assert(y / 400 == era + 1);
+            assert(y % 4 == 0);
         } else {
+            let a = yoe + 1;
             assert(y / 400 == era);
-            assert(y % 400 == yoe + 1);
+            assert(y % 400 == a);
+            assert(y % 4 == a % 4);
+            assert(y % 100 == a % 100);
+            assert(a / 4 == yoe / 4 + if a % 4 == 0 {
+                1int
+            } else {
+                0int
+            });
+            assert(a / 100 == yoe / 100 + if a % 100 == 0 {
+                1int
+            } else {
+                0int
+            });
         }
     }
 }
 
 /// A day number gives a date that exists, and the date gives it back.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
 pub proof fn lemma_civil_days(z: int)
     requires
         z + 719468 >= 146097,
@@ -345,6 +368,7 @@ fn tm_of_shifted(s: u64, year_shift: u64) -> (r: Option<Tm>)
                 min: (rem % 3600 / 60) as i32,
                 sec: (rem % 60) as i32,
                 wday: wday as i32,
+                isdst: 0,
             },
         );
     }
@@ -361,6 +385,7 @@ fn tm_of_shifted(s: u64, year_shift: u64) -> (r: Option<Tm>)
             min: (rem % 3600 / 60) as i32,
             sec: (rem % 60) as i32,
             wday: wday as i32,
+            isdst: 0,
         },
     )
 }
@@ -383,6 +408,24 @@ pub fn gmtime(secs: u64) -> (r: Option<Tm>)
         }
     }
     r
+}
+
+/// `__offtime()` without an offset: the fields of the second `secs`,
+/// which may be negative. `None` is glibc's `EOVERFLOW`: the year does
+/// not fit an `int`.
+pub fn offtime(secs: i64) -> (r: Option<Tm>)
+    ensures
+        r matches Some(t) ==> tm_normal(t),
+{
+    // 2^31 years are less than 6.8e16 seconds.
+    if secs < -70_000_000_000_000_000 || secs > 70_000_000_000_000_000 {
+        return None;
+    }
+    // 10 000 000 eras and the days from 0000-03-01 to 1970-01-01, in
+    // seconds.
+    let lift: i64 = 126_227_870_162_035_200;
+    assert(lift == 10_000_000 * 146097 * 86400 + 719468 * 86400) by (compute);
+    tm_of_shifted((secs + lift) as u64, 4_000_000_000)
 }
 
 /// `timegm()`: the seconds since 1970-01-01 00:00:00 UTC of the fields,
@@ -483,7 +526,7 @@ mod tests {
             let lengths = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
             for (mon, len) in lengths.iter().enumerate() {
                 for mday in 1..=*len {
-                    let want = Tm { year: year - 1900, mon: mon as i32, mday, hour: 13, min: 14, sec: 15, wday };
+                    let want = Tm { year: year - 1900, mon: mon as i32, mday, hour: 13, min: 14, sec: 15, wday, isdst: 0 };
                     let secs = days * 86400 + 13 * 3600 + 14 * 60 + 15;
                     assert_eq!(gmtime(secs), Some(want));
                     assert_eq!(timegm(&want), Some((secs as i64, want)));
@@ -497,7 +540,7 @@ mod tests {
     // Fields outside their ranges, as glibc's timegm() puts them right.
     #[test]
     fn out_of_range() {
-        let tm = |year, mon, mday, hour, min, sec| Tm { year, mon, mday, hour, min, sec, wday: 0 };
+        let tm = |year, mon, mday, hour, min, sec| Tm { year, mon, mday, hour, min, sec, wday: 0, isdst: 0 };
         let norm = |t: Tm| timegm(&t).map(|(s, n)| (s, n.year, n.mon, n.mday, n.hour, n.min, n.sec, n.wday));
         // 2026-13-01 is 2027-01-01, a Friday.
         assert_eq!(norm(tm(126, 12, 1, 0, 0, 0)), Some((1798761600, 127, 0, 1, 0, 0, 0, 5)));
