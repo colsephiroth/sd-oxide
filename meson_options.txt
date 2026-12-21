@@ -613,6 +613,10 @@ option('bashcompletiondir', type : 'string',
 option('zshcompletiondir', type : 'string',
        description : 'directory for zsh completion scripts ["no" disables]')
 
+# sd-oxide (not upstream): see sd-oxide/README.md, "Swapping C for Rust"
+option('sd-oxide', type : 'boolean', value : false,
+       description : 'take the functions ported and exported by sd-oxide/crates/sd-oxide-ffi from Rust instead of C')
+
 # Tests
 option('tests', type : 'combo', choices : ['true', 'unsafe', 'false'],
        description : 'enable extra tests with =unsafe')

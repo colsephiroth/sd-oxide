@@ -1,0 +1,16 @@
+Candidate fix for upstream-issues.md #19, against systemd main at d478e6a6fd (2026-12-20).
+Not sent upstream. Checked with 19-pidfile-refused-path.sh (absent after the patch); no unit test.
+
+diff --git a/src/core/load-fragment.c b/src/core/load-fragment.c
+index 61fb134d5d..b81491a48e 100644
+--- a/src/core/load-fragment.c
++++ b/src/core/load-fragment.c
+@@ -5861,7 +5861,7 @@ int config_parse_pid_file(
+         /* Check that the result is a sensible path */
+         r = path_simplify_and_warn(n, PATH_CHECK_ABSOLUTE|PATH_CHECK_NON_API_VFS, unit, filename, line, lvalue);
+         if (r < 0)
+-                return r;
++                return 0;
+ 
+         r = patch_var_run(unit, filename, line, lvalue, &n);
+         if (r < 0)

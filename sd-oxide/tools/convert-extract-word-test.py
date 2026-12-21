@@ -7,7 +7,11 @@
 # are carried over exactly rather than retyped.
 #
 #   tools/convert-extract-word-test.py ../src/test/test-extract-word.c \
-#       crates/sd-unit-file/tests/extract_word_upstream.rs
+#       crates/sd-unit-file/tests/extract_word_upstream.rs \
+#       [crates/sd-oxide-ffi/tests/extract_word_upstream.rs]
+#
+# The optional third file gets the same steps for the C entry point of
+# crates/sd-oxide-ffi, called the way C calls it.
 import re, sys
 src = open(sys.argv[1]).read()
 start = src.index('TEST(extract_first_word) {')
@@ -168,7 +172,7 @@ with open(sys.argv[2], 'w') as f:
 //! systemd v263's `src/test/test-extract-word.c`, converted mechanically to
 //! a list of steps. Regenerate with tools/convert-extract-word-test.py.
 //! Do not edit by hand.
-
+#![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
 use sd_unit_file::words::{extract_first_word, extract_first_word_and_warn, ExtractFlags as F};
@@ -246,6 +250,118 @@ fn upstream_extract_word_tests() {
                 assert_eq!(got, Some(*at), "{}", ctx());
             }
             Step::PStarts(s) => assert!(p.is_some_and(|p| p.starts_with(s)), "{}: p = {p:?}", ctx()),
+        }
+    }
+}
+''')
+
+if len(sys.argv) > 3:
+    with open(sys.argv[3], 'w') as f:
+        f.write('''// SPDX-License-Identifier: LGPL-2.1-or-later
+//! The `extract_first_word` and `extract_first_word_and_warn` tests from
+//! systemd v263's `src/test/test-extract-word.c`, converted mechanically to
+//! a list of steps and run against the C entry point `extract_first_word()`
+//! of this crate, with a `const char **` cursor and a `char **` result as C
+//! passes them. `extract_first_word_and_warn()` stays C in the swapped
+//! build; its steps are run with what it does around the call (try again
+//! with `EXTRACT_UNESCAPE_RELAX`, from where the cursor was).
+//! Regenerate with tools/convert-extract-word-test.py. Do not edit by hand.
+#![forbid(unsafe_code)]
+#![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+
+use sd_oxide_ffi::cmem::{CursorArg, CursorSlot, OptStr, Out, RetSlot};
+use sd_oxide_ffi::extract_word::extract_first_word;
+use sd_unit_file::words::ExtractFlags as F;
+use std::ffi::{c_int, CStr, CString};
+
+enum Step {
+    /// `p = original = "..."`
+    Input(&'static [u8]),
+    /// A call: and_warn, separators, flags, and the expected result:
+    /// `Ok(true)` a word, `Ok(false)` none, `Err(())` -EINVAL.
+    Call(bool, Option<&'static [u8]>, F, Result<bool, ()>),
+    /// `ASSERT_STREQ(t, "...")`
+    Word(&'static [u8]),
+    /// `ASSERT_NULL(t)`
+    NoWord,
+    /// `ASSERT_NOT_NULL(t)`
+    SomeWord,
+    /// `ASSERT_STREQ(p, "...")`
+    PIs(&'static [u8]),
+    /// `ASSERT_NULL(p)`
+    PNull,
+    /// `ASSERT_TRUE(isempty(p))`
+    PEmpty,
+    /// `ASSERT_PTR_EQ(p, original + N)`
+    PAt(usize),
+    /// `ASSERT_NOT_NULL(startswith(p, "..."))`
+    PStarts(&'static [u8]),
+}
+
+#[rustfmt::skip]
+fn steps() -> Vec<Step> {
+    vec![
+''')
+        for s_ in steps:
+            f.write('        %s,\n' % s_)
+        f.write('''    ]
+}
+
+/// One call of the entry point with `*p == original + at` (NULL for
+/// `None`): the return value and where `*p` is afterwards. `t` is `*ret`.
+fn call(original: &CStr, at: Option<usize>, sep: Option<&CStr>, flags: F, t: &mut RetSlot) -> (c_int, Option<usize>) {
+    let rest = at.map(|at| CStr::from_bytes_with_nul(&original.to_bytes_with_nul()[at..]).unwrap());
+    let mut slot = CursorSlot::new(rest);
+    let r = extract_first_word(CursorArg::from_slot(&mut slot), Out::from_slot(t), OptStr::from_cstr(sep), c_int::from(flags.bits()));
+    (r, slot.offset().map(|o| o + at.unwrap_or(0)))
+}
+
+#[test]
+fn upstream_extract_word_tests() {
+    let mut original = CString::default();
+    let mut p: Option<usize> = None;
+    // `t` of the C test: the word of the last successful call.
+    let mut t: Option<Vec<u8>> = None;
+    for (n, step) in steps().iter().enumerate() {
+        let ctx = || format!("step {n}, input {:?}", original);
+        let rest = |p: Option<usize>| p.map(|at| &original.to_bytes()[at..]);
+        match step {
+            Step::Input(s) => {
+                // As in C, the string ends at its first NUL.
+                let end = s.iter().position(|&c| c == 0).unwrap_or(s.len());
+                original = CString::new(&s[..end]).unwrap();
+                p = Some(0);
+            }
+            Step::Call(warn, sep, flags, want) => {
+                let sep = sep.map(|s| CString::new(s).unwrap());
+                let mut slot = RetSlot::new();
+                let save = p;
+                let (mut r, mut after) = call(&original, p, sep.as_deref(), *flags, &mut slot);
+                // extract_first_word_and_warn(): "retry it with
+                // EXTRACT_UNESCAPE_RELAX" from the saved position.
+                if *warn && r < 0 && !flags.contains(F::UNESCAPE_RELAX) {
+                    assert!(slot.is_null(), "{}: *ret written on failure", ctx());
+                    (r, after) = call(&original, save, sep.as_deref(), *flags | F::UNESCAPE_RELAX, &mut slot);
+                }
+                p = after;
+                match (r, want) {
+                    (1, Ok(true)) | (0, Ok(false)) => t = slot.take(),
+                    // Upstream leaves t untouched on error.
+                    (-22, Err(())) => assert!(slot.is_null(), "{}: *ret written on failure", ctx()),
+                    _ => panic!("{}: got {r}, want {want:?}", ctx()),
+                }
+                if r == 0 {
+                    assert_eq!(t, None, "{}", ctx());
+                }
+            }
+            Step::Word(w) => assert_eq!(t.as_deref(), Some(*w), "{}", ctx()),
+            Step::NoWord => assert_eq!(t, None, "{}", ctx()),
+            Step::SomeWord => assert!(t.is_some(), "{}", ctx()),
+            Step::PIs(s) => assert_eq!(rest(p), Some(*s), "{}", ctx()),
+            Step::PNull => assert_eq!(p, None, "{}", ctx()),
+            Step::PEmpty => assert!(rest(p).is_none_or(<[u8]>::is_empty), "{}: p = {p:?}", ctx()),
+            Step::PAt(at) => assert_eq!(p, Some(*at), "{}", ctx()),
+            Step::PStarts(s) => assert!(rest(p).is_some_and(|p| p.starts_with(s)), "{}: p = {p:?}", ctx()),
         }
     }
 }

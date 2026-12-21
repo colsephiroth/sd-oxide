@@ -38,7 +38,7 @@
 //! `planted_bugs_are_noticed` runs the comparison with our result changed
 //! in one way at a time (see `mutate()`), and fails unless every such bug
 //! shows up as a difference.
-
+#![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
 mod common;
@@ -995,6 +995,18 @@ fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
     world.write("a.service", b"[Service]\nExecStart=/bin/true\n");
     world.write("b.target", b"[Unit]\nDescription=b\n");
     world.write("foo@.service", b"[Unit]\nDescription=foo %i\n[Service]\nExecStart=/bin/echo %i\n");
+    // A unit made of a drop-in only (only slices, devices and scopes load
+    // without a unit file) that names instances with its own prefix through
+    // `%n`: neither has a unit file, and upstream takes that for "the same
+    // unit file" and drops the dependency without a warning. What can be
+    // seen of that here is little: an instance of a slice cannot be loaded,
+    // so no dependency comes of it either way, and `systemd-analyze verify`
+    // gives the unit a fragment path and warns. Each line therefore has a
+    // name both complain about. That the manager is silent about the others
+    // was checked once with an oracle built to log (the debug message
+    // "Dropping dependency ... that likely leads to infinite recursion").
+    world.write("nf.slice.d/50-x.conf", b"[Unit]\nWants=nf@%n-y.slice nf@z.slice\nAfter=nf@pre-%N.slice nf@%i.slice\n");
+    names.push(b"nf.slice".to_vec());
     names.push(b"a.service".to_vec());
     names.push(b"foo@bar.service".to_vec());
     names.push(b"not-there.service".to_vec());

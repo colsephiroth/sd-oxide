@@ -1,0 +1,53 @@
+# 16-show-quota-usage.sh
+# build under test: /home/claude/upstream-main/build
+# systemd-analyze --version: systemd 264 (264~devel-gd478e6a)
+# scratch directory: /tmp/claude-1000/repro/sd-repro.RWysrL (printed as $S below)
+# building harness/user-manager.c against src/core/libsystemd-core-264.so and src/shared/libsystemd-shared-264.so
+--- units/acct.service (cat -v)
+[Service]
+ExecStart=/bin/true
+StateDirectory=acct
+StateDirectoryAccounting=yes
+---
+--- units/plain.service (cat -v)
+[Service]
+ExecStart=/bin/true
+StateDirectory=plain
+---
+$ harness/user-manager acct.service plain.service   # a manager in test mode, serving $XDG_RUNTIME_DIR/systemd/private
+# control: the same unit without StateDirectoryAccounting=, never started
+$ $BUILD/systemctl --user show plain.service -p LoadState -p ActiveState -p StateDirectory -p StateDirectoryQuotaUsage
+LoadState=loaded
+ActiveState=inactive
+StateDirectory=plain
+StateDirectoryQuotaUsage=[unprintable]
+[exit status 0]
+# the unit with StateDirectoryAccounting=yes, never started; its state directory does not exist:
+$ ls -d $S/home/.local/state/acct
+ls: cannot access '$S/home/.local/state/acct': No such file or directory
+[exit status 2]
+$ $BUILD/systemctl --user show acct.service
+Failed to get properties: No such file or directory
+[exit status 1]
+$ $BUILD/systemctl --user show acct.service -p LoadState -p ActiveState
+Failed to get properties: No such file or directory
+[exit status 1]
+$ $BUILD/systemctl --user show acct.service -p StateDirectoryQuotaUsage
+Failed to get properties: No such file or directory
+[exit status 1]
+# systemctl status reads all properties too:
+$ $BUILD/systemctl --user status plain.service
+○ plain.service
+     Loaded: loaded ($S/units/plain.service; static)
+     Active: inactive (dead)
+[exit status 3]
+$ $BUILD/systemctl --user status acct.service
+Failed to get properties: No such file or directory
+[exit status 1]
+# the same once the directory exists (file system: overlayfs)
+$ $BUILD/systemctl --user show acct.service -p LoadState -p StateDirectoryQuotaUsage
+LoadState=loaded
+StateDirectoryQuotaUsage=[unprintable]
+[exit status 0]
+# present: no property of acct.service can be shown, not even LoadState
+RESULT: present

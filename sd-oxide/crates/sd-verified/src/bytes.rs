@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! Byte strings: comparing, copying, appending and searching.
+//!
+//! Nothing here follows an upstream function; these are the loops the
+//! ports are built from, written once. The code sits in `verus!` and is
+//! checked by [Verus]. Verus proves, for all inputs:
+//!
+//! - nothing here panics: every index is in bounds, no arithmetic
+//!   overflows, every loop ends;
+//! - [`bytes_eq`] is equality of the contents, [`tail_eq`] equality with
+//!   the rest of a slice, and [`ends_with`] only says yes to something at
+//!   least as long as the suffix;
+//! - [`append`] and [`push_range`] leave what was there and add exactly the
+//!   bytes given, in order; [`to_vec`] returns a copy;
+//! - [`find_first`] returns `index()` and [`find_last`] `rindex()` of the
+//!   part searched; `lemma_index` and `lemma_rindex` show those two
+//!   definitions to be what their names say: the byte is there, no earlier
+//!   (later) position holds it, and -1 means it is nowhere.
+//!
+//! Not proved, only free of panics: what [`range_eq`] returns.
+//!
+//! To check: `tools/verus.sh`.
+//!
+//! [Verus]: https://github.com/verus-lang/verus
+// Verus proves the indexing in bounds, has no specification for
+// `RangeInclusive::contains`, and the code is spelled the way the proofs
+// follow it.
+#![allow(
+    clippy::indexing_slicing,
+    clippy::manual_range_contains,
+    clippy::byte_char_slices,
+    clippy::collapsible_else_if,
+    clippy::collapsible_if,
+    clippy::if_same_then_else,
+    clippy::len_zero,
+    clippy::manual_is_ascii_check,
+    clippy::needless_bool,
+    clippy::needless_return,
+    clippy::nonminimal_bool,
+    clippy::question_mark
+)]
+
+use vstd::prelude::*;
+use vstd::slice::slice_subrange;
+
+verus! {
+
+/// The contents of a list of byte strings.
+pub open spec fn views(s: Seq<Vec<u8>>) -> Seq<Seq<u8>> {
+    Seq::new(s.len(), |i: int| s[i]@)
+}
+
+pub proof fn lemma_views_push(s: Seq<Vec<u8>>, x: Vec<u8>)
+    ensures
+        views(s.push(x)) == views(s).push(x@),
+{
+    assert(views(s.push(x)) =~= views(s).push(x@));
+}
+
+pub fn bytes_eq(a: &[u8], b: &[u8]) -> (r: bool)
+    ensures
+        r == (a@ == b@),
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len()
+        invariant
+            i <= a.len(),
+            a.len() == b.len(),
+            forall|j: int| 0 <= j < i ==> a[j] == b[j],
+        decreases a.len() - i,
+    {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    assert(a@ =~= b@);
+    true
+}
+
+/// Whether `a[from..]` is `b`.
+pub fn tail_eq(a: &[u8], from: usize, b: &[u8]) -> (r: bool)
+    requires
+        from <= a.len(),
+    ensures
+        r == (a@.subrange(from as int, a.len() as int) == b@),
+{
+    bytes_eq(slice_subrange(a, from, a.len()), b)
+}
+
+pub fn ends_with(a: &[u8], b: &[u8]) -> (r: bool)
+    ensures
+        r ==> a.len() >= b.len(),
+{
+    a.len() >= b.len() && tail_eq(a, a.len() - b.len(), b)
+}
+
+pub fn append(out: &mut Vec<u8>, s: &[u8])
+    ensures
+        final(out)@ == old(out)@ + s@,
+{
+    let mut i = 0;
+    while i < s.len()
+        invariant
+            i <= s.len(),
+            out@ == old(out)@ + s@.subrange(0, i as int),
+        decreases s.len() - i,
+    {
+        out.push(s[i]);
+        i += 1;
+        assert(out@ =~= old(out)@ + s@.subrange(0, i as int));
+    }
+    assert(s@.subrange(0, s.len() as int) =~= s@);
+}
+
+pub fn to_vec(s: &[u8]) -> (r: Vec<u8>)
+    ensures
+        r@ == s@,
+{
+    let mut out = Vec::new();
+    append(&mut out, s);
+    assert(out@ =~= s@);
+    out
+}
+
+/// The index of the last `c` in `s`, or -1.
+pub open spec fn rindex(s: Seq<u8>, c: u8) -> int
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        -1
+    } else if s.last() == c {
+        s.len() - 1
+    } else {
+        rindex(s.drop_last(), c)
+    }
+}
+
+/// The index of the first `c` in `s`, or -1.
+pub open spec fn index(s: Seq<u8>, c: u8) -> int
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        -1
+    } else if index(s.drop_last(), c) >= 0 {
+        index(s.drop_last(), c)
+    } else if s.last() == c {
+        s.len() - 1
+    } else {
+        -1
+    }
+}
+
+pub open spec fn opt_int(r: Option<usize>) -> int {
+    match r {
+        Some(i) => i as int,
+        None => -1,
+    }
+}
+
+/// The last `c` in `s[..end]`.
+pub fn find_last(s: &[u8], end: usize, c: u8) -> (r: Option<usize>)
+    requires
+        end <= s.len(),
+    ensures
+        opt_int(r) == rindex(s@.subrange(0, end as int), c),
+        r matches Some(i) ==> i < end && s[i as int] == c,
+{
+    let mut r = None;
+    let mut i = 0;
+    while i < end
+        invariant
+            i <= end <= s.len(),
+            opt_int(r) == rindex(s@.subrange(0, i as int), c),
+            r matches Some(j) ==> j < i && s[j as int] == c,
+        decreases end - i,
+    {
+        assert(s@.subrange(0, i + 1).drop_last() =~= s@.subrange(0, i as int));
+        if s[i] == c {
+            r = Some(i);
+        }
+        i += 1;
+    }
+    r
+}
+
+/// The first `c` in `s[..end]`.
+pub fn find_first(s: &[u8], end: usize, c: u8) -> (r: Option<usize>)
+    requires
+        end <= s.len(),
+    ensures
+        opt_int(r) == index(s@.subrange(0, end as int), c),
+        r matches Some(i) ==> i < end && s[i as int] == c,
+{
+    let mut r = None;
+    let mut i = 0;
+    while i < end
+        invariant
+            i <= end <= s.len(),
+            opt_int(r) == index(s@.subrange(0, i as int), c),
+            r matches Some(j) ==> j < i && s[j as int] == c,
+        decreases end - i,
+    {
+        assert(s@.subrange(0, i + 1).drop_last() =~= s@.subrange(0, i as int));
+        if r.is_none() && s[i] == c {
+            r = Some(i);
+        }
+        i += 1;
+    }
+    r
+}
+
+/// Appends `p[start..end]` to `out`.
+pub fn push_range(out: &mut Vec<u8>, p: &[u8], start: usize, end: usize)
+    requires
+        start <= end <= p.len(),
+    ensures
+        final(out)@ == old(out)@ + p@.subrange(start as int, end as int),
+{
+    let mut i = start;
+    while i < end
+        invariant
+            start <= i <= end <= p.len(),
+            out@ == old(out)@ + p@.subrange(start as int, i as int),
+        decreases end - i,
+    {
+        out.push(p[i]);
+        i += 1;
+    }
+}
+
+/// Whether `a[i..i + len]` and `b[j..j + len]` are the same bytes.
+pub fn range_eq(a: &[u8], i: usize, b: &[u8], j: usize, len: usize) -> bool
+    requires
+        i + len <= a.len(),
+        j + len <= b.len(),
+{
+    let mut k = 0;
+    while k < len
+        invariant
+            k <= len,
+            i + len <= a.len(),
+            j + len <= b.len(),
+        decreases len - k,
+    {
+        if a[i + k] != b[j + k] {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// `index()` is the first position of `c`: the byte is there, it is nowhere
+/// before, and -1 means it is nowhere.
+pub proof fn lemma_index(s: Seq<u8>, c: u8)
+    ensures
+        -1 <= index(s, c) < s.len(),
+        index(s, c) >= 0 ==> s[index(s, c)] == c,
+        forall|j: int| 0 <= j < s.len() && s[j] == c ==> 0 <= index(s, c) <= j,
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        lemma_index(s.drop_last(), c);
+        assert(forall|j: int| 0 <= j < s.len() - 1 ==> s.drop_last()[j] == s[j]);
+    }
+}
+
+/// `rindex()` is the last position of `c`: the byte is there, it is nowhere
+/// after, and -1 means it is nowhere.
+pub proof fn lemma_rindex(s: Seq<u8>, c: u8)
+    ensures
+        -1 <= rindex(s, c) < s.len(),
+        rindex(s, c) >= 0 ==> s[rindex(s, c)] == c,
+        forall|j: int| 0 <= j < s.len() && s[j] == c ==> j <= rindex(s, c),
+    decreases s.len(),
+{
+    if s.len() > 0 && s.last() != c {
+        lemma_rindex(s.drop_last(), c);
+        assert(forall|j: int| 0 <= j < s.len() - 1 ==> s.drop_last()[j] == s[j]);
+    }
+}
+
+} // verus!

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! `sd-unit`: a small CLI over `sd-unit-file`, for differential testing.
+#![forbid(unsafe_code)]
 
 use sd_unit_file::facts::{self, UnitInput};
 use sd_unit_file::resolve::{Scope, Target};

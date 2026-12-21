@@ -3,10 +3,12 @@
 //!
 //! A port of `config_parse()` and `parse_line()` from systemd v263's
 //! `src/shared/conf-parser.c`, plus `read_line_full()` from
-//! `src/basic/fileio.c`, `utf8_is_valid()` from `src/basic/utf8.c` and
-//! `string_is_safe()` from `src/basic/string-util.c`. Where these disagree
-//! with the documentation, this follows the code. Comments name the
-//! upstream behavior being reproduced.
+//! `src/basic/fileio.c` and `string_is_safe()` from
+//! `src/basic/string-util.c`. Stripping of whitespace (`strstrip()`) and
+//! the UTF-8 check (`utf8_is_valid()`) are `sd_verified::ascii::strip()`
+//! and `sd_verified::utf8::utf8_valid()`, proved there. Where these
+//! disagree with the documentation, this follows the code. Comments name
+//! the upstream behavior being reproduced.
 //!
 //! The lexer works on bytes and sits in `verus!`, checked by [Verus]. A
 //! plain build erases the specifications and proofs. Verus proves, for all
@@ -20,18 +22,10 @@
 //!   (`eol_end()`: `\n`, `\r`, or both in either order, then at most one
 //!   NUL), refuses a line of `limit` bytes or more, and always moves
 //!   forward;
-//! - [`strip`] returns exactly `strip_spec()`, which takes off whitespace
-//!   and nothing else, and leaves none at either end (`lemma_strip`);
-//!   stripping twice is stripping once (`lemma_strip_idempotent`);
 //! - [`is_comment`] returns exactly `is_comment_spec()`;
 //! - [`ends_escaped`] returns exactly `escaped_spec()`, and a line
 //!   continues exactly when it ends in an odd number of backslashes
 //!   (`lemma_escaped`);
-//! - [`utf8_valid`] returns exactly `utf8_valid_spec()`: well-formed UTF-8
-//!   as the Unicode standard's table of byte ranges defines it, without NUL
-//!   and without the noncharacters upstream refuses. The code decodes each
-//!   character and checks its value the way upstream does; the proof
-//!   shows the two descriptions to be the same;
 //! - [`string_is_safe`] returns exactly `safe_spec()`;
 //! - [`scan`] returns exactly `scan_spec()`: whether a stripped line is a
 //!   section header, an assignment split at its first `=` with key and
@@ -52,8 +46,13 @@
 // `RangeInclusive::contains`.
 #![allow(clippy::indexing_slicing, clippy::manual_range_contains)]
 
-use crate::resolve::{append, bytes_eq, find_first, to_vec};
-use crate::words::unichar_is_valid;
+use sd_verified::ascii::{is_ws, strip};
+#[cfg(verus_keep_ghost)]
+use sd_verified::ascii::{skip_ws, strip_spec, ws_spec};
+use sd_verified::bytes::{append, bytes_eq, find_first, to_vec};
+use sd_verified::utf8::utf8_valid;
+#[cfg(verus_keep_ghost)]
+use sd_verified::utf8::utf8_valid_spec;
 use std::fmt;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
@@ -135,120 +134,8 @@ proof fn lemma_eol_end(s: Seq<u8>, i: int, nl: bool, cr: bool)
 }
 
 // ---------------------------------------------------------------------------
-// Specification: whitespace, comments, continuation.
+// Specification: comments, continuation.
 // ---------------------------------------------------------------------------
-
-/// `WHITESPACE` in `src/fundamental/string-util.h`.
-pub open spec fn ws_spec(c: u8) -> bool {
-    c == b' ' || c == b'\t' || c == b'\n' || c == b'\r'
-}
-
-/// `skip_leading_chars(s, WHITESPACE)`.
-pub open spec fn skip_ws(s: Seq<u8>) -> Seq<u8>
-    decreases s.len(),
-{
-    if s.len() > 0 && ws_spec(s[0]) {
-        skip_ws(s.skip(1))
-    } else {
-        s
-    }
-}
-
-/// `delete_trailing_chars(s, WHITESPACE)`.
-pub open spec fn drop_ws(s: Seq<u8>) -> Seq<u8>
-    decreases s.len(),
-{
-    if s.len() > 0 && ws_spec(s.last()) {
-        drop_ws(s.drop_last())
-    } else {
-        s
-    }
-}
-
-/// `strstrip()`.
-pub open spec fn strip_spec(s: Seq<u8>) -> Seq<u8> {
-    drop_ws(skip_ws(s))
-}
-
-/// Stripping twice is stripping once.
-pub proof fn lemma_strip_idempotent(s: Seq<u8>)
-    ensures
-        strip_spec(strip_spec(s)) == strip_spec(s),
-{
-    lemma_strip(s);
-}
-
-/// A stripped string neither starts nor ends with whitespace, and what was
-/// taken off is nothing but whitespace.
-pub proof fn lemma_strip(s: Seq<u8>)
-    ensures
-        ({
-            let t = strip_spec(s);
-            let a = s.len() - skip_ws(s).len();
-            &&& 0 <= a <= a + t.len() <= s.len()
-            &&& t == s.subrange(a, a + t.len())
-            &&& t.len() > 0 ==> !ws_spec(t[0]) && !ws_spec(t.last())
-            &&& forall|k: int| 0 <= k < a ==> ws_spec(#[trigger] s[k])
-            &&& forall|k: int| a + t.len() <= k < s.len() ==> ws_spec(#[trigger] s[k])
-        }),
-{
-    lemma_skip_ws(s);
-    let u = skip_ws(s);
-    lemma_drop_ws(u);
-    let t = drop_ws(u);
-    let a = s.len() - u.len();
-    assert(t =~= s.subrange(a, a + t.len()));
-    if t.len() > 0 {
-        assert(t[0] == u[0]);
-    }
-    assert forall|k: int| a + t.len() <= k < s.len() implies ws_spec(#[trigger] s[k]) by {
-        assert(s[k] == u[k - a]);
-    }
-}
-
-proof fn lemma_skip_ws(s: Seq<u8>)
-    ensures
-        skip_ws(s).len() <= s.len(),
-        skip_ws(s) == s.subrange(s.len() - skip_ws(s).len(), s.len() as int),
-        skip_ws(s).len() > 0 ==> !ws_spec(skip_ws(s)[0]),
-        forall|k: int| 0 <= k < s.len() - skip_ws(s).len() ==> ws_spec(#[trigger] s[k]),
-    decreases s.len(),
-{
-    if s.len() > 0 && ws_spec(s[0]) {
-        lemma_skip_ws(s.skip(1));
-        let t = skip_ws(s);
-        assert(t =~= s.subrange(s.len() - t.len(), s.len() as int));
-        assert forall|k: int| 0 <= k < s.len() - t.len() implies ws_spec(#[trigger] s[k]) by {
-            if k > 0 {
-                assert(s[k] == s.skip(1)[k - 1]);
-            }
-        }
-    } else {
-        assert(s =~= s.subrange(0, s.len() as int));
-    }
-}
-
-proof fn lemma_drop_ws(s: Seq<u8>)
-    ensures
-        drop_ws(s).len() <= s.len(),
-        drop_ws(s) == s.subrange(0, drop_ws(s).len() as int),
-        drop_ws(s).len() > 0 ==> !ws_spec(drop_ws(s).last()),
-        forall|k: int| drop_ws(s).len() <= k < s.len() ==> ws_spec(#[trigger] s[k]),
-    decreases s.len(),
-{
-    if s.len() > 0 && ws_spec(s.last()) {
-        lemma_drop_ws(s.drop_last());
-        let t = drop_ws(s);
-        assert(t =~= s.subrange(0, t.len() as int));
-        assert forall|k: int| t.len() <= k < s.len() implies ws_spec(#[trigger] s[k]) by {
-            if k < s.len() - 1 {
-                assert(s[k] == s.drop_last()[k]);
-            }
-        }
-    } else {
-        assert(s =~= s.subrange(0, s.len() as int));
-    }
-}
 
 /// A comment line: the first byte after leading whitespace is one of
 /// `COMMENTS`, `#` or `;`.
@@ -297,90 +184,6 @@ pub proof fn lemma_escaped(s: Seq<u8>, n: int)
 }
 
 // ---------------------------------------------------------------------------
-// Specification: UTF-8. `utf8_is_valid()` in `src/basic/utf8.c` accepts
-// well-formed UTF-8 (the Unicode standard's table 3-7: no overlong forms,
-// no surrogates, nothing above U+10FFFF) that has no NUL byte and none of
-// the noncharacters U+FDD0..U+FDEF, U+xxFFFE and U+xxFFFF.
-// ---------------------------------------------------------------------------
-
-/// The byte at `i`, or NUL at and after the end.
-pub open spec fn at(s: Seq<u8>, i: int) -> u8 {
-    if 0 <= i < s.len() {
-        s[i]
-    } else {
-        0
-    }
-}
-
-/// A continuation byte.
-pub open spec fn cont(b: u8) -> bool {
-    0x80 <= b <= 0xbf
-}
-
-/// A well-formed three byte sequence.
-pub open spec fn three_ok(b0: u8, b1: u8, b2: u8) -> bool {
-    &&& cont(b2)
-    &&& {
-        ||| b0 == 0xe0 && 0xa0 <= b1 <= 0xbf
-        ||| 0xe1 <= b0 <= 0xec && cont(b1)
-        ||| b0 == 0xed && 0x80 <= b1 <= 0x9f
-        ||| 0xee <= b0 <= 0xef && cont(b1)
-    }
-}
-
-/// U+FDD0..U+FDEF, U+FFFE and U+FFFF, as encoded.
-pub open spec fn nonchar3(b0: u8, b1: u8, b2: u8) -> bool {
-    b0 == 0xef && ((b1 == 0xb7 && 0x90 <= b2 <= 0xaf) || (b1 == 0xbf && b2 >= 0xbe))
-}
-
-/// A well-formed four byte sequence.
-pub open spec fn four_ok(b0: u8, b1: u8, b2: u8, b3: u8) -> bool {
-    &&& cont(b2)
-    &&& cont(b3)
-    &&& {
-        ||| b0 == 0xf0 && 0x90 <= b1 <= 0xbf
-        ||| 0xf1 <= b0 <= 0xf3 && cont(b1)
-        ||| b0 == 0xf4 && 0x80 <= b1 <= 0x8f
-    }
-}
-
-/// U+1FFFE, U+1FFFF, ... U+10FFFE, U+10FFFF, as encoded.
-pub open spec fn nonchar4(b1: u8, b2: u8, b3: u8) -> bool {
-    b1 & 0x0f == 0x0f && b2 == 0xbf && b3 >= 0xbe
-}
-
-/// The length of the character that starts at `i`, or 0 if there is none
-/// that `utf8_is_valid()` accepts.
-pub open spec fn char_len_spec(s: Seq<u8>, i: int) -> int {
-    let b0 = at(s, i);
-    let b1 = at(s, i + 1);
-    let b2 = at(s, i + 2);
-    let b3 = at(s, i + 3);
-    if 0x01 <= b0 <= 0x7f {
-        1
-    } else if 0xc2 <= b0 <= 0xdf && cont(b1) {
-        2
-    } else if three_ok(b0, b1, b2) && !nonchar3(b0, b1, b2) {
-        3
-    } else if four_ok(b0, b1, b2, b3) && !nonchar4(b1, b2, b3) {
-        4
-    } else {
-        0
-    }
-}
-
-/// `utf8_is_valid()` for the bytes from `i` on.
-pub open spec fn utf8_valid_spec(s: Seq<u8>, i: int) -> bool
-    decreases s.len() - i,
-{
-    if i >= s.len() {
-        true
-    } else {
-        char_len_spec(s, i) > 0 && utf8_valid_spec(s, i + char_len_spec(s, i))
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Specification: one logical line. `parse_line()` in
 // `src/shared/conf-parser.c`, without the bookkeeping of sections.
 // ---------------------------------------------------------------------------
@@ -418,7 +221,7 @@ pub enum Line {
 
 /// A stripped, non-empty line.
 pub open spec fn scan_spec(l: Seq<u8>) -> Line {
-    let e = crate::resolve::index(l, b'=');
+    let e = sd_verified::bytes::index(l, b'=');
     if !utf8_valid_spec(l, 0) {
         Line::InvalidUtf8
     } else if l[0] == b'[' {
@@ -539,51 +342,6 @@ pub fn read_line(input: &[u8], pos: usize, limit: usize) -> (r: Result<Option<(V
     }
 }
 
-fn is_ws(c: u8) -> (r: bool)
-    ensures
-        r == ws_spec(c),
-{
-    c == b' ' || c == b'\t' || c == b'\n' || c == b'\r'
-}
-
-/// `strstrip()`: where `s` without leading and trailing whitespace starts
-/// and ends.
-// port: src/basic/string-util.c strstrip tested=settings_differential
-pub fn strip(s: &[u8]) -> (r: (usize, usize))
-    ensures
-        r.0 <= r.1 <= s.len(),
-        s@.subrange(r.0 as int, r.1 as int) == strip_spec(s@),
-        r.0 == s.len() - skip_ws(s@).len(),
-{
-    let mut start = 0;
-    assert(s@.skip(0) =~= s@);
-    while start < s.len() && is_ws(s[start])
-        invariant
-            start <= s.len(),
-            skip_ws(s@) == skip_ws(s@.skip(start as int)),
-        decreases s.len() - start,
-    {
-        assert(s@.skip(start as int).skip(1) =~= s@.skip(start + 1));
-        start += 1;
-    }
-    proof {
-        lemma_skip_ws(s@);
-        lemma_skip_ws(s@.skip(start as int));
-    }
-    let mut end = s.len();
-    assert(s@.skip(start as int) =~= s@.subrange(start as int, end as int));
-    while end > start && is_ws(s[end - 1])
-        invariant
-            start <= end <= s.len(),
-            drop_ws(skip_ws(s@)) == drop_ws(s@.subrange(start as int, end as int)),
-        decreases end,
-    {
-        assert(s@.subrange(start as int, end as int).drop_last() =~= s@.subrange(start as int, end - 1));
-        end -= 1;
-    }
-    (start, end)
-}
-
 /// Whether `config_parse()` drops the line as a comment.
 pub fn is_comment(s: &[u8]) -> (r: bool)
     ensures
@@ -626,197 +384,6 @@ pub fn ends_escaped(p: &[u8]) -> (r: bool)
         i += 1;
     }
     escaped
-}
-
-proof fn lemma_lead(b: u8)
-    ensures
-        (b & 0xe0 == 0xc0) == (0xc0 <= b <= 0xdf),
-        (b & 0xf0 == 0xe0) == (0xe0 <= b <= 0xef),
-        (b & 0xf8 == 0xf0) == (0xf0 <= b <= 0xf7),
-        (b & 0xc0 == 0x80) == (0x80 <= b <= 0xbf),
-{
-    assert((b & 0xe0 == 0xc0) == (0xc0 <= b <= 0xdf)) by (bit_vector);
-    assert((b & 0xf0 == 0xe0) == (0xe0 <= b <= 0xef)) by (bit_vector);
-    assert((b & 0xf8 == 0xf0) == (0xf0 <= b <= 0xf7)) by (bit_vector);
-    assert((b & 0xc0 == 0x80) == (0x80 <= b <= 0xbf)) by (bit_vector);
-}
-
-/// Two bytes: the decoded value needs two bytes exactly when the first
-/// byte is not `C0` or `C1`.
-proof fn lemma_two(b0: u8, b1: u8)
-    requires
-        0xc0 <= b0 <= 0xdf,
-        0x80 <= b1 <= 0xbf,
-    ensures
-        ((((b0 & 0x1f) as u32) << 6 | (b1 & 0x3f) as u32) >= 0x80) == (b0 >= 0xc2),
-{
-    assert(((((b0 & 0x1f) as u32) << 6 | (b1 & 0x3f) as u32) >= 0x80) == (b0 >= 0xc2)) by (bit_vector)
-        requires
-            0xc0 <= b0 <= 0xdf,
-            0x80 <= b1 <= 0xbf,
-    ;
-}
-
-/// Three bytes: the decoded value needs three bytes and is a valid code
-/// point exactly when the bytes are a well-formed sequence that is not a
-/// noncharacter.
-proof fn lemma_three(b0: u8, b1: u8, b2: u8)
-    requires
-        0xe0 <= b0 <= 0xef,
-        0x80 <= b1 <= 0xbf,
-        0x80 <= b2 <= 0xbf,
-    ensures
-        ({
-            let u = ((b0 & 0x0f) as u32) << 12 | ((b1 & 0x3f) as u32) << 6 | (b2 & 0x3f) as u32;
-            (u >= 0x800 && crate::words::unichar_valid_spec(u)) == (three_ok(b0, b1, b2) && !nonchar3(b0, b1, b2))
-        }),
-{
-    let u = ((b0 & 0x0f) as u32) << 12 | ((b1 & 0x3f) as u32) << 6 | (b2 & 0x3f) as u32;
-    assert((u >= 0x800 && u < 0x11_0000 && (u & 0xffff_f800) != 0xd800 && !(0xfdd0 <= u <= 0xfdef) && (u & 0xfffe)
-        != 0xfffe) == (((b0 == 0xe0 && 0xa0 <= b1 <= 0xbf) || (0xe1 <= b0 <= 0xec) || (b0 == 0xed && 0x80 <= b1
-        <= 0x9f) || (0xee <= b0 <= 0xef)) && !(b0 == 0xef && ((b1 == 0xb7 && 0x90 <= b2 <= 0xaf) || (b1 == 0xbf
-        && b2 >= 0xbe))))) by (bit_vector)
-        requires
-            0xe0 <= b0 <= 0xef,
-            0x80 <= b1 <= 0xbf,
-            0x80 <= b2 <= 0xbf,
-            u == ((b0 & 0x0f) as u32) << 12 | ((b1 & 0x3f) as u32) << 6 | (b2 & 0x3f) as u32,
-    ;
-}
-
-/// Four bytes, likewise.
-proof fn lemma_four(b0: u8, b1: u8, b2: u8, b3: u8)
-    requires
-        0xf0 <= b0 <= 0xf7,
-        0x80 <= b1 <= 0xbf,
-        0x80 <= b2 <= 0xbf,
-        0x80 <= b3 <= 0xbf,
-    ensures
-        ({
-            let u = ((b0 & 0x07) as u32) << 18 | ((b1 & 0x3f) as u32) << 12 | ((b2 & 0x3f) as u32) << 6 | (b3
-                & 0x3f) as u32;
-            (u >= 0x1_0000 && crate::words::unichar_valid_spec(u)) == (four_ok(b0, b1, b2, b3) && !nonchar4(
-                b1,
-                b2,
-                b3,
-            ))
-        }),
-{
-    let u = ((b0 & 0x07) as u32) << 18 | ((b1 & 0x3f) as u32) << 12 | ((b2 & 0x3f) as u32) << 6 | (b3 & 0x3f) as u32;
-    assert((u >= 0x1_0000 && u < 0x11_0000 && (u & 0xffff_f800) != 0xd800 && !(0xfdd0 <= u <= 0xfdef) && (u
-        & 0xfffe) != 0xfffe) == (((b0 == 0xf0 && 0x90 <= b1 <= 0xbf) || (0xf1 <= b0 <= 0xf3) || (b0 == 0xf4 && 0x80
-        <= b1 <= 0x8f)) && !(b1 & 0x0f == 0x0f && b2 == 0xbf && b3 >= 0xbe))) by (bit_vector)
-        requires
-            0xf0 <= b0 <= 0xf7,
-            0x80 <= b1 <= 0xbf,
-            0x80 <= b2 <= 0xbf,
-            0x80 <= b3 <= 0xbf,
-            u == ((b0 & 0x07) as u32) << 18 | ((b1 & 0x3f) as u32) << 12 | ((b2 & 0x3f) as u32) << 6 | (b3 & 0x3f) as u32,
-    ;
-}
-
-/// `utf8_encoded_valid_unichar()`: the length of the character at `s[i]`,
-/// or 0 if it is not valid. Like upstream, this decodes the character and
-/// then checks that it needed that many bytes and is a valid code point.
-// port: src/basic/utf8.h utf8_encoded_valid_unichar
-// port: src/basic/utf8.c utf8_encoded_valid_unichar_full
-fn char_len(s: &[u8], i: usize) -> (n: usize)
-    requires
-        i < s.len(),
-    ensures
-        n == char_len_spec(s@, i as int),
-        i + n <= s.len(),
-{
-    let b0 = s[i];
-    let rest = s.len() - i;
-    proof {
-        lemma_lead(b0);
-        lemma_lead(at(s@, i + 1));
-        lemma_lead(at(s@, i + 2));
-        lemma_lead(at(s@, i + 3));
-    }
-    // utf8_encoded_expected_len()
-    if b0 < 0x80 {
-        // An embedded NUL is not valid.
-        if b0 == 0 {
-            0
-        } else {
-            1
-        }
-    } else if b0 & 0xe0 == 0xc0 {
-        if rest < 2 || s[i + 1] & 0xc0 != 0x80 {
-            return 0;
-        }
-        let b1 = s[i + 1];
-        let u = ((b0 & 0x1f) as u32) << 6 | (b1 & 0x3f) as u32;
-        proof {
-            lemma_two(b0, b1);
-        }
-        // Check if the encoded length matches the encoded value. Every
-        // value of two bytes is a valid code point.
-        if u < 0x80 {
-            return 0;
-        }
-        2
-    } else if b0 & 0xf0 == 0xe0 {
-        if rest < 3 || s[i + 1] & 0xc0 != 0x80 || s[i + 2] & 0xc0 != 0x80 {
-            return 0;
-        }
-        let b1 = s[i + 1];
-        let b2 = s[i + 2];
-        let u = ((b0 & 0x0f) as u32) << 12 | ((b1 & 0x3f) as u32) << 6 | (b2 & 0x3f) as u32;
-        proof {
-            lemma_three(b0, b1, b2);
-        }
-        if u < 0x800 || !unichar_is_valid(u) {
-            return 0;
-        }
-        3
-    } else if b0 & 0xf8 == 0xf0 {
-        if rest < 4 || s[i + 1] & 0xc0 != 0x80 || s[i + 2] & 0xc0 != 0x80 || s[i + 3] & 0xc0 != 0x80 {
-            return 0;
-        }
-        let b1 = s[i + 1];
-        let b2 = s[i + 2];
-        let b3 = s[i + 3];
-        let u = ((b0 & 0x07) as u32) << 18 | ((b1 & 0x3f) as u32) << 12 | ((b2 & 0x3f) as u32) << 6 | (b3 & 0x3f) as u32;
-        proof {
-            lemma_four(b0, b1, b2, b3);
-        }
-        if u < 0x1_0000 || !unichar_is_valid(u) {
-            return 0;
-        }
-        4
-    } else {
-        // A continuation byte, FE or FF, which start no character; or the
-        // start of a five or six byte form. Upstream decodes those forms
-        // and then refuses them all: a value that needs five or six bytes
-        // is above U+10FFFF, and a smaller one fails the length check.
-        0
-    }
-}
-
-/// `utf8_is_valid()`.
-// port: src/basic/utf8.h utf8_is_valid
-// port: src/basic/utf8.c utf8_is_valid_n partial
-pub fn utf8_valid(s: &[u8]) -> (r: bool)
-    ensures
-        r == utf8_valid_spec(s@, 0),
-{
-    let mut i = 0;
-    while i < s.len()
-        invariant
-            i <= s.len(),
-            utf8_valid_spec(s@, 0) == utf8_valid_spec(s@, i as int),
-        decreases s.len() - i,
-    {
-        let n = char_len(s, i);
-        if n == 0 {
-            return false;
-        }
-        i += n;
-    }
-    true
 }
 
 /// `string_is_safe(p, 0)` for a string that is valid UTF-8: non-empty, no

@@ -3,7 +3,7 @@
 //! systemd v263's `src/test/test-extract-word.c`, converted mechanically to
 //! a list of steps. Regenerate with tools/convert-extract-word-test.py.
 //! Do not edit by hand.
-
+#![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
 use sd_unit_file::words::{extract_first_word, extract_first_word_and_warn, ExtractFlags as F};

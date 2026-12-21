@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! Verified primitives shared by the sd-oxide crates: the loops over bytes
+//! and numbers that the ports of systemd's code are built from, each
+//! proved once with [Verus]. Nothing here knows about unit files; what
+//! does lives in `sd-unit-file`.
+//!
+//! Every module header says exactly what is proved and what is not, and
+//! `docs/properties/` lists the properties that stand apart from the code.
+//! A plain `cargo build` erases specifications and proofs.
+//!
+//! [Verus]: https://github.com/verus-lang/verus
+#![forbid(unsafe_code)]
+
+pub mod ascii;
+pub mod bytes;
+pub mod hex;
+pub mod num;
+pub mod utf8;

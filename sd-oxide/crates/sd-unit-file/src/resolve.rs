@@ -20,6 +20,10 @@
 //!   directories found ([`dropin_names`], [`dropin_dirs`],
 //!   [`dropin_file_ok`], [`merge_dropins`]).
 //!
+//! The loops over bytes and numbers this is built from (comparing, copying
+//! and searching byte strings) are in the `sd-verified` crate, proved
+//! there.
+//!
 //! The code sits in `verus!` and is checked by [Verus]. A plain build erases
 //! the specifications and proofs. Verus proves, for all inputs:
 //!
@@ -80,182 +84,13 @@
 )]
 
 use crate::path;
+use sd_verified::bytes::{append, bytes_eq, ends_with, find_first, find_last, tail_eq, to_vec};
+#[cfg(verus_keep_ghost)]
+use sd_verified::bytes::{index, lemma_views_push, opt_int, rindex, views};
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
 verus! {
-
-// ---------------------------------------------------------------------------
-// Byte strings.
-// ---------------------------------------------------------------------------
-
-/// The contents of a list of byte strings.
-pub open spec fn views(s: Seq<Vec<u8>>) -> Seq<Seq<u8>> {
-    Seq::new(s.len(), |i: int| s[i]@)
-}
-
-proof fn lemma_views_push(s: Seq<Vec<u8>>, x: Vec<u8>)
-    ensures
-        views(s.push(x)) == views(s).push(x@),
-{
-    assert(views(s.push(x)) =~= views(s).push(x@));
-}
-
-pub fn bytes_eq(a: &[u8], b: &[u8]) -> (r: bool)
-    ensures
-        r == (a@ == b@),
-{
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < a.len()
-        invariant
-            i <= a.len(),
-            a.len() == b.len(),
-            forall|j: int| 0 <= j < i ==> a[j] == b[j],
-        decreases a.len() - i,
-    {
-        if a[i] != b[i] {
-            return false;
-        }
-        i += 1;
-    }
-    assert(a@ =~= b@);
-    true
-}
-
-/// Whether `a[from..]` is `b`.
-pub(crate) fn tail_eq(a: &[u8], from: usize, b: &[u8]) -> (r: bool)
-    requires
-        from <= a.len(),
-    ensures
-        r == (a@.subrange(from as int, a.len() as int) == b@),
-{
-    bytes_eq(slice_subrange(a, from, a.len()), b)
-}
-
-fn ends_with(a: &[u8], b: &[u8]) -> (r: bool)
-    ensures
-        r ==> a.len() >= b.len(),
-{
-    a.len() >= b.len() && tail_eq(a, a.len() - b.len(), b)
-}
-
-pub(crate) fn append(out: &mut Vec<u8>, s: &[u8])
-    ensures
-        final(out)@ == old(out)@ + s@,
-{
-    let mut i = 0;
-    while i < s.len()
-        invariant
-            i <= s.len(),
-            out@ == old(out)@ + s@.subrange(0, i as int),
-        decreases s.len() - i,
-    {
-        out.push(s[i]);
-        i += 1;
-        assert(out@ =~= old(out)@ + s@.subrange(0, i as int));
-    }
-    assert(s@.subrange(0, s.len() as int) =~= s@);
-}
-
-pub fn to_vec(s: &[u8]) -> (r: Vec<u8>)
-    ensures
-        r@ == s@,
-{
-    let mut out = Vec::new();
-    append(&mut out, s);
-    assert(out@ =~= s@);
-    out
-}
-
-/// The index of the last `c` in `s`, or -1.
-pub open spec fn rindex(s: Seq<u8>, c: u8) -> int
-    decreases s.len(),
-{
-    if s.len() == 0 {
-        -1
-    } else if s.last() == c {
-        s.len() - 1
-    } else {
-        rindex(s.drop_last(), c)
-    }
-}
-
-/// The index of the first `c` in `s`, or -1.
-pub open spec fn index(s: Seq<u8>, c: u8) -> int
-    decreases s.len(),
-{
-    if s.len() == 0 {
-        -1
-    } else if index(s.drop_last(), c) >= 0 {
-        index(s.drop_last(), c)
-    } else if s.last() == c {
-        s.len() - 1
-    } else {
-        -1
-    }
-}
-
-pub open spec fn opt_int(r: Option<usize>) -> int {
-    match r {
-        Some(i) => i as int,
-        None => -1,
-    }
-}
-
-/// The last `c` in `s[..end]`.
-pub(crate) fn find_last(s: &[u8], end: usize, c: u8) -> (r: Option<usize>)
-    requires
-        end <= s.len(),
-    ensures
-        opt_int(r) == rindex(s@.subrange(0, end as int), c),
-        r matches Some(i) ==> i < end && s[i as int] == c,
-{
-    let mut r = None;
-    let mut i = 0;
-    while i < end
-        invariant
-            i <= end <= s.len(),
-            opt_int(r) == rindex(s@.subrange(0, i as int), c),
-            r matches Some(j) ==> j < i && s[j as int] == c,
-        decreases end - i,
-    {
-        assert(s@.subrange(0, i + 1).drop_last() =~= s@.subrange(0, i as int));
-        if s[i] == c {
-            r = Some(i);
-        }
-        i += 1;
-    }
-    r
-}
-
-/// The first `c` in `s[..end]`.
-pub(crate) fn find_first(s: &[u8], end: usize, c: u8) -> (r: Option<usize>)
-    requires
-        end <= s.len(),
-    ensures
-        opt_int(r) == index(s@.subrange(0, end as int), c),
-        r matches Some(i) ==> i < end && s[i as int] == c,
-{
-    let mut r = None;
-    let mut i = 0;
-    while i < end
-        invariant
-            i <= end <= s.len(),
-            opt_int(r) == index(s@.subrange(0, i as int), c),
-            r matches Some(j) ==> j < i && s[j as int] == c,
-        decreases end - i,
-    {
-        assert(s@.subrange(0, i + 1).drop_last() =~= s@.subrange(0, i as int));
-        if r.is_none() && s[i] == c {
-            r = Some(i);
-        }
-        i += 1;
-    }
-    r
-}
 
 // ---------------------------------------------------------------------------
 // Unit names. Follows `unit_name_is_valid()` and friends in

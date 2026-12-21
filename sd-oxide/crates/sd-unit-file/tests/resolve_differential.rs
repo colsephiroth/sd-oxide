@@ -31,7 +31,7 @@
 //! `systemd-analyze` and `systemctl`; a test is skipped when its variable is
 //! unset. `SD_ORACLE_CASES` (default 400) and `SD_ORACLE_SEED` as for the
 //! other differential tests, and `SD_ORACLE_SKIP=1`.
-
+#![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
 mod common;

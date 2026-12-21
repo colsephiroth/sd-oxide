@@ -7,7 +7,13 @@ is upstream systemd at v263, kept unchanged as the read-only reference.
 
 `AGENTS.md` is upstream's guidance for patches to upstream's C code. It does
 not apply to work in `sd-oxide/`. Do not edit files outside `sd-oxide/` other
-than this one.
+than this one, with one exception: the build option `-Dsd-oxide=true`, which
+links the Rust of `sd-oxide/crates/sd-oxide-ffi` in place of C functions. For
+it, and only as far as it needs, `meson_options.txt`, `meson.build` files and
+`#ifndef SD_OXIDE` guards around swapped C functions may change. Keep those
+changes minimal, never change what the build does with the option off, and
+list every changed upstream file in `sd-oxide/README.md` ("Swapping C for
+Rust").
 
 ## Scope
 
@@ -32,6 +38,15 @@ than this one.
 - Dependencies: keep them few. Every crate that ends up in PID 1 has to be
   audited and packaged by distros. `rustix` and `zbus` are acceptable; justify
   anything else.
+- `unsafe`: only in `crates/sd-oxide-ffi/src/cmem.rs`, the edge to C. Every
+  other crate and every test file starts with `#![forbid(unsafe_code)]`
+  (`sd-oxide-ffi` denies it, and `cmem.rs` alone allows it). There, each
+  unsafe operation sits in a safe function whose types and checks make a
+  wrong call impossible, each `unsafe` block has a `// SAFETY:` comment that
+  names the invariant, and there is no `pub unsafe fn`. An exported C
+  function is a `shim!` with a safe body; no pointer logic is written per
+  function. A new primitive with an `external_body` contract gets a
+  `trusted` row in `docs/properties/cmem.md`.
 - Manager code must not panic. Return errors, log, and carry on. The workspace
   lints deny `unwrap`, `expect` and `panic!` outside tests.
 
@@ -46,10 +61,17 @@ Run from `sd-oxide/`:
   settings test (`settings_differential`) needs the last three together,
   and `SD_CORPUS` for its corpus half.
 - `cargo clippy --all-targets`: must be clean.
-- `tools/verus.sh`: checks the proofs in the `verus!` blocks (`escape.rs`,
-  `path.rs`, `resolve.rs`, `specifier.rs`, `env_file.rs`, `name.rs`,
-  `words.rs`, `lexer.rs`, `siphash.rs`, `parse.rs`, `command.rs`). Must pass when that code changes.
+- `tools/verus.sh`: checks the proofs in the `verus!` blocks, crate by
+  crate: all of `sd-verified` (shared primitives; general helpers on bytes
+  and numbers go there, not into `sd-unit-file`), then `sd-unit-file`
+  (`escape.rs`, `path.rs`, `resolve.rs`, `specifier.rs`, `env_file.rs`,
+  `name.rs`, `words.rs`, `lexer.rs`, `siphash.rs`, `parse.rs`,
+  `command.rs`). Must pass when that code changes.
+  Then `sd-oxide-ffi` (`cmem.rs` and the verified ends of the shims).
   `VERUS` names the `verus` binary; see the README for the version.
+- `tools/miri.sh`: the tests of `sd-oxide-ffi` under Miri with its leak
+  checker. Must pass when `cmem.rs` or a shim changes. It needs a nightly
+  toolchain; the head of the script says where it looks.
 - `tools/oracle/build-unit-oracle.sh BUILD_DIR`: builds
   `sd-oxide-unit-oracle`, a 263 manager in test mode that expands specifiers,
   dumps units and serves `systemctl show` on request, for `SD_ORACLE_UNIT`.
@@ -63,6 +85,14 @@ Run from `sd-oxide/`:
   `tested=TEST` where that holds); after adding or changing one, run
   `tools/progress.py --write` and commit `port-map.tsv`. A property proved
   in `verus!` that stands apart from the code goes into
-  `docs/properties/<module>.md`. The README section "Progress numbers" has the rules.
+  `docs/properties/<module>.md` (module names are unique across the crates). The README section "Progress numbers" has the rules.
+- The swap: `meson setup build-oxide -Dsd-oxide=true -Dtests=true`, then
+  `ninja -C build-oxide` and `meson test -C build-oxide --no-rebuild`, next
+  to the same in a tree without the option; `SD_SWAP_BUILD_ON` and
+  `SD_SWAP_BUILD_OFF` make `tools/stats.sh` record both. Use build
+  directories of their own. Never reconfigure or rebuild the one that holds
+  the 263 oracles. A function is swapped by a `shim!` in `sd-oxide-ffi` plus
+  an `#ifndef SD_OXIDE` guard around its C definition; `tools/progress.py
+  --check` fails unless the two sets agree.
 - `tools/stats.sh`: appends this run's numbers to `stats/history.jsonl`. Run it
   when a change affects results, and commit the new lines with the change.

@@ -4,11 +4,18 @@ An independent, piece-by-piece reimplementation of the systemd service manager
 in Rust. Placeholder name. This is not an upstream effort.
 
 The branch this lives on is based on the upstream `v263` tag, which is the
-compatibility reference. Everything outside `sd-oxide/` is upstream's tree,
-unchanged, and serves as read-only reference: source, tests and fuzz corpora.
+compatibility reference. Everything outside `sd-oxide/` is upstream's tree
+and serves as read-only reference: source, tests and fuzz corpora. It is
+unchanged except for four files that carry the build option of "Swapping C
+for Rust" below.
 
 ## Layout
 
+- `crates/sd-verified`: verified primitives that the other crates share,
+  and nothing about unit files: byte strings (`bytes.rs`: compare, copy,
+  append, search), ASCII classes, case and stripping (`ascii.rs`), hex
+  digits (`hex.rs`), `strtoull()` (`num.rs`) and UTF-8 (`utf8.rs`). Each
+  is written in `verus!` and proved once; each header says what is proved.
 - `crates/sd-unit-file`: library for the unit file syntax layer. Lexer
   (`lexer.rs`, follows `src/shared/conf-parser.c`), unit names: validation,
   templates and instances, names from paths, mangling, slices (`name.rs`,
@@ -36,7 +43,14 @@ unchanged, and serves as read-only reference: source, tests and fuzz corpora.
   verified with Verus; follows `src/core/load-fragment.c`,
   `src/shared/conf-parser.c`, `src/core/unit.c` and `src/core/service.c`).
   The header of `settings.rs` says which keys are read and which are not.
-  One dependency, `vstd`, which erases the Verus annotations in a plain build.
+  Dependencies: `sd-verified`, and `vstd`, which erases the Verus
+  annotations in a plain build.
+- `crates/sd-oxide-ffi`: the C interface: finished ports exported under
+  upstream's names and prototypes, as a static library that systemd's own
+  build can link in place of the C functions (`unit_name.rs` for
+  `src/basic/unit-name.c`, `extract_word.rs` for
+  `src/basic/extract-word.c`). `cmem.rs` is the only module of the
+  workspace with `unsafe` code; see "The C interface" below.
 - `crates/sd-unit`: CLI. `sd-unit show FILE`, `sd-unit lex FILE...`,
   `sd-unit escape [-p] [-u] STRING...`, `sd-unit name NAME...`,
   `sd-unit unit-paths`, `sd-unit unit-files`, `sd-unit resolve NAME...`
@@ -61,6 +75,8 @@ unchanged, and serves as read-only reference: source, tests and fuzz corpora.
   `src/core/load-fragment-gperf.gperf` into `settings_table.rs`.
 - `docs/upstream-issues.md`: things in upstream that look like bugs, for
   Cole to verify before anything is reported.
+- `upstream-repro/`: a reproducer script per entry of that list, run
+  against v263 and upstream main, with transcripts; see its README.
 - `tools/verus.sh`: checks the Verus proofs.
 - `tools/stats.sh`: runs the differential tests, the lexer and the unit name
   comparison over each corpus, and appends the numbers to
@@ -157,6 +173,188 @@ to install with rustup), then:
 It takes about six seconds. A change to the code inside `verus!` must keep this
 passing as well as `cargo test`.
 
+The script checks the crates one after the other, in the order of their
+dependencies. This release ships `cargo verus`, but the script uses Verus
+directly, which needs no cargo registry for the Verus toolchain: a crate
+that others build on is verified with `--export target/verus/NAME.vir
+--compile --out-dir target/verus`, which writes its specifications and an
+`.rlib`, and a crate that uses it is verified with `--import
+NAME=target/verus/NAME.vir --extern NAME=target/verus/libNAME.rlib`. Verus
+prints one result line per crate and the script a last line with the sum,
+which is the number `tools/progress.py` records.
+
+## The C interface
+
+`crates/sd-oxide-ffi` exports finished ports to C, under the names and
+prototypes of v263's headers, so that systemd's own code and tests can run
+on them. It builds a static library.
+
+The rule for `unsafe`: it is in one module, `cmem.rs`, and nowhere else in
+the workspace. `sd-verified`, `sd-unit-file`, `sd-unit` and every test file
+carry `#![forbid(unsafe_code)]`; `sd-oxide-ffi` denies it and `cmem.rs`
+alone allows it. In `cmem.rs` each unsafe operation is wrapped in a safe
+function whose types and run-time checks make it impossible to call
+wrongly, each `unsafe` block has a `// SAFETY:` comment naming the
+invariant it relies on, and no function is `pub unsafe`. There are 11
+unsafe blocks: `malloc()`, two calls of `free()`, one byte written into
+and one read from a block, the read of a C string, two writes through a
+`char **ret`, and the read, the pointer addition and the write of a
+`const char **p`.
+
+An exported function is written with the `shim!` macro. Its parameters
+have types that only C and safe constructors can make (`Str`, `OptStr`,
+`Out`, `OptOut`, `CursorArg`: a pointer with the lifetime of the call),
+the macro converts each to its safe form (a byte slice, an `OutStr`), and
+the body, in which `unsafe` is forbidden, calls the port and ends in one
+of a few helpers: `ret_str()` (a code and a string through `*ret`, or a
+negative errno value), `ret_code()`, `ret_ptr()` (a string or NULL),
+`ret_word()` for `extract_first_word()`. No pointer logic is written per
+function.
+
+The helpers are proved once, with Verus, over a small trusted model of
+C's memory (`docs/properties/cmem.md` lists both sides):
+
+- proved: a returned string is NUL-terminated and holds exactly the bytes
+  of the Rust result; a result that contains a NUL byte is `-EINVAL`, never
+  a shorter string; an error is negative and is the errno value the port's
+  error maps to; an out-parameter is written only on success; none of this
+  code can panic;
+- trusted, as contracts of `external_body` functions around one unsafe
+  operation each: `malloc()` gives a block of the size asked or nothing, a
+  write into a block appends, a full block ending in NUL is a C string, a
+  C string argument has no NUL before its end, a write through an
+  out-parameter sets it, a cursor is read once and moved only within its
+  string. `vstd::raw_ptr` and its `PointsTo` permissions are not used:
+  they model Rust's allocator, and these blocks have to come from
+  `malloc()` because C frees them; the model here is an opaque owned
+  `Block` instead;
+- by construction, not by proof: every failing path frees what it
+  allocated, because the block is owned by a value whose `Drop` calls
+  `free()` and the only ways out are the two functions that hand a string
+  to C;
+- the one assumption: the pointers C passes are what the prototype says,
+  strings valid and NUL-terminated for the duration of the call,
+  out-parameters writable. Where upstream asserts an argument (a NULL
+  string), the shim stops the process as the assertion would.
+
+The bodies of the shims (a few lines each, outside `verus!`) are not
+proved; they are tested. No panic crosses into C: the helpers are proved
+panic-free, the bodies fall under the workspace's lints against
+`unwrap`, `expect`, `panic!` and unchecked indexing, and as the backstop
+for what a lint cannot see (an allocation failure, a bug in a port outside
+`verus!`) the workspace is built with `panic = "abort"`.
+
+Tests, in `crates/sd-oxide-ffi/tests/`: upstream's
+`src/test/test-unit-name.c` and `src/test/test-extract-word.c`, converted
+mechanically (`tools/convert-unit-name-test.py`,
+`tools/convert-extract-word-test.py`) and run through the exported
+functions, plus hand-written cases for the edges of the C interface (NULL
+where it is allowed, `*ret` left alone on failure). `tools/miri.sh` runs
+all of them under Miri, which executes the unsafe code and checks for
+leaks.
+
+## Swapping C for Rust
+
+systemd's own build can take the functions that `sd-oxide-ffi` exports
+from Rust instead of C, so that upstream's programs and upstream's tests
+run on the ports. It is off by default; with the option off the build is
+upstream's.
+
+    meson setup build-oxide -Dsd-oxide=true -Dtests=true
+    ninja -C build-oxide
+    meson test -C build-oxide --no-rebuild
+
+How it works: `src/basic/meson.build` runs `tools/build-ffi-object.sh`,
+which builds the static library with cargo, links the members the exported
+functions need into one relocatable object (`ld -r`), and leaves only the
+exported functions global (`objcopy --keep-global-symbols`, the list is
+`tools/ffi-symbols.sh`: one name per `shim!`), so nothing of Rust's
+runtime shows in `libsystemd-shared`'s symbols. The object becomes part of
+`libbasic`, which is compiled with `-DSD_OXIDE=1`, and the C definitions of
+the same functions sit between `#ifndef SD_OXIDE` and `#endif`. The swap
+is function by function: the rest of a C file stays, and calls the Rust.
+
+Swapped (`swapped` in `port-map.tsv`; `tools/progress.py --check` fails
+unless the exported functions and the compiled-out ones are the same
+set):
+
+- `src/basic/unit-name.c`, 25 of its 29 public functions: validation
+  (`unit_name_is_valid()`, `unit_prefix_is_valid()`,
+  `unit_instance_is_valid()`, `unit_suffix_is_valid()`), taking names apart
+  and building them (`unit_name_to_prefix()`, `_to_instance()`,
+  `_to_prefix_and_instance()`, `_to_type()`, `_change_suffix()`,
+  `_build()`, `_build_from_type()`, `_replace_instance_full()`,
+  `_template()`, `_prefix_equal()`), escaping (`unit_name_escape()`,
+  `_unescape()`, `_path_escape()`, `_path_unescape()`), long names
+  (`unit_name_is_hashed()`, `_hash_long()`), paths
+  (`unit_name_from_path_instance()`, `unit_name_to_path()`) and slices
+  (`slice_build_parent_slice()`, `slice_build_subslice()`,
+  `slice_name_is_valid()`);
+- `src/basic/extract-word.c`: `extract_first_word()`.
+
+Ported but not swapped, and why:
+
+- `unit_name_from_path()` and `unit_name_mangle_with_suffix()` log
+  through upstream's variadic `log_internal()`; the ports return what to
+  log instead, and a shim would have to call back into C's logging. They
+  stay C and call the swapped functions.
+- `extract_first_word_and_warn()` logs as well, and
+  `extract_many_words_internal()` is variadic; both stay C on top of the
+  swapped `extract_first_word()`.
+- `specifier_printf()` (`src/shared/specifier.c`): its C interface is a
+  table of C callbacks called lazily with `void *userdata`; the verified
+  port is a closed function of a table of values. Swapping needs a
+  verified loop that drives C callbacks, which is not written.
+  `specifier_escape()` could be swapped and is not yet.
+- Drop-ins and `conf_files_list*()`: the C functions read directories and
+  order the result in one call; the port has the ordering as a verified
+  function of listings, with the reading outside it, so there is no C
+  function with the port's shape.
+- `unit_name_to_app_id()` and `xdg_app_id_is_valid()` have no port.
+
+Files of upstream's tree that differ from v263 for this, and nothing
+else outside `sd-oxide/` does:
+
+- `meson_options.txt`: the option `sd-oxide`;
+- `src/basic/meson.build`: the cargo step, the object and `-DSD_OXIDE=1`
+  for `libbasic`, all under the option;
+- `src/basic/unit-name.c`: four `#ifndef SD_OXIDE` ... `#endif` pairs;
+- `src/basic/extract-word.c`: one pair.
+
+What the swapped build was tested with, and how to repeat it: build two
+trees, `-Dsd-oxide=true` and without, both with `-Dtests=true`, run
+`meson test` in each and compare `meson-logs/testlog.json`;
+`SD_SWAP_BUILD_ON=... SD_SWAP_BUILD_OFF=... tools/stats.sh` records the
+counts as a `swap-tests` row. A third tree with `-Db_sanitize=address`
+runs the tests of the swapped areas under AddressSanitizer. Do this in
+build directories of their own (`/build*` is ignored by git), not in the
+one that holds the oracles.
+
+Booting it: `tools/vm-test/` boots a systemd built with the option as
+PID 1 of a QEMU guest and runs a script of about 110 commands on it
+(`sdo-test.sh`: `systemd-escape` in every mode, template instances whose
+`ExecStart=`, `Environment=` and `Description=` print every unit
+specifier, drop-ins at the unit, template, instance, name-prefix and
+type level, quoted word lists, mangled names given to `systemctl`,
+nested slices made by `systemd-run`, `systemctl enable` with
+`DefaultInstance=` and `Alias=`, `systemd-analyze verify` on a broken
+unit, and the lists of all units and unit files). `build.sh` builds both
+variants from a clone of this branch, `image.sh` puts each over an Arch
+`base` tree and packs it as an initramfs, which is the root file system,
+`boot.sh` runs QEMU without KVM, and `normalize.py` prints the test's
+lines for comparison. It needs root in a container and nothing else;
+`pod.yaml` is the pod it was run in. `expected.txt` is the outcome on
+v263, the same with the option on and off. This is not upstream's
+`test/integration-tests`: those need mkosi with privileges this setup
+does not have.
+
+Limits to know: the Rust object carries the parts of Rust's `std` it
+needs, about 17 MB before the final link drops unused sections; a failed
+allocation inside a port stops the process where C returns `-ENOMEM`
+(only the allocation of the returned string is reported); the
+sanitizers do not instrument the Rust code, only the allocations it makes
+through `malloc()`.
+
 ## Progress numbers
 
 `tools/progress.py` prints two numbers, and `tools/stats.sh` appends them to
@@ -221,8 +419,10 @@ port, in lines of code per function.
   item, not one about a test that does not look at its result.
 - `port-map.tsv` is generated from the annotations and the upstream tree:
   one row per in-scope upstream function with its lines, status
-  (`not-started`, `partial`, `ported`, `tested`), the Rust items and the
-  tests. `--check` fails when an annotation names a function that is not
+  (`not-started`, `partial`, `ported`, `tested`, and `swapped` for a
+  ported function that the build with `-Dsd-oxide=true` takes from Rust:
+  exported by a `shim!` and compiled out of the C file), the Rust items
+  and the tests. `--check` fails when an annotation names a function that is not
   in that upstream file, does not sit on an item, claims a test that does
   not reach it, or when the committed map differs from a regeneration.
   The annotations are placed by hand: that a port is complete is a

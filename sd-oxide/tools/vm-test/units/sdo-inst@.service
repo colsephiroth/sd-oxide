@@ -1,0 +1,10 @@
+[Unit]
+Description=inst %i
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/true
+[Install]
+WantedBy=multi-user.target
+DefaultInstance=def-%p
+Alias=sdo-alias-%p@%i.service
+Also=sdo-drop.service

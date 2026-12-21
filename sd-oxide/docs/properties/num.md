@@ -1,0 +1,9 @@
+# Properties of `num`
+
+The columns and the statuses are explained in [README.md](README.md).
+
+| Property | Source | Proved by | Covers | Status |
+|---|---|---|---|---|
+| Where a number ends lies in the input at or after where reading began, and is that start when there are no digits; overflow is reported exactly when the digits spell more than 64 bits hold, and otherwise the value is what they spell | strtoull(3), Return value | `num::strtoull` | `num::strtoull` | proved |
+| The value of digits is never negative, and zeros in front do not change it | code only | `num::lemma_digits_value_nonneg`, `num::lemma_digits_value_leading_zero` | `num::strtoull` | proved |
+| What is read before the digits (white space, one sign, `0x`, `0b`, `0`) is what glibc reads | strtoull(3), Description | | `num::strtoull` | wanted |

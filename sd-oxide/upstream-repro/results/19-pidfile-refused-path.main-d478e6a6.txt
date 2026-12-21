@@ -1,0 +1,55 @@
+# 19-pidfile-refused-path.sh
+# build under test: /home/claude/upstream-main/build
+# systemd-analyze --version: systemd 264 (264~devel-gd478e6a)
+# scratch directory: /tmp/claude-1000/repro/sd-repro.CG5mIu (printed as $S below)
+--- units/pid.service (cat -v)
+[Service]
+Type=forking
+ExecStart=/bin/true
+PIDFile=/proc/foo
+---
+--- units/pid2.service (cat -v)
+[Service]
+Type=forking
+ExecStart=/bin/true
+PIDFile=/run/a/../foo.pid
+---
+--- units/sibling.service (cat -v)
+[Service]
+ExecStart=/bin/true
+ReadWritePaths=/run/a/../b
+ExecSearchPath=/run/a/../b
+---
+# control: other path settings with a refused path; each line is ignored, the unit loads
+$ $BUILD/systemd-analyze --user verify sibling.service
+$S/units/sibling.service:3: ReadWritePaths= path is not normalized, ignoring: /run/a/../b
+$S/units/sibling.service:4: ExecSearchPath= path is not normalized, ignoring: /run/a/../b
+[exit status 0]
+# PIDFile= with a refused path:
+$ $BUILD/systemd-analyze --user verify pid.service
+$S/units/pid.service:4: PIDFile= path is below API VFS, ignoring: /proc/foo
+Unit pid.service failed to load properly, please adjust/correct and reload service manager: Invalid argument
+[exit status 1]
+$ $BUILD/systemd-analyze --user verify pid2.service
+$S/units/pid2.service:4: PIDFile= path is not normalized, ignoring: /run/a/../foo.pid
+Unit pid2.service failed to load properly, please adjust/correct and reload service manager: Invalid argument
+[exit status 1]
+# load states:
+$ $BUILD/systemd --user --test   # log, then the dump cut down to the sections and lines shown
+$S/units/sibling.service:3: ReadWritePaths= path is not normalized, ignoring: /run/a/../b
+$S/units/sibling.service:4: ExecSearchPath= path is not normalized, ignoring: /run/a/../b
+$S/units/pid2.service:4: PIDFile= path is not normalized, ignoring: /run/a/../foo.pid
+$S/units/pid.service:4: PIDFile= path is below API VFS, ignoring: /proc/foo
+pid.service: Cannot add dependency job, ignoring: Unit pid.service failed to load properly, please adjust/correct and reload service manager: Invalid argument
+pid2.service: Cannot add dependency job, ignoring: Unit pid2.service failed to load properly, please adjust/correct and reload service manager: Invalid argument
+Queued start job for default target default.target.
+Loaded units and determined initial transaction in 6ms.
+[exit status 0]
+	→ Unit sibling.service:
+		Unit Load State: loaded
+	→ Unit pid.service:
+		Unit Load State: error
+	→ Unit pid2.service:
+		Unit Load State: error
+# present: the message says the line is ignored, the unit's load state is error
+RESULT: present

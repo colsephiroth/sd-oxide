@@ -587,6 +587,7 @@ class RustFn:
         self.solver_asserts = 0  # assert ... by (bit_vector) and the like
         self.signature = set()  # identifiers before the body
         self.has_ensures = False
+        self.has_contract = False
         self.assumes = False
         self.ghost = set()  # token indices that are specification or proof
         self.calls = set()
@@ -689,6 +690,14 @@ class RustFile:
             elif kw == "verus" and self.t(i + 1) == "!" and self.t(i + 2) == "{":
                 self.parse(i + 3, self.match[i + 2], True, item_test, mods, owner)
                 i = self.skip_group(i + 2)
+            elif kw == "{" and self.t(i - 1) == '""':
+                # extern "C" { ... }: declarations of C functions.
+                self.mark(first, self.skip_group(i), "decl")
+                i = self.skip_group(i)
+            elif kw == "shim" and self.t(i + 1) == "!" and self.t(i + 2) == "{":
+                # One exported C function: `shim! { fn name<'a>(...) -> T { ... } }`.
+                self.parse(i + 3, self.match[i + 2], in_verus, item_test, mods, owner)
+                i = self.skip_group(i + 2)
             elif kw in ("mod", "impl", "trait"):
                 j = i + 1
                 while self.t(j) not in ("{", ";"):
@@ -766,6 +775,7 @@ class RustFile:
                 break
             if tok in SIGNATURE_CLAUSES and self.t(j - 1) != ".":
                 clause = j if clause is None else clause
+                f.has_contract = f.has_contract or tok in ("requires", "ensures", "returns")
                 if ensures_from is not None:
                     ensures.append((ensures_from, j))
                     ensures_from = None
@@ -918,7 +928,9 @@ def properties(files):
     rows cover, and what is wrong with them.
 
     A row is `| property | source | proved by | covers | status |` with
-    item paths in backticks, relative to the sd_unit_file crate. "Proved
+    item paths in backticks, relative to the crate that has the module the
+    file is named after (module names are unique across the crates, which
+    this checks); a path can also start with a crate's name. "Proved
     by" names proof functions and executable functions (for a property that
     is in the function's own ensures clause). A proved row is accepted when
     each of them is checked by Verus, and each covered function either is
@@ -946,7 +958,11 @@ def properties(files):
         return seen
 
     rows, errors, covered = [], [], set()
-    modules = {"::".join(rf.module) for rf in files if rf.crate == "sd_unit_file" and rf.module}
+    modules = {}
+    for rf in files:
+        if rf.module:
+            modules.setdefault("::".join(rf.module), set()).add(rf.crate)
+    crates = {rf.crate for rf in files}
     try:
         names = sorted(n for n in os.listdir(PROPERTIES) if n.endswith(".md") and n != "README.md")
     except FileNotFoundError:
@@ -954,7 +970,10 @@ def properties(files):
     text = []
     for n in names:
         if n[:-3] not in modules:
-            errors.append("docs/properties/%s: no module `%s` in the sd_unit_file crate" % (n, n[:-3]))
+            errors.append("docs/properties/%s: no module `%s` in any crate" % (n, n[:-3]))
+        elif len(modules[n[:-3]]) > 1:
+            errors.append("docs/properties/%s: more than one crate has a module `%s`: %s"
+                          % (n, n[:-3], ", ".join(sorted(modules[n[:-3]]))))
         with open(os.path.join(PROPERTIES, n), encoding="utf-8") as f:
             text += [(n, k, line) for k, line in enumerate(f.read().split("\n"), 1)]
     for name, number, line in text:
@@ -975,7 +994,12 @@ def properties(files):
         provers, covers = [], []
         for cell, out in ((cells[2], provers), (cells[3], covers)):
             for name in re.findall(r"`([^`]+)`", cell):
-                f = by_item.get("sd_unit_file::" + name)
+                if name.split("::")[0] in crates:
+                    f = by_item.get(name)
+                else:
+                    f = None
+                    for crate in sorted(modules.get(section, ())):
+                        f = f or by_item.get(crate + "::" + name)
                 if f is None or not f.in_verus:
                     errors.append("%s: no `%s` inside verus!" % (where, name))
                 else:
@@ -998,7 +1022,7 @@ def properties(files):
             if not covers:
                 errors.append("%s: a trusted property names the function that is trusted" % where)
             for f in covers:
-                if f.checked() or not f.has_ensures:
+                if f.checked() or not f.has_contract:
                     errors.append("%s: `%s` is not a function with a contract that Verus takes on trust" % (where, f.name))
             continue
         if not provers or not covers:
@@ -1152,6 +1176,12 @@ def reached_names(files, crate, test):
     only, so it is a floor under the `tested=` claim, not a proof of it."""
     crate_dir = os.path.join(OXIDE, "crates", crate.replace("_", "-"), "tests")
     path = os.path.join(crate_dir, test + ".rs")
+    if not os.path.exists(path):
+        # A crate of primitives is compared through the tests of the crates
+        # built on it: the test of that name in any crate.
+        found = sorted(glob.glob(os.path.join(OXIDE, "crates", "*", "tests", test + ".rs")))
+        if len(found) == 1:
+            path, crate_dir = found[0], os.path.dirname(found[0])
     if not DIFFERENTIAL.search(test) or not os.path.exists(path):
         return None
     with open(path, encoding="utf-8") as f:
@@ -1183,6 +1213,8 @@ def port_map(files, table):
     errors = []
     by_function = {}
     reach = {}
+    swapped, guarded = swapped_functions()
+    seen = set()
     for a in annotations(files):
         if not a.error and (a.file, a.function) not in table:
             a.error = "no function `%s` in %s" % (a.function, a.file) if any(f == a.file for f, _ in table) \
@@ -1205,9 +1237,51 @@ def port_map(files, table):
         full = [a for a in notes if not a.partial]
         tests = sorted({a.test for a in full if a.test})
         status = "tested" if tests else "ported" if full else "partial" if notes else "not-started"
+        if function in swapped and file in guarded and function in guarded[file]:
+            seen.add(function)
+            if status in ("tested", "ported"):
+                status = "swapped"
+            else:
+                errors.append("%s is exported by sd-oxide-ffi but %s has no full port annotation" % (function, file))
         items = sorted({a.item for a in (full or notes)})
         rows.append((file, function, lines, status, ",".join(items), ",".join(tests)))
+    for name in sorted(swapped - seen):
+        errors.append("sd-oxide-ffi exports `%s`, but no in-scope C function of that name is inside #ifndef SD_OXIDE" % name)
+    for file, names in sorted(guarded.items()):
+        for name in sorted(names - swapped):
+            if (file, name) in table:
+                errors.append("%s: `%s` is compiled out with SD_OXIDE but sd-oxide-ffi does not export it" % (file, name))
     return rows, errors
+
+
+def swapped_functions():
+    """What the build with -Dsd-oxide=true takes from Rust, read from both
+    sides: the functions that crates/sd-oxide-ffi exports (one per `shim!`,
+    as tools/ffi-symbols.sh lists them for the linker), and per upstream
+    file the functions defined between `#ifndef SD_OXIDE` and its `#endif`.
+    A function is swapped when it is in both; port_map() reports the rest."""
+    exported = set()
+    for path in sorted(glob.glob(os.path.join(OXIDE, "crates", "sd-oxide-ffi", "src", "*.rs"))):
+        with open(path, encoding="utf-8") as f:
+            inside = False
+            for line in f:
+                if line.startswith("shim! {"):
+                    inside = True
+                elif inside:
+                    m = re.match(r"    fn ([a-z0-9_]+)<", line)
+                    if m:
+                        exported.add(m.group(1))
+                        inside = False
+    guarded = {}
+    for file in scope_files():
+        with open(os.path.join(ROOT, file), encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        if "#ifndef SD_OXIDE" not in text:
+            continue
+        for block in re.findall(r"^#ifndef SD_OXIDE\b.*?^#endif /\* SD_OXIDE \*/", text, re.S | re.M):
+            for m in re.finditer(r"^(?!static\b)[A-Za-z_][^\n;{}#]*?\b([a-z_0-9]+)\(", block, re.M):
+                guarded.setdefault(file, set()).add(m.group(1))
+    return exported, guarded
 
 
 def render_map(rows):
@@ -1220,10 +1294,14 @@ def render_map(rows):
 
 def converted(rows):
     dirs = {}
-    for file, _, lines, status, _, _ in rows:
+    for file, _, lines, status, _, tests in rows:
+        swapped = status == "swapped"
+        if swapped:
+            status = "tested" if tests else "ported"
         for key in (scope_dir(file), "total"):
             d = dirs.setdefault(key, {"files": set(), "functions": 0, "lines": 0, "ported_functions": 0,
-                                      "ported_lines": 0, "tested_functions": 0, "tested_lines": 0, "partial_functions": 0})
+                                      "ported_lines": 0, "tested_functions": 0, "tested_lines": 0, "partial_functions": 0,
+                                      "swapped_functions": 0, "swapped_lines": 0})
             d["files"].add(file)
             d["functions"] += 1
             d["lines"] += lines
@@ -1235,6 +1313,9 @@ def converted(rows):
                 d["tested_lines"] += lines
             if status == "partial":
                 d["partial_functions"] += 1
+            if swapped:
+                d["swapped_functions"] += 1
+                d["swapped_lines"] += lines
     return dirs
 
 
@@ -1258,7 +1339,9 @@ def run_verus(files):
     if not os.environ.get("VERUS"):
         return "unchecked"
     run = subprocess.run([os.path.join(TOOLS, "verus.sh")], capture_output=True, text=True)
-    m = re.search(r"verification results:: (\d+) verified, (\d+) errors", run.stdout + run.stderr)
+    # One line per crate, then the script's sum of them.
+    all_lines = re.findall(r"verification results:: (\d+) verified, (\d+) errors( \(\d+ crates\))?", run.stdout + run.stderr)
+    m = re.match(r"(\d+) (\d+)", "%s %s" % all_lines[-1][:2]) if all_lines and all_lines[-1][2] else None
     if not m or run.returncode != 0 or m.group(2) != "0":
         return "failed" + (" %s errors" % m.group(2) if m else "")
     return "ok %s verified" % m.group(1)
@@ -1290,8 +1373,11 @@ def summary(as_json):
             ("tested_functions", total["tested_functions"]),
             ("tested_lines", total["tested_lines"]),
             ("partial_functions", total["partial_functions"]),
+            ("swapped_functions", total["swapped_functions"]),
+            ("swapped_lines", total["swapped_lines"]),
             ("ported_percent", percent(total["ported_lines"], total["lines"])),
             ("tested_percent", percent(total["tested_lines"], total["lines"])),
+            ("swapped_percent", percent(total["swapped_lines"], total["lines"])),
         )))
         print("verified " + ",".join('"%s":%s' % kv for kv in (
             ("exec_lines", count["exec"]),
@@ -1325,6 +1411,8 @@ def summary(as_json):
                 d["tested_functions"], d["tested_lines"], d["partial_functions"]))
     print("  ported: %.2f%% of the lines, tested against 263: %.2f%%" % (
         percent(total["ported_lines"], total["lines"]), percent(total["tested_lines"], total["lines"])))
+    print("  swapped: %d functions, %d lines, %.2f%% of the lines: linked into systemd's own build in place of the C with -Dsd-oxide=true" % (
+        total["swapped_functions"], total["swapped_lines"], percent(total["swapped_lines"], total["lines"])))
     print("  not rows: %d invocations of macros that define functions under names the scanner does not derive" % sum(other_macros.values()))
     print("Verified: lines of executable Rust functions that Verus checks")
     fn = count["functions"]

@@ -592,7 +592,7 @@ src/basic/ether-addr-util.h	ether_addr_is_unicast	3	not-started
 src/basic/ether-addr-util.h	hw_addr_equal	3	not-started
 src/basic/ether-addr-util.h	hw_addr_to_string	3	not-started
 src/basic/ether-addr-util.h	parse_hw_addr	3	not-started
-src/basic/extract-word.c	extract_first_word	136	tested	sd_unit_file::words::extract	words_differential
+src/basic/extract-word.c	extract_first_word	136	swapped	sd_unit_file::words::extract	words_differential
 src/basic/extract-word.c	extract_first_word_and_warn	29	tested	sd_unit_file::words::extract_first_word_and_warn	words_differential
 src/basic/extract-word.c	extract_many_words_internal	30	ported	sd_unit_file::words::extract_many_words
 src/basic/fanotify-util.c	fanotify_event_info_header_first	4	not-started
@@ -996,7 +996,7 @@ src/basic/hexdecoct.c	base64_append_width	45	not-started
 src/basic/hexdecoct.c	base64char	4	not-started
 src/basic/hexdecoct.c	base64mem_full	54	not-started
 src/basic/hexdecoct.c	decchar	3	not-started
-src/basic/hexdecoct.c	hexchar	4	tested	sd_unit_file::escape::hexchar	escape_differential
+src/basic/hexdecoct.c	hexchar	4	tested	sd_verified::hex::hexchar	escape_differential
 src/basic/hexdecoct.c	hexmem	14	not-started
 src/basic/hexdecoct.c	maybe_line_break	12	not-started
 src/basic/hexdecoct.c	octchar	3	not-started
@@ -1007,7 +1007,7 @@ src/basic/hexdecoct.c	unbase64char	18	not-started
 src/basic/hexdecoct.c	unbase64mem_full	69	not-started
 src/basic/hexdecoct.c	undecchar	5	not-started
 src/basic/hexdecoct.c	unhex_next	21	not-started
-src/basic/hexdecoct.c	unhexchar	9	tested	sd_unit_file::escape::unhexchar,sd_unit_file::words::unhexchar	escape_differential,words_differential
+src/basic/hexdecoct.c	unhexchar	9	tested	sd_unit_file::words::unhexchar,sd_verified::hex::unhexchar	escape_differential,words_differential
 src/basic/hexdecoct.c	unhexmem_full	37	not-started
 src/basic/hexdecoct.c	unoctchar	5	tested	sd_unit_file::words::unoctchar	words_differential
 src/basic/hexdecoct.c	urlsafe_base64char	4	not-started
@@ -2227,7 +2227,7 @@ src/basic/string-util.c	strrstr_internal	14	not-started
 src/basic/string-util.c	strrstr_no_case_internal	8	not-started
 src/basic/string-util.c	strshorten	8	not-started
 src/basic/string-util.c	strspn_from_end	10	not-started
-src/basic/string-util.c	strstrip	5	tested	sd_unit_file::lexer::strip	settings_differential
+src/basic/string-util.c	strstrip	5	tested	sd_verified::ascii::strip	settings_differential
 src/basic/string-util.c	truncate_nl_full	9	not-started
 src/basic/string-util.c	version_is_valid	13	not-started
 src/basic/string-util.c	write_ellipsis	6	not-started
@@ -2668,34 +2668,34 @@ src/basic/unit-def.c	unit_types_list	3	not-started
 src/basic/unit-name.c	do_escape	17	tested	sd_unit_file::escape::escape	escape_differential
 src/basic/unit-name.c	do_escape_char	8	tested	sd_unit_file::escape::escape	escape_differential
 src/basic/unit-name.c	do_escape_mangle	18	tested	sd_unit_file::name::escape_mangle	name_differential
-src/basic/unit-name.c	slice_build_parent_slice	19	ported	sd_unit_file::name::slice_build_parent_bytes
-src/basic/unit-name.c	slice_build_subslice	22	ported	sd_unit_file::name::slice_build_subslice_bytes
-src/basic/unit-name.c	slice_name_is_valid	24	ported	sd_unit_file::name::slice_name_is_valid_bytes
-src/basic/unit-name.c	unit_instance_is_valid	5	ported	sd_unit_file::name::instance_is_valid_bytes
-src/basic/unit-name.c	unit_name_build	12	ported	sd_unit_file::name::build_bytes
-src/basic/unit-name.c	unit_name_build_from_type	23	ported	sd_unit_file::name::build_from_type
-src/basic/unit-name.c	unit_name_change_suffix	23	ported	sd_unit_file::name::change_suffix_bytes
-src/basic/unit-name.c	unit_name_escape	10	tested	sd_unit_file::escape::escape	escape_differential
+src/basic/unit-name.c	slice_build_parent_slice	19	swapped	sd_unit_file::name::slice_build_parent_bytes
+src/basic/unit-name.c	slice_build_subslice	22	swapped	sd_unit_file::name::slice_build_subslice_bytes
+src/basic/unit-name.c	slice_name_is_valid	24	swapped	sd_unit_file::name::slice_name_is_valid_bytes
+src/basic/unit-name.c	unit_instance_is_valid	5	swapped	sd_unit_file::name::instance_is_valid_bytes
+src/basic/unit-name.c	unit_name_build	12	swapped	sd_unit_file::name::build_bytes
+src/basic/unit-name.c	unit_name_build_from_type	23	swapped	sd_unit_file::name::build_from_type
+src/basic/unit-name.c	unit_name_change_suffix	23	swapped	sd_unit_file::name::change_suffix_bytes
+src/basic/unit-name.c	unit_name_escape	10	swapped	sd_unit_file::escape::escape	escape_differential
 src/basic/unit-name.c	unit_name_from_path	27	tested	sd_unit_file::name::from_path_bytes	name_differential
-src/basic/unit-name.c	unit_name_from_path_instance	24	ported	sd_unit_file::name::from_path_instance_bytes
-src/basic/unit-name.c	unit_name_hash_long	29	tested	sd_unit_file::name::hash_long_bytes	name_differential
-src/basic/unit-name.c	unit_name_is_hashed	15	ported	sd_unit_file::name::is_hashed_bytes
-src/basic/unit-name.c	unit_name_is_valid	33	tested	sd_unit_file::name::is_valid_bytes	name_differential
+src/basic/unit-name.c	unit_name_from_path_instance	24	swapped	sd_unit_file::name::from_path_instance_bytes
+src/basic/unit-name.c	unit_name_hash_long	29	swapped	sd_unit_file::name::hash_long_bytes	name_differential
+src/basic/unit-name.c	unit_name_is_hashed	15	swapped	sd_unit_file::name::is_hashed_bytes
+src/basic/unit-name.c	unit_name_is_valid	33	swapped	sd_unit_file::name::is_valid_bytes	name_differential
 src/basic/unit-name.c	unit_name_mangle_with_suffix	87	tested	sd_unit_file::name::mangle_bytes	name_differential
-src/basic/unit-name.c	unit_name_path_escape	22	tested	sd_unit_file::escape::path_escape	escape_differential
-src/basic/unit-name.c	unit_name_path_unescape	27	tested	sd_unit_file::escape::path_unescape	escape_differential
-src/basic/unit-name.c	unit_name_prefix_equal	16	ported	sd_unit_file::name::prefix_equal_bytes
-src/basic/unit-name.c	unit_name_replace_instance_full	31	tested	sd_unit_file::name::replace_instance_bytes	name_differential
-src/basic/unit-name.c	unit_name_template	18	tested	sd_unit_file::name::template_bytes	name_differential
+src/basic/unit-name.c	unit_name_path_escape	22	swapped	sd_unit_file::escape::path_escape	escape_differential
+src/basic/unit-name.c	unit_name_path_unescape	27	swapped	sd_unit_file::escape::path_unescape	escape_differential
+src/basic/unit-name.c	unit_name_prefix_equal	16	swapped	sd_unit_file::name::prefix_equal_bytes
+src/basic/unit-name.c	unit_name_replace_instance_full	31	swapped	sd_unit_file::name::replace_instance_bytes	name_differential
+src/basic/unit-name.c	unit_name_template	18	swapped	sd_unit_file::name::template_bytes	name_differential
 src/basic/unit-name.c	unit_name_to_app_id	49	not-started
-src/basic/unit-name.c	unit_name_to_instance	23	tested	sd_unit_file::name::instance_range	name_differential
-src/basic/unit-name.c	unit_name_to_path	11	ported	sd_unit_file::name::to_path_bytes
-src/basic/unit-name.c	unit_name_to_prefix	17	ported	sd_unit_file::name::prefix_end
-src/basic/unit-name.c	unit_name_to_prefix_and_instance	16	ported	sd_unit_file::name::prefix_and_instance_end
-src/basic/unit-name.c	unit_name_to_type	8	ported	sd_unit_file::name::type_of_name
-src/basic/unit-name.c	unit_name_unescape	32	tested	sd_unit_file::escape::unescape	escape_differential
-src/basic/unit-name.c	unit_prefix_is_valid	5	ported	sd_unit_file::name::prefix_is_valid_bytes
-src/basic/unit-name.c	unit_suffix_is_valid	9	ported	sd_unit_file::name::suffix_is_valid_bytes
+src/basic/unit-name.c	unit_name_to_instance	23	swapped	sd_unit_file::name::instance_range	name_differential
+src/basic/unit-name.c	unit_name_to_path	11	swapped	sd_unit_file::name::to_path_bytes
+src/basic/unit-name.c	unit_name_to_prefix	17	swapped	sd_unit_file::name::prefix_end
+src/basic/unit-name.c	unit_name_to_prefix_and_instance	16	swapped	sd_unit_file::name::prefix_and_instance_end
+src/basic/unit-name.c	unit_name_to_type	8	swapped	sd_unit_file::name::type_of_name
+src/basic/unit-name.c	unit_name_unescape	32	swapped	sd_unit_file::escape::unescape	escape_differential
+src/basic/unit-name.c	unit_prefix_is_valid	5	swapped	sd_unit_file::name::prefix_is_valid_bytes
+src/basic/unit-name.c	unit_suffix_is_valid	9	swapped	sd_unit_file::name::suffix_is_valid_bytes
 src/basic/unit-name.c	xdg_app_id_is_valid	17	not-started
 src/basic/unit-name.h	unit_name_classify	3	tested	sd_unit_file::name::classify	name_differential
 src/basic/unit-name.h	unit_name_mangle	3	tested	sd_unit_file::name::mangle	name_differential
@@ -2769,19 +2769,19 @@ src/basic/utf8.c	char16_strsize	4	not-started
 src/basic/utf8.c	is_printable_fastpath_u64	7	not-started
 src/basic/utf8.c	unichar_console_width	5	not-started
 src/basic/utf8.c	unichar_is_control	4	not-started
-src/basic/utf8.c	unichar_is_valid	11	tested	sd_unit_file::words::unichar_is_valid	words_differential
+src/basic/utf8.c	unichar_is_valid	11	tested	sd_verified::utf8::unichar_is_valid	words_differential
 src/basic/utf8.c	utf16_encode_unichar	16	not-started
 src/basic/utf8.c	utf16_to_utf8	42	not-started
 src/basic/utf8.c	utf8_char_console_width	10	not-started
 src/basic/utf8.c	utf8_console_width	15	not-started
-src/basic/utf8.c	utf8_encode_unichar	29	tested	sd_unit_file::words::push_utf8	words_differential
+src/basic/utf8.c	utf8_encode_unichar	29	tested	sd_verified::utf8::push_utf8	words_differential
 src/basic/utf8.c	utf8_encoded_expected_len	15	not-started
 src/basic/utf8.c	utf8_encoded_to_unichar	37	not-started
-src/basic/utf8.c	utf8_encoded_valid_unichar_full	30	ported	sd_unit_file::lexer::char_len
+src/basic/utf8.c	utf8_encoded_valid_unichar_full	30	ported	sd_verified::utf8::char_len
 src/basic/utf8.c	utf8_escape_invalid	20	not-started
 src/basic/utf8.c	utf8_escape_non_printable_full	60	not-started
 src/basic/utf8.c	utf8_is_printable_newline	34	not-started
-src/basic/utf8.c	utf8_is_valid_n	14	partial	sd_unit_file::lexer::utf8_valid
+src/basic/utf8.c	utf8_is_valid_n	14	partial	sd_verified::utf8::utf8_valid
 src/basic/utf8.c	utf8_last_length	16	not-started
 src/basic/utf8.c	utf8_n_codepoints	13	not-started
 src/basic/utf8.c	utf8_to_ascii	22	not-started
@@ -2791,9 +2791,9 @@ src/basic/utf8.h	ascii_is_valid	3	not-started
 src/basic/utf8.h	utf16_is_surrogate	3	not-started
 src/basic/utf8.h	utf16_is_trailing_surrogate	3	not-started
 src/basic/utf8.h	utf16_surrogate_pair_to_unichar	3	not-started
-src/basic/utf8.h	utf8_encoded_valid_unichar	3	ported	sd_unit_file::lexer::char_len
+src/basic/utf8.h	utf8_encoded_valid_unichar	3	ported	sd_verified::utf8::char_len
 src/basic/utf8.h	utf8_escape_non_printable	3	not-started
-src/basic/utf8.h	utf8_is_valid	3	ported	sd_unit_file::lexer::utf8_valid
+src/basic/utf8.h	utf8_is_valid	3	ported	sd_verified::utf8::utf8_valid
 src/basic/virt.c	container_from_string	1	not-started
 src/basic/virt.c	cpu_known_features	40	not-started
 src/basic/virt.c	detect_container	105	not-started
@@ -4415,7 +4415,7 @@ src/core/load-fragment.c	parse_crash_chvt	14	not-started
 src/core/load-fragment.c	parse_socket_protocol	11	not-started
 src/core/load-fragment.c	patch_var_run	21	not-started
 src/core/load-fragment.c	unit_dump_config_items	131	not-started
-src/core/load-fragment.c	unit_is_likely_recursive_template_dependency	20	partial	sd_unit_file::settings::Loader::likely_recursive_template_dependency
+src/core/load-fragment.c	unit_is_likely_recursive_template_dependency	20	tested	sd_unit_file::settings::Loader::likely_recursive_template_dependency	settings_differential
 src/core/load-fragment.c	unit_load_fragment	106	not-started
 src/core/luo.c	luo_read_mapping	20	not-started
 src/core/luo.c	luo_session_finishp	6	not-started

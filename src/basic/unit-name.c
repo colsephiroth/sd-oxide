@@ -33,6 +33,7 @@
 #define LONG_UNIT_NAME_HASH_KEY SD_ID128_MAKE(ec,f2,37,fb,58,32,4a,32,84,9f,06,9b,0d,21,eb,9a)
 #define UNIT_NAME_HASH_LENGTH_CHARS 16
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/unit_name.rs */
 bool unit_name_is_valid(const char *n, UnitNameFlags flags) {
         const char *e, *i, *at;
 
@@ -291,6 +292,7 @@ int unit_name_build_from_type(const char *prefix, const char *instance, UnitType
         *ret = TAKE_PTR(s);
         return 0;
 }
+#endif /* SD_OXIDE */
 
 static char *do_escape_char(char c, char *t) {
         assert(t);
@@ -303,6 +305,7 @@ static char *do_escape_char(char c, char *t) {
         return t;
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/unit_name.rs */
 static char *do_escape(const char *f, char *t) {
         assert(f);
         assert(t);
@@ -585,6 +588,7 @@ int unit_name_hash_long(const char *name, char **ret) {
 
         return 0;
 }
+#endif /* SD_OXIDE */
 
 int unit_name_from_path(const char *path, const char *suffix, char **ret) {
         _cleanup_free_ char *p = NULL, *s = NULL;
@@ -625,6 +629,7 @@ int unit_name_from_path(const char *path, const char *suffix, char **ret) {
         return 0;
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/unit_name.rs */
 int unit_name_from_path_instance(const char *prefix, const char *path, const char *suffix, char **ret) {
         _cleanup_free_ char *p = NULL, *s = NULL;
         int r;
@@ -674,6 +679,7 @@ int unit_name_to_path(const char *name, char **ret) {
 
         return unit_name_path_unescape(prefix, ret);
 }
+#endif /* SD_OXIDE */
 
 static bool do_escape_mangle(const char *f, bool allow_globs, char *t) {
         const char *valid_chars;
@@ -824,6 +830,7 @@ good:
         return strdup_to(ret, name);
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/unit_name.rs */
 int slice_build_parent_slice(const char *slice, char **ret) {
         assert(slice);
         assert(ret);
@@ -942,6 +949,7 @@ bool unit_name_prefix_equal(const char *a, const char *b) {
 
         return memcmp_nn(a, p - a, b, q - b) == 0;
 }
+#endif /* SD_OXIDE */
 
 bool xdg_app_id_is_valid(const char *app_id) {
         /* App IDs are ultimately derived from the basename of the app's .desktop file, so we implement the

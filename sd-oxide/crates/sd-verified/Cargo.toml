@@ -1,0 +1,15 @@
+[package]
+name = "sd-verified"
+description = "Verified primitives on bytes and numbers, shared by the sd-oxide crates"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Erases the specs and proofs in `verus!` blocks for a plain build. Pinned to
+# the Verus release the proofs are checked with (see README).
+vstd = "=0.0.0-2026-12-13-1030"
+
+[lints]
+workspace = true

@@ -1,0 +1,32 @@
+Candidate fix for upstream-issues.md #9, against systemd main at d478e6a6fd (2026-12-20).
+Not sent upstream. Checked with 09-specifier-f-hashed-looking-name.sh (absent after the patch) and test-unit-name.
+
+diff --git a/src/basic/unit-name.c b/src/basic/unit-name.c
+index 0419328bb9..ae1fcaad92 100644
+--- a/src/basic/unit-name.c
++++ b/src/basic/unit-name.c
+@@ -528,6 +528,11 @@ bool unit_name_is_hashed(const char *name) {
+         if (!unit_name_is_valid(name, UNIT_NAME_PLAIN))
+                 return false;
+ 
++        /* unit_name_hash_long() only shortens names that are too long, and always to the maximum length.
++         * A shorter name that happens to end in "_" and sixteen hex digits is an ordinary name. */
++        if (strlen(name) != UNIT_NAME_MAX - 1)
++                return false;
++
+         assert_se(s = strrchr(name, '.'));
+ 
+         if (s - name < UNIT_NAME_HASH_LENGTH_CHARS + 1)
+diff --git a/src/test/test-unit-name.c b/src/test/test-unit-name.c
+index 6fd665e80c..b49a408aea 100644
+--- a/src/test/test-unit-name.c
++++ b/src/test/test-unit-name.c
+@@ -137,6 +137,8 @@ TEST(unit_name_is_hashed) {
+         ASSERT_FALSE(unit_name_is_hashed(""));
+         ASSERT_FALSE(unit_name_is_hashed("foo@bar.service"));
+         ASSERT_FALSE(unit_name_is_hashed("foo@.service"));
++        ASSERT_FALSE(unit_name_is_hashed("backup_0123456789abcdef.service"));
++        ASSERT_FALSE(unit_name_is_hashed("mnt-backup_0123456789abcdef.mount"));
+         ASSERT_TRUE(unit_name_is_hashed("waldoaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_7736d9ed33c2ec55.mount"));
+         ASSERT_FALSE(unit_name_is_hashed("waldoaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_7736D9ED33C2EC55.mount"));
+         ASSERT_FALSE(unit_name_is_hashed("waldoaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!7736d9ed33c2ec55.mount"));

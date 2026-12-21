@@ -49,7 +49,7 @@
 
 use crate::command::{self, ExecEnd};
 use crate::facts::{self, FactsError, Getenv, UnitInput};
-use crate::lexer::{self, lex, Sections};
+use crate::lexer::{lex, Sections};
 use crate::lookup::{ResolvedUnit, UnitFiles};
 use crate::name;
 use crate::parse::{self, AtoFlags, EINVAL, ERANGE, USEC_INFINITY, USEC_PER_MSEC, USEC_PER_SEC};
@@ -623,7 +623,7 @@ fn all_digits(s: &[u8]) -> bool {
 /// `string_is_safe()` with `STRING_ALLOW_BACKSLASHES|STRING_ALLOW_QUOTES|
 /// STRING_ALLOW_GLOBS`, for a string that may be empty.
 fn description_is_valid(s: &[u8]) -> bool {
-    lexer::utf8_valid(s) && !has_control(s)
+    sd_verified::utf8::utf8_valid(s) && !has_control(s)
 }
 
 /// `documentation_url_is_valid()`
@@ -643,7 +643,7 @@ fn env_assignment_is_valid(e: &[u8]) -> bool {
         return false;
     };
     let (name, value) = (e.get(..eq).unwrap_or_default(), e.get(eq + 1..).unwrap_or_default());
-    env_name_is_valid(name) && lexer::utf8_valid(value) && e.len() < ARG_MAX
+    env_name_is_valid(name) && sd_verified::utf8::utf8_valid(value) && e.len() < ARG_MAX
 }
 
 /// `env_name_is_valid()`
@@ -680,7 +680,7 @@ fn valid_user_group_name(u: &[u8]) -> bool {
     }
     !(u.starts_with(b" ")
         || u.ends_with(b" ")
-        || !lexer::utf8_valid(u)
+        || !sd_verified::utf8::utf8_valid(u)
         || has_control(u)
         || u.contains(&b':')
         || u.contains(&b'/')
@@ -798,7 +798,7 @@ fn cescape_char(c: u8, out: &mut Vec<u8>) {
 
 /// The length of the UTF-8 sequence at the start of `s`, if it is valid.
 fn utf8_char_len(s: &[u8]) -> Option<usize> {
-    (1..=4usize.min(s.len())).find(|&n| s.get(..n).is_some_and(|c| n == utf8_len(c) && lexer::utf8_valid(c)))
+    (1..=4usize.min(s.len())).find(|&n| s.get(..n).is_some_and(|c| n == utf8_len(c) && sd_verified::utf8::utf8_valid(c)))
 }
 
 fn utf8_len(c: &[u8]) -> usize {
@@ -991,7 +991,7 @@ impl Loader<'_> {
     // port: src/shared/parse-helpers.c path_simplify_and_warn partial
     fn simplify_path_as(&mut self, p: &[u8], key: &str, fatal: bool, non_api_vfs: bool, relative: bool) -> Option<Vec<u8>> {
         let severity = if fatal { Severity::Error } else { Severity::Warning };
-        let complaint = if !lexer::utf8_valid(p) {
+        let complaint = if !sd_verified::utf8::utf8_valid(p) {
             // log_syntax_invalid_utf8() is always an error.
             self.log(Severity::Error, format!("{key}= path is not valid UTF-8"));
             return None;
@@ -1142,9 +1142,17 @@ impl Loader<'_> {
                     continue;
                 }
             };
-            if self.likely_recursive_template_dependency(&k, &word) {
+            match self.likely_recursive_template_dependency(&k, &word) {
                 // Logged at debug level.
-                continue;
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(()) => {
+                    self.warn(format!(
+                        "Failed to determine if '{}' is a recursive dependency, ignoring",
+                        String::from_utf8_lossy(&k)
+                    ));
+                    continue;
+                }
             }
             if self.add_dependency(&[kind], &k).is_err() {
                 self.warn(format!("Failed to add dependency on {}, ignoring", String::from_utf8_lossy(&k)));
@@ -1153,25 +1161,34 @@ impl Loader<'_> {
         Flow::Continue
     }
 
-    /// `unit_is_likely_recursive_template_dependency()`
-    // port: src/core/load-fragment.c unit_is_likely_recursive_template_dependency partial
-    fn likely_recursive_template_dependency(&self, name: &[u8], format: &[u8]) -> bool {
+    /// `unit_is_likely_recursive_template_dependency()`. The error is the
+    /// one of `unit_file_find_fragment()`: too many aliases in a row.
+    // port: src/core/load-fragment.c unit_is_likely_recursive_template_dependency tested=settings_differential
+    fn likely_recursive_template_dependency(&self, name: &[u8], format: &[u8]) -> Result<bool, ()> {
         let (Some(other), Some(own)) = (resolve::parse(name), resolve::parse(&self.unit.name)) else {
-            return false;
+            return Ok(false);
         };
         if !other.is_instance() || other.is_template() {
-            return false;
+            return Ok(false);
         }
         let prefix = |n: &[u8], p: &resolve::Parts| n.get(..p.prefix_len()).map(<[u8]>::to_vec);
         if prefix(name, &other) != prefix(&self.unit.name, &own) || other.ty != own.ty {
-            return false;
+            return Ok(false);
         }
-        // The other unit must come from the same unit file.
-        let theirs = self.files.find(name).ok().and_then(|r| r.fragment);
-        if theirs.is_none() || theirs != self.unit.fragment {
-            return false;
+        // The other unit must come from the same unit file. `path_equal()`
+        // takes two units without a unit file for that too: a unit made of
+        // drop-ins only (a slice or a device) and an instance name with its
+        // prefix. (`systemd-analyze verify` gives every unit it is asked
+        // about a fragment path, so it never gets there.)
+        let theirs = match self.files.find(name) {
+            Ok(r) => r.fragment,
+            Err(crate::lookup::LookupError::Loop) => return Err(()),
+            Err(_) => return Ok(false),
+        };
+        if theirs != self.unit.fragment {
+            return Ok(false);
         }
-        contains_instance_specifier_superset(format)
+        Ok(contains_instance_specifier_superset(format))
     }
 
     /// `config_parse_unit_mounts_for()`

@@ -26,6 +26,10 @@
 #                     SD_ORACLE_SYSTEMCTL)
 #   VERUS             the verus binary; without it the "verified" row says
 #                     that the proofs were not checked
+#   SD_SWAP_BUILD_ON, SD_SWAP_BUILD_OFF
+#                     build directories of this tree configured with and
+#                     without -Dsd-oxide=true, in which `meson test` has run
+#                     (the swap-tests row is skipped unless both are set)
 #   SD_REF            checkout of upstream systemd, for its unit corpora
 #                     (default: the repository root, which is upstream at v263)
 set -u
@@ -221,6 +225,41 @@ PY
     for dir in "$tree"/*/; do
         unit_files "$dir" | each_corpus "$corpus_id $(basename "$dir")"
     done
+fi
+
+# 5b. The swap: upstream's own test suite on a build that takes the
+#     functions of crates/sd-oxide-ffi from Rust (-Dsd-oxide=true), next to
+#     the same suite on a build that does not. Measured elsewhere, read
+#     here: both variables name build directories in which `meson test` has
+#     run, and the row is what their meson-logs/testlog.json say.
+if [ -n "${SD_SWAP_BUILD_ON:-}" ] && [ -n "${SD_SWAP_BUILD_OFF:-}" ]; then
+    counts=$(python3 - "$SD_SWAP_BUILD_ON" "$SD_SWAP_BUILD_OFF" <<'PY'
+import json, sys
+
+def results(build):
+    out = {}
+    with open(build + "/meson-logs/testlog.json", encoding="utf-8") as f:
+        for line in f:
+            t = json.loads(line)
+            out[t["name"]] = t["result"]
+    return out
+
+def option(build):
+    with open(build + "/meson-info/intro-buildoptions.json", encoding="utf-8") as f:
+        return [o["value"] for o in json.load(f) if o["name"] == "sd-oxide"][0]
+
+on, off = results(sys.argv[1]), results(sys.argv[2])
+if option(sys.argv[1]) is not True or option(sys.argv[2]) is not False:
+    sys.exit("SD_SWAP_BUILD_ON must be configured with -Dsd-oxide=true and SD_SWAP_BUILD_OFF without")
+def tally(r, prefix):
+    passed = sum(1 for v in r.values() if v in ("OK", "EXPECTEDFAIL"))
+    skipped = sum(1 for v in r.values() if v == "SKIP")
+    return '"%s_tests":%d,"%s_passed":%d,"%s_failed":%d,"%s_skipped":%d' % (
+        prefix, len(r), prefix, passed, prefix, len(r) - passed - skipped, prefix, skipped)
+different = sum(1 for name in set(on) | set(off) if on.get(name) != off.get(name))
+print("%s,%s,\"different\":%d" % (tally(on, "on"), tally(off, "off"), different))
+PY
+    ) && record swap-tests "upstream ${tag:-v263} meson test" "the same tests with -Dsd-oxide=false" "$counts"
 fi
 
 # 6. Progress: how much of upstream has a port, and how much of our Rust

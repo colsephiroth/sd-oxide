@@ -1,0 +1,21 @@
+Candidate fix for upstream-issues.md #16, against systemd main at d478e6a6fd (2026-12-20).
+Not sent upstream. Checked with 16-show-quota-usage.sh (absent after the patch); no unit test.
+
+diff --git a/src/core/dbus-execute.c b/src/core/dbus-execute.c
+index fec4ea089d..84fdaba6e4 100644
+--- a/src/core/dbus-execute.c
++++ b/src/core/dbus-execute.c
+@@ -1487,9 +1487,12 @@ static int property_get_quota_usage(
+         q = &c->directories[dt].exec_quota;
+ 
+         if (q->quota_enforce || q->quota_accounting) {
++                /* Failing here would fail GetAll() for the unit, and with it "systemctl show" and "systemctl
++                 * status". The directory need not exist yet, and the file system need not do quota:
++                 * report the usage as unknown, like the properties backed by cgroup attributes do. */
+                 r = unit_get_exec_quota_stats(u, c, dt, &current_usage_bytes, &limit_bytes);
+                 if (r < 0)
+-                        return r;
++                        current_usage_bytes = limit_bytes = UINT64_MAX;
+         }
+ 
+         if (!q->quota_enforce)

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! Splitting values into words, ported from systemd v263's
 //! `src/basic/extract-word.c`, with `cunescape_one()` from
-//! `src/basic/escape.c` and `utf8_encode_unichar()` and
-//! `unichar_is_valid()` from `src/basic/utf8.c`.
+//! `src/basic/escape.c`. `utf8_encode_unichar()` and `unichar_is_valid()`
+//! are `sd_verified::utf8`'s.
 //!
 //! Values are byte strings: a word can hold any byte that an escape such as
 //! `\xff` produces. As in C, a NUL byte ends the input.
@@ -23,7 +23,8 @@
 //!   `UNESCAPE_SEPARATORS`, `UNESCAPE_RELAX`) and the end of the input
 //!   inside a quote or after a backslash (`RELAX`);
 //! - escape sequences are decoded exactly as `cunescape_spec()` says, and
-//!   code points are written exactly as `utf8_spec()` says;
+//!   code points are written exactly as `sd_verified::utf8::utf8_spec()`
+//!   says;
 //! - the cursor is always left inside the input or at its end, and each
 //!   error can only come up under the flags `step_ok()` lists; with `RELAX`
 //!   and `UNESCAPE_RELAX` together nothing fails (`lemma_extract`);
@@ -50,6 +51,9 @@
 
 use std::fmt;
 use std::ops::BitOr;
+use sd_verified::utf8::{push_utf8, unichar_is_valid};
+#[cfg(verus_keep_ghost)]
+use sd_verified::utf8::{unichar_valid_spec, utf8_spec};
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
@@ -158,11 +162,6 @@ pub open spec fn oct3_spec(s: Seq<u8>, i: int) -> Option<u32> {
     }
 }
 
-/// `unichar_is_valid()`.
-pub open spec fn unichar_valid_spec(ch: u32) -> bool {
-    ch < 0x11_0000 && (ch & 0xffff_f800) != 0xd800 && !(0xfdd0 <= ch <= 0xfdef) && (ch & 0xfffe) != 0xfffe
-}
-
 /// What `cunescape_one()` decoded.
 pub struct Unescaped {
     /// The code point, or the byte when `eight_bit` is set.
@@ -252,26 +251,6 @@ pub open spec fn cunescape_spec(s: Seq<u8>, i: int) -> Option<Unescaped> {
         }
     } else {
         None
-    }
-}
-
-/// `utf8_encode_unichar()`.
-pub open spec fn utf8_spec(g: u32) -> Seq<u8> {
-    if g < 0x80 {
-        seq![(g & 0x7f) as u8]
-    } else if g < 0x800 {
-        seq![(0xc0 | ((g >> 6) & 0x1f)) as u8, (0x80 | (g & 0x3f)) as u8]
-    } else if g < 0x1_0000 {
-        seq![(0xe0 | ((g >> 12) & 0x0f)) as u8, (0x80 | ((g >> 6) & 0x3f)) as u8, (0x80 | (g & 0x3f)) as u8]
-    } else if g < 0x20_0000 {
-        seq![
-            (0xf0 | ((g >> 18) & 0x07)) as u8,
-            (0x80 | ((g >> 12) & 0x3f)) as u8,
-            (0x80 | ((g >> 6) & 0x3f)) as u8,
-            (0x80 | (g & 0x3f)) as u8,
-        ]
-    } else {
-        Seq::empty()
     }
 }
 
@@ -821,15 +800,6 @@ fn oct3(s: &[u8], i: usize) -> (r: Option<u32>)
     Some(a << 6 | b << 3 | c)
 }
 
-/// `unichar_is_valid()`.
-// port: src/basic/utf8.c unichar_is_valid tested=words_differential
-pub(crate) fn unichar_is_valid(ch: u32) -> (r: bool)
-    ensures
-        r == unichar_valid_spec(ch),
-{
-    ch < 0x11_0000 && (ch & 0xffff_f800) != 0xd800 && !(0xfdd0 <= ch && ch <= 0xfdef) && (ch & 0xfffe) != 0xfffe
-}
-
 fn simple_escape(c: u8) -> (r: Option<u8>)
     ensures
         r == simple_escape_spec(c),
@@ -913,36 +883,6 @@ fn cunescape_one(s: &[u8], i: usize) -> (r: Option<Unescaped>)
         }
     } else {
         None
-    }
-}
-
-/// `utf8_encode_unichar()`.
-// port: src/basic/utf8.c utf8_encode_unichar tested=words_differential
-fn push_utf8(out: &mut Vec<u8>, g: u32)
-    ensures
-        final(out)@ == old(out)@ + utf8_spec(g),
-{
-    // The casts keep the low bits, as upstream's char assignments do.
-    if g < 0x80 {
-        out.push((g & 0x7f) as u8);
-        assert(out@ =~= old(out)@ + utf8_spec(g));
-    } else if g < 0x800 {
-        out.push((0xc0 | ((g >> 6) & 0x1f)) as u8);
-        out.push((0x80 | (g & 0x3f)) as u8);
-        assert(out@ =~= old(out)@ + utf8_spec(g));
-    } else if g < 0x1_0000 {
-        out.push((0xe0 | ((g >> 12) & 0x0f)) as u8);
-        out.push((0x80 | ((g >> 6) & 0x3f)) as u8);
-        out.push((0x80 | (g & 0x3f)) as u8);
-        assert(out@ =~= old(out)@ + utf8_spec(g));
-    } else if g < 0x20_0000 {
-        out.push((0xf0 | ((g >> 18) & 0x07)) as u8);
-        out.push((0x80 | ((g >> 12) & 0x3f)) as u8);
-        out.push((0x80 | ((g >> 6) & 0x3f)) as u8);
-        out.push((0x80 | (g & 0x3f)) as u8);
-        assert(out@ =~= old(out)@ + utf8_spec(g));
-    } else {
-        assert(out@ =~= old(out)@ + utf8_spec(g));
     }
 }
 

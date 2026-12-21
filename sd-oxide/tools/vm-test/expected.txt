@@ -1,0 +1,1245 @@
+SDO: BEGIN
+SDO: $ systemctl is-system-running
+SDO:   starting
+SDO: rc=1
+SDO: $ systemd-escape -- foo/bar-baz
+SDO:   foo-bar\x2dbaz
+SDO: rc=0
+SDO: $ systemd-escape -p -- foo/bar-baz
+SDO:   Input 'foo/bar-baz' is not an absolute file system path, escaping is likely not going to be reversible.
+SDO:   foo-bar\x2dbaz
+SDO: rc=0
+SDO: $ systemd-escape -p --suffix=mount -- foo/bar-baz
+SDO:   Input 'foo/bar-baz' is not an absolute file system path, escaping is likely not going to be reversible.
+SDO:   foo-bar\x2dbaz.mount
+SDO: rc=0
+SDO: $ systemd-escape --template=sdo-spec@.service -- foo/bar-baz
+SDO:   sdo-spec@foo-bar\x2dbaz.service
+SDO: rc=0
+SDO: $ systemd-escape -m -- foo/bar-baz
+SDO:   foo-bar-baz.service
+SDO: rc=0
+SDO: $ systemd-escape -- /dev/sda1
+SDO:   -dev-sda1
+SDO: rc=0
+SDO: $ systemd-escape -p -- /dev/sda1
+SDO:   dev-sda1
+SDO: rc=0
+SDO: $ systemd-escape -p --suffix=mount -- /dev/sda1
+SDO:   dev-sda1.mount
+SDO: rc=0
+SDO: $ systemd-escape --template=sdo-spec@.service -- /dev/sda1
+SDO:   sdo-spec@-dev-sda1.service
+SDO: rc=0
+SDO: $ systemd-escape -m -- /dev/sda1
+SDO:   dev-sda1.device
+SDO: rc=0
+SDO: $ systemd-escape -- Hallöchen, Meister
+SDO:   Hall\xc3\xb6chen\x2c\x20Meister
+SDO: rc=0
+SDO: $ systemd-escape -p -- Hallöchen, Meister
+SDO:   Input 'Hallöchen, Meister' is not an absolute file system path, escaping is likely not going to be reversible.
+SDO:   Hall\xc3\xb6chen\x2c\x20Meister
+SDO: rc=0
+SDO: $ systemd-escape -p --suffix=mount -- Hallöchen, Meister
+SDO:   Input 'Hallöchen, Meister' is not an absolute file system path, escaping is likely not going to be reversible.
+SDO:   Hall\xc3\xb6chen\x2c\x20Meister.mount
+SDO: rc=0
+SDO: $ systemd-escape --template=sdo-spec@.service -- Hallöchen, Meister
+SDO:   sdo-spec@Hall\xc3\xb6chen\x2c\x20Meister.service
+SDO: rc=0
+SDO: $ systemd-escape -m -- Hallöchen, Meister
+SDO:   Hall\xc3\xb6chen\x2c\x20Meister.service
+SDO: rc=0
+SDO: $ systemd-escape -- .hidden
+SDO:   \x2ehidden
+SDO: rc=0
+SDO: $ systemd-escape -p -- .hidden
+SDO:   Input '.hidden' is not an absolute file system path, escaping is likely not going to be reversible.
+SDO:   \x2ehidden
+SDO: rc=0
+SDO: $ systemd-escape -p --suffix=mount -- .hidden
+SDO:   Input '.hidden' is not an absolute file system path, escaping is likely not going to be reversible.
+SDO:   \x2ehidden.mount
+SDO: rc=0
+SDO: $ systemd-escape --template=sdo-spec@.service -- .hidden
+SDO:   sdo-spec@\x2ehidden.service
+SDO: rc=0
+SDO: $ systemd-escape -m -- .hidden
+SDO:   .hidden.service
+SDO: rc=0
+SDO: $ systemd-escape -- a@b.service
+SDO:   a\x40b.service
+SDO: rc=0
+SDO: $ systemd-escape -p -- a@b.service
+SDO:   Input 'a@b.service' is not an absolute file system path, escaping is likely not going to be reversible.
+SDO:   a\x40b.service
+SDO: rc=0
+SDO: $ systemd-escape -p --suffix=mount -- a@b.service
+SDO:   Input 'a@b.service' is not an absolute file system path, escaping is likely not going to be reversible.
+SDO:   a\x40b.service.mount
+SDO: rc=0
+SDO: $ systemd-escape --template=sdo-spec@.service -- a@b.service
+SDO:   sdo-spec@a\x40b.service.service
+SDO: rc=0
+SDO: $ systemd-escape -m -- a@b.service
+SDO:   a@b.service
+SDO: rc=0
+SDO: $ systemd-escape --
+SDO:
+SDO: rc=0
+SDO: $ systemd-escape -p --
+SDO:   Input '' is not a valid file system path, escaping is likely not going to be reversible.
+SDO:   -
+SDO: rc=0
+SDO: $ systemd-escape -p --suffix=mount --
+SDO:   Input '' is not a valid file system path, escaping is likely not going to be reversible.
+SDO:   -.mount
+SDO: rc=0
+SDO: $ systemd-escape --template=sdo-spec@.service --
+SDO:   Failed to replace instance: Invalid argument
+SDO: rc=1
+SDO: $ systemd-escape -m --
+SDO:   Failed to mangle name: Invalid argument
+SDO: rc=1
+SDO: $ systemd-escape -- /
+SDO:   -
+SDO: rc=0
+SDO: $ systemd-escape -p -- /
+SDO:   -
+SDO: rc=0
+SDO: $ systemd-escape -p --suffix=mount -- /
+SDO:   -.mount
+SDO: rc=0
+SDO: $ systemd-escape --template=sdo-spec@.service -- /
+SDO:   sdo-spec@-.service
+SDO: rc=0
+SDO: $ systemd-escape -m -- /
+SDO:   -.mount
+SDO: rc=0
+SDO: $ systemd-escape -- /foo//bar/./baz/
+SDO:   -foo--bar-.-baz-
+SDO: rc=0
+SDO: $ systemd-escape -p -- /foo//bar/./baz/
+SDO:   foo-bar-baz
+SDO: rc=0
+SDO: $ systemd-escape -p --suffix=mount -- /foo//bar/./baz/
+SDO:   foo-bar-baz.mount
+SDO: rc=0
+SDO: $ systemd-escape --template=sdo-spec@.service -- /foo//bar/./baz/
+SDO:   sdo-spec@-foo--bar-.-baz-.service
+SDO: rc=0
+SDO: $ systemd-escape -m -- /foo//bar/./baz/
+SDO:   foo-bar-baz.mount
+SDO: rc=0
+SDO: $ systemd-escape -- /foo/../bar
+SDO:   -foo-..-bar
+SDO: rc=0
+SDO: $ systemd-escape -p -- /foo/../bar
+SDO:   Input '/foo/../bar' is not a normalized file system path, failed to escape.
+SDO: rc=1
+SDO: $ systemd-escape -p --suffix=mount -- /foo/../bar
+SDO:   Input '/foo/../bar' is not a normalized file system path, failed to escape.
+SDO: rc=1
+SDO: $ systemd-escape --template=sdo-spec@.service -- /foo/../bar
+SDO:   sdo-spec@-foo-..-bar.service
+SDO: rc=0
+SDO: $ systemd-escape -m -- /foo/../bar
+SDO:   -foo-..-bar.service
+SDO: rc=0
+SDO: $ systemd-escape -- /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+SDO:   -aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+SDO: rc=0
+SDO: $ systemd-escape -p -- /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+SDO:   Input '/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' is not a valid file system path, failed to escape.
+SDO: rc=1
+SDO: $ systemd-escape -p --suffix=mount -- /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+SDO:   Input '/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' is not a valid file system path, failed to escape.
+SDO: rc=1
+SDO: $ systemd-escape --template=sdo-spec@.service -- /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+SDO:   Failed to replace instance: Invalid argument
+SDO: rc=1
+SDO: $ systemd-escape -m -- /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+SDO:   Failed to mangle name: Invalid argument
+SDO: rc=1
+SDO: $ systemd-escape -u -- foo-bar\x2dbaz
+SDO:   foo/bar-baz
+SDO: rc=0
+SDO: $ systemd-escape -pu -- foo-bar\x2dbaz
+SDO:   /foo/bar-baz
+SDO: rc=0
+SDO: $ systemd-escape -u -- dev-sda1
+SDO:   dev/sda1
+SDO: rc=0
+SDO: $ systemd-escape -pu -- dev-sda1
+SDO:   /dev/sda1
+SDO: rc=0
+SDO: $ systemd-escape -u -- \x2ehidden
+SDO:   .hidden
+SDO: rc=0
+SDO: $ systemd-escape -pu -- \x2ehidden
+SDO:   /.hidden
+SDO: rc=0
+SDO: $ systemd-escape -u -- foo\x00bar
+SDO:   Failed to unescape string: Invalid argument
+SDO: rc=1
+SDO: $ systemd-escape -pu -- foo\x00bar
+SDO:   Failed to unescape string: Invalid argument
+SDO: rc=1
+SDO: $ systemd-escape -u -- foo\x4
+SDO:   Failed to unescape string: Invalid argument
+SDO: rc=1
+SDO: $ systemd-escape -pu -- foo\x4
+SDO:   Failed to unescape string: Invalid argument
+SDO: rc=1
+SDO: $ systemd-escape -u -- -
+SDO:   /
+SDO: rc=0
+SDO: $ systemd-escape -pu -- -
+SDO:   /
+SDO: rc=0
+SDO: $ systemd-escape -u --instance sdo-spec@a\x20b-c.service
+SDO:   a b/c
+SDO: rc=0
+SDO: $ systemd-escape -u --instance plain.service
+SDO:   Unit plain.service is missing the instance name.
+SDO: rc=1
+SDO: $ systemctl start sdo-spec@foo-bar\x2dbaz.service
+SDO: rc=0
+SDO: $ systemctl show -p Id,Names,Description,Documentation,Environment,DropInPaths,Wants,After,ActiveState,Result sdo-spec@foo-bar\x2dbaz.service
+SDO:   Id=sdo-spec@foo-bar\x2dbaz.service
+SDO:   Names="sdo-spec@foo-bar\\x2dbaz.service"
+SDO:   Wants="sdo-wanted-foo-bar\\x2dbaz.target"
+SDO:   After="sdo-wanted-foo-bar\\x2dbaz.target" "system-sdo\\x2dspec.slice" basic.target sysinit.target systemd-journald.socket
+SDO:   Documentation="man:sdo-spec(8)" "https://example.org/foo-bar\\x2dbaz/foo/bar-baz"
+SDO:   Description=spec n=sdo-spec@foo-bar\x2dbaz.service N=sdo-spec@foo-bar\x2dbaz p=sdo-spec P=sdo/spec i=foo-bar\x2dbaz I=foo/bar-baz j=spec J=spec
+SDO:   ActiveState=inactive
+SDO:   DropInPaths=/etc/systemd/system/service.d/01-type.conf /etc/systemd/system/sdo-.service.d/05-prefix.conf /etc/systemd/system/sdo-spec@.service.d/10-template.conf
+SDO:   Result=success
+SDO:   Environment="FULL=sdo-spec@foo-bar\\x2dbaz.service" INST=foo/bar-baz PCT=% RUNTIME=/run STATE=/var/lib USER_=root UID_=0 TYPE_WIDE=1 PREFIX_SDO=1 "DROP_TEMPLATE=foo-bar\\x2dbaz"
+SDO: rc=0
+SDO: $ systemctl start sdo-spec@x.service
+SDO: rc=0
+SDO: $ systemctl show -p Id,Names,Description,Documentation,Environment,DropInPaths,Wants,After,ActiveState,Result sdo-spec@x.service
+SDO:   Id=sdo-spec@x.service
+SDO:   Names=sdo-spec@x.service
+SDO:   Wants=sdo-wanted-x.target
+SDO:   After="system-sdo\\x2dspec.slice" basic.target sdo-wanted-x.target sysinit.target systemd-journald.socket
+SDO:   Documentation="man:sdo-spec(8)" https://example.org/x/x
+SDO:   Description=instance drop-in for x
+SDO:   ActiveState=inactive
+SDO:   DropInPaths=/etc/systemd/system/service.d/01-type.conf /etc/systemd/system/sdo-.service.d/05-prefix.conf /etc/systemd/system/sdo-spec@.service.d/10-template.conf /etc/systemd/system/sdo-spec@x.service.d/20-instance.conf
+SDO:   Result=success
+SDO:   Environment=FULL=sdo-spec@x.service INST=x PCT=% RUNTIME=/run STATE=/var/lib USER_=root UID_=0 TYPE_WIDE=1 PREFIX_SDO=1 DROP_TEMPLATE=x DROP_INSTANCE=1
+SDO: rc=0
+SDO: $ systemctl start sdo-spec@a\x20b-c.service
+SDO: rc=0
+SDO: $ systemctl show -p Id,Names,Description,Documentation,Environment,DropInPaths,Wants,After,ActiveState,Result sdo-spec@a\x20b-c.service
+SDO:   Id=sdo-spec@a\x20b-c.service
+SDO:   Names="sdo-spec@a\\x20b-c.service"
+SDO:   Wants="sdo-wanted-a\\x20b-c.target"
+SDO:   After="sdo-wanted-a\\x20b-c.target" "system-sdo\\x2dspec.slice" basic.target sysinit.target systemd-journald.socket
+SDO:   Documentation="man:sdo-spec(8)" "https://example.org/a\\x20b-c/a"
+SDO:   Description=spec n=sdo-spec@a\x20b-c.service N=sdo-spec@a\x20b-c p=sdo-spec P=sdo/spec i=a\x20b-c I=a b/c j=spec J=spec
+SDO:   ActiveState=inactive
+SDO:   DropInPaths=/etc/systemd/system/service.d/01-type.conf /etc/systemd/system/sdo-.service.d/05-prefix.conf /etc/systemd/system/sdo-spec@.service.d/10-template.conf
+SDO:   Result=success
+SDO:   Environment="FULL=sdo-spec@a\\x20b-c.service" "INST=a b/c" PCT=% RUNTIME=/run STATE=/var/lib USER_=root UID_=0 TYPE_WIDE=1 PREFIX_SDO=1 "DROP_TEMPLATE=a\\x20b-c"
+SDO: rc=0
+SDO: $ systemctl start sdo-spec@Hall\xc3\xb6chen.service
+SDO: rc=0
+SDO: $ systemctl show -p Id,Names,Description,Documentation,Environment,DropInPaths,Wants,After,ActiveState,Result sdo-spec@Hall\xc3\xb6chen.service
+SDO:   Id=sdo-spec@Hall\xc3\xb6chen.service
+SDO:   Names="sdo-spec@Hall\\xc3\\xb6chen.service"
+SDO:   Wants="sdo-wanted-Hall\\xc3\\xb6chen.target"
+SDO:   After="sdo-wanted-Hall\\xc3\\xb6chen.target" "system-sdo\\x2dspec.slice" basic.target sysinit.target systemd-journald.socket
+SDO:   Documentation="man:sdo-spec(8)"
+SDO:   Description=spec n=sdo-spec@Hall\xc3\xb6chen.service N=sdo-spec@Hall\xc3\xb6chen p=sdo-spec P=sdo/spec i=Hall\xc3\xb6chen I=Hallöchen j=spec J=spec
+SDO:   ActiveState=inactive
+SDO:   DropInPaths=/etc/systemd/system/service.d/01-type.conf /etc/systemd/system/sdo-.service.d/05-prefix.conf /etc/systemd/system/sdo-spec@.service.d/10-template.conf
+SDO:   Result=success
+SDO:   Environment="FULL=sdo-spec@Hall\\xc3\\xb6chen.service" INST=Hallöchen PCT=% RUNTIME=/run STATE=/var/lib USER_=root UID_=0 TYPE_WIDE=1 PREFIX_SDO=1 "DROP_TEMPLATE=Hall\\xc3\\xb6chen"
+SDO: rc=0
+SDO: $ cat /run/sdo/spec.log
+SDO:   n=sdo-spec@foo-bar\x2dbaz.service N=sdo-spec@foo-bar\x2dbaz p=sdo-spec P=sdo/spec i=foo-bar\x2dbaz I=foo/bar-baz j=spec J=spec f=/foo/bar-baz t=/run S=/var/lib C=/var/cache L=/var/log u=root U=0 g=root G=0 h=/root s=/bin/bash y=/etc/systemd/system/sdo-spec@.service Y=/etc/systemd/system pct=%
+SDO:   n=sdo-spec@x.service N=sdo-spec@x p=sdo-spec P=sdo/spec i=x I=x j=spec J=spec f=/x t=/run S=/var/lib C=/var/cache L=/var/log u=root U=0 g=root G=0 h=/root s=/bin/bash y=/etc/systemd/system/sdo-spec@.service Y=/etc/systemd/system pct=%
+SDO:   n=sdo-spec@a\x20b-c.service N=sdo-spec@a\x20b-c p=sdo-spec P=sdo/spec i=a\x20b-c I=a b/c j=spec J=spec f=/a b/c t=/run S=/var/lib C=/var/cache L=/var/log u=root U=0 g=root G=0 h=/root s=/bin/bash y=/etc/systemd/system/sdo-spec@.service Y=/etc/systemd/system pct=%
+SDO:   n=sdo-spec@Hall\xc3\xb6chen.service N=sdo-spec@Hall\xc3\xb6chen p=sdo-spec P=sdo/spec i=Hall\xc3\xb6chen I=Hallöchen j=spec J=spec f=/Hallöchen t=/run S=/var/lib C=/var/cache L=/var/log u=root U=0 g=root G=0 h=/root s=/bin/bash y=/etc/systemd/system/sdo-spec@.service Y=/etc/systemd/system pct=%
+SDO: rc=0
+SDO: $ systemctl start sdo-drop.service
+SDO: rc=0
+SDO: $ systemctl show -p Id,Description,Environment,DropInPaths,Requires,Wants,After,Before,ActiveState,Result,LoadState sdo-drop.service
+SDO:   Id=sdo-drop.service
+SDO:   Requires=sysinit.target system.slice
+SDO:   Wants=
+SDO:   Before=shutdown.target
+SDO:   After=basic.target sysinit.target system.slice systemd-journald.socket
+SDO:   Description=drop 20
+SDO:   LoadState=loaded
+SDO:   ActiveState=inactive
+SDO:   DropInPaths=/etc/systemd/system/service.d/01-type.conf /etc/systemd/system/sdo-.service.d/05-prefix.conf /etc/systemd/system/sdo-drop.service.d/10-a.conf /etc/systemd/system/sdo-drop.service.d/20-b.conf
+SDO:   Result=success
+SDO:   Environment=A=10 B=20 TYPE_WIDE=1 PREFIX_SDO=1
+SDO: rc=0
+SDO: $ systemctl start sdo-drop-x-y.service
+SDO: rc=0
+SDO: $ systemctl show -p Id,Description,Environment,DropInPaths,Requires,Wants,After,Before,ActiveState,Result,LoadState sdo-drop-x-y.service
+SDO:   Id=sdo-drop-x-y.service
+SDO:   Requires=sysinit.target system.slice
+SDO:   Wants=
+SDO:   Before=shutdown.target
+SDO:   After=basic.target sysinit.target system.slice systemd-journald.socket
+SDO:   Description=drop base
+SDO:   LoadState=loaded
+SDO:   ActiveState=inactive
+SDO:   DropInPaths=/etc/systemd/system/service.d/01-type.conf /etc/systemd/system/sdo-.service.d/05-prefix.conf /etc/systemd/system/sdo-drop-.service.d/50-prefix.conf
+SDO:   Result=success
+SDO:   Environment=A=base B=base TYPE_WIDE=1 PREFIX_SDO=1 PREFIX_SDO_DROP=1
+SDO: rc=0
+SDO: $ systemctl start sdo-words.service
+SDO: rc=0
+SDO: $ systemctl show -p Id,Description,Environment,DropInPaths,Requires,Wants,After,Before,ActiveState,Result,LoadState sdo-words.service
+SDO:   Id=sdo-words.service
+SDO:   Requires=sysinit.target system.slice
+SDO:   Wants=sdo-q3.target
+SDO:   Before=shutdown.target
+SDO:   After=basic.target sdo-q1.target sdo-q2.target sysinit.target system.slice systemd-journald.socket
+SDO:   Description=words "quoted here"   and 'there'
+SDO:   LoadState=loaded
+SDO:   ActiveState=inactive
+SDO:   DropInPaths=/etc/systemd/system/service.d/01-type.conf /etc/systemd/system/sdo-.service.d/05-prefix.conf
+SDO:   Result=success
+SDO:   Environment="A=b c" "D=e \"f\"" TYPE_WIDE=1 PREFIX_SDO=1
+SDO: rc=0
+SDO: $ cat /run/sdo/words.log
+SDO:   <one><two words><three  "3"><four\ 4><fi"ve><six;semi><b c><e><f><><A><tab	here>
+SDO: rc=0
+SDO: $ systemctl cat sdo-drop-x-y.service
+SDO:   # /etc/systemd/system/sdo-drop-x-y.service
+SDO:   [Unit]
+SDO:   Description=drop base
+SDO:   [Service]
+SDO:   Type=oneshot
+SDO:   Environment=A=base B=base
+SDO:   ExecStart=/usr/bin/true
+SDO:
+SDO:   # /etc/systemd/system/service.d/01-type.conf
+SDO:   [Service]
+SDO:   Environment=TYPE_WIDE=1
+SDO:
+SDO:   # /etc/systemd/system/sdo-.service.d/05-prefix.conf
+SDO:   [Service]
+SDO:   Environment=PREFIX_SDO=1
+SDO:
+SDO:   # /etc/systemd/system/sdo-drop-.service.d/50-prefix.conf
+SDO:   [Service]
+SDO:   Environment=PREFIX_SDO_DROP=1
+SDO: rc=0
+SDO: $ systemctl show -p Id,LoadState -- foo
+SDO:   Id=foo.service
+SDO:   LoadState=not-found
+SDO: rc=0
+SDO: $ systemctl show -p Id,LoadState -- /dev/ttyS0
+SDO:   Id=dev-ttyS0.device
+SDO:   LoadState=loaded
+SDO: rc=0
+SDO: $ systemctl show -p Id,LoadState -- /tmp
+SDO:   Id=tmp.mount
+SDO:   LoadState=loaded
+SDO: rc=0
+SDO: $ systemctl show -p Id,LoadState -- /sys/devices/platform/serial8250
+SDO:   Id=sys-devices-platform-serial8250.device
+SDO:   LoadState=loaded
+SDO: rc=0
+SDO: $ systemctl show -p Id,LoadState -- a b
+SDO:   Invalid unit name "a b" escaped as "a\x20b" (maybe you should use systemd-escape?).
+SDO:   Id=a\x20b.service
+SDO:   LoadState=not-found
+SDO: rc=0
+SDO: $ systemctl show -p Id,LoadState -- foo@bar
+SDO:   Id=foo@bar.service
+SDO:   LoadState=not-found
+SDO: rc=0
+SDO: $ systemctl show -p Id,LoadState -- foo@bar.service
+SDO:   Id=foo@bar.service
+SDO:   LoadState=not-found
+SDO: rc=0
+SDO: $ systemctl show -p Id,LoadState -- sdo-spec@.service
+SDO:   Failed to get properties: Unit name sdo-spec@.service is neither a valid invocation ID nor unit name.
+SDO: rc=1
+SDO: $ systemctl show -p Id,LoadState -- x.waldo
+SDO:   Id=x.waldo.service
+SDO:   LoadState=not-found
+SDO: rc=0
+SDO: $ systemctl show -p Id,LoadState -- bad/../name.service
+SDO:   Invalid unit name "bad/../name.service" escaped as "bad-..-name.service" (maybe you should use systemd-escape?).
+SDO:   Id=bad-..-name.service
+SDO:   LoadState=not-found
+SDO: rc=0
+SDO: $ systemctl show -p Id,LoadState -- /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+SDO:   Invalid unit name "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" escaped as "-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" (maybe you should use systemd-escape?).
+SDO:   Failed to get properties: Unit name -aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.service is neither a valid invocation ID nor unit name.
+SDO: rc=1
+SDO: $ systemd-run --quiet --wait --collect --slice=sdo-a-b-c.slice --unit=sdo-run.service /usr/bin/true
+SDO: rc=0
+SDO: $ systemctl show -p Id,Slice,LoadState,ActiveState sdo.slice
+SDO:   Id=sdo.slice
+SDO:   LoadState=loaded
+SDO:   ActiveState=active
+SDO:   Slice=-.slice
+SDO: rc=0
+SDO: $ systemctl show -p Id,Slice,LoadState,ActiveState sdo-a.slice
+SDO:   Id=sdo-a.slice
+SDO:   LoadState=loaded
+SDO:   ActiveState=active
+SDO:   Slice=sdo.slice
+SDO: rc=0
+SDO: $ systemctl show -p Id,Slice,LoadState,ActiveState sdo-a-b.slice
+SDO:   Id=sdo-a-b.slice
+SDO:   LoadState=loaded
+SDO:   ActiveState=active
+SDO:   Slice=sdo-a.slice
+SDO: rc=0
+SDO: $ systemctl show -p Id,Slice,LoadState,ActiveState sdo-a-b-c.slice
+SDO:   Id=sdo-a-b-c.slice
+SDO:   LoadState=loaded
+SDO:   ActiveState=active
+SDO:   Slice=sdo-a-b.slice
+SDO: rc=0
+SDO: $ systemd-run --quiet --wait --collect --slice=bad--slice.slice /usr/bin/true
+SDO:   Failed to start transient service unit: Unit bad--slice.slice failed to load properly, please adjust/correct and reload service manager: Invalid argument
+SDO: rc=1
+SDO: $ systemd-run --quiet --wait --collect -p Environment="A=b c" D=e\ f /usr/bin/printenv A D
+SDO:   Failed to parse Environment= value '"A=b c" D=e\ f': Invalid argument
+SDO: rc=1
+SDO: $ systemctl enable sdo-inst@.service
+SDO:   Created symlink '/etc/systemd/system/sdo-alias-sdo-inst@def-sdo-inst.service' → '/etc/systemd/system/sdo-inst@.service'.
+SDO:   Created symlink '/etc/systemd/system/multi-user.target.wants/sdo-inst@def-sdo-inst.service' → '/etc/systemd/system/sdo-inst@.service'.
+SDO:   Created symlink '/etc/systemd/system/sdo-none.target.wants/sdo-drop.service' → '/etc/systemd/system/sdo-drop.service'.
+SDO:   Unit /etc/systemd/system/sdo-drop.service is added as a dependency to a non-existent unit sdo-none.target.
+SDO: rc=0
+SDO: $ systemctl enable sdo-inst@other.service
+SDO:   Created symlink '/etc/systemd/system/sdo-alias-sdo-inst@other.service' → '/etc/systemd/system/sdo-inst@.service'.
+SDO:   Created symlink '/etc/systemd/system/multi-user.target.wants/sdo-inst@other.service' → '/etc/systemd/system/sdo-inst@.service'.
+SDO:   Unit /etc/systemd/system/sdo-drop.service is added as a dependency to a non-existent unit sdo-none.target.
+SDO: rc=0
+SDO: $ bash -c cd /etc/systemd/system && find . -name "sdo-*" -o -name "*.wants" | sort | while read f; do echo "$f -> $(readlink "$f")"; done; ls multi-user.target.wants | grep sdo
+SDO:   ./multi-user.target.wants ->
+SDO:   ./multi-user.target.wants/sdo-inst@def-sdo-inst.service -> /etc/systemd/system/sdo-inst@.service
+SDO:   ./multi-user.target.wants/sdo-inst@other.service -> /etc/systemd/system/sdo-inst@.service
+SDO:   ./multi-user.target.wants/sdo-test.service -> ../sdo-test.service
+SDO:   ./sdo-.service.d ->
+SDO:   ./sdo-alias-sdo-inst@def-sdo-inst.service -> /etc/systemd/system/sdo-inst@.service
+SDO:   ./sdo-alias-sdo-inst@other.service -> /etc/systemd/system/sdo-inst@.service
+SDO:   ./sdo-bad.service ->
+SDO:   ./sdo-drop-.service.d ->
+SDO:   ./sdo-drop-x-y.service ->
+SDO:   ./sdo-drop.service ->
+SDO:   ./sdo-drop.service.d ->
+SDO:   ./sdo-inst@.service ->
+SDO:   ./sdo-none.target.wants ->
+SDO:   ./sdo-none.target.wants/sdo-drop.service -> /etc/systemd/system/sdo-drop.service
+SDO:   ./sdo-spec@.service ->
+SDO:   ./sdo-spec@.service.d ->
+SDO:   ./sdo-spec@x.service.d ->
+SDO:   ./sdo-test.service ->
+SDO:   ./sdo-words.service ->
+SDO:   ./sockets.target.wants ->
+SDO:   sdo-inst@def-sdo-inst.service
+SDO:   sdo-inst@other.service
+SDO:   sdo-test.service
+SDO: rc=0
+SDO: $ systemctl disable sdo-inst@other.service
+SDO:   Removed '/etc/systemd/system/sdo-none.target.wants/sdo-drop.service'.
+SDO:   Removed '/etc/systemd/system/multi-user.target.wants/sdo-inst@other.service'.
+SDO: $ systemd-analyze verify /etc/systemd/system/sdo-words.service /etc/systemd/system/sdo-bad.service
+SDO:   /etc/systemd/system/sdo-words.service:3: Failed to add dependency on "sdo-q1.target", ignoring: Invalid argument
+SDO:   /etc/systemd/system/sdo-words.service:3: Failed to add dependency on 'sdo-q2.target', ignoring: Invalid argument
+SDO:   /etc/systemd/system/sdo-words.service:7: Invalid syntax, ignoring: "A=b c" 'D=e "f"' G=h\ i J="k\tl" "M=n\x41o" P='q\'
+SDO:   /etc/systemd/system/sdo-words.service:8: Ignoring unknown escape sequences: "four\ 4"
+SDO:   /etc/systemd/system/sdo-bad.service:2: Failed to add dependency on bad//name.service, ignoring: Invalid argument
+SDO:   /etc/systemd/system/sdo-bad.service:2: Failed to add dependency on "unterminated, ignoring: Invalid argument
+SDO:   /etc/systemd/system/sdo-bad.service:3: Failed to resolve unit specifiers in '%z.target', ignoring: Invalid slot
+SDO:   /etc/systemd/system/sdo-bad.service:6: Unbalanced quoting, ignoring: "/usr/bin/true "oops"
+SDO:   sdo-bad.service: Unit configuration has fatal error, unit will not be started.
+SDO:   Unit sdo-bad.service has a bad unit file setting.
+SDO: rc=1
+SDO: $ systemd-analyze unit-paths
+SDO:   /etc/systemd/system.control
+SDO:   /run/systemd/system.control
+SDO:   /run/systemd/transient
+SDO:   /run/systemd/generator.early
+SDO:   /etc/systemd/system
+SDO:   /etc/systemd/system.attached
+SDO:   /run/systemd/system
+SDO:   /run/systemd/system.attached
+SDO:   /run/systemd/generator
+SDO:   /usr/local/lib/systemd/system
+SDO:   /usr/lib/systemd/system
+SDO:   /run/systemd/generator.late
+SDO: rc=0
+SDO: $ bash -c systemctl list-unit-files --no-legend --no-pager | sort
+SDO:   archlinux-keyring-wkd-sync.timer             static          -
+SDO:   arptables.service                            disabled        disabled
+SDO:   audit-rules.service                          disabled        disabled
+SDO:   auditd.service                               disabled        disabled
+SDO:   autovt@.service                              alias           -
+SDO:   basic.target                                 static          -
+SDO:   blockdev@.target                             static          -
+SDO:   bluetooth.target                             static          -
+SDO:   boot-complete.target                         static          -
+SDO:   breakpoint-pre-basic.service                 static          -
+SDO:   breakpoint-pre-mount.service                 static          -
+SDO:   breakpoint-pre-switch-root.service           static          -
+SDO:   breakpoint-pre-udev.service                  static          -
+SDO:   capsule.slice                                static          -
+SDO:   capsule@.service                             static          -
+SDO:   clonesetup.target                            static          -
+SDO:   console-getty.service                        disabled        disabled
+SDO:   container-getty@.service                     static          -
+SDO:   cryptsetup-pre.target                        static          -
+SDO:   cryptsetup.target                            static          -
+SDO:   ctrl-alt-del.target                          alias           -
+SDO:   dbus-broker.service                          disabled        disabled
+SDO:   dbus-org.freedesktop.hostname1.service       alias           -
+SDO:   dbus-org.freedesktop.import1.service         alias           -
+SDO:   dbus-org.freedesktop.locale1.service         alias           -
+SDO:   dbus-org.freedesktop.login1.service          alias           -
+SDO:   dbus-org.freedesktop.machine1.service        alias           -
+SDO:   dbus-org.freedesktop.portable1.service       alias           -
+SDO:   dbus-org.freedesktop.sysupdate1.service      alias           -
+SDO:   dbus-org.freedesktop.timedate1.service       alias           -
+SDO:   dbus.service                                 alias           -
+SDO:   dbus.socket                                  static          -
+SDO:   debug-shell.service                          disabled        disabled
+SDO:   default.target                               alias           -
+SDO:   dev-hugepages.mount                          static          -
+SDO:   dev-mqueue.mount                             static          -
+SDO:   dirmngr@.service                             static          -
+SDO:   dirmngr@.socket                              static          -
+SDO:   dm-event.service                             static          -
+SDO:   dm-event.socket                              static          -
+SDO:   e2scrub@.service                             static          -
+SDO:   e2scrub_all.service                          static          -
+SDO:   e2scrub_all.timer                            disabled        disabled
+SDO:   e2scrub_fail@.service                        static          -
+SDO:   e2scrub_reap.service                         disabled        disabled
+SDO:   ebtables.service                             disabled        disabled
+SDO:   emergency.service                            static          -
+SDO:   emergency.target                             static          -
+SDO:   exit.target                                  disabled        disabled
+SDO:   factory-reset-now.target                     static          -
+SDO:   factory-reset.target                         static          -
+SDO:   final.target                                 static          -
+SDO:   first-boot-complete.target                   static          -
+SDO:   fstrim.service                               static          -
+SDO:   fstrim.timer                                 disabled        disabled
+SDO:   getty-pre.target                             static          -
+SDO:   getty.target                                 static          -
+SDO:   getty@.service                               enabled         enabled
+SDO:   gpg-agent-browser@.socket                    static          -
+SDO:   gpg-agent-extra@.socket                      static          -
+SDO:   gpg-agent-ssh@.socket                        static          -
+SDO:   gpg-agent@.service                           static          -
+SDO:   gpg-agent@.socket                            static          -
+SDO:   graphical.target                             static          -
+SDO:   halt.target                                  disabled        disabled
+SDO:   hibernate.target                             static          -
+SDO:   hybrid-sleep.target                          static          -
+SDO:   imports-pre.target                           static          -
+SDO:   imports.target                               static          -
+SDO:   initrd-cleanup.service                       static          -
+SDO:   initrd-fs.target                             static          -
+SDO:   initrd-parse-etc.service                     static          -
+SDO:   initrd-root-device.target                    static          -
+SDO:   initrd-root-fs.target                        static          -
+SDO:   initrd-switch-root.service                   static          -
+SDO:   initrd-switch-root.target                    static          -
+SDO:   initrd-udevadm-cleanup-db.service            static          -
+SDO:   initrd-usr-fs.target                         static          -
+SDO:   initrd.target                                static          -
+SDO:   integritysetup-pre.target                    static          -
+SDO:   integritysetup.target                        static          -
+SDO:   ip6tables.service                            disabled        disabled
+SDO:   iptables.service                             disabled        disabled
+SDO:   kexec.target                                 disabled        disabled
+SDO:   keyboxd@.service                             static          -
+SDO:   keyboxd@.socket                              static          -
+SDO:   kmod-static-nodes.service                    static          -
+SDO:   krb5-kadmind.service                         disabled        disabled
+SDO:   krb5-kdc.service                             disabled        disabled
+SDO:   krb5-kpropd.service                          disabled        disabled
+SDO:   krb5-kpropd.socket                           disabled        disabled
+SDO:   krb5-kpropd@.service                         static          -
+SDO:   lastlog2-import.service                      disabled        disabled
+SDO:   ldconfig.service                             static          -
+SDO:   local-fs-pre.target                          static          -
+SDO:   local-fs.target                              static          -
+SDO:   machine.slice                                static          -
+SDO:   machines.target                              disabled        enabled
+SDO:   modprobe@.service                            static          -
+SDO:   multi-user.target                            indirect        disabled
+SDO:   network-online.target                        static          -
+SDO:   network-pre.target                           static          -
+SDO:   network.target                               static          -
+SDO:   nftables.service                             disabled        disabled
+SDO:   nss-lookup.target                            static          -
+SDO:   nss-user-lookup.target                       static          -
+SDO:   pam_namespace.service                        static          -
+SDO:   paths.target                                 static          -
+SDO:   poweroff.target                              disabled        disabled
+SDO:   printer.target                               static          -
+SDO:   proc-sys-fs-binfmt_misc.automount            static          -
+SDO:   proc-sys-fs-binfmt_misc.mount                disabled        disabled
+SDO:   quotaon-root.service                         static          -
+SDO:   quotaon@.service                             static          -
+SDO:   reboot.target                                disabled        enabled
+SDO:   remote-cryptsetup.target                     disabled        enabled
+SDO:   remote-fs-pre.target                         static          -
+SDO:   remote-fs.target                             enabled         enabled
+SDO:   remote-integritysetup.target                 disabled        enabled
+SDO:   remote-veritysetup.target                    disabled        enabled
+SDO:   rescue.service                               static          -
+SDO:   rescue.target                                static          -
+SDO:   rfkill-block@.service                        disabled        disabled
+SDO:   rfkill-unblock@.service                      disabled        disabled
+SDO:   rpcbind.target                               static          -
+SDO:   runlevel0.target                             alias           -
+SDO:   runlevel1.target                             alias           -
+SDO:   runlevel2.target                             alias           -
+SDO:   runlevel3.target                             alias           -
+SDO:   runlevel4.target                             alias           -
+SDO:   runlevel5.target                             alias           -
+SDO:   runlevel6.target                             alias           -
+SDO:   sdo-alias-sdo-inst@def-sdo-inst.service      enabled         disabled
+SDO:   sdo-alias-sdo-inst@other.service             disabled        disabled
+SDO:   sdo-bad.service                              static          -
+SDO:   sdo-drop-x-y.service                         static          -
+SDO:   sdo-drop.service                             disabled        disabled
+SDO:   sdo-inst@.service                            enabled         disabled
+SDO:   sdo-spec@.service                            static          -
+SDO:   sdo-test.service                             enabled         disabled
+SDO:   sdo-words.service                            static          -
+SDO:   serial-getty@.service                        indirect        disabled
+SDO:   shadow.service                               static          -
+SDO:   shadow.timer                                 static          -
+SDO:   shutdown.target                              static          -
+SDO:   sigpwr.target                                static          -
+SDO:   sleep.target                                 static          -
+SDO:   slices.target                                static          -
+SDO:   smartcard.target                             static          -
+SDO:   sockets.target                               static          -
+SDO:   soft-reboot.target                           static          -
+SDO:   sound.target                                 static          -
+SDO:   ssh-access.target                            static          -
+SDO:   storage-target-mode.target                   static          -
+SDO:   suspend-then-hibernate.target                static          -
+SDO:   suspend.target                               static          -
+SDO:   swap.target                                  static          -
+SDO:   sys-fs-fuse-connections.mount                static          -
+SDO:   sys-kernel-config.mount                      static          -
+SDO:   sys-kernel-debug.mount                       static          -
+SDO:   sys-kernel-tracing.mount                     static          -
+SDO:   sysinit.target                               static          -
+SDO:   syslog.socket                                static          -
+SDO:   system-install.target                        static          -
+SDO:   system-systemd\x2dcryptsetup.slice           static          -
+SDO:   system-systemd\x2dmute\x2dconsole.slice      static          -
+SDO:   system-systemd\x2dveritysetup.slice          static          -
+SDO:   system-update-cleanup.service                static          -
+SDO:   system-update-pre.target                     static          -
+SDO:   system-update.target                         static          -
+SDO:   systemd-ask-password-console.path            static          -
+SDO:   systemd-ask-password-console.service         static          -
+SDO:   systemd-ask-password-wall.path               static          -
+SDO:   systemd-ask-password-wall.service            static          -
+SDO:   systemd-ask-password.socket                  static          -
+SDO:   systemd-ask-password@.service                static          -
+SDO:   systemd-backlight@.service                   static          -
+SDO:   systemd-battery-check.service                static          -
+SDO:   systemd-binfmt.service                       static          -
+SDO:   systemd-bless-boot.service                   static          -
+SDO:   systemd-boot-check-no-failures.service       disabled        disabled
+SDO:   systemd-boot-clear-sysfail.service           disabled        enabled
+SDO:   systemd-boot-random-seed.service             static          -
+SDO:   systemd-boot-update.service                  disabled        enabled
+SDO:   systemd-bootctl.socket                       static          -
+SDO:   systemd-bootctl@.service                     static          -
+SDO:   systemd-bsod.service                         static          -
+SDO:   systemd-confext-initrd.service               static          -
+SDO:   systemd-confext-sysroot.service              disabled        disabled
+SDO:   systemd-confext.service                      disabled        enabled
+SDO:   systemd-coredump-register.service            static          -
+SDO:   systemd-coredump.socket                      static          -
+SDO:   systemd-coredump@.service                    static          -
+SDO:   systemd-coredumpd.service                    disabled        enabled
+SDO:   systemd-creds.socket                         static          -
+SDO:   systemd-creds@.service                       static          -
+SDO:   systemd-cryptenroll-firstboot.service        static          -
+SDO:   systemd-cryptenroll.socket                   static          -
+SDO:   systemd-cryptenroll@.service                 static          -
+SDO:   systemd-exit.service                         static          -
+SDO:   systemd-factory-reset-complete.service       static          -
+SDO:   systemd-factory-reset-reboot.service         static          -
+SDO:   systemd-factory-reset-request.service        static          -
+SDO:   systemd-factory-reset.socket                 enabled         enabled
+SDO:   systemd-factory-reset@.service               static          -
+SDO:   systemd-firstboot.service                    static          -
+SDO:   systemd-firstboot.socket                     static          -
+SDO:   systemd-firstboot@.service                   static          -
+SDO:   systemd-fsck-root.service                    static          -
+SDO:   systemd-fsck@.service                        static          -
+SDO:   systemd-growfs-root.service                  static          -
+SDO:   systemd-growfs@.service                      static          -
+SDO:   systemd-halt.service                         static          -
+SDO:   systemd-hibernate-clear.service              static          -
+SDO:   systemd-hibernate-resume.service             static          -
+SDO:   systemd-hibernate.service                    static          -
+SDO:   systemd-homed-activate.service               disabled        enabled
+SDO:   systemd-homed-firstboot.service              disabled        disabled
+SDO:   systemd-homed.service                        disabled        enabled
+SDO:   systemd-hostnamed.service                    static          -
+SDO:   systemd-hostnamed.socket                     static          -
+SDO:   systemd-hwdb-update.service                  static          -
+SDO:   systemd-hybrid-sleep.service                 static          -
+SDO:   systemd-imds-early-network.service           static          -
+SDO:   systemd-imds-import-initrd.service           static          -
+SDO:   systemd-imds-import.service                  static          -
+SDO:   systemd-imds-metrics.socket                  static          -
+SDO:   systemd-imds-metrics@.service                static          -
+SDO:   systemd-imdsd.socket                         disabled        disabled
+SDO:   systemd-imdsd@.service                       static          -
+SDO:   systemd-importd.service                      static          -
+SDO:   systemd-importd.socket                       static          -
+SDO:   systemd-journal-catalog-update.service       static          -
+SDO:   systemd-journal-flush.service                static          -
+SDO:   systemd-journal-gatewayd.service             indirect        disabled
+SDO:   systemd-journal-gatewayd.socket              disabled        disabled
+SDO:   systemd-journal-remote.service               indirect        disabled
+SDO:   systemd-journal-remote.socket                disabled        disabled
+SDO:   systemd-journal-upload.service               disabled        disabled
+SDO:   systemd-journalctl-metrics.socket            disabled        enabled
+SDO:   systemd-journalctl-metrics@.service          static          -
+SDO:   systemd-journalctl.socket                    static          -
+SDO:   systemd-journalctl@.service                  static          -
+SDO:   systemd-journald-audit.socket                disabled        enabled
+SDO:   systemd-journald-dev-log.socket              static          -
+SDO:   systemd-journald-metrics.socket              disabled        enabled
+SDO:   systemd-journald-sync@.service               static          -
+SDO:   systemd-journald-varlink@.socket             static          -
+SDO:   systemd-journald.service                     static          -
+SDO:   systemd-journald.socket                      static          -
+SDO:   systemd-journald@.service                    static          -
+SDO:   systemd-journald@.socket                     disabled        disabled
+SDO:   systemd-kexec.service                        static          -
+SDO:   systemd-localed.service                      static          -
+SDO:   systemd-logind-metrics.socket                disabled        enabled
+SDO:   systemd-logind-varlink.socket                static          -
+SDO:   systemd-logind.service                       static          -
+SDO:   systemd-loop@.service                        static          -
+SDO:   systemd-machine-id-commit.service            static          -
+SDO:   systemd-machine-tag@.service                 static          -
+SDO:   systemd-machine-tags.service                 static          -
+SDO:   systemd-machined.service                     static          -
+SDO:   systemd-machined.socket                      static          -
+SDO:   systemd-modules-load.service                 static          -
+SDO:   systemd-mountfsd.service                     indirect        disabled
+SDO:   systemd-mountfsd.socket                      disabled        enabled
+SDO:   systemd-mute-console.socket                  static          -
+SDO:   systemd-mute-console@.service                static          -
+SDO:   systemd-network-generator.service            disabled        enabled
+SDO:   systemd-networkd-persistent-storage.service  static          -
+SDO:   systemd-networkd-resolve-hook.socket         disabled        disabled
+SDO:   systemd-networkd-varlink-metrics.socket      disabled        disabled
+SDO:   systemd-networkd-varlink.socket              disabled        disabled
+SDO:   systemd-networkd-wait-online.service         disabled        enabled
+SDO:   systemd-networkd-wait-online@.service        disabled        disabled
+SDO:   systemd-networkd.service                     disabled        enabled
+SDO:   systemd-networkd.socket                      disabled        disabled
+SDO:   systemd-nspawn@.service                      disabled        disabled
+SDO:   systemd-nsresourced.service                  indirect        disabled
+SDO:   systemd-nsresourced.socket                   disabled        enabled
+SDO:   systemd-oomd.service                         disabled        disabled
+SDO:   systemd-oomd.socket                          disabled        disabled
+SDO:   systemd-pcrextend.socket                     enabled         enabled
+SDO:   systemd-pcrextend@.service                   static          -
+SDO:   systemd-pcrfs-root.service                   static          -
+SDO:   systemd-pcrfs@.service                       static          -
+SDO:   systemd-pcrlock-file-system.service          disabled        disabled
+SDO:   systemd-pcrlock-firmware-code.service        disabled        disabled
+SDO:   systemd-pcrlock-firmware-config.service      disabled        disabled
+SDO:   systemd-pcrlock-machine-id.service           disabled        disabled
+SDO:   systemd-pcrlock-make-policy.service          disabled        disabled
+SDO:   systemd-pcrlock-secureboot-authority.service disabled        disabled
+SDO:   systemd-pcrlock-secureboot-policy.service    disabled        disabled
+SDO:   systemd-pcrlock.socket                       static          -
+SDO:   systemd-pcrlock@.service                     static          -
+SDO:   systemd-pcrlogin@.service                    static          -
+SDO:   systemd-pcrmachine.service                   static          -
+SDO:   systemd-pcrnvdone.service                    static          -
+SDO:   systemd-pcrosseparator.service               static          -
+SDO:   systemd-pcrphase-factory-reset.service       static          -
+SDO:   systemd-pcrphase-initrd.service              static          -
+SDO:   systemd-pcrphase-storage-target-mode.service static          -
+SDO:   systemd-pcrphase-sysinit.service             static          -
+SDO:   systemd-pcrphase.service                     static          -
+SDO:   systemd-pcrproduct.service                   static          -
+SDO:   systemd-portabled.service                    static          -
+SDO:   systemd-poweroff.service                     static          -
+SDO:   systemd-pstore.service                       disabled        enabled
+SDO:   systemd-quotacheck-root.service              static          -
+SDO:   systemd-quotacheck@.service                  static          -
+SDO:   systemd-random-seed.service                  static          -
+SDO:   systemd-reboot.service                       static          -
+SDO:   systemd-remount-fs.service                   enabled-runtime disabled
+SDO:   systemd-repart.service                       static          -
+SDO:   systemd-repart.socket                        static          -
+SDO:   systemd-repart@.service                      static          -
+SDO:   systemd-report-basic.socket                  disabled        enabled
+SDO:   systemd-report-basic@.service                static          -
+SDO:   systemd-report-cgroup.socket                 disabled        enabled
+SDO:   systemd-report-cgroup@.service               static          -
+SDO:   systemd-report-diskhealth.socket             disabled        enabled
+SDO:   systemd-report-diskhealth@.service           static          -
+SDO:   systemd-report-diskspace.socket              disabled        enabled
+SDO:   systemd-report-diskspace@.service            static          -
+SDO:   systemd-report-files.socket                  disabled        enabled
+SDO:   systemd-report-files@.service                static          -
+SDO:   systemd-report-geoip.socket                  disabled        disabled
+SDO:   systemd-report-geoip@.service                static          -
+SDO:   systemd-report-hwmon.socket                  disabled        enabled
+SDO:   systemd-report-hwmon@.service                static          -
+SDO:   systemd-report-netstat.socket                disabled        enabled
+SDO:   systemd-report-netstat@.service              static          -
+SDO:   systemd-report-power-source.socket           disabled        enabled
+SDO:   systemd-report-power-source@.service         static          -
+SDO:   systemd-report-sign-plain.socket             disabled        enabled
+SDO:   systemd-report-sign-plain@.service           static          -
+SDO:   systemd-report-sign-tpm2.socket              disabled        enabled
+SDO:   systemd-report-sign-tpm2@.service            static          -
+SDO:   systemd-report-sign-tsm.socket               disabled        enabled
+SDO:   systemd-report-sign-tsm@.service             static          -
+SDO:   systemd-report.socket                        disabled        enabled
+SDO:   systemd-report@.service                      static          -
+SDO:   systemd-resolved-monitor.socket              disabled        disabled
+SDO:   systemd-resolved-varlink.socket              disabled        disabled
+SDO:   systemd-resolved.service                     disabled        enabled
+SDO:   systemd-rfkill.service                       static          -
+SDO:   systemd-rfkill.socket                        static          -
+SDO:   systemd-soft-reboot.service                  static          -
+SDO:   systemd-storage-block.socket                 enabled         enabled
+SDO:   systemd-storage-block@.service               static          -
+SDO:   systemd-storage-fs.socket                    enabled         enabled
+SDO:   systemd-storage-fs@.service                  static          -
+SDO:   systemd-storagetm.service                    static          -
+SDO:   systemd-suspend-then-hibernate.service       static          -
+SDO:   systemd-suspend.service                      static          -
+SDO:   systemd-sysctl.service                       static          -
+SDO:   systemd-sysext-initrd.service                static          -
+SDO:   systemd-sysext-sysroot.service               disabled        disabled
+SDO:   systemd-sysext.service                       disabled        enabled
+SDO:   systemd-sysext.socket                        enabled         enabled
+SDO:   systemd-sysext@.service                      static          -
+SDO:   systemd-sysinstall.service                   static          -
+SDO:   systemd-sysinstall.socket                    static          -
+SDO:   systemd-sysinstall@.service                  static          -
+SDO:   systemd-sysupdate-auto-enable.service        disabled        disabled
+SDO:   systemd-sysupdate-notify-bootctl.socket      disabled        enabled
+SDO:   systemd-sysupdate-notify-bootctl@.service    static          -
+SDO:   systemd-sysupdate-notify-pcrlock.socket      disabled        enabled
+SDO:   systemd-sysupdate-notify-pcrlock@.service    static          -
+SDO:   systemd-sysupdate-notify-sysext.socket       disabled        enabled
+SDO:   systemd-sysupdate-notify-sysext@.service     static          -
+SDO:   systemd-sysupdate-reboot.service             indirect        disabled
+SDO:   systemd-sysupdate-reboot.timer               disabled        disabled
+SDO:   systemd-sysupdate-update.service             indirect        disabled
+SDO:   systemd-sysupdate-update.timer               disabled        disabled
+SDO:   systemd-sysupdate.service                    alias           -
+SDO:   systemd-sysupdate.socket                     enabled         enabled
+SDO:   systemd-sysupdate.timer                      alias           -
+SDO:   systemd-sysupdate@.service                   static          -
+SDO:   systemd-sysupdated.service                   static          -
+SDO:   systemd-sysusers.service                     static          -
+SDO:   systemd-time-wait-sync.service               disabled        disabled
+SDO:   systemd-timedated.service                    static          -
+SDO:   systemd-timedated.socket                     static          -
+SDO:   systemd-timesyncd.service                    disabled        enabled
+SDO:   systemd-tmpfiles-clean.service               static          -
+SDO:   systemd-tmpfiles-clean.timer                 static          -
+SDO:   systemd-tmpfiles-setup-dev-early.service     static          -
+SDO:   systemd-tmpfiles-setup-dev.service           static          -
+SDO:   systemd-tmpfiles-setup.service               static          -
+SDO:   systemd-tpm2-clear.service                   disabled        enabled
+SDO:   systemd-tpm2-setup-early.service             static          -
+SDO:   systemd-tpm2-setup.service                   static          -
+SDO:   systemd-tpm2-swtpm.service                   static          -
+SDO:   systemd-udev-load-credentials.service        disabled        disabled
+SDO:   systemd-udev-settle.service                  static          -
+SDO:   systemd-udev-trigger.service                 static          -
+SDO:   systemd-udevd-control.socket                 alias           -
+SDO:   systemd-udevd-kernel.socket                  static          -
+SDO:   systemd-udevd-varlink.socket                 static          -
+SDO:   systemd-udevd.service                        static          -
+SDO:   systemd-update-done.service                  static          -
+SDO:   systemd-update-utmp.service                  static          -
+SDO:   systemd-user-sessions.service                static          -
+SDO:   systemd-userdb-load-credentials.service      disabled        disabled
+SDO:   systemd-userdbd.service                      indirect        disabled
+SDO:   systemd-userdbd.socket                       enabled         enabled
+SDO:   systemd-validatefs@.service                  static          -
+SDO:   systemd-vconsole-setup.service               static          -
+SDO:   systemd-vmspawn@.service                     disabled        disabled
+SDO:   systemd-volatile-root.service                static          -
+SDO:   time-set.target                              static          -
+SDO:   time-sync.target                             static          -
+SDO:   timers.target                                static          -
+SDO:   tmp.mount                                    static          -
+SDO:   tpm2.target                                  static          -
+SDO:   umount.target                                static          -
+SDO:   usb-gadget.target                            static          -
+SDO:   user-runtime-dir@.service                    static          -
+SDO:   user.slice                                   static          -
+SDO:   user@.service                                static          -
+SDO:   uuidd.service                                indirect        disabled
+SDO:   uuidd.socket                                 disabled        disabled
+SDO:   var-lib-machines.mount                       static          -
+SDO:   veritysetup-pre.target                       static          -
+SDO:   veritysetup.target                           static          -
+SDO: rc=0
+SDO: $ bash -c systemctl list-units --all --no-legend --plain --no-pager | awk "{print \$1, \$2}" | grep -v "^sdo-test\|\.scope\|^session\|^user" | sort
+SDO:   -.mount loaded
+SDO:   -.slice loaded
+SDO:   archlinux-keyring-wkd-sync.service loaded
+SDO:   archlinux-keyring-wkd-sync.timer loaded
+SDO:   audit-rules.service loaded
+SDO:   auditd.service loaded
+SDO:   basic.target loaded
+SDO:   clonesetup.target loaded
+SDO:   cryptsetup-pre.target loaded
+SDO:   cryptsetup.target loaded
+SDO:   dbus-broker.service loaded
+SDO:   dbus.socket loaded
+SDO:   dev-hugepages.mount loaded
+SDO:   dev-mqueue.mount loaded
+SDO:   dev-tpm0.device loaded
+SDO:   dev-tpmrm0.device loaded
+SDO:   dev-ttyS0.device loaded
+SDO:   dev-ttyS1.device loaded
+SDO:   dev-ttyS2.device loaded
+SDO:   dev-ttyS3.device loaded
+SDO:   dirmngr@etc-pacman.d-gnupg.service loaded
+SDO:   dirmngr@etc-pacman.d-gnupg.socket loaded
+SDO:   dm-event.service loaded
+SDO:   dm-event.socket loaded
+SDO:   emergency.service loaded
+SDO:   emergency.target loaded
+SDO:   factory-reset-now.target loaded
+SDO:   final.target loaded
+SDO:   first-boot-complete.target loaded
+SDO:   getty-pre.target loaded
+SDO:   getty.target loaded
+SDO:   getty@tty1.service loaded
+SDO:   gpg-agent-browser@etc-pacman.d-gnupg.socket loaded
+SDO:   gpg-agent-extra@etc-pacman.d-gnupg.socket loaded
+SDO:   gpg-agent-ssh@etc-pacman.d-gnupg.socket loaded
+SDO:   gpg-agent@etc-pacman.d-gnupg.service loaded
+SDO:   gpg-agent@etc-pacman.d-gnupg.socket loaded
+SDO:   home.mount not-found
+SDO:   imports.target loaded
+SDO:   initrd-cleanup.service loaded
+SDO:   initrd-fs.target loaded
+SDO:   initrd-parse-etc.service loaded
+SDO:   initrd-root-device.target loaded
+SDO:   initrd-root-fs.target loaded
+SDO:   initrd-switch-root.service loaded
+SDO:   initrd-switch-root.target loaded
+SDO:   initrd-udevadm-cleanup-db.service loaded
+SDO:   initrd-usr-fs.target loaded
+SDO:   initrd.target loaded
+SDO:   integritysetup-pre.target loaded
+SDO:   integritysetup.target loaded
+SDO:   keyboxd@etc-pacman.d-gnupg.service loaded
+SDO:   keyboxd@etc-pacman.d-gnupg.socket loaded
+SDO:   kmod-static-nodes.service loaded
+SDO:   ldconfig.service loaded
+SDO:   local-fs-pre.target loaded
+SDO:   local-fs.target loaded
+SDO:   machine.slice loaded
+SDO:   modprobe@configfs.service loaded
+SDO:   modprobe@dm_mod.service loaded
+SDO:   modprobe@drm.service loaded
+SDO:   modprobe@fuse.service loaded
+SDO:   modprobe@loop.service loaded
+SDO:   multi-user.target loaded
+SDO:   network-online.target loaded
+SDO:   network-pre.target loaded
+SDO:   network.target loaded
+SDO:   nss-lookup.target loaded
+SDO:   nss-user-lookup.target loaded
+SDO:   paths.target loaded
+SDO:   plymouth-quit-wait.service not-found
+SDO:   plymouth-start.service not-found
+SDO:   proc-sys-fs-binfmt_misc.automount loaded
+SDO:   proc-sys-fs-binfmt_misc.mount loaded
+SDO:   remote-cryptsetup.target loaded
+SDO:   remote-fs-pre.target loaded
+SDO:   remote-fs.target loaded
+SDO:   remote-integritysetup.target loaded
+SDO:   remote-veritysetup.target loaded
+SDO:   rescue.service loaded
+SDO:   rescue.target loaded
+SDO:   sdo-a-b-c.slice loaded
+SDO:   sdo-a-b.slice loaded
+SDO:   sdo-a.slice loaded
+SDO:   sdo-inst@def-sdo-inst.service loaded
+SDO:   sdo.slice loaded
+SDO:   serial-getty@ttyS0.service loaded
+SDO:   shadow.service loaded
+SDO:   shadow.timer loaded
+SDO:   shutdown.target loaded
+SDO:   slices.target loaded
+SDO:   sockets.target loaded
+SDO:   soft-reboot.target loaded
+SDO:   swap.target loaded
+SDO:   sys-devices-platform-serial8250-serial8250:0-serial8250:0.1-tty-ttyS1.device loaded
+SDO:   sys-devices-platform-serial8250-serial8250:0-serial8250:0.2-tty-ttyS2.device loaded
+SDO:   sys-devices-platform-serial8250-serial8250:0-serial8250:0.3-tty-ttyS3.device loaded
+SDO:   sys-devices-pnp0-00:04-00:04:0-00:04:0.0-tty-ttyS0.device loaded
+SDO:   sys-devices-virtual-dmi-id.device loaded
+SDO:   sys-fs-fuse-connections.mount loaded
+SDO:   sys-kernel-config.mount loaded
+SDO:   sys-kernel-debug.mount loaded
+SDO:   sys-kernel-tracing.mount loaded
+SDO:   sys-module-configfs.device loaded
+SDO:   sys-module-fuse.device loaded
+SDO:   sysinit.target loaded
+SDO:   syslog.service not-found
+SDO:   syslog.socket loaded
+SDO:   system-dirmngr.slice loaded
+SDO:   system-getty.slice loaded
+SDO:   system-gpg\x2dagent.slice loaded
+SDO:   system-gpg\x2dagent\x2dbrowser.slice loaded
+SDO:   system-gpg\x2dagent\x2dextra.slice loaded
+SDO:   system-gpg\x2dagent\x2dssh.slice loaded
+SDO:   system-keyboxd.slice loaded
+SDO:   system-modprobe.slice loaded
+SDO:   system-sdo\x2dinst.slice loaded
+SDO:   system-sdo\x2dspec.slice loaded
+SDO:   system-serial\x2dgetty.slice loaded
+SDO:   system.slice loaded
+SDO:   systemd-ask-password-console.path loaded
+SDO:   systemd-ask-password-console.service loaded
+SDO:   systemd-ask-password-wall.path loaded
+SDO:   systemd-ask-password-wall.service loaded
+SDO:   systemd-ask-password.socket loaded
+SDO:   systemd-battery-check.service loaded
+SDO:   systemd-binfmt.service loaded
+SDO:   systemd-boot-random-seed.service loaded
+SDO:   systemd-bootctl.socket loaded
+SDO:   systemd-bsod.service loaded
+SDO:   systemd-confext-initrd.service loaded
+SDO:   systemd-confext.service loaded
+SDO:   systemd-coredump.socket loaded
+SDO:   systemd-creds.socket loaded
+SDO:   systemd-cryptenroll-firstboot.service loaded
+SDO:   systemd-cryptenroll.socket loaded
+SDO:   systemd-factory-reset-complete.service loaded
+SDO:   systemd-factory-reset.socket loaded
+SDO:   systemd-firstboot.service loaded
+SDO:   systemd-firstboot.socket loaded
+SDO:   systemd-fsck-root.service loaded
+SDO:   systemd-hibernate-clear.service loaded
+SDO:   systemd-hibernate-resume.service loaded
+SDO:   systemd-hostnamed.service loaded
+SDO:   systemd-hostnamed.socket loaded
+SDO:   systemd-hwdb-update.service loaded
+SDO:   systemd-importd.service loaded
+SDO:   systemd-importd.socket loaded
+SDO:   systemd-journal-catalog-update.service loaded
+SDO:   systemd-journal-flush.service loaded
+SDO:   systemd-journalctl.socket loaded
+SDO:   systemd-journald-audit.socket loaded
+SDO:   systemd-journald-dev-log.socket loaded
+SDO:   systemd-journald.service loaded
+SDO:   systemd-journald.socket loaded
+SDO:   systemd-logind-varlink.socket loaded
+SDO:   systemd-logind.service loaded
+SDO:   systemd-machine-id-commit.service loaded
+SDO:   systemd-machine-tags.service loaded
+SDO:   systemd-machined.service loaded
+SDO:   systemd-machined.socket loaded
+SDO:   systemd-modules-load.service loaded
+SDO:   systemd-mute-console.socket loaded
+SDO:   systemd-pcrextend.socket loaded
+SDO:   systemd-pcrlock.socket loaded
+SDO:   systemd-pcrmachine.service loaded
+SDO:   systemd-pcrnvdone.service loaded
+SDO:   systemd-pcrosseparator.service loaded
+SDO:   systemd-pcrphase-initrd.service loaded
+SDO:   systemd-pcrphase-sysinit.service loaded
+SDO:   systemd-pcrphase.service loaded
+SDO:   systemd-pcrproduct.service loaded
+SDO:   systemd-quotacheck-root.service loaded
+SDO:   systemd-random-seed.service loaded
+SDO:   systemd-remount-fs.service loaded
+SDO:   systemd-repart.service loaded
+SDO:   systemd-repart.socket loaded
+SDO:   systemd-soft-reboot.service loaded
+SDO:   systemd-storage-block.socket loaded
+SDO:   systemd-storage-fs.socket loaded
+SDO:   systemd-sysctl.service loaded
+SDO:   systemd-sysext-initrd.service loaded
+SDO:   systemd-sysext.service loaded
+SDO:   systemd-sysext.socket loaded
+SDO:   systemd-sysinstall.socket loaded
+SDO:   systemd-sysupdate.socket loaded
+SDO:   systemd-sysusers.service loaded
+SDO:   systemd-timedated.service loaded
+SDO:   systemd-timedated.socket loaded
+SDO:   systemd-tmpfiles-clean.service loaded
+SDO:   systemd-tmpfiles-clean.timer loaded
+SDO:   systemd-tmpfiles-setup-dev-early.service loaded
+SDO:   systemd-tmpfiles-setup-dev.service loaded
+SDO:   systemd-tmpfiles-setup.service loaded
+SDO:   systemd-tpm2-setup-early.service loaded
+SDO:   systemd-tpm2-setup.service loaded
+SDO:   systemd-udev-load-credentials.service loaded
+SDO:   systemd-udev-settle.service loaded
+SDO:   systemd-udev-trigger.service loaded
+SDO:   systemd-udevd-kernel.socket loaded
+SDO:   systemd-udevd-varlink.socket loaded
+SDO:   systemd-udevd.service loaded
+SDO:   systemd-update-done.service loaded
+SDO:   systemd-update-utmp.service loaded
+SDO:   systemd-user-sessions.service loaded
+SDO:   systemd-userdb-load-credentials.service loaded
+SDO:   systemd-userdbd.service loaded
+SDO:   systemd-userdbd.socket loaded
+SDO:   systemd-vconsole-setup.service loaded
+SDO:   time-set.target loaded
+SDO:   time-sync.target loaded
+SDO:   timers.target loaded
+SDO:   tmp.mount loaded
+SDO:   tpm2.target loaded
+SDO:   umount.target loaded
+SDO:   var-lib-machines.mount loaded
+SDO:   veritysetup-pre.target loaded
+SDO:   veritysetup.target loaded
+SDO: rc=0
+SDO: $ bash -c systemctl list-dependencies --plain --no-pager multi-user.target | sort
+SDO:     -.slice
+SDO:     archlinux-keyring-wkd-sync.timer
+SDO:     basic.target
+SDO:     clonesetup.target
+SDO:     cryptsetup.target
+SDO:     dbus-broker.service
+SDO:     dbus.socket
+SDO:     dev-hugepages.mount
+SDO:     dev-mqueue.mount
+SDO:     dirmngr@etc-pacman.d-gnupg.socket
+SDO:     dm-event.socket
+SDO:     getty.target
+SDO:     getty@tty1.service
+SDO:     gpg-agent-browser@etc-pacman.d-gnupg.socket
+SDO:     gpg-agent-extra@etc-pacman.d-gnupg.socket
+SDO:     gpg-agent-ssh@etc-pacman.d-gnupg.socket
+SDO:     gpg-agent@etc-pacman.d-gnupg.socket
+SDO:     imports.target
+SDO:     integritysetup.target
+SDO:     keyboxd@etc-pacman.d-gnupg.socket
+SDO:     kmod-static-nodes.service
+SDO:     ldconfig.service
+SDO:     local-fs.target
+SDO:     paths.target
+SDO:     proc-sys-fs-binfmt_misc.automount
+SDO:     remote-fs.target
+SDO:     sdo-inst@def-sdo-inst.service
+SDO:     sdo-test.service
+SDO:     serial-getty@ttyS0.service
+SDO:     shadow.timer
+SDO:     slices.target
+SDO:     sockets.target
+SDO:     swap.target
+SDO:     sys-fs-fuse-connections.mount
+SDO:     sys-kernel-config.mount
+SDO:     sys-kernel-debug.mount
+SDO:     sys-kernel-tracing.mount
+SDO:     sysinit.target
+SDO:     system.slice
+SDO:     systemd-ask-password-console.path
+SDO:     systemd-ask-password-wall.path
+SDO:     systemd-ask-password.socket
+SDO:     systemd-binfmt.service
+SDO:     systemd-boot-random-seed.service
+SDO:     systemd-bootctl.socket
+SDO:     systemd-coredump.socket
+SDO:     systemd-creds.socket
+SDO:     systemd-cryptenroll.socket
+SDO:     systemd-factory-reset.socket
+SDO:     systemd-firstboot.service
+SDO:     systemd-firstboot.socket
+SDO:     systemd-hibernate-clear.service
+SDO:     systemd-hostnamed.socket
+SDO:     systemd-hwdb-update.service
+SDO:     systemd-importd.socket
+SDO:     systemd-journal-catalog-update.service
+SDO:     systemd-journal-flush.service
+SDO:     systemd-journalctl.socket
+SDO:     systemd-journald-dev-log.socket
+SDO:     systemd-journald.service
+SDO:     systemd-journald.socket
+SDO:     systemd-logind-varlink.socket
+SDO:     systemd-logind.service
+SDO:     systemd-machine-id-commit.service
+SDO:     systemd-machine-tags.service
+SDO:     systemd-machined.socket
+SDO:     systemd-modules-load.service
+SDO:     systemd-mute-console.socket
+SDO:     systemd-pcrextend.socket
+SDO:     systemd-pcrlock.socket
+SDO:     systemd-pcrmachine.service
+SDO:     systemd-pcrnvdone.service
+SDO:     systemd-pcrosseparator.service
+SDO:     systemd-pcrphase-sysinit.service
+SDO:     systemd-pcrphase.service
+SDO:     systemd-pcrproduct.service
+SDO:     systemd-random-seed.service
+SDO:     systemd-remount-fs.service
+SDO:     systemd-repart.service
+SDO:     systemd-repart.socket
+SDO:     systemd-storage-block.socket
+SDO:     systemd-storage-fs.socket
+SDO:     systemd-sysctl.service
+SDO:     systemd-sysext.socket
+SDO:     systemd-sysinstall.socket
+SDO:     systemd-sysupdate.socket
+SDO:     systemd-sysusers.service
+SDO:     systemd-timedated.socket
+SDO:     systemd-tmpfiles-clean.timer
+SDO:     systemd-tmpfiles-setup-dev-early.service
+SDO:     systemd-tmpfiles-setup-dev.service
+SDO:     systemd-tmpfiles-setup.service
+SDO:     systemd-tpm2-setup-early.service
+SDO:     systemd-tpm2-setup.service
+SDO:     systemd-udev-trigger.service
+SDO:     systemd-udevd-kernel.socket
+SDO:     systemd-udevd-varlink.socket
+SDO:     systemd-udevd.service
+SDO:     systemd-update-done.service
+SDO:     systemd-update-utmp.service
+SDO:     systemd-user-sessions.service
+SDO:     systemd-userdbd.socket
+SDO:     timers.target
+SDO:     tmp.mount
+SDO:     tmp.mount
+SDO:     var-lib-machines.mount
+SDO:     veritysetup.target
+SDO:   multi-user.target
+SDO: rc=0
+SDO: $ bash -c systemctl --failed --no-legend --plain --no-pager | awk "{print \$1, \$2, \$3, \$4}"
+SDO: rc=0
+SDO: $ systemctl --version
+SDO:   systemd 263 (263-g932f8d7)
+SDO:   +PAM +AUDIT -SELINUX -APPARMOR +IMA +IPE +SMACK +SECCOMP +GNUTLS +OPENSSL +ACL +BLKID +CURL +ELFUTILS -FIDO2 +IDN2 +KMOD +LIBCRYPTSETUP +LIBCRYPTSETUP_PLUGINS +LIBFDISK +PCRE2 -PWQUALITY +P11KIT -QRENCODE +TPM2 +BZIP2 +LZ4 +XZ +ZLIB +ZSTD -BPF_FRAMEWORK -BTF -XKBCOMMON +UTMP +LIBARCHIVE +EXPERIMENTAL-ENVVAR
+SDO: rc=0
+SDO: END

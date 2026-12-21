@@ -1,0 +1,43 @@
+# 09-specifier-f-hashed-looking-name.sh
+# build under test: /home/claude/upstream-main-patched/build
+# systemd-analyze --version: systemd 264 (264~devel-gd478e6a)
+# scratch directory: /tmp/claude-1000/repro/sd-repro.YvZre6 (printed as $S below)
+--- units/backup_0123456789abcdef.service (cat -v)
+[Service]
+ExecStart=/bin/echo %f
+---
+--- units/mnt-backup_0123456789abcdef.mount (cat -v)
+[Mount]
+What=tmpfs
+Type=tmpfs
+---
+# backup_0123456789abcdeg.service and mnt-backup_0123456789abcdeg.mount are the same files; g is not a hex digit.
+# the names are what systemd-escape makes of these paths, 31 and 33 characters long (the limit is 255):
+$ $BUILD/systemd-escape --path --suffix=service /backup_0123456789abcdef
+backup_0123456789abcdef.service
+[exit status 0]
+$ $BUILD/systemd-escape --path --suffix=mount /mnt/backup_0123456789abcdef
+mnt-backup_0123456789abcdef.mount
+[exit status 0]
+# control: the name that does not end in sixteen hex digits
+$ $BUILD/systemd-analyze --user verify backup_0123456789abcdeg.service
+[exit status 0]
+$ $BUILD/systemd-analyze --user verify mnt-backup_0123456789abcdeg.mount
+[exit status 0]
+# the name that does:
+$ $BUILD/systemd-analyze --user verify backup_0123456789abcdef.service
+[exit status 0]
+$ $BUILD/systemd-analyze --user verify mnt-backup_0123456789abcdef.mount
+[exit status 0]
+# what the manager made of ExecStart=/bin/echo %f:
+$ $BUILD/systemd --user --test   # log, then the dump cut down to the sections and lines shown
+Queued start job for default target default.target.
+Loaded units and determined initial transaction in 6ms.
+[exit status 0]
+	→ Unit backup_0123456789abcdeg.service:
+		Unit Load State: loaded
+			Command Line: /bin/echo /backup_0123456789abcdeg
+	→ Unit backup_0123456789abcdef.service:
+		Unit Load State: loaded
+			Command Line: /bin/echo /backup_0123456789abcdef
+RESULT: absent
