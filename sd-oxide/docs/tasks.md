@@ -19,7 +19,7 @@ against, always from the 263 build.
 
 | Work | Who |
 |---|---|
-| sd-bus message marshalling (signatures, wire parser, builder, C ABI) | Cole's sessions |
+| sd-bus message marshalling: the builder and the C ABI (`sd_bus_message_*`). Merged: signatures, names and type codes, swapped; the wire parser and reader, as a Rust module that is not exported yet | Cole's sessions |
 | mkosi integration tests with the option on and off | Cole's sessions |
 
 ## Unit files and the manager

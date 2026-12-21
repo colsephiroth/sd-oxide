@@ -21,8 +21,8 @@ Rust").
 - Replace the service manager only: `systemd` (PID 1 and `--user`),
   `systemctl`, `systemd-run`, `systemd-analyze`.
 - A second track: the public library `libsystemd.so.0`, API by API
-  (`crates/libsystemd`; sd-daemon, sd-id128 and the validators of sd-bus
-  so far). Same names,
+  (`crates/libsystemd`; sd-daemon, sd-id128, the validators of sd-bus and
+  a verified parser and reader of D-Bus messages that is not exported yet). Same names,
   prototypes, behaviour and symbol versions as 263. The library is partial
   until every API is there; say so wherever it is described.
 - Compatibility reference: systemd 263. Where the docs and the implementation

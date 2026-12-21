@@ -70,7 +70,9 @@ in [`docs/tasks.md`](docs/tasks.md).
   `libsystemd.so.0`: sd-daemon, sd-id128 and the first four functions
   of sd-bus, under upstream's names, prototypes and symbol versions.
   `daemon.rs` has the decisions, in `verus!`; `sd_daemon.rs`,
-  `sd_id128.rs` and `sd_bus.rs` the exported functions;
+  `sd_id128.rs` and `sd_bus.rs` the exported functions; `bus_message.rs`
+  is the parser and reader of D-Bus messages, in `verus!`, not exported
+  to C yet;
   `cabi.rs` and `sys.rs` are the two modules with `unsafe`, towards the C
   caller and towards the C library; `variadic.c` has the three
   printf-style functions. See "The public library" below.
@@ -600,6 +602,21 @@ How it is built up:
   a name is accepted exactly when the grammar of the D-Bus specification
   with v263's limits accepts it (`docs/properties/bus_signature.md`,
   `bus_names.md`, with the places where v263 is not the specification).
+- `bus_message.rs` (in `verus!`) is a received D-Bus message:
+  `bus_message::parse()` follows `bus_message_from_malloc()` (the fixed
+  header, the sizes, every header field), and `Message` has the reader
+  (`read_basic()`, `enter_container()`, `exit_container()`,
+  `peek_type()`, `skip()`, `rewind()`, `at_end()`), which checks the body
+  value by value as upstream does. It works on the bytes and gives
+  numbers and spans of the body; nothing of it is exported to C yet, so
+  the eight `sd_bus_message_*` functions it follows are `partial` in the
+  port map. Verus proves that no sequence of bytes and calls makes it
+  panic or read outside the message, and the properties in
+  `docs/properties/bus_message.md`; the module header lists where v263
+  is not the D-Bus specification. Not there yet:
+  `sd_bus_message_read()` and `readv()` (variadic), `read_array()`,
+  `read_strv()`, `copy()`, `verify_type()`, and all of building a
+  message.
 - `sd_daemon.rs` and `sd_id128.rs` are the exported functions: `shim!`s
   with safe bodies, outside `verus!`, that read the environment and
   files, make the system calls and call the verified code. They are
@@ -671,6 +688,20 @@ another version answers differently):
   five bugs in our answers, three of them rules of the D-Bus
   specification that v263 does not follow, and fails unless the
   comparison notices each.
+- `tests/bus_message_differential.rs`: messages through v263's
+  `bus_message_from_malloc()` and its reading functions (the same
+  oracle, command `parse`) and through `bus_message`. Both print the
+  error, or the header as parsed and what five passes over the body
+  give: every value from where parsing left off, again after a rewind,
+  `skip()` value by value, one `skip()` with the whole signature, and
+  each container entered without naming it, rewound, skipped through and
+  left; after each pass the read position, the open containers and
+  `at_end()`. The messages are generated ones of random signatures in
+  both byte orders with header fields of every kind (some unknown, some
+  wrong) and with file descriptors, the same with one to three
+  mutations, and the 20 files of upstream's fuzz corpus
+  `test/fuzz/fuzz-bus-message/` as they are and mutated. Five planted
+  bugs have to be noticed.
 - `tests/cabi.rs`: the argument types and the functions that make no
   system call, from Rust. `tools/miri.sh` runs it under Miri. Miri cannot
   run `sys.rs` (calls into the C library), so the system call wrappers
