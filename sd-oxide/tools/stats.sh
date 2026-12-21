@@ -169,7 +169,7 @@ if [ -n "${SD_ORACLE_UNIT:-}" ] && [ -n "${SD_ORACLE_ANALYZE:-}" ] && [ -n "${SD
 fi
 
 # 3e. The state of unit files against 263's systemctl --root=DIR is-enabled,
-#     on generated trees.
+#     on generated trees, and what mask, unmask and link do to such trees.
 if [ -n "${SD_ORACLE_SYSTEMCTL:-}" ]; then
     out=$(cargo test --release --quiet --test install_differential matches_upstream_on_generated_trees -- --nocapture 2>&1)
     printf '%s\n' "$out" >>"$log"
@@ -178,6 +178,15 @@ if [ -n "${SD_ORACLE_SYSTEMCTL:-}" ]; then
         record install-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} systemctl" "$counts"
     else
         echo "install differential test produced no result:" >&2
+        printf '%s\n' "$out" | tail -5 >&2
+    fi
+    out=$(cargo test --release --quiet --test install_differential matches_upstream_on_changes -- --nocapture 2>&1)
+    printf '%s\n' "$out" >>"$log"
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) operations, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    if [ -n "$counts" ]; then
+        record install-change-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} systemctl" "$counts"
+    else
+        echo "install change differential test produced no result:" >&2
         printf '%s\n' "$out" | tail -5 >&2
     fi
 fi

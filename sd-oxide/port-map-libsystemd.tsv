@@ -682,7 +682,7 @@ src/basic/fs-util.c	readlink_value	16	not-started
 src/basic/fs-util.c	readlinkat_malloc	25	not-started
 src/basic/fs-util.c	rename_noreplace	26	not-started
 src/basic/fs-util.c	rmdir_and_free	7	not-started
-src/basic/fs-util.c	rmdir_parents	25	not-started
+src/basic/fs-util.c	rmdir_parents	25	partial	sd_unit_file::install::rmdir_parents
 src/basic/fs-util.c	stat_warn_permissions	13	not-started
 src/basic/fs-util.c	symlinkat_atomic_full_label	34	not-started
 src/basic/fs-util.c	symlinkat_idempotent	25	not-started
