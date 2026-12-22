@@ -120,7 +120,7 @@ impl<'a> Catalog<'a> {
     /// Compare item `i` against the key `(id, language)`: the sixteen id
     /// bytes unsigned, then the language as C `strcmp` would (a NUL sorts
     /// before any byte). Matches `catalog_compare_func()`.
-    // port: src/libsystemd/sd-journal/catalog.c catalog_compare_func
+    // port: src/libsystemd/sd-journal/catalog.c catalog_compare_func tested=catalog_differential
     fn compare(&self, i: usize, id: &[u8; 16], language: &[u8]) -> core::cmp::Ordering {
         let (iid, ilang, _) = self.item(i);
         match iid.cmp(id.as_slice()) {
@@ -170,8 +170,8 @@ impl<'a> Catalog<'a> {
     /// `LC_MESSAGES` value (empty for `C`/`POSIX`/unset), at most
     /// `LANGUAGE_MAX - 1` bytes; a longer one is ignored, as upstream logs
     /// and skips it.
-    // port: src/libsystemd/sd-journal/catalog.c find_id
-    // port: src/libsystemd/sd-journal/catalog.c catalog_file_lookup
+    // port: src/libsystemd/sd-journal/catalog.c find_id tested=catalog_differential
+    // port: src/libsystemd/sd-journal/catalog.c catalog_file_lookup tested=catalog_differential
     pub fn lookup(&self, id: &[u8; 16], language: &[u8]) -> Result<&'a [u8], i32> {
         let mut offset = None;
         if !language.is_empty() && language.len() < LANGUAGE_MAX {

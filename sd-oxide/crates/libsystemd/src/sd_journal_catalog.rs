@@ -68,7 +68,7 @@ fn message_language() -> Vec<u8> {
 /// up in the current locale, and return the entry's text without its
 /// terminating NUL. The errno values are upstream's: the open/read error,
 /// `-EINVAL`/`-EBADMSG` for a malformed file, `-ENOENT` for a miss.
-// port: src/libsystemd/sd-journal/catalog.c catalog_get
+// port: src/libsystemd/sd-journal/catalog.c catalog_get tested=catalog_differential
 fn get_for_id(id: &[u8; 16]) -> Result<Vec<u8>, i32> {
     let bytes = std::fs::read(CATALOG_DATABASE).map_err(|e| io_errno(&e))?;
     let catalog = Catalog::open(&bytes)?;
@@ -79,7 +79,7 @@ fn get_for_id(id: &[u8; 16]) -> Result<Vec<u8>, i32> {
 
 shim! {
     /// `int sd_journal_get_catalog_for_message_id(sd_id128_t id, char **ret)`
-    // port: src/libsystemd/sd-journal/sd-journal.c sd_journal_get_catalog_for_message_id
+    // port: src/libsystemd/sd-journal/sd-journal.c sd_journal_get_catalog_for_message_id tested=catalog_differential
     fn sd_journal_get_catalog_for_message_id<'a>(id: Id128, ret: OutStr<'a>) -> c_int {
         // `id` is [u8; 16]; `ret` is Option<OutCStr<'a>>.
         let Some(mut out) = ret else {
