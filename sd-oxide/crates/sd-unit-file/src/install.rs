@@ -787,7 +787,6 @@ impl<'a> Context<'a> {
                 }
             }
             let name = info.name.clone();
-            let target = info.symlink_target.clone();
             // A linked unit file keeps its name whatever the target is called.
             match self.follow(i, flags, linked) {
                 Err(EXDEV) => {}
@@ -796,10 +795,13 @@ impl<'a> Context<'a> {
                     continue;
                 }
             }
-            let Some(target) = target else {
+            // Not followed, since the target has another name: go on with
+            // an entry for that. A target that was followed and turned out
+            // to be a symlink that may not lead where it does left nothing
+            // to go on with.
+            let Some(target) = self.infos.get(i).and_then(|info| info.symlink_target.clone()) else {
                 return Err(EXDEV);
             };
-            // The target has another name: go on with an entry for that.
             let (s, l) = path::extract_filename(&target)?;
             let target_name = target.get(s..s + l).unwrap_or_default();
             let instance = install_rules::instance_of(&name);
