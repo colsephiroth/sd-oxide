@@ -20,11 +20,13 @@
 //! - `SD_INSTALL_KEEP=1`: keep the trees.
 //!
 //! `matches_upstream_on_changes` makes each tree twice and runs a few
-//! random `mask`, `unmask` and `link` operations, v263's `systemctl` on
-//! one copy and `install::mask()` and the others on the other. After each
-//! one the lines `systemctl` logged, whether it failed, and every file,
-//! directory and symlink of the two trees, with its mode, must be the same.
-//! The lines are
+//! random `mask`, `unmask`, `link` and `disable` operations, v263's
+//! `systemctl` on one copy and `install::mask()` and the others on the
+//! other. After each
+//! one the lines with which `systemctl` reports a change or a failure,
+//! whether it failed, and every file, directory and symlink of the two
+//! trees, with its mode, must be the same. Other lines it logs (warnings
+//! about what a unit file holds) are counted and not compared. The lines are
 //! compared as a set: the order of removals is the order in which the
 //! file system lists a directory. `changes_under_other_umasks` runs that
 //! test again with umasks other than the one it was started with.
@@ -94,6 +96,8 @@ struct World {
     /// What `--root=` and our port are given for it.
     given: PathBuf,
     scope: Scope,
+    /// Lines of `systemctl` that were not compared.
+    other_lines: std::sync::atomic::AtomicUsize,
 }
 
 const SYSTEM_DIRS: &[&str] = &[
@@ -125,7 +129,7 @@ const GLOBAL_DIRS: &[&str] = &[
 impl World {
     fn new(root: PathBuf, scope: Scope) -> World {
         std::fs::create_dir_all(&root).unwrap();
-        World { given: root.clone(), root, scope }
+        World { given: root.clone(), root, scope, other_lines: Default::default() }
     }
 
     /// The same tree, and `--root=` names it by another path in every
@@ -144,12 +148,35 @@ impl World {
         self
     }
 
+    /// The names in the unit directories, files and symlinks alike.
+    fn present(&self) -> Vec<String> {
+        let mut names = std::collections::BTreeSet::new();
+        for dir in self.dirs() {
+            for entry in std::fs::read_dir(self.at(dir)).into_iter().flatten().filter_map(Result::ok) {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if NAMES.contains(&name.as_str()) {
+                    names.insert(name);
+                }
+            }
+        }
+        names.into_iter().collect()
+    }
+
+    /// This machine as it is.
+    fn host(scope: Scope) -> World {
+        World { root: PathBuf::new(), given: PathBuf::new(), scope, other_lines: Default::default() }
+    }
+
     fn dirs(&self) -> &'static [&'static str] {
         if self.scope == Scope::System {
             SYSTEM_DIRS
         } else {
             GLOBAL_DIRS
         }
+    }
+
+    fn at(&self, path: &str) -> PathBuf {
+        self.root.join(path.trim_start_matches('/'))
     }
 
     /// Where `path` is below the root directory, with the directories above
@@ -414,7 +441,7 @@ fn gen_world(rng: &mut Rng, world: &World, absolute: bool) {
     for _ in 0..4 + rng.below(36) {
         let dir = rng.pick(dirs);
         let name = rng.pick(NAMES);
-        match rng.below(27) {
+        match rng.below(30) {
             // A unit file, most often where the vendor puts it.
             0..=6 => {
                 let dir = if rng.below(2) == 0 { vendor } else { dir };
@@ -488,6 +515,30 @@ fn gen_world(rng: &mut Rng, world: &World, absolute: bool) {
                 let place = if rng.below(4) == 0 { dir } else { vendor };
                 let entry = if rng.below(4) == 0 { rng.pick(NAMES) } else { name };
                 world.symlink(&format!("{place}/{holder}/{entry}"), &format!("../{name}"));
+            }
+            // A unit the vendor enabled, and what may stand above the
+            // vendor's symlink: in the directory that comes first below
+            // /usr, or where the administrator's mask of it would go.
+            26..=28 => {
+                let suffix = rng.pick(DEP_SUFFIXES);
+                let target = rng.pick(&["d.target", "multi-user.target"]);
+                let key = match suffix {
+                    ".wants" => "WantedBy",
+                    ".requires" => "RequiredBy",
+                    _ => "UpheldBy",
+                };
+                let (local, etc) = (dirs[5], dirs[0]);
+                world.write(&format!("{vendor}/{name}"), &format!("[Install]\n{key}={target}\n"));
+                world.symlink(&format!("{vendor}/{target}{suffix}/{name}"), &format!("../{name}"));
+                match rng.below(8) {
+                    0 => world.symlink(&format!("{local}/{target}{suffix}/{name}"), "/dev/null"),
+                    1 => world.write(&format!("{local}/{target}{suffix}/{name}"), ""),
+                    2 => world.write(&format!("{local}/{target}{suffix}/{name}"), "x"),
+                    3 => world.write(&format!("{etc}/{target}{suffix}/{name}"), "x"),
+                    4 => world.write(&format!("{etc}/{target}{suffix}/{name}/file"), "x"),
+                    5 => world.symlink(&format!("{etc}/{target}{suffix}/{name}"), "/dev/null"),
+                    _ => {}
+                }
             }
             // Things in the way.
             24 => world.write(&format!("{dir}/{name}/file"), "x"),
@@ -726,7 +777,7 @@ fn matches_upstream_on_this_machine() {
     }
     let mut total = Tally::default();
     for scope in [Scope::System, Scope::Global] {
-        let world = World { root: PathBuf::new(), given: PathBuf::new(), scope };
+        let world = World::host(scope);
         for name in host_names(world.dirs()) {
             let theirs = world.upstream(&systemctl, &name);
             let ours = world.ours(&name);
@@ -789,6 +840,18 @@ fn snapshot(dir: &Path, rel: &str, out: &mut Vec<String>) {
     out.sort();
 }
 
+/// What `systemctl` says when nothing was done for units without an
+/// `[Install]` section, and the word the comparison puts in its place.
+const NOTICE_TEXT: &str = "The unit files have no installation config (WantedBy=, RequiredBy=, UpheldBy=,\n\
+Also=, or Alias= settings in the [Install] section, and DefaultInstance= for\n\
+template units). This means they are not meant to be enabled or disabled using systemctl.\n \n\
+Possible reasons for having these kinds of units are:\n\
+\u{2022} A unit may be statically enabled by being symlinked from another unit's\n  .wants/, .requires/, or .upholds/ directory.\n\
+\u{2022} A unit's purpose may be to act as a helper for some other unit which has\n  a requirement dependency on it.\n\
+\u{2022} A unit may be started when needed via activation (socket, path, timer,\n  D-Bus, udev, scripted systemctl call, ...).\n\
+\u{2022} In case of template units, the unit is meant to be enabled with some\n  instance name specified.\n";
+const NOTICE: &str = "(the notice about units without installation config)";
+
 #[derive(Clone, Debug)]
 struct Operation {
     verb: &'static str,
@@ -817,7 +880,7 @@ fn long_name() -> String {
 }
 
 fn gen_operation(rng: &mut Rng, world: &World) -> Operation {
-    let verb = rng.pick(&["mask", "mask", "unmask", "unmask", "link"]);
+    let verb = rng.pick(&["mask", "unmask", "unmask", "link", "disable", "disable", "disable"]);
     let mut names = Vec::new();
     for _ in 0..1 + rng.below(3) {
         names.push(if verb == "link" {
@@ -829,6 +892,14 @@ fn gen_operation(rng: &mut Rng, world: &World) -> Operation {
                 2 => format!("{}{}/sub/x.service", world.root.display(), world.dirs()[0]),
                 3 => format!("{}{}/y.service", world.root.display(), world.dirs()[0]),
                 _ => rng.pick(LINKABLE).to_string(),
+            }
+        } else if verb == "disable" && rng.below(4) != 0 {
+            // Mostly units that are there.
+            let present = world.present();
+            if present.is_empty() {
+                rng.pick(NAMES).to_string()
+            } else {
+                present[rng.below(present.len())].clone()
             }
         } else if rng.below(24) == 0 {
             long_name()
@@ -875,7 +946,18 @@ impl World {
             cmd.arg("--force");
         }
         let out = cmd.arg(op.verb).arg("--").args(&op.names).output().expect("systemctl does not run");
-        let mut lines: Vec<String> = String::from_utf8_lossy(&out.stderr).lines().map(|l| self.neutral(l)).collect();
+        let stderr = String::from_utf8_lossy(&out.stderr).replace(NOTICE_TEXT, &format!("{NOTICE}\n"));
+        // What `install_changes_dump()` and the notice say is compared.
+        // The warnings of the parser and of the lookup about the unit
+        // files themselves, which `systemctl` logs in between, are not.
+        let failed = format!("Failed to {} unit", op.verb);
+        let ours = |l: &&str| {
+            ["Created symlink '", "Removed '", "Masked dependency '", "Unmasked dependency '", "Unit ", failed.as_str(), NOTICE]
+                .iter()
+                .any(|p| l.starts_with(p))
+        };
+        let mut lines: Vec<String> = stderr.lines().filter(ours).map(|l| self.neutral(l)).collect();
+        self.other_lines.fetch_add(stderr.lines().count() - lines.len(), std::sync::atomic::Ordering::Relaxed);
         lines.sort();
         (lines, out.status.success())
     }
@@ -891,10 +973,12 @@ impl World {
         };
         let names: Vec<Vec<u8>> = op.names.iter().map(|n| n.clone().into_bytes()).collect();
         let mut changes: Vec<Change> = Vec::new();
+        let mut notice = false;
         let result = match op.verb {
             "mask" => install::mask(&paths, flags, &names, &mut changes),
             "unmask" => install::unmask(&paths, flags, &names, &mut changes),
             "link" => install::link(&paths, flags, &names, &mut changes),
+            "disable" => install::disable(&paths, flags, &names, &getenv, &mut changes).map(|info| notice = !info),
             other => panic!("unknown verb {other}"),
         };
         if mutation == Some("silent") {
@@ -902,6 +986,9 @@ impl World {
         }
         let (lines, result) = install::changes_dump(result, op.verb, &changes, false);
         let mut lines: Vec<String> = lines.iter().map(|l| self.neutral(l)).collect();
+        if notice && result.is_ok() && mutation != Some("no-notice") {
+            lines.push(NOTICE.to_owned());
+        }
         lines.sort();
         (lines, result.is_ok())
     }
@@ -913,6 +1000,8 @@ struct Changes {
     /// Per verb: how often upstream succeeded and failed.
     outcomes: BTreeMap<String, usize>,
     lines: usize,
+    /// Lines `systemctl` logged that are not about changes.
+    other_lines: usize,
     failures: Vec<String>,
 }
 
@@ -959,6 +1048,10 @@ fn compare_changes(systemctl: &OsString, dir: &Path, seed: u64, w: usize, mutati
             continue;
         };
         tally.failures.push(format!("{} step {step} {op:?}: {what}", theirs.root.display()));
+        break;
+    }
+    tally.other_lines = theirs.other_lines.load(std::sync::atomic::Ordering::Relaxed);
+    if !tally.failures.is_empty() {
         return tally;
     }
     if std::env::var_os("SD_INSTALL_KEEP").is_none() {
@@ -976,6 +1069,7 @@ fn run_changes(systemctl: &OsString, dir: &Path, seed: u64, worlds: usize, mutat
         let mut total = total.lock().unwrap();
         total.operations += tally.operations;
         total.lines += tally.lines;
+        total.other_lines += tally.other_lines;
         for (k, v) in tally.outcomes {
             *total.outcomes.entry(k).or_default() += v;
         }
@@ -994,9 +1088,9 @@ fn matches_upstream_on_changes() {
     let seed: u64 = std::env::var("SD_ORACLE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0x1257_a11e);
     let scratch = Scratch::new("chg");
     let total = run_changes(&systemctl, &scratch.dir, seed, cases.div_ceil(5).max(1), None);
-    eprintln!("changes: {:?}, {} lines logged", total.outcomes, total.lines);
+    eprintln!("changes: {:?}, {} lines compared, {} other lines of systemctl not compared", total.outcomes, total.lines, total.other_lines);
     if std::env::var_os("SD_ORACLE_CASES").is_none() {
-        for outcome in ["mask ok", "mask failed", "unmask ok", "link ok", "link failed"] {
+        for outcome in ["mask ok", "mask failed", "unmask ok", "link ok", "link failed", "disable ok", "disable failed"] {
             assert!(total.outcomes.get(outcome).copied().unwrap_or(0) > 0, "no operation with the outcome {outcome:?}");
         }
     }
@@ -1005,7 +1099,7 @@ fn matches_upstream_on_changes() {
 
 /// The verbs that remove symlinks in all directories below the
 /// administrator's.
-const REMOVING_VERBS: &[&str] = &["unmask"];
+const REMOVING_VERBS: &[&str] = &["unmask", "disable"];
 
 /// Directories that the user may not read, search or write to: what is said
 /// and what is removed all the same. Root may do all of it, so this needs
@@ -1064,6 +1158,34 @@ fn directories_without_permission() {
     report("cases", cases, &differences, "systemd 263");
 }
 
+/// Removing the last symlink in a directory below a root directory that
+/// `--root=` names by a symlink or with "..": with the latter the empty
+/// directory stays.
+#[test]
+fn empty_directories_below_a_root_that_is_named_otherwise() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    let scratch = Scratch::new("empty");
+    for (n, stays) in [(0, false), (2, false), (6, true)] {
+        let mut said = Vec::new();
+        for which in ["u", "o"] {
+            let world = World::new(scratch.dir.join(format!("{which}{n}")), Scope::System).named_otherwise(n);
+            world.write("/usr/lib/systemd/system/a.service", "[Install]\nWantedBy=d.target\n");
+            world.symlink("/etc/systemd/system/d.target.wants/a.service", "/usr/lib/systemd/system/a.service");
+            world.assert_contained();
+            let op = Operation { verb: "disable", runtime: false, force: false, names: vec!["a.service".to_owned()] };
+            let result = if which == "u" { world.upstream_change(&systemctl, &op) } else { world.our_change(&op, None) };
+            assert!(result.1 && result.0.len() == 1, "{which} {result:?}");
+            let mut tree = Vec::new();
+            snapshot(&world.root, "", &mut tree);
+            assert_eq!(tree.iter().any(|l| l.contains("d.target.wants")), stays, "{which} below {}", world.given.display());
+            said.push((result, tree));
+        }
+        assert_eq!(said[0], said[1]);
+    }
+}
+
 /// `foo.service -> ..`: masking it does nothing and says nothing, and
 /// succeeds, since upstream takes the failure to find the target's file
 /// name for "it is a mask already" (entry 44 of `docs/upstream-issues.md`).
@@ -1095,6 +1217,36 @@ fn masking_a_symlink_to_the_directory_above() {
     }
 }
 
+/// The tree of `a_link_to_a_link_is_not_another_unit`, with the unit that
+/// is not meant enabled: disabling the link fails and leaves that alone.
+#[test]
+fn disabling_a_link_to_a_link_changes_nothing() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    let scratch = Scratch::new("lnk");
+    let mut said = Vec::new();
+    for which in ["u", "o"] {
+        let world = World::new(scratch.dir.join(which), Scope::System);
+        world.symlink("/etc/systemd/system/l.service", "/opt/x.service");
+        world.symlink("/opt/x.service", "/usr/lib/systemd/system/c.socket");
+        for name in ["x.service", "c.socket"] {
+            world.write(&format!("/usr/lib/systemd/system/{name}"), "[Install]\nWantedBy=d.target\n");
+            world.symlink(&format!("/etc/systemd/system/d.target.wants/{name}"), &format!("/usr/lib/systemd/system/{name}"));
+        }
+        world.assert_contained();
+        let (mut before, mut after) = (Vec::new(), Vec::new());
+        snapshot(&world.root, "", &mut before);
+        let op = Operation { verb: "disable", runtime: false, force: false, names: vec!["l.service".to_owned()] };
+        let result = if which == "u" { world.upstream_change(&systemctl, &op) } else { world.our_change(&op, None) };
+        snapshot(&world.root, "", &mut after);
+        assert_eq!(before, after, "{which}");
+        assert!(!result.1, "{which} {result:?}");
+        said.push(result);
+    }
+    assert_eq!(said[0], said[1]);
+}
+
 /// `matches_upstream_on_changes` once more in processes with another umask,
 /// which `systemctl` and our port then both run with: the directories they
 /// make have one mode whatever it is.
@@ -1116,7 +1268,7 @@ fn changes_under_other_umasks() {
     }
 }
 
-const CHANGE_MUTATIONS: &[&str] = &["flag-runtime", "flag-force", "dry-run", "silent"];
+const CHANGE_MUTATIONS: &[&str] = &["flag-runtime", "flag-force", "dry-run", "silent", "no-notice"];
 
 #[test]
 fn planted_bugs_in_changes_are_noticed() {

@@ -11,13 +11,13 @@
 //! with Verus. It is compared with v263's `systemctl --root=DIR
 //! is-enabled` by `tests/install_differential.rs`.
 //!
-//! After that, what changes the file system: `mask`, `unmask` and `link`,
-//! with the list of changes that `systemctl` prints.
+//! After that, what changes the file system: `mask`, `unmask`, `link` and
+//! `disable`, with the list of changes that `systemctl` prints.
 //!
 //! Not here yet: the user manager's own directories (a root directory
 //! cannot be combined with them, and `is-enabled` asks the running
 //! manager otherwise), the security labels upstream gives what it makes,
-//! and enable, disable, preset and revert.
+//! and enable, preset and revert.
 //!
 //! What differs from upstream: symlinks are removed through the descriptor
 //! of the directory they are in, and without `/proc` that fails with
@@ -213,6 +213,10 @@ struct InstallInfo {
     /// `None` until the unit file was looked at.
     mode: Option<InstallMode>,
     symlink_target: Option<Vec<u8>>,
+    /// Named by another unit's `Also=` only.
+    auxiliary: bool,
+    /// Moved from `will_process` to `have_processed`.
+    processed: bool,
 }
 
 impl InstallInfo {
@@ -331,10 +335,10 @@ impl InstallPaths {
     /// `unit_file_find_dropin_entry()`: the path `unit_file_find_dropin_paths()`
     /// gives for the file `entry` in the `suffix` directories of `unit`.
     // port: src/shared/dropin.c unit_file_find_dropin_entry tested=install_differential
-    fn find_dropin_entry(&self, suffix: &[u8], unit: &[u8], entry: &[u8]) -> Option<Vec<u8>> {
+    fn find_dropin_entry(&self, search_path: &Vec<Vec<u8>>, suffix: &[u8], unit: &[u8], entry: &[u8]) -> Option<Vec<u8>> {
         let root = self.root();
         let follow = ChaseFlags { nofollow: false, nonexistent: false };
-        for dir in resolve::dropin_dirs(&self.lookup.search_path, &vec![unit.to_vec()], suffix) {
+        for dir in resolve::dropin_dirs(search_path, &vec![unit.to_vec()], suffix) {
             let p = join(&dir, entry);
             if chase(&p, root, ChaseFlags { nofollow: true, nonexistent: false }).is_err() {
                 continue;
@@ -362,7 +366,7 @@ impl InstallPaths {
     /// hides it.
     // port: src/shared/install.c dependency_entry_is_used tested=install_differential
     // port: src/shared/install.c dependency_entry_is_symlink tested=install_differential
-    fn dependency_entry_is_used(&self, dir_path: &[u8], name: &[u8]) -> Result<bool, i32> {
+    fn dependency_entry_is_used(&self, search_path: &Vec<Vec<u8>>, dir_path: &[u8], name: &[u8]) -> Result<bool, i32> {
         let path = join(dir_path, name);
         if !dependency_entry_is_symlink(&path, self.root()) {
             return Ok(false);
@@ -375,7 +379,7 @@ impl InstallPaths {
         let (unit, suffix) = dir.split_at(at);
         // A directory such as target.wants/ holds no unit name to look up.
         if resolve::parse(unit).is_some() {
-            let Some(winner) = self.find_dropin_entry(suffix, unit, name) else {
+            let Some(winner) = self.find_dropin_entry(search_path, suffix, unit, name) else {
                 return Ok(false);
             };
             if !(path::equal(&winner, &path) || same_inode(&winner, &path)) {
@@ -469,7 +473,7 @@ impl<'a> Context<'a> {
     /// `install_info_add()`: the entry for a name or for the file name of
     /// a path, made if it is not there.
     // port: src/shared/install.c install_info_add tested=install_differential
-    fn add(&mut self, name: Option<&[u8]>, path: Option<&[u8]>) -> Result<usize, i32> {
+    fn add(&mut self, name: Option<&[u8]>, path: Option<&[u8]>, auxiliary: bool) -> Result<usize, i32> {
         let name = match (name, path) {
             (Some(n), _) => n.to_vec(),
             (None, Some(p)) => {
@@ -482,9 +486,12 @@ impl<'a> Context<'a> {
             return Err(EINVAL);
         }
         if let Some(i) = self.find(&name) {
+            if let Some(info) = self.infos.get_mut(i) {
+                info.auxiliary = info.auxiliary && auxiliary;
+            }
             return Ok(i);
         }
-        self.infos.push(InstallInfo { name, path: path.map(<[u8]>::to_vec), ..InstallInfo::default() });
+        self.infos.push(InstallInfo { name, path: path.map(<[u8]>::to_vec), auxiliary, ..InstallInfo::default() });
         Ok(self.infos.len() - 1)
     }
 
@@ -629,7 +636,7 @@ impl<'a> Context<'a> {
                         };
                         let current = self.infos.get(i).and_then(|info| info.default_instance.clone());
                         let printed = self.name_printf(&name, current.as_deref(), &word)?;
-                        self.add(Some(&printed), None)?;
+                        self.add(Some(&printed), None, true)?;
                         if let Some(info) = self.infos.get_mut(i) {
                             info.also.push(printed);
                         }
@@ -832,7 +839,7 @@ impl<'a> Context<'a> {
                 }
                 _ => target_name.to_vec(),
             };
-            i = self.add(Some(&next), None)?;
+            i = self.add(Some(&next), None, false)?;
             match self.search(i, flags) {
                 Err(ENOENT) => return Err(ENOLINK),
                 other => other?,
@@ -844,7 +851,7 @@ impl<'a> Context<'a> {
     // port: src/shared/install.c install_info_discover partial
     // port: src/shared/install.c install_info_add_auto partial
     fn discover(&mut self, name: &[u8], flags: Search) -> Result<usize, i32> {
-        let i = self.add(Some(name), None)?;
+        let i = self.add(Some(name), None, false)?;
         self.traverse(i, flags)
     }
 
@@ -931,7 +938,7 @@ impl<'a> Context<'a> {
         let mut found_static = false;
         for (name, dir_path) in &symlinks.dependencies {
             // An entry that cannot be looked up is passed over.
-            if !self.paths.dependency_entry_is_used(dir_path, name).unwrap_or(false) {
+            if !self.paths.dependency_entry_is_used(&self.paths.lookup.search_path, dir_path, name).unwrap_or(false) {
                 continue;
             }
             if vendor {
@@ -1434,6 +1441,9 @@ impl InstallPaths {
         changes: &mut Vec<Change>,
     ) -> Result<(), i32> {
         let mut ret = Ok(());
+        // In the order the file system gives, as upstream: with a symlink
+        // to a symlink, which of the two is met first decides whether the
+        // first still resolves, and so whether it goes.
         let (entries, end) = fd.list();
         for (entry, file_type) in entries {
             // By the descriptor and not by `dir`, in whose place there may
@@ -1558,7 +1568,7 @@ pub fn unmask(paths: &InstallPaths, flags: Flags, names: &[Vec<u8>], changes: &m
             let getenv = |_: &str| None;
             let mut ctx = Context { paths, getenv: &getenv, infos: Vec::new() };
             let found = ctx
-                .add(Some(name), None)
+                .add(Some(name), None, false)
                 .and_then(|i| ctx.search(i, Search { load: false, follow_config_symlinks: false, dropin: false }).map(|()| i));
             if let Some(info) = found.ok().and_then(|i| ctx.infos.get(i)) {
                 if let (Some(InstallMode::Masked), Some(path)) = (info.mode, info.path.as_deref()) {
@@ -1656,6 +1666,206 @@ pub fn link(paths: &InstallPaths, flags: Flags, files: &[Vec<u8>], changes: &mut
     ret
 }
 
+// ---------------------------------------------------------------------------
+// disable
+// ---------------------------------------------------------------------------
+
+impl ChangeKind {
+    /// `install_changes_have_modification()` for one change.
+    // port: src/shared/install.h install_changes_have_modification tested=install_differential
+    fn is_modification(self) -> bool {
+        matches!(self, ChangeKind::Symlink | ChangeKind::Unlink | ChangeKind::MaskDependency | ChangeKind::UnmaskDependency)
+    }
+}
+
+/// Whether the entry `name` of a dependency directory stands for the unit
+/// `unit`: its own name, or an instance of it.
+// port: src/shared/install.c dependency_name_matches tested=install_differential
+fn dependency_name_matches(unit: &[u8], name: &[u8]) -> bool {
+    name == unit || name::template_bytes(name).is_ok_and(|t| t == unit)
+}
+
+/// `dependency_symlinks_list()` without following symlinks: the entries
+/// named like units in the dependency directories of the search
+/// directory `path`, sorted.
+// port: src/shared/install.c dependency_symlinks_list partial
+fn dependency_symlinks_list(path: &[u8], root: Option<&[u8]>) -> Result<Vec<Vec<u8>>, i32> {
+    let resolved = match chase(path, root, ChaseFlags { nofollow: false, nonexistent: false }) {
+        Ok(p) => p,
+        Err(e) if matches!(errno(&e), ENOENT | ENOTDIR | EACCES) => return Ok(Vec::new()),
+        Err(e) => return Err(errno(&e)),
+    };
+    let mut out = Vec::new();
+    for (dir, file_type) in list(&resolved) {
+        if path::hidden_or_backup_file(&dir) || install_rules::dependency_dir_suffix(&dir).is_none() || !file_type.is_dir() {
+            continue;
+        }
+        let dir_path = join(path, &dir);
+        for (entry, _) in list(&join(&resolved, &dir)) {
+            // Entries of every type: an empty file is a mask too.
+            if !path::hidden_or_backup_file(&entry) && resolve::parse(&entry).is_some() {
+                out.push(join(&dir_path, &entry));
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+impl<'a> Context<'a> {
+    /// `install_context_mark_for_removal()`: go through the units asked
+    /// about and those their `Also=` names, and mark the names whose
+    /// symlinks are to go.
+    // port: src/shared/install.c install_context_mark_for_removal partial
+    fn mark_for_removal(&mut self, marked: &mut PathSet, changes: &mut Vec<Change>) -> Result<(), i32> {
+        let flags = Search { load: true, follow_config_symlinks: true, dropin: false };
+        while let Some(i) = self.infos.iter().position(|info| !info.processed) {
+            if let Some(info) = self.infos.get_mut(i) {
+                info.processed = true;
+            }
+            let r = self.traverse(i, flags);
+            let Some(info) = self.infos.get(i) else {
+                return Err(EINVAL);
+            };
+            let shown = info.path.as_deref().unwrap_or(&info.name);
+            match r {
+                // The name leads to a dangling symlink: the name goes.
+                Err(ENOLINK) => change(changes, ChangeKind::IsDangling, shown, None),
+                // No unit, but a leftover symlink should still go.
+                Err(ENOENT) => {
+                    if !info.auxiliary {
+                        failure(changes, ENOENT, shown, None);
+                    }
+                }
+                Err(e) => {
+                    failure(changes, e, shown, None);
+                }
+                Ok(_) => match info.mode {
+                    Some(InstallMode::Masked) => {
+                        change(changes, ChangeKind::IsMasked, shown, None);
+                        continue;
+                    }
+                    Some(InstallMode::Regular) => {}
+                    _ => continue,
+                },
+            }
+            marked.mark(&info.name);
+        }
+        Ok(())
+    }
+
+    /// `install_info_mask_dependencies()`: shadow with a symlink to
+    /// `/dev/null` each symlink below `/usr` that enables the unit. What
+    /// the vendor installed cannot be removed for the administrator.
+    // port: src/shared/install.c install_info_mask_dependencies tested=install_differential
+    fn mask_info_dependencies(
+        &self,
+        info: &InstallInfo,
+        vendor_search_path: &Vec<Vec<u8>>,
+        config_path: &[u8],
+        dry_run: bool,
+        changes: &mut Vec<Change>,
+    ) -> Result<(), i32> {
+        let mut vendor_symlinks = Vec::new();
+        for dir in vendor_search_path {
+            vendor_symlinks.extend(dependency_symlinks_list(dir, self.root())?);
+        }
+        let mut ret = Ok(());
+        for vendor_path in &vendor_symlinks {
+            let (start, len) = path::extract_filename(vendor_path)?;
+            let entry = vendor_path.get(start..start + len).unwrap_or_default();
+            if !dependency_name_matches(&info.name, entry) {
+                continue;
+            }
+            let dir_path = path::extract_directory(vendor_path)?;
+            let (start, len) = path::extract_filename(&dir_path)?;
+            let dir = dir_path.get(start..start + len).unwrap_or_default();
+            if !self.dependency_is_enablement(info, dir, entry) {
+                continue;
+            }
+            if !self.paths.dependency_entry_is_used(vendor_search_path, &dir_path, entry)? {
+                continue;
+            }
+            let path = join(&join(config_path, dir), entry);
+            // Something that is no symlink shadows the vendor's already.
+            match fs::symlink_metadata(to_path(&path)) {
+                Ok(m) if m.file_type().is_symlink() => {}
+                Err(e) if errno(&e) == ENOENT => {}
+                _ => continue,
+            }
+            // An existing mask stays, so that disabling twice is quiet.
+            if self.paths.path_is_mask(&path)? {
+                continue;
+            }
+            if !dry_run {
+                let _ = mkdir_parents(&path);
+                if let Err(e) = symlink_atomic(b"/dev/null", &path) {
+                    gather(&mut ret, Err(failure(changes, e, &path, None)));
+                    continue;
+                }
+            }
+            change(changes, ChangeKind::MaskDependency, &path, Some(vendor_path));
+        }
+        ret
+    }
+
+    // port: src/shared/install.c install_context_mask_dependencies tested=install_differential
+    fn mask_dependencies(&self, config_path: &[u8], dry_run: bool, changes: &mut Vec<Change>) -> Result<(), i32> {
+        if self.paths.is_vendor(config_path) {
+            return Ok(());
+        }
+        let vendor: Vec<Vec<u8>> = self.paths.lookup.search_path.iter().filter(|d| self.paths.is_vendor(d)).cloned().collect();
+        if vendor.is_empty() {
+            return Ok(());
+        }
+        let mut ret = Ok(());
+        for info in self.infos.iter().filter(|info| info.processed && info.mode == Some(InstallMode::Regular)) {
+            let r = self.mask_info_dependencies(info, &vendor, config_path, dry_run, changes);
+            gather(&mut ret, r);
+        }
+        ret
+    }
+}
+
+/// `unit_file_disable()`: remove the symlinks that enable these units and
+/// the units their `Also=` names, and mask the ones the vendor installed.
+/// True when something changed or a unit has an `[Install]` section;
+/// `systemctl` explains itself when neither holds.
+// port: src/shared/install.c unit_file_disable partial
+// port: src/shared/install.c do_unit_file_disable tested=install_differential
+pub fn disable(
+    paths: &InstallPaths,
+    flags: Flags,
+    names: &[Vec<u8>],
+    getenv: Getenv,
+    changes: &mut Vec<Change>,
+) -> Result<bool, i32> {
+    let config_path = paths.config_path(flags);
+    let mut ctx = Context { paths, getenv, infos: Vec::new() };
+    let search = Search { load: true, follow_config_symlinks: true, dropin: false };
+    let mut has_install_info = false;
+    for name in names {
+        if resolve::parse(name).is_none() {
+            return Err(failure(changes, EUCLEAN, name, None));
+        }
+        let i = ctx.add(Some(name), None, false);
+        if let Err(e) = i.and_then(|i| ctx.traverse(i, search)) {
+            failure(changes, e, name, None);
+            // A leftover symlink of a unit that is gone is still removed.
+            if e != ENOENT {
+                return Err(e);
+            }
+        }
+        if let Some(info) = i.ok().and_then(|i| ctx.infos.get(i)) {
+            has_install_info = has_install_info || info.has_rules() || info.has_also();
+        }
+    }
+    let mut marked = PathSet::default();
+    ctx.mark_for_removal(&mut marked, changes)?;
+    paths.remove_marked(&mut marked, config_path, flags.dry_run, changes)?;
+    ctx.mask_dependencies(config_path, flags.dry_run, changes)?;
+    Ok(changes.iter().any(|c| c.kind.is_modification()) || has_install_info)
+}
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 mod tests {

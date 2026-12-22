@@ -10804,12 +10804,12 @@ src/shared/install.c	dependency_dir_suffix	4	tested	sd_unit_file::install_rules:
 src/shared/install.c	dependency_entry_is_symlink	13	tested	sd_unit_file::install::InstallPaths::dependency_entry_is_used	install_differential
 src/shared/install.c	dependency_entry_is_used	34	tested	sd_unit_file::install::InstallPaths::dependency_entry_is_used	install_differential
 src/shared/install.c	dependency_is_enablement	43	tested	sd_unit_file::install::Context::dependency_is_enablement	install_differential
-src/shared/install.c	dependency_name_matches	14	not-started
+src/shared/install.c	dependency_name_matches	14	tested	sd_unit_file::install::dependency_name_matches	install_differential
 src/shared/install.c	dependency_provided_below	54	not-started
 src/shared/install.c	dependency_symlink_matches	25	tested	sd_unit_file::install::Context::find_symlinks	install_differential
-src/shared/install.c	dependency_symlinks_list	54	not-started
+src/shared/install.c	dependency_symlinks_list	54	partial	sd_unit_file::install::dependency_symlinks_list
 src/shared/install.c	direct_symlink_matches	20	tested	sd_unit_file::install_rules::direct_symlink	install_differential
-src/shared/install.c	do_unit_file_disable	41	not-started
+src/shared/install.c	do_unit_file_disable	41	tested	sd_unit_file::install::disable	install_differential
 src/shared/install.c	do_unit_file_enable	28	not-started
 src/shared/install.c	execute_preset	43	not-started
 src/shared/install.c	find_symlinks	48	tested	sd_unit_file::install::Context::find_symlinks	install_differential
@@ -10825,8 +10825,8 @@ src/shared/install.c	install_changes_dump	32	tested	sd_unit_file::install::chang
 src/shared/install.c	install_changes_free	1	not-started
 src/shared/install.c	install_context_apply	54	not-started
 src/shared/install.c	install_context_done	5	not-started
-src/shared/install.c	install_context_mark_for_removal	66	not-started
-src/shared/install.c	install_context_mask_dependencies	33	not-started
+src/shared/install.c	install_context_mark_for_removal	66	partial	sd_unit_file::install::Context::mark_for_removal
+src/shared/install.c	install_context_mask_dependencies	33	tested	sd_unit_file::install::Context::mask_dependencies	install_differential
 src/shared/install.c	install_context_unmask_dependencies	63	not-started
 src/shared/install.c	install_info_add	54	tested	sd_unit_file::install::Context::add	install_differential
 src/shared/install.c	install_info_add_auto	15	partial	sd_unit_file::install::Context::discover
@@ -10841,7 +10841,7 @@ src/shared/install.c	install_info_free	4	not-started
 src/shared/install.c	install_info_freep	1	not-started
 src/shared/install.c	install_info_has_also	4	tested	sd_unit_file::install::InstallInfo::has_also	install_differential
 src/shared/install.c	install_info_has_rules	7	tested	sd_unit_file::install::InstallInfo::has_rules	install_differential
-src/shared/install.c	install_info_mask_dependencies	80	not-started
+src/shared/install.c	install_info_mask_dependencies	80	tested	sd_unit_file::install::Context::mask_info_dependencies	install_differential
 src/shared/install.c	install_info_may_process	14	not-started
 src/shared/install.c	install_info_symlink_alias	64	not-started
 src/shared/install.c	install_info_symlink_link	23	not-started
@@ -10876,7 +10876,7 @@ src/shared/install.c	symlink_cache_build	19	not-started
 src/shared/install.c	symlink_cache_done	7	not-started
 src/shared/install.c	underneath_search_path	5	tested	sd_unit_file::install::link	install_differential
 src/shared/install.c	unit_file_add_dependency	55	not-started
-src/shared/install.c	unit_file_disable	20	not-started
+src/shared/install.c	unit_file_disable	20	partial	sd_unit_file::install::disable
 src/shared/install.c	unit_file_enable	20	not-started
 src/shared/install.c	unit_file_exists_full	38	not-started
 src/shared/install.c	unit_file_get_default	20	not-started
@@ -10908,7 +10908,7 @@ src/shared/install.c	unit_file_verify_alias	76	partial	sd_unit_file::install::Co
 src/shared/install.c	vendor_symlinks_done	6	not-started
 src/shared/install.c	vendor_symlinks_find_unit	15	not-started
 src/shared/install.h	INSTALL_CHANGE_TYPE_VALID	3	not-started
-src/shared/install.h	install_changes_have_modification	10	not-started
+src/shared/install.h	install_changes_have_modification	10	tested	sd_unit_file::install::ChangeKind::is_modification	install_differential
 src/shared/install.h	unit_file_exists	3	not-started
 src/shared/io-uring-filter.c	io_uring_bpf_filter_supported	35	not-started
 src/shared/io-uring-filter.c	io_uring_op_from_string	1	not-started

@@ -293,7 +293,7 @@ if [ -n "${SD_ORACLE_UNIT:-}" ] && [ -n "${SD_ORACLE_ANALYZE:-}" ] && [ -n "${SD
 fi
 
 # 3e. The state of unit files against 263's systemctl --root=DIR is-enabled,
-#     on generated trees, and what mask, unmask and link do to such trees.
+#     on generated trees, and what mask, unmask, link and disable do to such trees.
 if [ -n "${SD_ORACLE_SYSTEMCTL:-}" ]; then
     out=$(cargo test --release --quiet --test install_differential matches_upstream_on_generated_trees -- --nocapture 2>&1)
     printf '%s\n' "$out" >>"$log"

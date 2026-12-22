@@ -1028,6 +1028,40 @@ nothing either way. sd-oxide follows the code in all of them; the
   there); 36: the readers' refusal confirmed against 263, the writer's
   limit read in the source. Awaits Cole's review.
 
+## 38. With `--root=`, which symlinks `disable` removes depends on the order of the directory listing
+
+- **Where:** `src/shared/install.c`, `remove_marked_symlinks_fd()` (v263).
+  A removed symlink is remembered by its path without the root
+  (`skip_root(lp->root_dir, p)`, then `mark_symlink_for_removal()`), "to
+  remove any symlinks to it, too". The test for those is
+  `chase(p, lp->root_dir, CHASE_NONEXISTENT, &dest, …)` followed by
+  `set_contains_symlink(remove_symlinks_to, …, dest, dest_name)`, and
+  `chase()` returns `dest` with the root in front.
+- **Input:** a root directory with `/etc/systemd/system/b.service`, a
+  symlink to a unit file named `a.service` elsewhere in the search path,
+  and `/etc/systemd/system/c.service`, a symlink to `b.service`; then
+  `systemctl --root=DIR disable a.service`.
+- **Upstream:** `b.service` goes, because it leads to a file called
+  `a.service`. Whether `c.service` goes depends on which of the two
+  `readdir()` returns first: met before `b.service` is removed it still
+  resolves to `a.service` and is removed; met after, it resolves to
+  `DIR/etc/systemd/system/b.service`, which is not equal to the remembered
+  `/etc/systemd/system/b.service`, and stays. The pass that the removal
+  triggers (`restart`) cannot find it either. Without `--root=` the two
+  paths are equal and `c.service` always goes. (`unmask` calls the same
+  function but remembers no names, only paths, so with a root it removes
+  no further symlinks in either order.)
+- **Expected:** the same result in both orders and with or without a root:
+  compare the path below the root on both sides.
+- **Status:** seen in `install_differential` (one tree in 4,000 operations
+  of the default seed, when our port listed the directory sorted and
+  upstream did not; our port now uses the listing's own order, which is
+  what makes the two agree). No stand-alone reproducer yet, the input above
+  is reconstructed from that tree, and nothing was checked on main.
+  Possibly known and accepted: the function's use of `rp ?: p` suggests
+  the root was thought of. Low impact: a leftover dangling symlink in an
+  image being prepared offline.
+
 ## 44. `systemctl mask` succeeds without masking where the unit is a symlink that ends in `..`
 
 - **Where:** `src/shared/install.c:741-783`,
