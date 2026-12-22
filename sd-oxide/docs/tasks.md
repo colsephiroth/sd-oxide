@@ -3,8 +3,9 @@
 The remaining work is tracked on GitHub, not in this file:
 
 - **The project**, with status, area, size, dependencies and pull requests:
-  <https://github.com/users/colsephiroth/projects/2>. It is private for
-  now; ask Cole for access.
+  <https://github.com/users/colsephiroth/projects/2>. Anyone can view
+  it. Changing it directly takes an invitation from Cole; labels on the issues
+  do most of it without one (below).
 - **The issues**, one for each task, which anyone can read:
   <https://github.com/colsephiroth/systemd/issues>. An issue has the
   description, the upstream code in scope, the oracle to compare with and
@@ -20,7 +21,7 @@ project, without access to the project itself:
 
 | Label | Values |
 |---|---|
-| `status:` | `Ready`, `Blocked`, `In progress`, `In review` |
+| `status:` | `Ready`, `Blocked`, `In progress`, `Waiting for review`, `In review` |
 | `area:` | `Unit files and manager`, `Public library`, `Upstream evidence`, `Tests and tooling`, `Specification and design` |
 | `size:` | `S`, `M`, `L`, `XL` |
 
@@ -40,9 +41,9 @@ gh api -X DELETE repos/colsephiroth/systemd/issues/84/labels/status:Ready
 gh api repos/colsephiroth/systemd/issues/84/labels -f 'labels[]=status:In progress'
 ```
 
-The workflow `sd-oxide board` then sets the field, within a minute or so. If it
-cannot, for example because the issue has two `status:` labels, its run
-fails and says why.
+The workflow `sd-oxide board` then sets the field: within a minute, or later
+while gate runs keep GitHub's runners busy. If it cannot, for example because
+the issue has two `status:` labels, its run fails and says why.
 
 - An issue without a label of a kind keeps what the project has, and
   removing a label changes nothing there. So most issues have no such
@@ -78,7 +79,11 @@ assignee.
 
 ## Keeping it true
 
-- Pull request ready for review: **In review**.
+- Pull request taken out of draft: its author sets **Waiting for review**.
+- Review started: the reviewer sets **In review**, so that two people do not
+  review the same one.
+- Changes asked for: whoever asked sets it back to **In progress**. The
+  author sets **Waiting for review** again when they are done.
 - Merged, and the task is finished: close the issue. The project then sets
   it to **Done** by itself. The merge does not close it (`Task:` is not a
   closing keyword).

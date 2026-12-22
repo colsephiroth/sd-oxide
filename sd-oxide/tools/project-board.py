@@ -12,8 +12,8 @@ so runs that overlap end with the newest label on the board.
 It never clears a field: without a label for a field the board keeps its value.
 
 Everything in the event was written by other people. The label is only
-compared with the names of the options, and printed quoted. The log is public
-and the board is not: print no value the board had.
+compared with the names of the options, and printed quoted. The log is public,
+and the board may not always be: print no value the board had.
 
 Environment: GITHUB_EVENT_PATH and GITHUB_REPOSITORY, as GitHub Actions sets
 them, and PROJECT_TOKEN, a classic token with the scope "project".

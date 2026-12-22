@@ -138,6 +138,8 @@ there is no long-running work branch.
   assignee, assign it, set it to In progress (label `status:In progress`, in
   place of the `status:` label it has), and name the issue in the
   pull request (`Task: #NUMBER`). Do not keep a list of tasks in a file.
+- When its pull request leaves draft, set the task to Waiting for review; a
+  reviewer who starts sets it to In review.
 - When the work merges, update the issue, since the merge does not close
   it: close it (the project then sets it to Done), or narrow it to what is
   left and correct its size. Open issues for follow-up tasks the work
