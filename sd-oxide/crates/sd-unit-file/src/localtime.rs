@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
+// Derived from time/tzset.c and time/tzfile.c of the GNU C Library:
+// Copyright (C) 1991-2024 Free Software Foundation, Inc.
 //! The C library's time zone state of one process: which zone `tzset()`
 //! loaded, and what `localtime_r()` and `mktime()` remember between
 //! calls.

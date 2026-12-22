@@ -1,4 +1,11 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
+// Derived from time/tzfile.c, time/tzset.c and time/offtime.c of the GNU C
+// Library:
+// Copyright (C) 1991-2024 Free Software Foundation, Inc.
+// and from its time/mktime.c:
+// Copyright (C) 1993-2024 Free Software Foundation, Inc.
+// and time/timegm.c:
+// Copyright (C) 1994-2024 Free Software Foundation, Inc.
 //! Local time as glibc 2.39 computes it: the reader for time zone files,
 //! the rules of a POSIX `TZ` string, `localtime_r()`, `gmtime_r()`,
 //! `mktime()` and `timegm()`.
