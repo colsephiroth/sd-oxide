@@ -173,7 +173,7 @@ fi
 if [ -n "${SD_ORACLE_SYSTEMCTL:-}" ]; then
     out=$(cargo test --release --quiet --test install_differential matches_upstream_on_generated_trees -- --nocapture 2>&1)
     printf '%s\n' "$out" >>"$log"
-    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) unit file states, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
     if [ -n "$counts" ]; then
         record install-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} systemctl" "$counts"
     else

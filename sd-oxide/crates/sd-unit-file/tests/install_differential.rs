@@ -17,6 +17,10 @@
 //! - `SD_ORACLE_SKIP=1`: skip.
 //! - `SD_INSTALL_KEEP=1`: keep the trees.
 //!
+//! Everything a tree holds is made below its root directory by
+//! `World::place()`, which makes no file through a symlink: the kernel
+//! would follow an absolute one to this machine's own directories.
+//!
 //! `planted_bugs_are_noticed` changes our answer in one way at a time and
 //! fails unless each change shows up as a difference.
 #![forbid(unsafe_code)]
@@ -113,29 +117,51 @@ impl World {
         }
     }
 
-    fn at(&self, path: &str) -> PathBuf {
-        self.root.join(path.trim_start_matches('/'))
+    /// Where `path` is below the root directory, with the directories above
+    /// it made. `None` when something is there already, or when one of the
+    /// directories is a file or a symlink. The kernel knows nothing of the
+    /// root directory: through a symlink such as `d.target.wants ->
+    /// /usr/lib/systemd/system/d.target.wants` it would write to this
+    /// machine's own unit files.
+    fn place(&self, path: &str) -> Option<PathBuf> {
+        assert!(self.root.is_absolute() && self.root != Path::new("/"), "no root directory to write {path} to");
+        let parts: Vec<&str> = path.split('/').filter(|c| !c.is_empty()).collect();
+        assert!(!parts.iter().any(|c| *c == ".." || *c == "."), "{path} may be outside of the root directory");
+        let (last, dirs) = parts.split_last().unwrap();
+        let mut at = self.root.clone();
+        for dir in dirs {
+            at.push(dir);
+            match at.symlink_metadata() {
+                Ok(meta) if meta.is_dir() => {}
+                Ok(_) => return None,
+                Err(_) => std::fs::create_dir(&at).unwrap(),
+            }
+        }
+        at.push(last);
+        at.symlink_metadata().is_err().then_some(at)
     }
 
     /// Write a file unless something is there.
     fn write(&self, path: &str, contents: &str) {
-        let p = self.at(path);
-        if p.symlink_metadata().is_ok() {
-            return;
-        }
-        if std::fs::create_dir_all(p.parent().unwrap()).is_ok() {
-            let _ = std::fs::write(p, contents);
+        if let Some(p) = self.place(path) {
+            std::fs::write(p, contents).unwrap();
         }
     }
 
     fn symlink(&self, path: &str, target: &str) {
-        let p = self.at(path);
-        if p.symlink_metadata().is_ok() {
-            return;
+        if let Some(p) = self.place(path) {
+            std::os::unix::fs::symlink(target, p).unwrap();
         }
-        if std::fs::create_dir_all(p.parent().unwrap()).is_ok() {
-            let _ = std::os::unix::fs::symlink(target, p);
+    }
+
+    /// A symlink to a directory. Unless it may be absolute, it is one that
+    /// stays below the root directory for the kernel too.
+    fn symlink_to_dir(&self, path: &str, target: &str, absolute: bool) {
+        if absolute {
+            return self.symlink(path, target);
         }
+        let above = path.split('/').filter(|c| !c.is_empty()).count() - 1;
+        self.symlink(path, &format!("{}{}", "../".repeat(above), target.trim_start_matches('/')));
     }
 
     /// What v263 says of `name`.
@@ -283,7 +309,28 @@ fn gen_file(rng: &mut Rng) -> String {
     out
 }
 
-fn gen_world(rng: &mut Rng, world: &World) {
+/// A symlink outside of the search path, which a unit may be linked to.
+fn gen_link_in_opt(rng: &mut Rng, world: &World, name: &str) {
+    let other = rng.pick(NAMES);
+    let dirs = world.dirs();
+    let target = match rng.below(9) {
+        0..=2 => format!("{}/{other}", dirs[3]),
+        3 => format!("{}/{name}", dirs[3]),
+        4 => format!("{}/{other}", dirs[0]),
+        5 => format!("/opt/{other}"),
+        6 => {
+            world.write(&format!("/srv/{other}"), &gen_file(rng));
+            format!("/srv/{other}")
+        }
+        7 => (*other).to_owned(),
+        _ => rng.pick(&["/dev/null", "missing.service", name]).to_owned(),
+    };
+    world.symlink(&format!("/opt/{name}"), &target);
+}
+
+/// Fill a tree. `absolute`: symlinks to directories may be absolute, which
+/// is only for trees that nothing is written to afterwards.
+fn gen_world(rng: &mut Rng, world: &World, absolute: bool) {
     let dirs = world.dirs();
     let vendor = dirs[3];
     for _ in 0..4 + rng.below(36) {
@@ -301,7 +348,7 @@ fn gen_world(rng: &mut Rng, world: &World) {
             // Another name for a unit, or a unit file linked in.
             9..=11 => {
                 let other = rng.pick(NAMES);
-                let target = match rng.below(8) {
+                let target = match rng.below(11) {
                     0..=2 => (*other).to_owned(),
                     3 => format!("{vendor}/{other}"),
                     4 => format!("../../../{}/{other}", vendor.trim_start_matches('/')),
@@ -312,6 +359,15 @@ fn gen_world(rng: &mut Rng, world: &World) {
                     6 => {
                         world.write(&format!("/opt/{name}"), &gen_file(rng));
                         format!("/opt/{name}")
+                    }
+                    // A symlink that leads to another one.
+                    7..=9 => {
+                        let there = if rng.below(2) == 0 { name } else { other };
+                        gen_link_in_opt(rng, world, there);
+                        if rng.below(2) == 0 {
+                            world.write(&format!("{vendor}/{there}"), &gen_file(rng));
+                        }
+                        format!("/opt/{there}")
                     }
                     _ => rng.pick(&["/opt/missing.service", "missing.service", "sub/a.service", name, "/"]).to_string(),
                 };
@@ -327,7 +383,10 @@ fn gen_world(rng: &mut Rng, world: &World) {
                     6 => world.symlink(&path, "/dev/null"),
                     7 => world.write(&path, if rng.below(2) == 0 { "" } else { "[Unit]\n" }),
                     8 => world.symlink(&path, "/opt/missing"),
-                    _ => world.symlink(&format!("{dir}/{holder}"), &format!("{vendor}/{holder}")),
+                    _ => {
+                        let absolute = absolute && rng.below(2) == 0;
+                        world.symlink_to_dir(&format!("{dir}/{holder}"), &format!("{vendor}/{holder}"), absolute);
+                    }
                 }
             }
             // Drop-ins.
@@ -429,7 +488,7 @@ fn run(systemctl: &OsString, dir: &Path, seed: u64, worlds: usize, mutation: Opt
         let mut rng = Rng(seed ^ (w as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let scope = if w % 2 == 0 { Scope::System } else { Scope::Global };
         let world = World::new(dir.join(format!("w{w}")), scope);
-        gen_world(&mut rng, &world);
+        gen_world(&mut rng, &world, true);
         let tally = compare(systemctl, &world, mutation);
         if tally.failures.is_empty() && std::env::var_os("SD_INSTALL_KEEP").is_none() {
             let _ = std::fs::remove_dir_all(&world.root);
@@ -471,7 +530,24 @@ fn matches_upstream_on_generated_trees() {
         assert!(total.answers.keys().any(|k| k.starts_with("error: ")), "no name that upstream fails on");
     }
     assert!(!total.answers.keys().any(|k| k.starts_with("unexpected: ")), "systemctl said something else: {:?}", total.answers);
-    report("unit file states", total.names, &total.failures, "systemd 263");
+    report("cases", total.names, &total.failures, "systemd 263");
+}
+
+/// A unit file linked in from `/opt` that is a symlink to a unit of another
+/// name: neither that unit nor the one the link in `/opt` is named after.
+#[test]
+fn a_link_to_a_link_is_not_another_unit() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    let scratch = Scratch::new("opt");
+    let world = World::new(scratch.dir.join("w"), Scope::System);
+    world.symlink("/etc/systemd/system/l.service", "/opt/x.service");
+    world.symlink("/opt/x.service", "/usr/lib/systemd/system/c.socket");
+    world.write("/usr/lib/systemd/system/x.service", "[Install]\nWantedBy=d.target\n");
+    world.write("/usr/lib/systemd/system/c.socket", "[Install]\nWantedBy=d.target\n");
+    let expected = "error: Invalid cross-device link";
+    assert_eq!((world.upstream(&systemctl, "l.service"), world.ours("l.service")), (expected.to_owned(), expected.to_owned()));
 }
 
 /// The names of this machine's own unit files, for both scopes.
@@ -524,8 +600,7 @@ fn matches_upstream_on_this_machine() {
         }
     }
     eprintln!("this machine's unit file states: {:?}", total.answers);
-    eprintln!("compared {} unit files of this machine, {} differences", total.names, total.failures.len());
-    assert!(total.failures.is_empty(), "{:#?}", total.failures);
+    report("cases", total.names, &total.failures, "systemd 263");
 }
 
 #[test]
