@@ -91,8 +91,13 @@ into `build-gate/` and never uses the distribution's systemd.
 does not touch them; `--help` lists the steps and the variables it reads.
 The first full run took 6 minutes with 10 jobs on a 32-core machine, most
 of it building systemd three times and running upstream's tests twice;
-expect several times that on a laptop or a 4-core CI runner. `--quick`
-with the oracles already built takes under a minute.
+expect several times that on a laptop. `--quick` with the oracles already
+built takes under a minute.
+
+`.github/workflows/sd-oxide-gate.yml` runs the gate, without the `vm` step,
+in the development container on every pull request into `sd-oxide`, on a
+GitHub-hosted runner. It takes 13 to 20 minutes; the table is in the run's
+summary and the logs of every step are its `gate-logs` artifact.
 
 Verus is pinned (see `tools/verus.sh`); use that release.
 
