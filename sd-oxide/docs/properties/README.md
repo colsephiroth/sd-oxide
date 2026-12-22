@@ -59,7 +59,7 @@ when it no longer matches the tables.
 | [bus_wire](bus_wire.md) | 5 | 0 | 0 | 1 | 0 |
 | [byte_order](byte_order.md) | 2 | 0 | 0 | 0 | 0 |
 | [bytes](bytes.md) | 8 | 0 | 1 | 0 | 0 |
-| [cabi](cabi.md) | 4 | 0 | 1 | 0 | 7 |
+| [cabi](cabi.md) | 5 | 0 | 1 | 0 | 7 |
 | [calendar](calendar.md) | 4 | 0 | 4 | 1 | 0 |
 | [cgroup](cgroup.md) | 6 | 0 | 5 | 0 | 0 |
 | [civil](civil.md) | 4 | 0 | 3 | 0 | 0 |
@@ -98,5 +98,5 @@ when it no longer matches the tables.
 | [utf8](utf8.md) | 3 | 0 | 1 | 0 | 0 |
 | [vercmp](vercmp.md) | 1 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 4 | 0 | 5 | 1 | 0 |
-| all | 207 | 0 | 88 | 26 | 17 |
+| all | 208 | 0 | 88 | 26 | 17 |
 <!-- end of index -->

@@ -30,20 +30,20 @@
 //!   `docs/properties/login.md` limits its first property to names that
 //!   are passed in;
 //! - nothing is logged (upstream warns about a file that is not UTF-8);
-//! - upstream writes its results after everything has succeeded.
-//!   `sd_seat_get_sessions()` here writes the user ids and then the
-//!   sessions, so if `malloc()` fails for the second, the first is
-//!   already written and the function returns `-ENOMEM`; the caller owns
-//!   that array then. Nothing else differs when memory runs out;
+//! - when memory runs out upstream returns `-ENOMEM`. So does this where
+//!   the contents of a file are read and where a block for the caller is
+//!   made, and nothing has been written to the caller then. Everything
+//!   between the two (the values, the lists, the paths) is allocated by
+//!   Rust, which ends the process when there is no memory for it;
 //! - how large a file may be depends upstream on what `malloc()` makes of
 //!   an allocation of 64 MiB: `E2BIG` starts here where it does with glibc
 //!   and pages of 4 KiB, a little under 4 KiB above 64 MiB.
 
 use crate::cabi::{
-    array_out, cstr_out, names_out, out_put, ptr_put_null, ret_out, strv_put_null, OptStr, Out, OutArr, OutCStr,
-    OutNames, OutPtr, OutStr, OutStrv,
+    array_out, cbuf_copy, cstr_out, names_out, out_put, ptr_put, ptr_put_null, ret_out, strv_copy, strv_put,
+    strv_put_null, OptStr, Out, OutArr, OutCStr, OutNames, OutPtr, OutStr, OutStrv,
 };
-use crate::login::{self, SeatActive, SeatSessions, EIO, ENODATA, ENOENT};
+use crate::login::{self, SeatActive, SeatSessions, EIO, ENODATA, ENOENT, ENOMEM};
 use crate::shim;
 use core::ffi::{c_int, c_uint, CStr};
 use sd_unit_file::parse::parse_uid;
@@ -67,9 +67,12 @@ type File = Result<Vec<u8>, i32>;
 /// A key of a file: see [`login::lookup`].
 type Value = Result<Option<Vec<u8>>, i32>;
 
+/// The errno value of an error of `std`. One it makes itself has none;
+/// that is only the lack of memory for the contents of a file.
 fn io_errno(e: &std::io::Error) -> i32 {
     match e.raw_os_error() {
         Some(e) if 0 < e && e < 4096 => e,
+        _ if e.kind() == std::io::ErrorKind::OutOfMemory => ENOMEM,
         _ => EIO,
     }
 }
@@ -844,26 +847,32 @@ shim! {
             Ok(n) if c_int::try_from(n).is_ok() => n,
             _ => return errno(EOVERFLOW),
         };
-        // The user ids first: if there is no memory for the list after
-        // them, an array has been written that upstream would not have.
-        if let Some(mut out) = ret_uids {
-            match &found.uids {
-                Some(uids) => {
-                    if let Err(e) = array_out(uids, &mut out) {
-                        return errno(e);
-                    }
-                },
-                None => ptr_put_null(&mut out),
+        // Both blocks are made before anything is written, so a call that
+        // fails has written nothing.
+        let sessions = match found.sessions.filter(|_| ret_sessions.is_some()).map(|l| strv_copy(&l)).transpose() {
+            Ok(sessions) => sessions,
+            Err(e) => return errno(e),
+        };
+        let uids = match found.uids.map(|l| cbuf_copy(&l).ok_or(ENOMEM)).transpose() {
+            Ok(uids) => uids,
+            Err(e) => return errno(e),
+        };
+        if let Some(mut out) = ret_sessions {
+            match sessions {
+                Some(sessions) => strv_put(&mut out, sessions),
+                None => strv_put_null(&mut out),
             }
         }
-        let r = ret_list(Ok(found.sessions), ret_sessions);
-        if r < 0 {
-            return r;
+        if let Some(mut out) = ret_uids {
+            match uids {
+                Some(uids) => ptr_put(&mut out, uids),
+                None => ptr_put_null(&mut out),
+            }
         }
         if let Some(mut out) = ret_n_uids {
             out_put(&mut out, n);
         }
-        r
+        c_int::try_from(n).unwrap_or(c_int::MAX)
     }
 }
 
@@ -927,5 +936,18 @@ shim! {
     /// `int sd_get_uids(uid_t **ret_users)`
     fn sd_get_uids<'a>(ret_users: OutArr<'a, c_uint>) -> c_int {
         ret_array(Login::system().get_uids(), ret_users)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn errors_of_std() {
+        assert_eq!(io_errno(&Error::from_raw_os_error(ENOENT)), ENOENT);
+        assert_eq!(io_errno(&Error::from(ErrorKind::OutOfMemory)), ENOMEM);
+        assert_eq!(io_errno(&Error::from(ErrorKind::InvalidData)), EIO);
     }
 }
