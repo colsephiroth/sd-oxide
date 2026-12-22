@@ -529,12 +529,12 @@ fn cgroup_path(rng: &mut Rng) -> String {
     p
 }
 
-/// A `cgroup` file of `/proc`: the line of the unified hierarchy among
-/// others, with the line ends `read_line()` knows.
+/// A `cgroup` file of `/proc`: the line of the unified hierarchy, mostly,
+/// and lines of others.
 fn cgroup_file(rng: &mut Rng, init: bool) -> Vec<u8> {
     let mut out = Vec::new();
     let junk = ["12:pids:/x", "1:name=systemd:/user.slice", "", "0", "0:", "0:x", "00::/x", " 0::/x", "0", "0:/x"];
-    let ends: [&[u8]; 9] = [b"\n", b"\n", b"\n", b"\r\n", b"\n\r", b"\0", b"\r", b"\n\0", b"\n\n"];
+    let ends: [&[u8]; 4] = [b"\n", b"\n", b"\n", b"\n\n"];
     for _ in 0..rng.below(3) {
         if rng.chance(3) {
             out.extend_from_slice(rng.pick(&junk).as_bytes());

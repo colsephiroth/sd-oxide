@@ -363,6 +363,7 @@ pub(crate) fn startswith_at(path: &[u8], prefix: &[u8]) -> (r: Option<usize>)
 pub(crate) fn startswith_full_at(path: &[u8], prefix: &[u8], leading_slash: bool, refuse_dot_dot: bool) -> (r: Option<usize>)
     ensures
         r matches Some(i) ==> i <= path.len(),
+        r matches Some(i) ==> leading_slash ==> i < path.len() && path[i as int] == b'/',
 {
     let path_abs = !path.is_empty() && path[0] == b'/';
     let prefix_abs = !prefix.is_empty() && prefix[0] == b'/';

@@ -186,8 +186,8 @@ src/basic/cgroup-util.c	cg_path_open	8	not-started
 src/basic/cgroup-util.c	cg_path_runtime_scope	3	tested	sd_unit_file::cgroup::path_is_user_scope	cgroup_differential
 src/basic/cgroup-util.c	cg_pid_get_machine_name	8	tested	libsystemd::sd_login::Login::pid_get_machine_name	login_differential
 src/basic/cgroup-util.c	cg_pid_get_owner_uid	8	tested	libsystemd::login::pid_owner_uid	login_differential
-src/basic/cgroup-util.c	cg_pid_get_path	38	tested	libsystemd::login::pid_path	login_differential
-src/basic/cgroup-util.c	cg_pid_get_path_shifted	18	tested	libsystemd::login::pid_path_shifted	login_differential
+src/basic/cgroup-util.c	cg_pid_get_path	38	partial	libsystemd::login::pid_path,sd_unit_file::context::cgroup_root
+src/basic/cgroup-util.c	cg_pid_get_path_shifted	18	partial	libsystemd::login::pid_path_shifted
 src/basic/cgroup-util.c	cg_pid_get_session	8	tested	libsystemd::login::pid_string	login_differential
 src/basic/cgroup-util.c	cg_pid_get_slice	8	tested	libsystemd::login::pid_string	login_differential
 src/basic/cgroup-util.c	cg_pid_get_unit_full	8	partial	libsystemd::login::pid_string
@@ -585,7 +585,7 @@ src/basic/fiber-ops.c	fiber_ops_timeout	4	not-started
 src/basic/fiber-ops.c	fiber_ops_timeout_unref	4	not-started
 src/basic/fiber-ops.c	fiber_ops_write	5	not-started
 src/basic/fiber-ops.h	fiber_ops_timeout_unrefp	1	not-started
-src/basic/fileio.c	categorize_eol	11	tested	libsystemd::login::read_line	login_differential
+src/basic/fileio.c	categorize_eol	11	not-started
 src/basic/fileio.c	fdopen_independent	19	not-started
 src/basic/fileio.c	fdopen_unlocked	9	not-started
 src/basic/fileio.c	fflush_and_check	8	not-started
@@ -600,7 +600,7 @@ src/basic/fileio.c	open_memstream_unlocked	7	not-started
 src/basic/fileio.c	read_boolean_file_at	10	not-started
 src/basic/fileio.c	read_full_file_full	21	partial	libsystemd::sd_login::Login::read
 src/basic/fileio.c	read_full_stream_full	137	partial	libsystemd::sd_login::Login::read
-src/basic/fileio.c	read_line_full	63	partial	libsystemd::login::read_line,sd_unit_file::lexer::read_line
+src/basic/fileio.c	read_line_full	63	partial	sd_unit_file::lexer::read_line
 src/basic/fileio.c	read_one_line_file_at	11	not-started
 src/basic/fileio.c	read_stripped_line	19	not-started
 src/basic/fileio.c	read_timestamp_file	16	not-started

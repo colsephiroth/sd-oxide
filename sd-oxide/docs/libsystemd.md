@@ -193,9 +193,8 @@ another version answers differently):
   name, through v263's `libsystemd.so.0` and through `sd_login`. Each
   tree also has a `proc` with `cgroup` files for pid 1, `self` and four
   more processes (paths of slices, units, sessions and user managers
-  in and out of order, below the root of pid 1 or not, with every line
-  end `read_line()` knows, ` (deleted)`, and lines of other
-  hierarchies), and links `machines/unit:UNIT`; the 10 functions that
+  in and out of order, below the root of pid 1 or not, with
+  ` (deleted)`, and with lines of other hierarchies), and links `machines/unit:UNIT`; the 10 functions that
   take a pid are asked about those processes, missing ones and invalid
   pids. The library has `/run/systemd` and `/proc` compiled in, so the
   oracle, `tools/oracle/login-oracle.c`, defines `fopen64()`,
@@ -204,7 +203,7 @@ another version answers differently):
   with `EXDEV`. It needs no privileges
   and reads nothing of the host. It uses the public interface only
   (`tools/oracle/build-login-oracle.sh`). Files of about 64 MiB, the
-  most upstream reads, are compared too. Six planted bugs have to be
+  most upstream reads, are compared too. Seven planted bugs have to be
   noticed.
 - `tests/cabi.rs`: the argument types and the functions that make no
   system call, from Rust. `tools/miri.sh` runs it under Miri. Miri cannot
