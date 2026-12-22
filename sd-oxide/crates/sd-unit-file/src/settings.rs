@@ -4020,6 +4020,14 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
     if suffix == "service" {
         l.service_loaded();
     }
+    if suffix == "slice" && l.unit.load_state == LoadState::Loaded && !name::slice_name_is_valid_bytes(&l.unit.name) {
+        // slice_load(): slice_add_parent_slice() cannot name the parent
+        // of such a slice (slice_build_parent_slice(), -EINVAL), and
+        // that ends the loading before slice_verify() gets to say so.
+        l.unit.load_state = LoadState::Error;
+        l.unit.load_error = EINVAL;
+        return Ok(l.unit);
+    }
     l.describe_by_path(suffix);
     if l.unit.load_state == LoadState::Loaded && !validate_on_termination_job_modes(&l.unit) {
         // unit_load() fails with what unit_validate() returns.

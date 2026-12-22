@@ -381,6 +381,18 @@ const INTERFERENCE: &[(&str, &[&str])] = &[
     ("ExtensionImages", &["RefreshOnReload"]),
 ];
 
+/// With "kill" in one of these, `unit_add_oomd_dependencies()` asks which
+/// controllers the host has, and the unit fails to load where that cannot
+/// be told (no control group file system, as in a container). Upstream's
+/// "error" for a unit that assigns one is then the host's doing.
+const HOST_DECIDES_LOAD: &[&str] = &["ManagedOOMSwap", "ManagedOOMMemoryPressure"];
+
+fn assigns(unit: &Unit, keys: &[&str]) -> bool {
+    unit.fragment.iter().chain(&unit.dropins).any(|file| {
+        std::fs::read(file).is_ok_and(|data| lex(&data, Sections::Any).entries.iter().any(|e| keys.contains(&e.key.as_str())))
+    })
+}
+
 /// The properties not to compare for `unit`, by `INTERFERENCE`.
 fn interference(unit: &Unit) -> Vec<&'static str> {
     let mut out = Vec::new();
@@ -622,6 +634,10 @@ fn compare(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>], mutati
                     || matches!(prop.as_str(), "IOSchedulingClass" | "IOSchedulingPriority")
                     || prop.starts_with("Limit"))
             {
+                continue;
+            }
+            if prop == "LoadState" && t == ["error"] && o == ["loaded"] && assigns(&ours, HOST_DECIDES_LOAD) {
+                *tally.states.entry("not loaded for want of control groups, not compared".to_owned()).or_default() += 1;
                 continue;
             }
             tally.properties += 1;
@@ -1264,6 +1280,11 @@ fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
             0 => (format!("g{n}.target"), format!("g{n}.target")),
             10 => (format!("s{n}.slice"), format!("s{n}.slice")),
             // Below a slice that is there, and below one that is not.
+            11 if rng.below(6) == 0 => {
+                // Not the names of slices.
+                let name = pick(rng, &["N-.slice", "-N.slice", "N--c.slice", "N-c-.slice"]).replace('N', &format!("s{n}"));
+                (name.clone(), name)
+            }
             11 => {
                 let parent = if n > 0 && rng.below(2) == 0 { format!("s{}", rng.below(n)) } else { "sys".to_owned() };
                 (format!("{parent}-c{n}.slice"), format!("{parent}-c{n}.slice"))
