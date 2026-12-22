@@ -1004,3 +1004,35 @@ nothing either way. sd-oxide follows the code in all of them; the
 - **Status:** 30 to 35 reproduced on v263, not run on main (same source
   there); 36: the readers' refusal confirmed against 263, the writer's
   limit read in the source. Awaits Cole's review.
+
+## 44. `systemctl mask` succeeds without masking where the unit is a symlink that ends in `..`
+
+- **Where:** `src/shared/install.c:741-783`,
+  `chroot_unit_symlinks_equivalent()`, and `:843`, its caller
+  `create_symlink()` (v263). The function returns an `int`: 1, 0, or a
+  negative `errno` where `path_extract_directory()` or
+  `path_extract_filename()` fails, and `-EINVAL` is what the latter gives
+  for a path that ends in `..`. The caller tests it with
+  `if (chroot_unit_symlinks_equivalent(…))`, so an error counts as "the
+  symlink exists already and leads to the right place".
+- **Input:** a root directory with `/etc/systemd/system/foo.service`, a
+  symlink to `..`; then `systemctl --root=DIR mask foo.service`, with or
+  without `--force`.
+- **Upstream:** exit status 0, no output, and the symlink still leads to
+  `..`: the unit is not masked.
+- **Expected:** what a symlink to any other place that is not the target
+  gets, such as `../x`: `File '…/foo.service' already exists and is a
+  symlink to ../x` and exit status 1, and with `--force` a mask in its
+  place. `systemctl(1)` says of `mask` that it links the unit files to
+  `/dev/null`.
+- **Impact:** small: nobody has such a symlink on purpose. But a command
+  that is used to keep something from starting reports success and has done
+  nothing. `enable`, `link` and the others that make symlinks go through
+  the same function. Testing for `> 0`, or handing the error on, is the fix.
+- **Might be intended?** No.
+- **Known upstream:** not searched yet.
+- **In sd-oxide:** `install.rs` does the same.
+  `masking_a_symlink_to_the_directory_above` in `install_differential`
+  runs both for `..`, `../..`, `missing/..` and, as the control, `../x`.
+- **Status:** confirmed against 263, by hand and in that test. No
+  reproducer script yet, and not checked on main.

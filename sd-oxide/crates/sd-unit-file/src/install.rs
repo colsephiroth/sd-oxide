@@ -1327,13 +1327,13 @@ impl InstallPaths {
 
     /// Whether two targets of the symlink `src` mean the same to the
     /// enablement logic: the same file, or files of one name that are
-    /// both in the search path.
+    /// both in the search path. An error when one of them has no file
+    /// name, as a target that ends in `..`.
     // port: src/shared/install.c chroot_unit_symlinks_equivalent tested=install_differential
-    fn symlinks_equivalent(&self, src: &[u8], target_a: &[u8], target_b: &[u8]) -> bool {
+    fn symlinks_equivalent(&self, src: &[u8], target_a: &[u8], target_b: &[u8]) -> Result<bool, i32> {
         let root = self.root().unwrap_or(b"/");
-        let Ok(dirname) = path::extract_directory(src) else {
-            return false;
-        };
+        let relative = target_a.first() != Some(&b'/') || target_b.first() != Some(&b'/');
+        let dirname = if relative { path::extract_directory(src)? } else { Vec::new() };
         let full = |t: &[u8]| join(if t.first() == Some(&b'/') { root } else { &dirname }, t);
         let (a, b) = (full(target_a), full(target_b));
         let same_inode = || match (fs::metadata(to_path(&a)), fs::metadata(to_path(&b))) {
@@ -1341,10 +1341,12 @@ impl InstallPaths {
             _ => false,
         };
         if path::equal(&a, &b) || same_inode() {
-            return true;
+            return Ok(true);
         }
+        path::extract_filename(&a)?;
+        path::extract_filename(&b)?;
         let inside = |p: &[u8]| self.lookup.search_path.iter().any(|d| path::startswith(p, d).is_some());
-        path::equal_filename(&a, &b) && path::extract_filename(&a).is_ok() && inside(&a) && inside(&b)
+        Ok(path::equal_filename(&a, &b) && inside(&a) && inside(&b))
     }
 
     /// `create_symlink()`: make `new_path` a symlink to `old_path`, unless
@@ -1378,7 +1380,9 @@ impl InstallPaths {
             Err(e) if errno(&e) == EINVAL => return Err(failure(changes, EEXIST, new_path, None)),
             Err(e) => return Err(failure(changes, errno(&e), new_path, None)),
         };
-        if self.symlinks_equivalent(new_path, &dest, old_path) {
+        // Upstream takes an error for "the same" here: a symlink to `..`
+        // stays, and masking the unit does nothing and says nothing.
+        if self.symlinks_equivalent(new_path, &dest, old_path).unwrap_or(true) {
             return Ok(());
         }
         if !force {
