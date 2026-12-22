@@ -7,9 +7,10 @@ It has sd-daemon and sd-id128: the 20 and the 12 functions that
 name, prototype, behaviour and symbol version; and of the 308 functions
 of sd-bus the four that validate a name
 (`sd_bus_interface_name_is_valid()`, `sd_bus_service_name_is_valid()`,
-`sd_bus_member_name_is_valid()`, `sd_bus_object_path_is_valid()`). The
-other 874 symbols (the rest of sd-bus, sd-event, sd-journal, sd-device,
-sd-login, sd-json, sd-varlink, sd-hwdb, sd-path) are not there.
+`sd_bus_member_name_is_valid()`, `sd_bus_object_path_is_valid()`); and
+all 71 functions of sd-login. The other 803 symbols
+(the rest of sd-bus, sd-event, sd-journal, sd-device,
+sd-json, sd-varlink, sd-hwdb, sd-path) are not there.
 
 **The library is partial.** A program that needs any symbol outside
 these does not start with it, and it must not be
@@ -107,6 +108,45 @@ How it is built up:
   `sd_bus_message_read()` and `readv()` (variadic), `read_array()`,
   `read_strv()`, `copy()`, `verify_type()`, and all of building a
   message.
+- `login.rs` (in `verus!`) and `sd_login.rs` are the 71 sd-login
+  functions: the 35 that read the files of logind and machined under
+  `/run/systemd` for a user, session, seat or machine the caller names
+  (`sd_uid_get_state()`, `sd_session_get_*()`, `sd_seat_get_sessions()`,
+  `sd_get_machine_names()` and so on), and the 10 that take a process
+  and read its control group from `/proc/PID/cgroup`
+  (`sd_pid_get_session()`, `sd_pid_get_unit()`, `sd_pid_get_cgroup()`
+  and so on), on the path functions of `sd_unit_file::cgroup`; and the
+  20 that do the same for the process a pidfd names (`sd_pidfd_get_*()`)
+  or the one at the other end of a socket (`sd_peer_get_*()`). A pidfd's
+  process comes from `ioctl(PIDFD_GET_INFO)` or, on kernels before 6.13,
+  from the descriptor's `fdinfo`; a socket's from `SO_PEERPIDFD` or,
+  before 6.5, `SO_PEERCRED`. After the files are read the pidfd is asked
+  again, so that a process id given to another process meanwhile is
+  `ESRCH`. As upstream, the socket functions return the errors of the
+  internal `cg_pid_get_*()` as they are (`ENXIO` for a process without a
+  session) where the others return `ENODATA`. The last six are the
+  monitor: an inotify descriptor on the four directories or on one of
+  them, which C holds as a pointer whose bits are the descriptor's
+  number plus one (the argument types `Handle` and, where it is closed,
+  `OwnedHandle` of `cabi.rs`, which are never dereferenced), and
+  `flush_fd()` to empty it. `login.rs` decides which file is read and
+  what a value or a line amounts to; `sd_login.rs` reads the files and
+  lists the directories, as methods of `Login`, which is told the
+  directories, and at its end exports the 71 functions: `shim!`s that
+  call those methods on `/run/systemd` and `/proc` and hand the result
+  to C, a string or an array as a block from `malloc()` the caller
+  frees, a list as a NULL-terminated array of such strings, `NULL` where
+  upstream returns no list. A call that fails writes nothing. When
+  memory runs out, a block for the caller or the contents of a file that
+  do not fit are `-ENOMEM` as upstream, but a value, a list or a path in
+  between ends the process, because it is allocated by Rust, where
+  upstream returns `-ENOMEM`. A session or a seat is a name or `None`,
+  upstream's `NULL`: the caller's own session (`sd_pid_get_session(0)`)
+  and that session's seat. As upstream, the seat of the caller's session
+  is the value of `SEAT` in the session's file joined to the directory
+  as it is, not checked to be a file name. Verus proves that the file
+  read for a name the caller passes is directly in its directory, and
+  the other properties in `docs/properties/login.md`.
 - `sd_daemon.rs` and `sd_id128.rs` are the exported functions: `shim!`s
   with safe bodies, outside `verus!`, that read the environment and
   files, make the system calls and call the verified code. They are
@@ -178,6 +218,17 @@ another version answers differently):
   five bugs in our answers, three of them rules of the D-Bus
   specification that v263 does not follow, and fails unless the
   comparison notices each.
+- `tests/json_differential.rs`: the JSON text layer
+  (`sd_verified::json`, not yet behind an entry point of the library).
+  Generated values in JSON text, with every kind of escape, number and
+  white space, nesting around the limit of 2048, names that come twice,
+  and one text in five damaged, go through v263's `sd_json_parse()` and
+  back out through `sd_json_variant_format()` with seven sets of flags
+  (`tools/oracle/json-oracle.c`, built like the bus oracle by
+  `tools/oracle/build-json-oracle.sh`), and through ours. Compared are
+  the return value, the line and column where reading stopped, and every
+  byte of the text written. A second test reads each value back from our
+  own text.
 - `tests/bus_message_differential.rs`: messages through v263's
   `bus_message_from_malloc()` and its reading functions (the same
   oracle, command `parse`) and through `bus_message`. Both print the
@@ -207,6 +258,52 @@ another version answers differently):
   results, the values and the order of errors must be the same; tags,
   device links and the three properties that list them are compared
   sorted.
+- `tests/login_differential.rs`: trees laid out like `/run/systemd`
+  (files, empty files, directories and symbolic links under valid,
+  hidden and invalid names; values of the right and the wrong kind in
+  every form an environment file allows; bytes that are not UTF-8, NUL
+  bytes) and every one of the 35 functions asked about users, sessions,
+  seats and machines that have a file, have none, or have an invalid
+  name, through v263's `libsystemd.so.0` and through `sd_login`. Each
+  tree also has a `proc` with `cgroup` files for pid 1, `self` and four
+  more processes (paths of slices, units, sessions and user managers in
+  and out of order, below the root of pid 1 or not, with ` (deleted)`,
+  and with lines of other hierarchies), and links `machines/unit:UNIT`;
+  the 10 functions that take a pid are asked about those processes,
+  missing ones and invalid pids, and the functions for sessions and
+  seats about the caller's own (`NULL`), whose session most trees give a
+  file that names a seat, sometimes one with a slash or `..` in it. The
+  library has `/run/systemd` and `/proc` compiled in, so the oracle,
+  `tools/oracle/login-oracle.c`, defines `fopen64()`, `opendir()`,
+  `open64()`, `openat64()` and `readlinkat()` itself and puts the tree
+  in the place of those prefixes; any other path fails with `EXDEV`. It
+  needs no privileges and reads nothing of the host. It uses the public
+  interface only (`tools/oracle/build-login-oracle.sh`). Files of about
+  64 MiB, the most upstream reads, are compared too. Seven planted bugs
+  have to be noticed. A second test runs the same oracle program with
+  the Rust `libsystemd.so.0` in the place of v263's (`LD_LIBRARY_PATH`)
+  and compares what the two print, so the exported functions are called
+  from C with and without each result pointer, after asking the program,
+  for both libraries, which file the functions are in; the program's
+  `open64()`, `opendir()` and `readlink()` redirect what Rust's standard
+  library opens just as they do upstream's calls. For the pidfd and
+  socket functions the program makes the descriptor itself (of a child
+  that waits, has exited or was reaped, of itself, or one that is no
+  pidfd, not connected or not open) and shows the files of one of the
+  tree's processes for that process. A third test asks these functions
+  again on kernels the program stands in for with its own `getsockopt()`
+  and `ioctl()`: without `SO_PEERPIDFD`, so that `SO_PEERCRED` is asked,
+  without `PIDFD_GET_INFO`, so that the `fdinfo` of the pidfd is read,
+  and with a descriptor that names another process, or one that is gone,
+  after the files were read. Each must give answers, and none where the
+  process changed. Not reached: a process that has no descriptor left
+  for the pidfd of a peer. For the monitor the program makes one for a
+  category, looks at the descriptor (open, close-on-exec, non-blocking,
+  inotify), moves a file into one of the tree's directories and deletes
+  it, then a hundred more, and prints after each step whether the
+  descriptor is readable and what the flush returns. Every function has
+  to succeed at least once in the second test, one call in ten in all,
+  and twenty monitors have to see their file.
 - `tests/cabi.rs`: the argument types and the functions that make no
   system call, from Rust. `tools/miri.sh` runs it under Miri. Miri cannot
   run `sys.rs` (calls into the C library), so the system call wrappers
@@ -273,10 +370,16 @@ hangs. What else was looked at, in all of the crate and what it calls of
   as here: a child forked while another thread is inside `setenv()` waits
   on it in both;
 - the sd-bus functions of `sd_bus.rs` read their argument and nothing
-  else: no environment, no allocation, no lock.
+  else: no environment, no allocation, no lock;
+- the sd-login functions of `sd_login.rs` read files, directories and
+  links with `std::fs` and allocate, where upstream reads them with
+  stdio and allocates too.
 
-So all 32 functions of sd-daemon and sd-id128 are as safe after `fork()` as upstream's with glibc,
-with the one difference in the use of `malloc()` named above.
+So all 32 functions of sd-daemon and sd-id128 are as safe after `fork()`
+as upstream's with glibc, with the one difference in the use of
+`malloc()` named above, and the sd-login functions need what upstream's
+need, a `malloc()` that is usable there. `tests/fork_safety.rs` does not
+call the sd-login functions.
 
 Not covered: `sd_id128_get_machine()` with a machine ID present (the
 test machine has no `/etc/machine-id`, and the function reads no other
