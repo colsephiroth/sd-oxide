@@ -1,23 +1,30 @@
 #!/bin/bash
 # SPDX-License-Identifier: LGPL-2.1-or-later
-# build.sh off|on: builds the integration test image of one variant the way
-# test/integration-tests/README.md says (genkey, tools tree, meson setup,
-# `meson compile mkosi`). "on" starts from a copy of the finished "off" tree
-# with its mkosi caches, so both images have the same distribution packages
-# and differ in systemd's own packages only.
+# build.sh off|on: builds the integration test image of one variant from
+# /work/commit, the way test/integration-tests/README.md says (genkey,
+# tools tree, meson setup, `meson compile mkosi`). Build "off" first: "on"
+# starts from a copy of the finished "off" tree with its mkosi caches, so
+# both images have the same distribution packages and differ in systemd's
+# own packages only.
 set -ex
 . "$(dirname "$0")/common.sh"
+need_variant "${1:-}" "off|on"
 v=$1
 src=$WORK/$v/systemd
-if [ "$v" = on ] && [ ! -d $src ]; then
-    mkdir -p $WORK/on
-    cp -a $WORK/off/systemd $src
+commit=$(cat "$WORK/commit")
+mkdir -p "$WORK/$v"
+: > "$WORK/$v/built"    # names the commit once the build has finished
+if [ "$v" = on ] && [ ! -d "$src" ]; then
+    [ -s "$WORK/off/built" ] || { echo "build off first" >&2; exit 1; }
+    cp -a "$WORK/off/systemd" "$src"
     # The keys, the tools tree, the package cache and the cached base images
     # stay; systemd's packages and the image are built again.
     # meson's build directory cannot be moved, so it is set up again.
-    find $src/build -mindepth 1 -maxdepth 1 ! -name mkosi.cache -exec rm -rf {} +
+    find "${src:?}/build" -mindepth 1 -maxdepth 1 ! -name mkosi.cache -exec rm -rf {} +
 fi
-cd $src
+cd "$src"
+git fetch -q "$REPO" "$commit"
+git checkout -q --detach "$commit"
 opt=
 [ "$v" = on ] && opt=' -Dsd-oxide=true'
 cat > mkosi/mkosi.local.conf <<CONF
@@ -48,4 +55,14 @@ $LOW mkosi -f box -- true
 [ -d build/meson-private ] || $LOW mkosi box -- meson setup --buildtype=debugoptimized -Dbpf-framework=disabled build
 $LOW mkosi box -- meson compile -C build mkosi
 ls -la build/mkosi.output
-echo BUILD-$v-DONE
+
+# Is it the variant it claims to be? The Rust objects carry the paths of
+# their sources; a build without the option has none.
+pkg=$(ls -t build/mkosi.output/systemd-libs-*.pkg.tar | head -n 1)
+n=$(tar -xOf "$pkg" --wildcards 'usr/lib/libsystemd.so.0.*' | grep -ac 'sd-oxide' || true)
+if { [ "$v" = on ] && [ "$n" -eq 0 ]; } || { [ "$v" = off ] && [ "$n" -ne 0 ]; }; then
+    echo "$pkg is not the $v variant" >&2
+    exit 1
+fi
+echo "$commit" > "$WORK/$v/built"
+echo "BUILD-$v-DONE"

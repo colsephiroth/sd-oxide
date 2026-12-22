@@ -37,7 +37,8 @@ spec:
   containers:
   - name: arch
     image: docker.io/library/archlinux:latest
-    command: ["sleep", "infinity"]
+    # bash rather than sleep: PID 1 has to reap what detached runs leave.
+    command: ["bash", "-c", "trap 'exit 0' TERM; while :; do sleep 3600 & wait $!; done"]
     securityContext:
       privileged: true
     resources:

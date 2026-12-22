@@ -34,3 +34,15 @@ tree:
     ninja -C build systemd-escape systemd-analyze systemctl
     sd-oxide/tools/oracle/build-extract-word-oracle.sh build
     sd-oxide/tools/oracle/build-unit-oracle.sh build
+
+## In a virtual machine
+
+Two manual tests boot a whole system. Neither is part of CI or of the gate.
+
+- `tools/vm-test/`: a systemd built with `-Dsd-oxide=true` as PID 1 of a
+  QEMU guest without KVM, about 110 commands, compared with a saved
+  outcome. See "Booting it" in [`swapping.md`](swapping.md).
+- [`tools/vm-test/mkosi/`](../tools/vm-test/mkosi/README.md): upstream's own
+  integration tests (`test/integration-tests`), each in a KVM guest, on an
+  image built with the option and on one without, and a comparison of the
+  two. It needs a privileged pod and many hours for the whole suite.
