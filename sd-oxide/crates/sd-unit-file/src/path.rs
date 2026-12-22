@@ -5,10 +5,11 @@
 //! The functions inside `verus!` are checked by Verus not to panic: every
 //! index is in bounds, no arithmetic overflows and every loop ends. That
 //! proof is why indexing is allowed here.
-#![allow(clippy::indexing_slicing, clippy::byte_char_slices)]
+#![allow(clippy::indexing_slicing, clippy::byte_char_slices, clippy::len_zero)]
 
-use sd_verified::bytes::{push_range, range_eq};
+use sd_verified::bytes::{bytes_eq, push_range, range_eq, tail_eq};
 use vstd::prelude::*;
+use vstd::slice::slice_subrange;
 
 
 verus! {
@@ -198,9 +199,15 @@ pub(crate) fn is_valid(p: &[u8]) -> bool
     is_valid_full(p, true)
 }
 
+/// `path_is_safe()`: a valid path without a `..` component.
+// port: src/basic/path-util.h path_is_safe tested=cgroup_differential
+pub(crate) fn is_safe(p: &[u8]) -> bool
+{
+    is_valid_full(p, false)
+}
+
 /// `path_is_normalized()`.
 // port: src/basic/path-util.c path_is_normalized tested=escape_differential
-// port: src/basic/path-util.h path_is_safe tested=escape_differential
 pub(crate) fn is_normalized(p: &[u8]) -> bool
 {
     let n = p.len();
@@ -235,8 +242,19 @@ pub(crate) fn is_normalized(p: &[u8]) -> bool
 /// component. Both must be absolute or both relative. The rest is empty
 /// when the two are equivalent.
 // port: src/basic/path-util.h path_startswith tested=resolve_differential
-// port: src/basic/path-util.c path_startswith_full partial
 pub(crate) fn startswith_at(path: &[u8], prefix: &[u8]) -> (r: Option<usize>)
+    ensures
+        r matches Some(i) ==> i <= path.len(),
+{
+    startswith_full_at(path, prefix, false, false)
+}
+
+/// `path_startswith_full()`. `leading_slash` is
+/// `PATH_STARTSWITH_RETURN_LEADING_SLASH`: the rest starts at the slash in
+/// front of it, and there has to be one. `refuse_dot_dot` is
+/// `PATH_STARTSWITH_REFUSE_DOT_DOT`.
+// port: src/basic/path-util.c path_startswith_full tested=cgroup_differential
+pub(crate) fn startswith_full_at(path: &[u8], prefix: &[u8], leading_slash: bool, refuse_dot_dot: bool) -> (r: Option<usize>)
     ensures
         r matches Some(i) ==> i <= path.len(),
 {
@@ -253,14 +271,23 @@ pub(crate) fn startswith_at(path: &[u8], prefix: &[u8]) -> (r: Option<usize>)
             qp <= prefix.len(),
         decreases path.len() - pp,
     {
-        let m = find_first_component(path, pp, true);
-        let n = find_first_component(prefix, qp, true);
+        let m = find_first_component(path, pp, !refuse_dot_dot);
+        let n = find_first_component(prefix, qp, !refuse_dot_dot);
         match n {
             Component::Invalid => return None,
-            Component::End { .. } => match m {
-                Component::Invalid => return None,
-                Component::Found { start, .. } => return Some(start),
-                Component::End { next } => return Some(next),
+            Component::End { .. } => {
+                let at = match m {
+                    Component::Invalid => return None,
+                    Component::Found { start, .. } => start,
+                    Component::End { next } => next,
+                };
+                if !leading_slash {
+                    return Some(at);
+                }
+                if at == 0 || at > path.len() || path[at - 1] != b'/' {
+                    return None;
+                }
+                return Some(at - 1);
             },
             Component::Found { start: b, len: bl, next: bn } => match m {
                 Component::Found { start: a, len: al, next: an } => {
@@ -273,6 +300,188 @@ pub(crate) fn startswith_at(path: &[u8], prefix: &[u8]) -> (r: Option<usize>)
                 _ => return None,
             },
         }
+    }
+}
+
+/// `hidden_or_backup_file()`: a file name that directory listings pass
+/// over: hidden, a backup, or left behind by a package manager.
+// port: src/basic/path-util.c hidden_or_backup_file tested=settings_differential
+pub(crate) fn hidden_or_backup_file(name: &[u8]) -> bool
+{
+    let n = name.len();
+    if n == 0 {
+        return false;
+    }
+    if name[0] == b'.' || name[n - 1] == b'~' {
+        return true;
+    }
+    let a: [u8; 10] = [b'l', b'o', b's', b't', b'+', b'f', b'o', b'u', b'n', b'd'];
+    let b: [u8; 11] = [b'a', b'q', b'u', b'o', b't', b'a', b'.', b'u', b's', b'e', b'r'];
+    let c: [u8; 12] = [b'a', b'q', b'u', b'o', b't', b'a', b'.', b'g', b'r', b'o', b'u', b'p'];
+    if bytes_eq(name, &a) || bytes_eq(name, &b) || bytes_eq(name, &c) {
+        return true;
+    }
+    let mut dot = n;
+    while dot > 0 && name[dot - 1] != b'.'
+        invariant
+            dot <= n,
+            n == name.len(),
+        decreases dot,
+    {
+        dot -= 1;
+    }
+    if dot == 0 {
+        return false;
+    }
+    // What follows the last dot.
+    let e = dot;
+    tail_eq(name, e, &[b'i', b'g', b'n', b'o', b'r', b'e'])
+        || tail_eq(name, e, &[b'r', b'p', b'm', b'n', b'e', b'w'])
+        || tail_eq(name, e, &[b'r', b'p', b'm', b's', b'a', b'v', b'e'])
+        || tail_eq(name, e, &[b'r', b'p', b'm', b'o', b'r', b'i', b'g'])
+        || tail_eq(name, e, &[b'd', b'p', b'k', b'g', b'-', b'o', b'l', b'd'])
+        || tail_eq(name, e, &[b'd', b'p', b'k', b'g', b'-', b'n', b'e', b'w'])
+        || tail_eq(name, e, &[b'd', b'p', b'k', b'g', b'-', b't', b'm', b'p'])
+        || tail_eq(name, e, &[b'd', b'p', b'k', b'g', b'-', b'd', b'i', b's', b't'])
+        || tail_eq(name, e, &[b'd', b'p', b'k', b'g', b'-', b'b', b'a', b'k'])
+        || tail_eq(name, e, &[b'd', b'p', b'k', b'g', b'-', b'b', b'a', b'c', b'k', b'u', b'p'])
+        || tail_eq(name, e, &[b'd', b'p', b'k', b'g', b'-', b'r', b'e', b'm', b'o', b'v', b'e'])
+        || tail_eq(name, e, &[b'u', b'c', b'f', b'-', b'n', b'e', b'w'])
+        || tail_eq(name, e, &[b'u', b'c', b'f', b'-', b'o', b'l', b'd'])
+        || tail_eq(name, e, &[b'u', b'c', b'f', b'-', b'd', b'i', b's', b't'])
+        || tail_eq(name, e, &[b's', b'w', b'p'])
+        || tail_eq(name, e, &[b'b', b'a', b'k'])
+        || tail_eq(name, e, &[b'o', b'l', b'd'])
+        || tail_eq(name, e, &[b'n', b'e', b'w'])
+}
+
+/// `skip_slash_or_dot_backward()`: from `q` back to the last byte of a
+/// component, over slashes and `.` components. `None` when there is none.
+// port: src/basic/path-util.c skip_slash_or_dot_backward tested=settings_differential
+fn skip_slash_or_dot_backward(p: &[u8], q: usize) -> (r: Option<usize>)
+    requires
+        q < p.len(),
+    ensures
+        r matches Some(i) ==> i <= q,
+{
+    let mut i = q;
+    loop
+        invariant
+            i <= q < p.len(),
+        decreases i,
+    {
+        let skip = p[i] == b'/' || (i > 0 && p[i - 1] == b'/' && p[i] == b'.') || (i == 0 && p[i] == b'.');
+        if !skip {
+            return Some(i);
+        }
+        if i == 0 {
+            return None;
+        }
+        i -= 1;
+    }
+}
+
+/// `path_find_last_component()` from the end of the path: where the last
+/// component starts and how long it is. `Ok(None)` for the root directory,
+/// `.` and the empty path.
+// port: src/basic/path-util.c path_find_last_component partial
+pub(crate) fn find_last_component(p: &[u8], accept_dot_dot: bool) -> (r: Result<Option<(usize, usize)>, ()>)
+    ensures
+        r matches Ok(Some((start, len))) ==> 1 <= len <= NAME_MAX && start + len <= p.len(),
+{
+    if p.len() == 0 {
+        return Ok(None);
+    }
+    let last = match skip_slash_or_dot_backward(p, p.len() - 1) {
+        None => return Ok(None),
+        Some(q) => q,
+    };
+    let end = last + 1;
+    let mut begin = last;
+    while begin > 0 && p[begin - 1] != b'/'
+        invariant
+            begin <= last < p.len(),
+        decreases begin,
+    {
+        begin -= 1;
+    }
+    // The byte at `last` is no slash, but a lone "." after a slash was
+    // skipped, so the component is not empty.
+    let len = end - begin;
+    if len > NAME_MAX {
+        return Err(());
+    }
+    if !accept_dot_dot && len == 2 && p[begin] == b'.' && p[begin + 1] == b'.' {
+        return Err(());
+    }
+    Ok(Some((begin, len)))
+}
+
+/// `path_extract_directory()`: the directory part of a path, simplified.
+/// `EADDRNOTAVAIL` (99) for the root directory and `.`, `EINVAL` (22) for
+/// a path that is not valid, `EDESTADDRREQ` (89) for a bare file name.
+// port: src/basic/path-util.h path_extract_directory tested=install_differential
+pub(crate) fn extract_directory(p: &[u8]) -> (r: Result<Vec<u8>, i32>)
+    ensures
+        r matches Err(e) ==> e == 22 || e == 99 || e == 89,
+{
+    let (start, _len) = match extract_filename(p) {
+        Ok(range) => range,
+        Err(e) => return Err(if e == 99 { 99 } else { 22 }),
+    };
+    let dir = simplify(slice_subrange(p, 0, start));
+    if dir.len() == 0 || (dir.len() == 1 && dir[0] == b'.') {
+        return Err(89);
+    }
+    Ok(dir)
+}
+
+/// `path_equal()`: the same components, both absolute or both relative.
+/// Paths with a component that is too long are compared as they are
+/// written, where upstream compares what follows that component.
+// port: src/basic/path-util.c path_compare partial
+pub(crate) fn equal(a: &[u8], b: &[u8]) -> bool {
+    bytes_eq(simplify(a).as_slice(), simplify(b).as_slice())
+}
+
+/// `path_equal_filename()`: both have a file name, and it is the same.
+/// Two paths without one are equal when both are the root directory or
+/// `.`, or when both are invalid and written the same.
+// port: src/basic/path-util.c path_compare_filename tested=install_differential
+pub(crate) fn equal_filename(a: &[u8], b: &[u8]) -> bool {
+    match (extract_filename(a), extract_filename(b)) {
+        (Ok((sa, la)), Ok((sb, lb))) => bytes_eq(slice_subrange(a, sa, sa + la), slice_subrange(b, sb, sb + lb)),
+        (Err(ea), Err(eb)) => if ea == 99 || eb == 99 {
+            ea == eb
+        } else {
+            bytes_eq(a, b)
+        },
+        _ => false,
+    }
+}
+
+/// `path_extract_filename()`: where the file name of a path starts and how
+/// long it is. `EADDRNOTAVAIL` for the root directory and `.`, `EINVAL`
+/// for a path that is not valid or ends in `..`.
+// port: src/basic/path-util.h path_extract_filename tested=settings_differential
+// port: src/basic/path-util.c path_split_prefix_filename partial
+pub(crate) fn extract_filename(p: &[u8]) -> (r: Result<(usize, usize), i32>)
+    ensures
+        r matches Ok((start, len)) ==> 1 <= len <= NAME_MAX && start + len <= p.len(),
+{
+    if p.len() == 0 {
+        return Err(22);
+    }
+    match find_last_component(p, false) {
+        Err(_) => Err(22),
+        Ok(None) => Err(99),
+        Ok(Some(range)) => {
+            if !is_valid(p) {
+                Err(22)
+            } else {
+                Ok(range)
+            }
+        },
     }
 }
 

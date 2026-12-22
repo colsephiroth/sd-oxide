@@ -72,6 +72,7 @@ Run on 2026-12-20 on x86-64 Arch Linux in an unprivileged container (uid
 | reproducer | entry | route | v263 | main `d478e6a6` | with `patches/` |
 |---|---|---|---|---|---|
 | `06-dropin-order-between-names` | 6 | stock | present | present | absent |
+| `08-root-symlink-leaves-root` | 8 | stock | present | not run | no patch |
 | `09-specifier-f-hashed-looking-name` | 9 | stock | present | present | absent |
 | `13-invalid-utf8-line` | 13 | stock | present | present | absent |
 | `16-show-quota-usage` | 16 | harness | present | present | absent |
@@ -84,6 +85,9 @@ Run on 2026-12-20 on x86-64 Arch Linux in an unprivileged container (uid
 | `29-listen-fdnames-backslash` | 29 | stock and harness | present | present | no patch |
 | `30-sd-bus-message-not-the-specification` | 30 to 35 | the build's `fuzz-bus-message` | present | not run (no test programs in the main build; same source) | no patch |
 | `37-calendar-end-of-month-list` | 37 | stock | present | not run | no patch |
+
+08 was written later, on 2026-12-22, and run only on a v263 build of this tree (configured
+without `-Dsd-oxide=true`, root in a container); it has no transcript for main yet.
 
 28 and 29 were run on this tree's `build-ref` (v263 plus sd-oxide, configured
 without `-Dsd-oxide=true`, so every function is upstream's C) and on the same

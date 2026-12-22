@@ -7,14 +7,42 @@
 # next.
 #
 #   tools/stats.sh            run and append
+#   tools/stats.sh --counts   only the counts of tools/progress.py: what is
+#                             ported, and the symbols of libsystemd.so.0.
+#                             Takes seconds and needs only python3; the
+#                             figures of the tests and of Verus stay those of
+#                             the last full run
+#   tools/stats.sh --to FILE  run and write the rows to FILE, leaving the
+#                             history and README.md as they are
+#   tools/stats.sh --add FILE append the rows of such a FILE, unless they are
+#                             there already, and refresh README.md; runs
+#                             nothing. docs/progress.md ("Keeping the numbers
+#                             current") says where the files come from
+#   tools/stats.sh --from-gate
+#                             the same with the totals of the tests and of
+#                             Verus from the newest finished run of the gate
+#                             workflow on sd-oxide. Needs gh
 #   tools/stats.sh --show     print the history as a table
 #
+# After tools/gate.sh nothing needs to be set: an oracle that is not named
+# below is taken from the gate's build directory if it is there.
+#
+# Rows measured on the code that origin/sd-oxide holds get "merged":true.
+# The figures and the graph in README.md use only those.
+#
 # Environment:
+#   GATE_BUILD_DIR    as in tools/gate.sh (default: build-gate at the
+#                     repository root)
+#   SD_STATS_COMMIT   the commit to record (default: HEAD)
 #   SD_ORACLE_ESCAPE  systemd-escape to compare against (default: from $PATH)
 #   SD_ORACLE_CASES   cases per escape mode (default 5000)
 #   SD_ORACLE_EXTRACT extract_first_word() oracle from
 #                     tools/oracle/build-extract-word-oracle.sh; the word
 #                     splitting row is skipped if unset
+#   SD_ORACLE_CGROUP  cgroup-util.c oracle from
+#                     tools/oracle/build-cgroup-oracle.sh; built from
+#                     SD_ORACLE_LIBSYSTEMD if unset, and the cgroup path row
+#                     is skipped without either
 #   SD_ORACLE_TIME    time span, timestamp and local time oracle from
 #                     tools/oracle/build-time-oracle.sh; built from
 #                     SD_ORACLE_LIBSYSTEMD if unset, and its rows are
@@ -42,6 +70,7 @@
 #   SD_REF            checkout of upstream systemd, for its unit corpora
 #                     (default: the repository root, which is upstream at v263)
 set -u
+called_from=$PWD
 cd "$(dirname "$0")/.." || exit 1
 history=stats/history.jsonl
 
@@ -50,6 +79,72 @@ if [ "${1:-}" = "--show" ]; then
     sed -e 's/^{//' -e 's/}$//' -e 's/"\([a-z_]*\)":/\1=/g' -e 's/,\([a-z_]*=\)/  \1/g' "$history"
     exit 0
 fi
+
+to=""
+counts_only=""
+file=${2:-}
+case $file in ""|/*) ;; *) file=$called_from/$file ;; esac
+if [ "${1:-}" = --from-gate ]; then
+    # A notice of the run, which GitHub's API serves as an annotation of its
+    # job; the full rows are in the run's artifact.
+    repo=repos/${SD_STATS_REPO:-colsephiroth/systemd}
+    run=$(gh api "$repo/actions/workflows/sd-oxide-gate.yml/runs?branch=sd-oxide&event=push&status=success&per_page=1" \
+        --jq '.workflow_runs[0].id // empty') || exit 1
+    [ -n "$run" ] || { echo "stats.sh: no finished run on sd-oxide" >&2; exit 1; }
+    job=$(gh api "$repo/actions/runs/$run/jobs" --jq '.jobs[0].id') || exit 1
+    file=$(mktemp)
+    trap 'rm -f "$file"' EXIT
+    gh api "$repo/check-runs/$job/annotations" \
+        --jq '.[] | select(.title == "sd-oxide totals") | .message' >"$file" || exit 1
+    [ -s "$file" ] || { echo "stats.sh: run $run has no totals" >&2; exit 1; }
+    tools/stats.sh --add "$file"
+    exit
+fi
+case "${1:-}" in
+    "") ;;
+    --counts) counts_only=1 ;;
+    --to)
+        to=${file:?--to needs a file}
+        : >"$to" || exit 1
+        history=$to
+        ;;
+    --add)
+        python3 - "${file:?--add needs a file}" "$history" <<'PY' || exit 1
+import json, sys
+
+with open(sys.argv[1], encoding="utf-8") as f:
+    new = [line.strip() for line in f if line.strip()]
+for line in new:
+    row = json.loads(line)
+    if not all(isinstance(row.get(k), str) for k in ("time", "commit", "kind", "corpus", "oracle")):
+        sys.exit("not a row of the history: " + line)
+with open(sys.argv[2], "r+", encoding="utf-8") as f:
+    there = set(f.read().splitlines())
+    new = [line for line in new if line not in there]
+    f.writelines(line + "\n" for line in new)
+print("%d rows added" % len(new))
+PY
+        exec tools/readme-status.py --write
+        ;;
+    *) echo "stats.sh: unknown argument $1" >&2; exit 2 ;;
+esac
+
+# What the caller did not name comes from the gate's builds, if they are there.
+gate=${GATE_BUILD_DIR:-$PWD/../build-gate}
+gate_default() { # variable path-that-must-exist [value]
+    if [ -z "${!1:-}" ] && [ -e "$2" ]; then export "$1=${3:-$2}"; fi
+}
+gate_default SD_ORACLE_ESCAPE "$gate/oracle/systemd-escape"
+gate_default SD_ORACLE_ANALYZE "$gate/oracle/systemd-analyze"
+gate_default SD_ORACLE_SYSTEMCTL "$gate/oracle/systemctl"
+gate_default SD_ORACLE_EXTRACT "$gate/oracle/sd-oxide-extract-word-oracle"
+gate_default SD_ORACLE_UNIT "$gate/oracle/sd-oxide-unit-oracle"
+gate_default SD_ORACLE_LIBSYSTEMD "$gate/off/libsystemd.so.0" "$gate/off"
+if [ -e "$gate/on/meson-logs/testlog.json" ] && [ -e "$gate/off/meson-logs/testlog.json" ]; then
+    gate_default SD_SWAP_BUILD_ON "$gate/on"
+    gate_default SD_SWAP_BUILD_OFF "$gate/off"
+fi
+if command -v verus >/dev/null 2>&1; then export VERUS="${VERUS:-verus}"; fi
 
 export SD_ORACLE_ESCAPE="${SD_ORACLE_ESCAPE:-systemd-escape}"
 export SD_ORACLE_CASES="${SD_ORACLE_CASES:-5000}"
@@ -64,14 +159,47 @@ fi
 log="${SD_STATS_LOG:-/dev/null}"
 
 commit=$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
+[ -n "${SD_STATS_COMMIT:-}" ] && commit=${SD_STATS_COMMIT:0:12}
+# Is what gets measured the same as in sd-oxide? A branch that only changes
+# documentation or tools measures the merged code too.
+merged=""
+if git rev-parse -q --verify origin/sd-oxide >/dev/null 2>&1 &&
+    git diff --quiet origin/sd-oxide -- Cargo.toml Cargo.lock crates corpus docs/properties \
+        port-map.tsv port-map-libsystemd.tsv ../src ../test ../units ../meson.build 2>/dev/null; then
+    merged=',"merged":true'
+fi
 [ -n "$(git status --porcelain 2>/dev/null)" ] && commit="$commit-dirty"
 now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 host_os=$(. /etc/os-release 2>/dev/null; echo "${ID:-unknown}-${VERSION_ID:-rolling}")
 
 record() { # kind corpus oracle rest-of-json
-    printf '{"time":"%s","commit":"%s","kind":"%s","corpus":"%s","oracle":"%s",%s}\n' \
-        "$now" "$commit" "$1" "$2" "$3" "$4" | tee -a "$history"
+    printf '{"time":"%s","commit":"%s","kind":"%s","corpus":"%s","oracle":"%s",%s%s}\n' \
+        "$now" "$commit" "$1" "$2" "$3" "$4" "$merged" | tee -a "$history"
 }
+
+record_progress() { # the lines of tools/progress.py --json on stdin
+    local kind rest
+    while read -r kind rest; do
+        case "$kind" in
+            converted) record converted "upstream $tag basic core fundamental shared libsystemd-for-pid1" "port annotations" "$rest" ;;
+            verified) record verified "sd-oxide crates" "verus" "$rest" ;;
+            # The libsystemd track: the public library libsystemd.so.0, its
+            # Rust, and its exported symbols API by API.
+            converted-libsystemd) record converted "upstream $tag public libsystemd.so.0" "port annotations" "$rest" ;;
+            verified-libsystemd) record verified "sd-oxide libsystemd crates" "verus" "$rest" ;;
+            api-libsystemd) record exported-api "upstream $tag libsystemd.sym" "port annotations" "$rest" ;;
+        esac
+    done
+}
+
+tag=$(cat "$ref/meson.version" 2>/dev/null || echo unknown); tag="v$tag"
+
+if [ -n "$counts_only" ]; then
+    tools/progress.py --check || exit 1
+    # Not the "verified" rows: they hold only if the proofs were checked.
+    tools/progress.py --json | grep -v '^verified' | record_progress
+    exec tools/readme-status.py --write
+fi
 
 cargo build --release --quiet || exit 1
 
@@ -110,6 +238,33 @@ if [ -n "${SD_ORACLE_EXTRACT:-}" ]; then
         record words-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} libbasic" "$counts${given:+,$given}"
     else
         echo "words differential test produced no result:" >&2
+        printf '%s\n' "$out" | tail -5 >&2
+    fi
+fi
+
+# 3a. Cgroup path helpers against upstream's cgroup-util.c, through the
+#     oracle built by tools/oracle/build-cgroup-oracle.sh.
+if [ -n "${SD_ORACLE_CGROUP:-}${SD_ORACLE_LIBSYSTEMD:-}" ]; then
+    out=$(cargo test --release --quiet --test cgroup_differential -- --nocapture 2>&1)
+    printf '%s\n' "$out" >>"$log"
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    if [ -n "$counts" ]; then
+        record cgroup-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} libbasic" "$counts"
+    else
+        echo "cgroup differential test produced no result:" >&2
+        printf '%s\n' "$out" | tail -5 >&2
+    fi
+fi
+
+# 3f. Conditions and asserts against systemd-analyze condition.
+if [ -n "${SD_ORACLE_ANALYZE:-}" ]; then
+    out=$(cargo test --release --quiet --test condition_differential -- --nocapture 2>&1)
+    printf '%s\n' "$out" >>"$log"
+    counts=$(printf '%s\n' "$out" | awk '/^compared [0-9]* cases, [0-9]* differences$/ { c += $2; d += $4; n++ } END { if (n) printf "\"cases\":%d,\"differences\":%d", c, d }')
+    if [ -n "$counts" ]; then
+        record condition-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} analyze" "$counts"
+    else
+        echo "condition differential test produced no result:" >&2
         printf '%s\n' "$out" | tail -5 >&2
     fi
 fi
@@ -218,6 +373,31 @@ if [ -n "${SD_ORACLE_UNIT:-}" ] && [ -n "${SD_ORACLE_ANALYZE:-}" ] && [ -n "${SD
     done
 fi
 
+# 3e. The state of unit files against 263's systemctl --root=DIR is-enabled,
+#     on generated trees, and what mask, unmask, link, disable, enable,
+#     reenable, add-wants, add-requires, set-default and revert do to such
+#     trees.
+if [ -n "${SD_ORACLE_SYSTEMCTL:-}" ]; then
+    out=$(cargo test --release --quiet --test install_differential matches_upstream_on_generated_trees -- --nocapture 2>&1)
+    printf '%s\n' "$out" >>"$log"
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    if [ -n "$counts" ]; then
+        record install-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} systemctl" "$counts"
+    else
+        echo "install differential test produced no result:" >&2
+        printf '%s\n' "$out" | tail -5 >&2
+    fi
+    out=$(cargo test --release --quiet --test install_differential matches_upstream_on_changes -- --nocapture 2>&1)
+    printf '%s\n' "$out" >>"$log"
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    if [ -n "$counts" ]; then
+        record install-change-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} systemctl" "$counts"
+    else
+        echo "install change differential test produced no result:" >&2
+        printf '%s\n' "$out" | tail -5 >&2
+    fi
+fi
+
 # 4. Lexer and unit names over each corpus. There is no automated upstream comparison for
 #    the lexer yet, so the oracle is "none" and only our own counts are kept.
 unit_files() { # dir...
@@ -264,7 +444,6 @@ each_corpus() { # name, file list on stdin: run every per-corpus measurement
 
 [ -d /usr/lib/systemd/system ] && unit_files /usr/lib/systemd/system | each_corpus "distro-units $host_os"
 if [ -d "$ref" ]; then
-    tag=$(cat "$ref/meson.version" 2>/dev/null || echo unknown); tag="v$tag"
     unit_files "$ref/units" "$ref/test" | each_corpus "upstream-units-and-tests $tag"
     find "$ref/test/fuzz/fuzz-unit-file" -type f -print0 | lex_corpus "upstream-fuzz-unit-file $tag"
 fi
@@ -367,18 +546,9 @@ fi
 #    how.
 tools/progress.py --check ||
     echo "tools/progress.py --check failed: fix that, the converted row below is not to be trusted" >&2
-tools/progress.py --json | while read -r kind rest; do
-    case "$kind" in
-        converted) record converted "upstream ${tag:-v263} basic core fundamental shared libsystemd-for-pid1" "port annotations" "$rest" ;;
-        verified) record verified "sd-oxide crates" "verus" "$rest" ;;
-        # The libsystemd track: the public library libsystemd.so.0, its
-        # Rust, and its exported symbols API by API.
-        converted-libsystemd) record converted "upstream ${tag:-v263} public libsystemd.so.0" "port annotations" "$rest" ;;
-        verified-libsystemd) record verified "sd-oxide libsystemd crates" "verus" "$rest" ;;
-        api-libsystemd) record exported-api "upstream ${tag:-v263} libsystemd.sym" "port annotations" "$rest" ;;
-    esac
-done
+tools/progress.py --json | record_progress
 
-# 7. The "Status" figures of README.md, from the rows above.
+# 7. The "Status" figures and the graph of README.md, from the rows above.
+[ -n "$to" ] && exit 0
 tools/readme-status.py --write ||
     echo "tools/readme-status.py --write failed: the README's figures are not updated" >&2
