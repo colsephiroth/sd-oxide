@@ -32,7 +32,7 @@ pub mod timestamp;
 pub mod name;
 pub mod parse;
 pub mod percent;
-mod path;
+pub mod path;
 mod siphash;
 pub mod unit;
 pub mod unit_type;

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-2.1-or-later
 """Copies a label of an issue to the project board. Only the workflow
-.github/workflows/sd-oxide-board.yml runs this; docs/tasks.md has the labels.
+.github/workflows/sd-oxide-board.yml runs this; CONTRIBUTING.md has the labels.
 
 A label is FIELD:OPTION, with a field of FIELDS and the name the option has on
 the board ("status:In progress"). The run looks only at the field of the label

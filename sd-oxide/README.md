@@ -54,9 +54,9 @@ entry that has one.
 3. Open a draft pull request into `sd-oxide`, with `Task: #NUMBER` (the
    issue's number) in its description.
 
-[`CONTRIBUTING.md`](/sd-oxide/CONTRIBUTING.md) has the standard for every change and
-the checks it has to pass, which `tools/gate.sh` runs in one command;
-[`docs/tasks.md`](/sd-oxide/docs/tasks.md) has more on tasks.
+[`CONTRIBUTING.md`](/sd-oxide/CONTRIBUTING.md) has more on tasks, the standard for
+every change and the checks it has to pass, which `tools/gate.sh` runs in one
+command.
 
 ## More documentation
 

@@ -510,11 +510,12 @@ PY
 fi
 
 # 5c. The libsystemd track: the Rust libsystemd.so.0 (sd-daemon, sd-id128
-#     and sd-login so far) against v263's, by the same generated
-#     calls into both (tools/oracle/libsystemd-driver.c, login-oracle.c), by
+#     and sd-login so far, and the parts that are not exported yet) against
+#     v263's, by the same generated calls into both
+#     (tools/oracle/libsystemd-driver.c and the *-oracle.c next to it), by
 #     its ELF interface, and by real programs run on both.
 if [ -n "${SD_ORACLE_LIBSYSTEMD:-}" ]; then
-    for api in id128 daemon bus_names bus_message json login; do
+    for api in id128 daemon bus_names bus_message json login device; do
         out=$(cargo test --release --quiet -p libsystemd --test "${api}_differential" -- --nocapture 2>&1)
         counts=$(printf '%s\n' "$out" | awk '/compared [0-9]+ cases, [0-9]+ differences$/ { c += $(NF-3); d += $(NF-1); n++ } END { if (n) printf "\"cases\":%d,\"differences\":%d,\"tests\":%d", c, d, n }')
         if [ -n "$counts" ] && ! printf '%s\n' "$out" | grep -q 'test result: FAILED'; then
