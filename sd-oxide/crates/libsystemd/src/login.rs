@@ -22,11 +22,12 @@
 //!   that is read is directly in its directory, whatever the caller
 //!   passed;
 //! - every error is an errno value from 1 to 4095;
-//! - [`parse_uid`] never returns one of the two ids that mean "none";
+//! - a user id is never one of the two that mean "none";
 //!   [`parse_ifindex`] returns a number above zero; a pid is above zero;
 //! - [`seat_sessions`]: when user ids are returned there is one for each
 //!   session;
-//! - [`uniq`]: no string is in the result twice;
+//! - [`uid_array`]: the list is exactly the words of the value, each once,
+//!   where it first stands;
 //! - [`pid_dir`]: the directory of `/proc` that is read is `self` or the
 //!   decimal of a pid above zero, one name;
 //! - [`unit_cgroup`]: the control group of a process's unit is the start
@@ -62,16 +63,22 @@
 
 #[cfg(verus_keep_ghost)]
 use crate::daemon::is_errno;
-use crate::daemon::{env_u64, errno_of, pid_of};
-use sd_unit_file::cgroup;
+use crate::daemon::{env_u32, env_u64, errno_of, pid_of};
+use sd_unit_file::cgroup::{self, session_id_valid};
 use sd_unit_file::command::filename_is_valid;
 #[cfg(verus_keep_ghost)]
 use sd_unit_file::command::filename_is_valid_spec;
 use sd_unit_file::env_file::parse;
-use sd_unit_file::parse::{parse_boolean, safe_atoi, safe_atou, AtoFlags};
+use sd_unit_file::parse::{hostname_is_valid, parse_boolean, parse_uid, safe_atoi};
 use sd_unit_file::words::{extract, opts, split, Extracted};
-use sd_verified::bytes::{bytes_eq, to_vec};
-use sd_verified::num::decimal;
+#[cfg(verus_keep_ghost)]
+use sd_unit_file::words::{extract_spec, lemma_extract, opts_spec, split_spec, words_view, ExtractError, Step};
+use sd_verified::bytes::{bytes_eq, to_vec, uniq};
+#[cfg(verus_keep_ghost)]
+use sd_verified::bytes::{no_dups, uniq_spec, views};
+use sd_verified::num::number;
+#[cfg(verus_keep_ghost)]
+use sd_verified::num::{digit_spec, lemma_digits_round_trip};
 use sd_verified::utf8::utf8_valid;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
@@ -104,9 +111,6 @@ pub const ENOBUFS: i32 = 105;
 
 pub const ENOMEDIUM: i32 = 123;
 
-/// `LINUX_HOST_NAME_MAX`
-pub const HOST_NAME_MAX: usize = 64;
-
 /// One file name: joined to a directory it names a file directly in it.
 pub open spec fn inside(name: Seq<u8>) -> bool {
     &&& name.len() > 0
@@ -124,109 +128,6 @@ pub fn uid_is_valid(uid: u32) -> (r: bool)
         r == (uid != 0xffff_ffff && uid != 0xffff),
 {
     uid != 0xffff_ffff && uid != 0xffff
-}
-
-fn alnum(c: u8) -> (r: bool)
-    ensures
-        r ==> c != b'/' && c != b'.',
-{
-    (b'a' <= c && c <= b'z') || (b'A' <= c && c <= b'Z') || (b'0' <= c && c <= b'9')
-}
-
-/// `session_id_valid()`: not empty, letters and digits only.
-// port: src/basic/login-util.c session_id_valid tested=login_differential
-pub fn session_id_valid(id: &[u8]) -> (r: bool)
-    ensures
-        r ==> inside(id@),
-{
-    if id.len() == 0 {
-        return false;
-    }
-    let mut i: usize = 0;
-    while i < id.len()
-        invariant
-            i <= id.len(),
-            forall|k: int| 0 <= k < i ==> id[k] != b'/' && id[k] != b'.',
-        decreases id.len() - i,
-    {
-        if !alnum(id[i]) {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-/// `hostname_is_valid()` without flags: labels of letters, digits and
-/// hyphens, with single dots between, no hyphen at either end of a label,
-/// and at most 64 bytes.
-// port: src/basic/hostname-util.c hostname_is_valid tested=login_differential
-// port: src/basic/hostname-util.c valid_ldh_char tested=login_differential
-pub fn hostname_is_valid(s: &[u8]) -> (r: bool)
-    ensures
-        r ==> inside(s@) && s.len() <= HOST_NAME_MAX,
-{
-    if s.len() == 0 {
-        return false;
-    }
-    let mut dot = true;
-    let mut hyphen = true;
-    let mut i: usize = 0;
-    while i < s.len()
-        invariant
-            i <= s.len(),
-            i == 0 ==> dot,
-            i > 0 ==> s[0] != b'.',
-            forall|k: int| 0 <= k < i ==> s[k] != b'/',
-        decreases s.len() - i,
-    {
-        let c = s[i];
-        if c == b'.' {
-            if dot || hyphen {
-                return false;
-            }
-            dot = true;
-            hyphen = false;
-        } else if c == b'-' {
-            if dot {
-                return false;
-            }
-            dot = false;
-            hyphen = true;
-        } else {
-            if !alnum(c) {
-                return false;
-            }
-            dot = false;
-            hyphen = false;
-        }
-        i += 1;
-    }
-    if dot || hyphen {
-        return false;
-    }
-    s.len() <= HOST_NAME_MAX
-}
-
-/// `parse_uid()`: decimal, no sign, no leading zero or white space, and
-/// neither of the two ids that mean "none".
-// port: src/basic/user-util.c parse_uid tested=login_differential
-pub fn parse_uid(s: &[u8]) -> (r: Result<u32, i32>)
-    ensures
-        match r {
-            Ok(uid) => uid != 0xffff_ffff && uid != 0xffff,
-            Err(e) => is_errno(e),
-        },
-{
-    let flags = AtoFlags { refuse_plus_minus: true, refuse_leading_zero: true, refuse_leading_whitespace: true };
-    match safe_atou(s, 10, &flags, 0xffff_ffff) {
-        Ok(v) => if v == 0xffff_ffff || v == 0xffff {
-            Err(ENXIO)
-        } else {
-            Ok(v as u32)
-        },
-        Err(e) => Err(errno_of(e)),
-    }
 }
 
 /// `parse_ifindex()`: an `int` above zero.
@@ -248,18 +149,6 @@ pub fn parse_ifindex(s: &[u8]) -> (r: Result<i32, i32>)
     }
 }
 
-/// `safe_atou()`: an `unsigned`.
-fn atou32(s: &[u8]) -> (r: Result<u32, i32>)
-    ensures
-        r matches Err(e) ==> is_errno(e),
-{
-    let flags = AtoFlags { refuse_plus_minus: false, refuse_leading_zero: false, refuse_leading_whitespace: false };
-    match safe_atou(s, 0, &flags, 0xffff_ffff) {
-        Ok(v) => Ok(v as u32),
-        Err(e) => Err(errno_of(e)),
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Which file.
 // ---------------------------------------------------------------------------
@@ -275,8 +164,13 @@ pub fn uid_file(uid: u32) -> (r: Result<Vec<u8>, i32>)
     if !uid_is_valid(uid) {
         return Err(EINVAL);
     }
-    let name = decimal(uid);
-    assert(name@[0] != b'.');
+    let name = number(uid as u64, 10);
+    proof {
+        lemma_digits_round_trip(uid as int, 10);
+        assert forall|k: int| 0 <= k < name@.len() implies name@[k] != b'/' && name@[k] != b'.' by {
+            assert(digit_spec(name@[k]) < 10);
+        }
+    }
     Ok(name)
 }
 
@@ -459,6 +353,32 @@ fn required(v: Result<Option<Vec<u8>>, i32>, empty: i32) -> (r: Result<Vec<u8>, 
     }
 }
 
+/// The words of a value that is a list: what stands between white space,
+/// with `EXTRACT_RETAIN_ESCAPE`.
+pub open spec fn split_words(s: Seq<u8>) -> Result<Seq<Seq<u8>>, ExtractError> {
+    split_spec(s, seq![b' ', b'\t', b'\n', b'\r'], opts_spec(0x80))
+}
+
+/// Every value can be split into such words.
+pub proof fn lemma_split_words(s: Seq<u8>)
+    ensures
+        split_words(s) is Ok,
+    decreases s.len(),
+{
+    let seps = seq![b' ', b'\t', b'\n', b'\r'];
+    let o = opts_spec(0x80);
+    assert(0x80u16 & 128 != 0 && 0x80u16 & 16 == 0 && 0x80u16 & 32 == 0) by (bit_vector);
+    lemma_extract(s, seps, o);
+    match extract_spec(s, seps, o) {
+        Step::Done { word: Some(w), next: Some(j) } => {
+            if 0 < j <= s.len() {
+                lemma_split_words(s.skip(j));
+            }
+        },
+        _ => {},
+    }
+}
+
 /// `strv_split()` with the default separators: the words between white
 /// space, a backslash being a character like any other
 /// (`EXTRACT_RETAIN_ESCAPE`). Upstream takes every failure of it for a
@@ -466,64 +386,22 @@ fn required(v: Result<Option<Vec<u8>>, i32>, empty: i32) -> (r: Result<Vec<u8>, 
 // port: src/basic/strv.c strv_split tested=login_differential
 fn words(s: &[u8]) -> (r: Result<Vec<Vec<u8>>, i32>)
     ensures
-        r matches Err(e) ==> e == ENOMEM,
+        r matches Ok(l) && split_words(s@) == Ok::<_, ExtractError>(views(l@)),
 {
+    proof {
+        lemma_split_words(s@);
+    }
     let ws = [b' ', b'\t', b'\n', b'\r'];
     // EXTRACT_RETAIN_ESCAPE = 1 << 7
     let o = opts(0x80);
+    assert(ws@ =~= seq![b' ', b'\t', b'\n', b'\r']);
     match split(s, &ws, &o) {
-        Ok(l) => Ok(l),
+        Ok(l) => {
+            assert(words_view(l@) =~= views(l@));
+            Ok(l)
+        },
         Err(_) => Err(ENOMEM),
     }
-}
-
-/// The strings of a list, for the specifications.
-pub open spec fn views(l: Seq<Vec<u8>>) -> Seq<Seq<u8>> {
-    l.map_values(|v: Vec<u8>| v@)
-}
-
-fn member(l: &[Vec<u8>], w: &[u8]) -> (r: bool)
-    ensures
-        r == exists|k: int| 0 <= k < l.len() && #[trigger] l[k]@ == w@,
-{
-    let mut i: usize = 0;
-    while i < l.len()
-        invariant
-            i <= l.len(),
-            forall|k: int| 0 <= k < i ==> #[trigger] l[k]@ != w@,
-        decreases l.len() - i,
-    {
-        if bytes_eq(l[i].as_slice(), w) {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
-/// `strv_uniq()`: each string once, where it first stands.
-// port: src/basic/strv.c strv_uniq tested=login_differential
-pub fn uniq(l: Vec<Vec<u8>>) -> (out: Vec<Vec<u8>>)
-    ensures
-        out.len() <= l.len(),
-        forall|a: int, b: int| 0 <= a < b < out.len() ==> #[trigger] out[a]@ != #[trigger] out[b]@,
-{
-    let mut out: Vec<Vec<u8>> = Vec::new();
-    let mut i: usize = 0;
-    while i < l.len()
-        invariant
-            i <= l.len(),
-            out.len() <= i,
-            forall|a: int, b: int| 0 <= a < b < out.len() ==> #[trigger] out[a]@ != #[trigger] out[b]@,
-        decreases l.len() - i,
-    {
-        if !member(out.as_slice(), l[i].as_slice()) {
-            let w = to_vec(l[i].as_slice());
-            out.push(w);
-        }
-        i += 1;
-    }
-    out
 }
 
 /// `string_contains_word()` with the default separators: whether `word`
@@ -669,7 +547,7 @@ pub fn uid_on_seat(uid: u32, content: Result<Option<Vec<u8>>, i32>) -> (r: Resul
             if s.len() == 0 {
                 return Ok(false);
             }
-            let word = decimal(uid);
+            let word = number(uid as u64, 10);
             contains_word(s.as_slice(), word.as_slice())
         },
     }
@@ -683,7 +561,19 @@ pub fn uid_array(value: Result<Option<Vec<u8>>, i32>) -> (r: Result<Option<Vec<V
     requires
         value matches Err(e) ==> is_errno(e),
     ensures
-        r matches Err(e) ==> is_errno(e),
+        match value {
+            Err(e) => if e == ENOENT {
+                r == Ok::<Option<Vec<Vec<u8>>>, i32>(None)
+            } else {
+                r == Err::<Option<Vec<Vec<u8>>>, i32>(e)
+            },
+            Ok(Some(s)) if s.len() > 0 => {
+                &&& r matches Ok(Some(l))
+                &&& no_dups(views(l@))
+                &&& split_words(s@) matches Ok(w) && views(l@) == uniq_spec(w)
+            },
+            Ok(_) => r == Ok::<Option<Vec<Vec<u8>>>, i32>(None),
+        },
 {
     match value {
         Err(e) => if e == ENOENT {
@@ -697,7 +587,7 @@ pub fn uid_array(value: Result<Option<Vec<u8>>, i32>) -> (r: Result<Option<Vec<V
                 return Ok(None);
             }
             match words(s.as_slice()) {
-                Ok(l) => Ok(Some(uniq(l))),
+                Ok(l) => Ok(Some(uniq(&l))),
                 Err(e) => Err(e),
             }
         },
@@ -780,7 +670,7 @@ pub fn session_vt(value: Result<Option<Vec<u8>>, i32>) -> (r: Result<u32, i32>)
         r matches Err(e) ==> is_errno(e),
 {
     match required(value, ENODATA) {
-        Ok(s) => atou32(s.as_slice()),
+        Ok(s) => env_u32(s.as_slice()),
         Err(e) => Err(e),
     }
 }
@@ -914,12 +804,6 @@ pub open spec fn count(l: Option<Vec<Vec<u8>>>) -> int {
 
 /// `sd_seat_get_sessions()` from `SESSIONS` and `UIDS`. With user ids
 /// asked for, there have to be as many as sessions: `EUCLEAN` if not.
-///
-/// Upstream allocates room for as many user ids as there are sessions and
-/// then stores every word of `UIDS` before it compares the two numbers,
-/// so more words than sessions are written past the end of the
-/// allocation (`docs/upstream-issues.md`). Here that is `EUCLEAN`, or the
-/// error of a word that is not a user id, without the write.
 pub fn seat_sessions(
     sessions: Result<Option<Vec<u8>>, i32>,
     uids: Result<Option<Vec<u8>>, i32>,
@@ -1122,8 +1006,7 @@ pub fn pid_dir(pid: i32) -> (r: Result<Vec<u8>, i32>)
         v.push(b'f');
         return Ok(v);
     }
-    let name = decimal(pid as u32);
-    assert(name@[0] != b'.');
+    let name = number(pid as u64, 10);
     Ok(name)
 }
 

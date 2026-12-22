@@ -16,7 +16,11 @@
 //!   and its test for a `;` or `\;` that stands alone ([`exec_separator`]);
 //! - the `|` and `!` prefixes of a condition, from
 //!   `config_parse_unit_condition_path()` and
-//!   `config_parse_unit_condition_string()` ([`condition_prefix`]).
+//!   `config_parse_unit_condition_string()` ([`condition_prefix`]);
+//! - `parse_uid()` and the rule for user and group names in
+//!   `src/basic/user-util.c` ([`parse_uid`], [`valid_user_group_name`]);
+//! - `hostname_is_valid()` without flags in `src/basic/hostname-util.c`
+//!   ([`hostname_is_valid`]).
 //!
 //! The loops over bytes and numbers this is built from (character classes,
 //! literal prefixes, `strtoull()`) are in the `sd-verified` crate, proved
@@ -45,7 +49,10 @@
 //!   `:`, `|`, `+`, `!` is taken once, `+` and `!` exclude each other, and a
 //!   second `!` is the retired `!!` that turns the first one off again;
 //! - [`exec_separator`] and [`condition_prefix`] return exactly their
-//!   specifications.
+//!   specifications;
+//! - [`parse_uid`] never returns one of the two ids that mean "none";
+//! - a name that [`hostname_is_valid`] accepts has 1 to 64 bytes, does not
+//!   start with a dot and has no slash.
 //!
 //! Those specifications follow the C code step by step. Beside them stand
 //! properties that say what is true of the results, taken from the manual
@@ -95,7 +102,10 @@
 //!   specification only names its result;
 //! - [`safe_atou`], [`safe_atoi`] and [`parse_mode`] have no functional
 //!   specification beyond what `strtoull()` gives them: they are proved not
-//!   to panic, and to return a number within the bounds they were given;
+//!   to panic, and to return a number within the bounds they were given.
+//!   Only for a plain decimal number is it said that [`safe_atou`] returns
+//!   what the digits spell (`plain_decimal()`);
+//! - that [`hostname_is_valid`] accepts exactly the names upstream does;
 //! - that the specifications say what upstream does. They are a reading of
 //!   the C code; the differential test (`tests/settings_differential.rs`)
 //!   compares the results with v263.
@@ -739,6 +749,22 @@ pub fn parse_sec(s: &[u8]) -> (r: Result<u64, i32>)
     parse_time(s, USEC_PER_SEC)
 }
 
+/// `parse_sec_def_infinity()`: nothing at all is no limit.
+// port: src/basic/time-util.c parse_sec_def_infinity tested=settings_differential
+pub fn parse_sec_def_infinity(s: &[u8]) -> (r: Result<u64, i32>)
+    ensures
+        number_view(r) == if s.len() == 0 {
+            Ok(u64::MAX as int)
+        } else {
+            time_spec(s@, USEC_PER_SEC as int)
+        },
+{
+    if s.len() == 0 {
+        return Ok(USEC_INFINITY);
+    }
+    parse_time(s, USEC_PER_SEC)
+}
+
 /// `parse_sec_fix_0()`: 0 means no limit.
 // port: src/basic/time-util.c parse_sec_fix_0 tested=settings_differential
 pub fn parse_sec_fix_0(s: &[u8]) -> (r: Result<u64, i32>)
@@ -1122,6 +1148,7 @@ fn mangle_base(s: &[u8], i: usize, base: u64) -> (r: (usize, u64))
     ensures
         i <= r.0 <= s.len(),
         r.1 == 0 || r.1 == 2 || r.1 == 8 || r.1 == 10 || r.1 == 16,
+        s.len() - i < 2 || s[i as int] != b'0' ==> r == (i, base),
 {
     if base != 0 || s.len() - i < 2 || s[i] != b'0' {
         (i, base)
@@ -1134,6 +1161,41 @@ fn mangle_base(s: &[u8], i: usize, base: u64) -> (r: (usize, u64))
     }
 }
 
+/// A number as it is mostly written: decimal digits, the first of them not
+/// `0` unless it is the only one.
+pub open spec fn plain_decimal(s: Seq<u8>) -> bool {
+    &&& s.len() > 0
+    &&& forall|i: int| 0 <= i < s.len() ==> b'0' <= #[trigger] s[i] && s[i] <= b'9'
+    &&& s[0] != b'0' || s.len() == 1
+}
+
+/// A plain decimal is read as what it spells, in C's guess of the base as
+/// in base 10.
+proof fn lemma_plain_decimal(s: Seq<u8>, base: int)
+    requires
+        plain_decimal(s),
+        base == 0 || base == 10,
+    ensures
+        skip_space(s, 0) == 0,
+        ({
+            let (d, b, negative) = scan_spec(s, 0, base);
+            &&& d == 0
+            &&& !negative
+            &&& digits_end(s, 0, b) == s.len()
+            &&& digits_value(s, 0, s.len() as int, b) == digits_value(s, 0, s.len() as int, 10)
+        }),
+{
+    assert(b'0' <= s[0] && s[0] <= b'9');
+    let b = scan_spec(s, 0, base).1;
+    if b == 8 {
+        assert(s.len() == 1);
+        assert(digits_value(s, 0, 0, 8) == 0 && digits_value(s, 0, 0, 10) == 0);
+    } else {
+        assert(b == 10);
+    }
+    lemma_digits_end(s, 0, s.len() as int, b);
+}
+
 /// `safe_atou_full()`, `safe_atollu_full()` and the variants for narrower
 /// types: an unsigned number of at most `max`, in `base` (0 for C's
 /// guess).
@@ -1143,8 +1205,24 @@ pub fn safe_atou(s: &[u8], base: u64, flags: &AtoFlags, max: u64) -> (r: Result<
     requires
         base == 0 || base == 2 || base == 8 || base == 10 || base == 16,
     ensures
-        r matches Ok(v) ==> v <= max,
+        match r {
+            Ok(v) => v <= max,
+            Err(e) => e == EINVAL || e == ERANGE,
+        },
+        (base == 0 || base == 10) && plain_decimal(s@) ==> r == {
+            let v = digits_value(s@, 0, s.len() as int, 10);
+            if v <= max {
+                Ok(v as u64)
+            } else {
+                Err(ERANGE)
+            }
+        },
 {
+    proof {
+        if (base == 0 || base == 10) && plain_decimal(s@) {
+            lemma_plain_decimal(s@, base as int);
+        }
+    }
     if flags.refuse_leading_whitespace && s.len() > 0 && space(s[0]) {
         return Err(EINVAL);
     }
@@ -1922,16 +2000,26 @@ proof fn lemma_exec_prefix_opt(s: Seq<u8>, i: int, b: bool, c: u8, st: ExecPrefi
 {
 }
 
-/// Command prefixes: reading back what was written. The prefixes of a
-/// consistent state, written out and followed by anything that does not
-/// start with a prefix character, are read as that state and that length.
-pub proof fn lemma_exec_prefix_round_trip(st: ExecPrefix, rest: Seq<u8>)
-    requires
-        exec_prefix_consistent(st),
-        st.len == 0,
-        rest.len() == 0 || !exec_prefix_char(rest[0]),
+/// Where the prefixes of `st` stand in what was written: each that is set
+/// at the place that those before it leave, then `rest`.
+proof fn lemma_exec_prefix_string_bytes(st: ExecPrefix, rest: Seq<u8>)
     ensures
-        exec_prefix_spec(exec_prefix_string(st) + rest) == (exec_prefix_string(st).len() as int, st),
+        ({
+            let s = exec_prefix_string(st) + rest;
+            let i1 = opt_char(st.ignore_failure, b'-').len();
+            let i2 = i1 + opt_char(st.separate_argv0, b'@').len();
+            let i3 = i2 + opt_char(st.no_env_expand, b':').len();
+            let i4 = i3 + opt_char(st.via_shell, b'|').len();
+            let i5 = i4 + exec_privilege_string(st).len();
+            &&& exec_prefix_string(st).len() == i5
+            &&& s.len() == i5 + rest.len()
+            &&& st.ignore_failure ==> s[0] == b'-'
+            &&& st.separate_argv0 ==> s[i1 as int] == b'@'
+            &&& st.no_env_expand ==> s[i2 as int] == b':'
+            &&& st.via_shell ==> s[i3 as int] == b'|'
+            &&& forall|k: int| 0 <= k < i5 - i4 ==> s[i4 + k] == #[trigger] exec_privilege_string(st)[k]
+            &&& rest.len() > 0 ==> s[i5 as int] == rest[0]
+        }),
 {
     let a = opt_char(st.ignore_failure, b'-');
     let b = opt_char(st.separate_argv0, b'@');
@@ -1939,23 +2027,11 @@ pub proof fn lemma_exec_prefix_round_trip(st: ExecPrefix, rest: Seq<u8>)
     let d = opt_char(st.via_shell, b'|');
     let e = exec_privilege_string(st);
     let s = exec_prefix_string(st) + rest;
-    let s0 = exec_prefix_none();
-    let s1 = ExecPrefix { ignore_failure: st.ignore_failure, ..s0 };
-    let s2 = ExecPrefix { separate_argv0: st.separate_argv0, ..s1 };
-    let s3 = ExecPrefix { no_env_expand: st.no_env_expand, ..s2 };
-    let s4 = ExecPrefix { via_shell: st.via_shell, ..s3 };
     let i1 = a.len() as int;
     let i2 = i1 + b.len();
     let i3 = i2 + c.len();
     let i4 = i3 + d.len();
     let i5 = i4 + e.len();
-    assert(s.len() == i5 + rest.len());
-    assert(forall|k: int| 0 <= k < i1 ==> s[k] == a[k]);
-    assert(forall|k: int| 0 <= k < b.len() ==> s[i1 + k] == b[k]);
-    assert(forall|k: int| 0 <= k < c.len() ==> s[i2 + k] == c[k]);
-    assert(forall|k: int| 0 <= k < d.len() ==> s[i3 + k] == d[k]);
-    assert(forall|k: int| 0 <= k < e.len() ==> s[i4 + k] == e[k]);
-    assert(forall|k: int| 0 <= k < rest.len() ==> s[i5 + k] == rest[k]);
     if st.ignore_failure {
         assert(s[0] == a[0]);
     }
@@ -1968,28 +2044,70 @@ pub proof fn lemma_exec_prefix_round_trip(st: ExecPrefix, rest: Seq<u8>)
     if st.via_shell {
         assert(s[i3 + 0int] == d[0]);
     }
+    if rest.len() > 0 {
+        assert(s[i5 + 0int] == rest[0]);
+    }
+}
+
+/// The last of the prefixes, `+`, `!` or `!!`, read from `s[i]` on where
+/// the other four are read already, as `st` has them.
+proof fn lemma_exec_prefix_privilege(s: Seq<u8>, i: int, before: ExecPrefix, st: ExecPrefix)
+    requires
+        exec_prefix_consistent(st),
+        before == (ExecPrefix { fully_privileged: false, no_setuid: false, ambient_hack: false, ..st }),
+        0 <= i,
+        i + exec_privilege_string(st).len() <= s.len(),
+        forall|k: int| 0 <= k < exec_privilege_string(st).len() ==> s[i + k] == #[trigger] exec_privilege_string(st)[k],
+    ensures
+        exec_prefix_from(s, i, before) == exec_prefix_from(s, i + exec_privilege_string(st).len(), st),
+{
+    let e = exec_privilege_string(st);
+    if st.ambient_hack {
+        let half = ExecPrefix { no_setuid: true, ..before };
+        assert(s[i + 0int] == e[0] && s[i + 1] == e[1]);
+        lemma_exec_prefix_opt(s, i, true, b'!', before, half);
+        lemma_exec_prefix_opt(s, i + 1, true, b'!', half, st);
+    } else if st.fully_privileged {
+        assert(s[i + 0int] == e[0]);
+        lemma_exec_prefix_opt(s, i, true, b'+', before, st);
+    } else if st.no_setuid {
+        assert(s[i + 0int] == e[0]);
+        lemma_exec_prefix_opt(s, i, true, b'!', before, st);
+    } else {
+        assert(before == st);
+    }
+}
+
+/// Command prefixes: reading back what was written. The prefixes of a
+/// consistent state, written out and followed by anything that does not
+/// start with a prefix character, are read as that state and that length.
+pub proof fn lemma_exec_prefix_round_trip(st: ExecPrefix, rest: Seq<u8>)
+    requires
+        exec_prefix_consistent(st),
+        st.len == 0,
+        rest.len() == 0 || !exec_prefix_char(rest[0]),
+    ensures
+        exec_prefix_spec(exec_prefix_string(st) + rest) == (exec_prefix_string(st).len() as int, st),
+{
+    let s = exec_prefix_string(st) + rest;
+    let s0 = exec_prefix_none();
+    let s1 = ExecPrefix { ignore_failure: st.ignore_failure, ..s0 };
+    let s2 = ExecPrefix { separate_argv0: st.separate_argv0, ..s1 };
+    let s3 = ExecPrefix { no_env_expand: st.no_env_expand, ..s2 };
+    let s4 = ExecPrefix { via_shell: st.via_shell, ..s3 };
+    let i1 = opt_char(st.ignore_failure, b'-').len() as int;
+    let i2 = i1 + opt_char(st.separate_argv0, b'@').len();
+    let i3 = i2 + opt_char(st.no_env_expand, b':').len();
+    let i4 = i3 + opt_char(st.via_shell, b'|').len();
+    let i5 = i4 + exec_privilege_string(st).len();
+    lemma_exec_prefix_string_bytes(st, rest);
     lemma_exec_prefix_opt(s, 0, st.ignore_failure, b'-', s0, s1);
     lemma_exec_prefix_opt(s, i1, st.separate_argv0, b'@', s1, s2);
     lemma_exec_prefix_opt(s, i2, st.no_env_expand, b':', s2, s3);
     lemma_exec_prefix_opt(s, i3, st.via_shell, b'|', s3, s4);
-    assert(exec_prefix_spec(s) == exec_prefix_from(s, i4, s4));
-    if st.ambient_hack {
-        let s5 = ExecPrefix { no_setuid: true, ..s4 };
-        assert(s[i4 + 0int] == e[0] && s[i4 + 1] == e[1]);
-        lemma_exec_prefix_opt(s, i4, true, b'!', s4, s5);
-        lemma_exec_prefix_opt(s, i4 + 1, true, b'!', s5, st);
-    } else if st.fully_privileged {
-        assert(s[i4 + 0int] == e[0]);
-        lemma_exec_prefix_opt(s, i4, true, b'+', s4, st);
-    } else if st.no_setuid {
-        assert(s[i4 + 0int] == e[0]);
-        lemma_exec_prefix_opt(s, i4, true, b'!', s4, st);
-    } else {
-        assert(s4 == st);
-    }
+    lemma_exec_prefix_privilege(s, i4, s4, st);
     assert(exec_prefix_spec(s) == exec_prefix_from(s, i5, st));
     if i5 < s.len() {
-        assert(s[i5 + 0int] == rest[0]);
         assert(exec_prefix_step(s[i5], st).is_none());
     }
 }
@@ -2033,6 +2151,11 @@ pub proof fn lemma_exec_separator(s: Seq<u8>, p: int)
 /// neither of the two IDs that mean "none".
 // port: src/basic/user-util.c parse_uid tested=settings_differential
 pub fn parse_uid(s: &[u8]) -> (r: Result<u32, i32>)
+    ensures
+        match r {
+            Ok(uid) => uid != 0xFFFF_FFFF && uid != 0xFFFF,
+            Err(e) => e == EINVAL || e == ERANGE || e == ENXIO,
+        },
 {
     let flags = AtoFlags { refuse_plus_minus: true, refuse_leading_zero: true, refuse_leading_whitespace: true };
     match safe_atou(s, 10, &flags, 0xFFFF_FFFF) {
@@ -2047,9 +2170,66 @@ pub fn parse_uid(s: &[u8]) -> (r: Result<u32, i32>)
     }
 }
 
-fn alpha(c: u8) -> bool
+fn alpha(c: u8) -> (r: bool)
+    ensures
+        r ==> c != b'/' && c != b'.',
 {
     (c >= b'a' && c <= b'z') || (c >= b'A' && c <= b'Z')
+}
+
+/// `LINUX_HOST_NAME_MAX`
+pub const HOST_NAME_MAX: usize = 64;
+
+/// `hostname_is_valid()` without flags: labels of letters, digits and
+/// hyphens, with single dots between, no hyphen at either end of a label,
+/// and at most 64 bytes.
+// port: src/basic/hostname-util.c hostname_is_valid partial
+// port: src/basic/hostname-util.c valid_ldh_char tested=login_differential
+pub fn hostname_is_valid(s: &[u8]) -> (r: bool)
+    ensures
+        r ==> 0 < s.len() <= HOST_NAME_MAX && s[0] != b'.' && (forall|k: int|
+            0 <= k < s.len() ==> s[k] != b'/'),
+{
+    if s.len() == 0 {
+        return false;
+    }
+    let mut dot = true;
+    let mut hyphen = true;
+    let mut i: usize = 0;
+    while i < s.len()
+        invariant
+            i <= s.len(),
+            i == 0 ==> dot,
+            i > 0 ==> s[0] != b'.',
+            forall|k: int| 0 <= k < i ==> s[k] != b'/',
+        decreases s.len() - i,
+    {
+        let c = s[i];
+        if c == b'.' {
+            if dot || hyphen {
+                return false;
+            }
+            dot = true;
+            hyphen = false;
+        } else if c == b'-' {
+            if dot {
+                return false;
+            }
+            dot = false;
+            hyphen = true;
+        } else {
+            if !(alpha(c) || (c >= b'0' && c <= b'9')) {
+                return false;
+            }
+            dot = false;
+            hyphen = false;
+        }
+        i += 1;
+    }
+    if dot || hyphen {
+        return false;
+    }
+    s.len() <= HOST_NAME_MAX
 }
 
 /// Every byte of `s` from `from` on is an ASCII digit: `in_charset(s,

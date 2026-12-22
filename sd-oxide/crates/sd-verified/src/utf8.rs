@@ -18,7 +18,8 @@
 //! - [`unichar_is_valid`] returns `unichar_valid_spec()`;
 //! - [`push_utf8`] appends exactly `utf8_spec()` of the code point, which
 //!   is one to four bytes for everything below 0x200000 and nothing above
-//!   (`lemma_utf8_len`).
+//!   (`lemma_utf8_len`);
+//! - what [`utf8_valid`] accepts has no NUL (`lemma_utf8_no_nul`).
 //!
 //! Not proved: that what [`push_utf8`] writes for a valid code point is
 //! accepted by [`utf8_valid`] and decodes to it again.
@@ -314,6 +315,24 @@ pub fn utf8_valid(s: &[u8]) -> (r: bool)
         i += n;
     }
     true
+}
+
+/// Valid UTF-8 as this module takes it has no NUL.
+pub proof fn lemma_utf8_no_nul(s: Seq<u8>, i: int)
+    requires
+        0 <= i,
+        utf8_valid_spec(s, i),
+    ensures
+        forall|k: int| i <= k < s.len() ==> #[trigger] s[k] != 0,
+    decreases s.len() - i,
+{
+    if i < s.len() {
+        let n = char_len_spec(s, i);
+        lemma_utf8_no_nul(s, i + n);
+        assert forall|k: int| i <= k < s.len() implies #[trigger] s[k] != 0 by {
+            assert(k < i + n ==> k == i || k == i + 1 || k == i + 2 || k == i + 3);
+        }
+    }
 }
 
 /// `unichar_is_valid()`.
