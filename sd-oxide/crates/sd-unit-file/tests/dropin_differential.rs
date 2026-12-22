@@ -9,10 +9,11 @@
 //!
 //! - `matches_upstream_on_generated_strings`: the pure functions, on
 //!   strings heavy in what they treat specially.
-//! - `matches_upstream_on_written_drop_ins`: `write_drop_in()` under four
-//!   umasks, into directories prepared the same way for both sides
+//! - `matches_upstream_on_written_drop_ins`: `write_drop_in()` under six
+//!   umasks, two of which lock the owner out of what is made until its mode
+//!   is set, into directories prepared the same way for both sides
 //!   (nothing there, parts there, a file or a symlink in the way, a
-//!   target to replace). Compared are the result and every entry below
+//!   target to replace, a default ACL). Compared are the result and every entry below
 //!   the directory afterwards: name, kind, mode, content. Our side runs in
 //!   a child process, this test binary started again under the umask,
 //!   since a process cannot have two umasks.
@@ -308,7 +309,58 @@ struct WriteCase {
     data: Vec<u8>,
 }
 
-const BEFORE: usize = 15;
+const BEFORE: usize = 17;
+
+/// The default ACLs of the directories that `BEFORE` 15 and 16 stand for, as
+/// `system.posix_acl_default` holds them (`linux/posix_acl_xattr.h`): one
+/// that gives what a mode gives, and one with a named user and a mask.
+const DEFAULT_ACLS: [(usize, &[AclEntry]); 2] = [
+    (15, &[(ACL_USER_OBJ, 7, u32::MAX), (ACL_GROUP_OBJ, 5, u32::MAX), (ACL_OTHER, 5, u32::MAX)]),
+    (
+        16,
+        &[
+            (ACL_USER_OBJ, 7, u32::MAX),
+            (ACL_USER, 7, 12345),
+            (ACL_GROUP_OBJ, 5, u32::MAX),
+            (ACL_MASK, 7, u32::MAX),
+            (ACL_OTHER, 0, u32::MAX),
+        ],
+    ),
+];
+/// Tag, permissions and ID.
+type AclEntry = (u16, u16, u32);
+const ACL_USER_OBJ: u16 = 1;
+const ACL_USER: u16 = 2;
+const ACL_GROUP_OBJ: u16 = 4;
+const ACL_MASK: u16 = 16;
+const ACL_OTHER: u16 = 32;
+
+/// Gives each directory the default ACL of its case. The standard library
+/// cannot write extended attributes; Python, which building the oracle needs
+/// as well, can. False where it is missing or the file system has no ACLs.
+fn set_default_acls(dirs: &[(PathBuf, usize)]) -> bool {
+    let input = dirs.iter().fold(String::new(), |mut s, (dir, before)| {
+        let (_, entries) = DEFAULT_ACLS.iter().find(|(n, _)| n == before).unwrap();
+        let mut acl = 2u32.to_le_bytes().to_vec();
+        for (tag, permissions, id) in *entries {
+            acl.extend(tag.to_le_bytes());
+            acl.extend(permissions.to_le_bytes());
+            acl.extend(id.to_le_bytes());
+        }
+        writeln!(s, "{} {}", hex(dir.as_os_str().as_bytes()), hex(&acl)).unwrap();
+        s
+    });
+    let script = "import os, sys\n\
+                  for line in sys.stdin:\n\
+                  \x20   path, acl = map(bytes.fromhex, line.split())\n\
+                  \x20   os.setxattr(path, 'system.posix_acl_default', acl)\n";
+    let child = Command::new("python3").args(["-I", "-c", script]).stdin(Stdio::piped()).stderr(Stdio::null()).spawn();
+    let Ok(mut child) = child else {
+        return false;
+    };
+    let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+    child.wait().unwrap().success()
+}
 
 fn write_case(rng: &mut Rng) -> WriteCase {
     let before = rng.below(BEFORE);
@@ -388,6 +440,9 @@ fn prepare(root: &Path, c: &WriteCase) {
         11 => mk("a", 0o777),
         12 => file(&format!("{unit_d}/.#50-CPUWeight.conf0123456789abcdef"), b"left over\n", 0o600),
         13 => file(&unit_d, b"a file\n", 0o644),
+        // With a default ACL, which set_default_acls() adds.
+        15 => mk(&unit_d, 0o755),
+        16 => mk("a/b", 0o755),
         _ => mk("a", 0o700),
     }
 }
@@ -440,7 +495,17 @@ fn matches_upstream_on_written_drop_ins() {
     let mut failures = Vec::new();
     let mut total = 0;
     let mut results = std::collections::BTreeMap::<String, usize>::new();
-    for umask in ["022", "000", "077", "027"] {
+    // The directory that gets the ACL: below it the unit's own is made, or
+    // the file is.
+    let with_acl = |root: PathBuf, c: &WriteCase| {
+        let dir = if c.before == 15 { format!("a/b/{}.d", String::from_utf8_lossy(&c.unit)) } else { "a/b".to_owned() };
+        DEFAULT_ACLS.iter().any(|(n, _)| *n == c.before).then(|| (root.join(dir), c.before))
+    };
+    let probe = dir.join("acl");
+    std::fs::create_dir(&probe).unwrap();
+    let acls = set_default_acls(&[(probe, 16)]);
+    let mut acl_cases = 0;
+    for umask in ["022", "000", "077", "027", "0400", "0777"] {
         let list: Vec<WriteCase> = (0..cases).map(|_| write_case(&mut rng)).collect();
         // Roots of the same length, so that a path is as long for one
         // side as for the other.
@@ -454,10 +519,18 @@ fn matches_upstream_on_written_drop_ins() {
             theirs_lines.push(case_line(&root("u", i), c));
             ours_lines.push(case_line(&root("o", i), c));
         }
+        if acls {
+            let dirs: Vec<_> =
+                list.iter().enumerate().flat_map(|(i, c)| ["u", "o"].map(|side| with_acl(root(side, i), c))).flatten().collect();
+            assert!(set_default_acls(&dirs), "setting default ACLs");
+            acl_cases += dirs.len() / 2;
+        }
         let theirs = ask(&bin, &dir, &theirs_lines);
 
         let ops = dir.join(format!("ops-{umask}.txt"));
         std::fs::write(&ops, ours_lines.join("\n") + "\n").unwrap();
+        // Made here, since under some of the umasks nobody could read it.
+        std::fs::write(ops.with_extension("out"), "").unwrap();
         let status = Command::new("sh")
             .args(["-c", "umask \"$1\"; shift; exec \"$@\"", "sh", umask])
             .arg(std::env::current_exe().unwrap())
@@ -495,6 +568,11 @@ fn matches_upstream_on_written_drop_ins() {
         }
     }
     eprintln!("written: upstream's results: {results:?}");
+    if acls {
+        eprintln!("written: {acl_cases} into a directory with a default ACL");
+    } else {
+        eprintln!("written: no default ACLs can be set here, not compared with one");
+    }
     let written = results.get("ok -").copied().unwrap_or(0);
     assert!(written > total / 4 && written < total, "{written} of {total} drop-ins written upstream");
     // Directories without the search bit for the owner would be in the way.

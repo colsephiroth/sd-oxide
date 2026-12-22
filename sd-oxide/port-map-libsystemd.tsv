@@ -663,7 +663,7 @@ src/basic/fs-util.c	chmod_and_chown_at	16	partial	sd_unit_file::install::mkdir_e
 src/basic/fs-util.c	conservative_renameat	54	not-started
 src/basic/fs-util.c	fchmod_and_chown_with_fallback	43	not-started
 src/basic/fs-util.c	fchmod_opath	15	partial	sd_unit_file::dir_fd::DirFd::chmod_seen
-src/basic/fs-util.c	fchmod_umask	4	not-started
+src/basic/fs-util.c	fchmod_umask	4	partial	sd_unit_file::dropin::write_string_file_atomic
 src/basic/fs-util.c	futimens_opath	4	not-started
 src/basic/fs-util.c	get_files_in_directory	25	partial	sd_unit_file::install::revert
 src/basic/fs-util.c	getenv_tmp_dir	34	tested	sd_unit_file::facts::tmp_dir	specifier_differential
@@ -1263,9 +1263,9 @@ src/basic/mkdir.c	mkdir_parents_internal	16	not-started
 src/basic/mkdir.c	mkdir_parents_safe	3	not-started
 src/basic/mkdir.c	mkdirat_errno_wrapper	3	not-started
 src/basic/mkdir.c	mkdirat_parents	3	not-started
-src/basic/mkdir.c	mkdirat_parents_internal	38	partial	sd_unit_file::dropin::mkdir_parents,sd_unit_file::install::mkdir_parents
+src/basic/mkdir.c	mkdirat_parents_internal	38	partial	sd_unit_file::install::mkdir_parents
 src/basic/mkdir.c	mkdirat_safe	3	not-started
-src/basic/mkdir.c	mkdirat_safe_internal	50	partial	sd_unit_file::dropin::mkdir_parents,sd_unit_file::install::mkdir_exact
+src/basic/mkdir.c	mkdirat_safe_internal	50	partial	sd_unit_file::install::mkdir_exact
 src/basic/mkdir.h	mkdir_p_root	3	not-started
 src/basic/mkdir.h	mkdir_parents	3	not-started
 src/basic/mkdir.h	mkdir_safe	3	not-started
@@ -2339,9 +2339,9 @@ src/basic/time-util.h	usec_sub_unsigned	7	not-started
 src/basic/tmpfile-util.c	cleanup_tmpfile_data_done	12	not-started
 src/basic/tmpfile-util.c	flink_tmpfile_at	12	not-started
 src/basic/tmpfile-util.c	fmkostemp_safe	13	not-started
-src/basic/tmpfile-util.c	fopen_temporary_at	15	not-started
+src/basic/tmpfile-util.c	fopen_temporary_at	15	partial	sd_unit_file::dropin::write_string_file_atomic
 src/basic/tmpfile-util.c	fopen_temporary_child_at	19	not-started
-src/basic/tmpfile-util.c	fopen_temporary_internal	18	not-started
+src/basic/tmpfile-util.c	fopen_temporary_internal	18	partial	sd_unit_file::dropin::write_string_file_atomic
 src/basic/tmpfile-util.c	fopen_tmpfile_linkable_at_full	17	not-started
 src/basic/tmpfile-util.c	link_tmpfile_at	27	not-started
 src/basic/tmpfile-util.c	mkdtemp_malloc	20	not-started
@@ -2349,8 +2349,8 @@ src/basic/tmpfile-util.c	mkdtemp_open	15	not-started
 src/basic/tmpfile-util.c	mkostemp_safe	5	not-started
 src/basic/tmpfile-util.c	open_tmpfile_linkable_at_full	22	not-started
 src/basic/tmpfile-util.c	open_tmpfile_unlinkable	20	not-started
-src/basic/tmpfile-util.c	tempfn_build	40	partial	sd_unit_file::install_rules::temporary_name
-src/basic/tmpfile-util.c	tempfn_random	8	partial	sd_unit_file::dropin::write_string_file_atomic,sd_unit_file::install_rules::temporary_name
+src/basic/tmpfile-util.c	tempfn_build	40	partial	sd_unit_file::install::temporary_path,sd_unit_file::install_rules::temporary_name
+src/basic/tmpfile-util.c	tempfn_random	8	partial	sd_unit_file::install::temporary_path,sd_unit_file::install_rules::temporary_name
 src/basic/tmpfile-util.c	tempfn_random_child	13	not-started
 src/basic/tmpfile-util.c	tempfn_xxxxxx	3	not-started
 src/basic/tmpfile-util.c	unlink_tempfilep	5	not-started

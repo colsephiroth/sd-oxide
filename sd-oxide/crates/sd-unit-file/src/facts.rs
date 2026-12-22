@@ -157,6 +157,13 @@ fn real_ids() -> (u32, u32) {
     (id("Uid:"), id("Gid:"))
 }
 
+/// The umask of this process, from `/proc/self/status`: `umask()` cannot
+/// tell it without setting another one. None without `/proc`, and before
+/// Linux 4.7, which has no such line.
+pub(crate) fn umask() -> Option<u32> {
+    u32::from_str_radix(status_field(&process_status(), "Umask:")?, 8).ok()
+}
+
 /// A line of `/etc/passwd` or `/etc/group` whose third field is `id`.
 fn database_entry(file: &str, id: u32) -> Option<Vec<Vec<u8>>> {
     let wanted = id.to_string();

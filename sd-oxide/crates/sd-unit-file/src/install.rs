@@ -1242,7 +1242,7 @@ fn mkdir_exact(dir: &Path) -> Result<(), i32> {
 /// `fs::create_dir_all()` makes would be writable for everyone.
 // port: src/shared/mkdir.h mkdir_parents_label partial
 // port: src/basic/mkdir.c mkdirat_parents_internal partial
-fn mkdir_parents(path: &[u8]) -> Result<(), i32> {
+pub(crate) fn mkdir_parents(path: &[u8]) -> Result<(), i32> {
     if !path::is_safe(path) {
         return Err(ENOTDIR);
     }
@@ -1274,20 +1274,29 @@ fn random_u64() -> u64 {
     RandomState::new().build_hasher().finish()
 }
 
-/// `symlink_atomic()`: make `new_path` a symlink to `old_path` in place of
-/// what is there: under a hidden, random name first, then renamed over it.
-// port: src/basic/fs-util.c symlinkat_atomic_full_label partial
-fn symlink_atomic(old_path: &[u8], new_path: &[u8]) -> Result<(), i32> {
-    let (start, len) = path::extract_filename(new_path)?;
-    let name = install_rules::temporary_name(new_path.get(start..start + len).unwrap_or_default(), random_u64());
-    let temporary = match path::extract_directory(new_path) {
-        Ok(dir) => join(&dir, &name),
+/// `tempfn_random()`: the path of what stands in for the file `path` while
+/// it is replaced, next to it. `EINVAL` when that is too long for a path.
+// port: src/basic/tmpfile-util.c tempfn_random partial
+// port: src/basic/tmpfile-util.c tempfn_build partial
+pub(crate) fn temporary_path(path: &[u8]) -> Result<Vec<u8>, i32> {
+    let (start, len) = path::extract_filename(path)?;
+    let name = install_rules::temporary_name(path.get(start..start + len).unwrap_or_default(), random_u64());
+    let temporary = match path::extract_directory(path) {
+        Ok(dir) => path::simplify(&join(&dir, &name)),
         Err(EDESTADDRREQ) => name,
         Err(e) => return Err(e),
     };
     if !path::is_valid(&temporary) {
         return Err(EINVAL);
     }
+    Ok(temporary)
+}
+
+/// `symlink_atomic()`: make `new_path` a symlink to `old_path` in place of
+/// what is there: under a hidden, random name first, then renamed over it.
+// port: src/basic/fs-util.c symlinkat_atomic_full_label partial
+fn symlink_atomic(old_path: &[u8], new_path: &[u8]) -> Result<(), i32> {
+    let temporary = temporary_path(new_path)?;
     std::os::unix::fs::symlink(to_path(old_path), to_path(&temporary)).map_err(|e| errno(&e))?;
     fs::rename(to_path(&temporary), to_path(new_path)).map_err(|e| {
         let _ = fs::remove_file(to_path(&temporary));

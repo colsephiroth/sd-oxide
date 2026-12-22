@@ -40,18 +40,25 @@
 use crate::command::filename_is_valid;
 #[cfg(verus_keep_ghost)]
 use crate::command::filename_is_valid_spec;
+use crate::facts;
+use crate::install::{self, errno};
+use crate::lookup::to_path;
 use crate::path;
 use crate::specifier;
 use sd_verified::bytes::append;
 use sd_verified::hex::hexchar;
 #[cfg(verus_keep_ghost)]
 use sd_verified::hex::lemma_nibbles;
+use sd_verified::num::push_number;
+#[cfg(verus_keep_ghost)]
+use sd_verified::num::{digit_spec, digits_spec, lemma_digits_round_trip};
 use sd_verified::utf8::char_len;
+use std::fs::{self, OpenOptions, Permissions};
 use std::io::Write;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-use std::path::{Component, Path};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use vstd::prelude::*;
+
+const ENOSYS: i32 = 38;
 
 verus! {
 
@@ -378,51 +385,6 @@ pub fn unit_escape_line_continuations(s: &[u8]) -> (v: Vec<u8>)
     v
 }
 
-/// The decimal digits of `n`.
-pub fn decimal(n: u32) -> (v: Vec<u8>)
-    ensures
-        1 <= v.len() <= 10,
-        forall|k: int| 0 <= k < v.len() ==> b'0' <= #[trigger] v[k] <= b'9',
-{
-    // Ten digits hold every u32; filled from the last one.
-    let mut digits: [u8; 10] = [b'0';10];
-    let mut m = n;
-    let mut i: usize = 10;
-    while i > 0
-        invariant
-            i <= 10,
-            forall|k: int| 0 <= k < 10 ==> b'0' <= #[trigger] digits[k] <= b'9',
-        decreases i,
-    {
-        i -= 1;
-        digits[i] = b'0' + (m % 10) as u8;
-        m = m / 10;
-    }
-    // Without the zeros in front, but for the last digit.
-    let mut start: usize = 0;
-    while start < 9 && digits[start] == b'0'
-        invariant
-            start <= 9,
-        decreases 9 - start,
-    {
-        start += 1;
-    }
-    let mut v: Vec<u8> = Vec::new();
-    let mut j = start;
-    while j < 10
-        invariant
-            start <= j <= 10,
-            v.len() == j - start,
-            forall|k: int| 0 <= k < 10 ==> b'0' <= #[trigger] digits[k] <= b'9',
-            forall|k: int| 0 <= k < v.len() ==> b'0' <= #[trigger] v[k] <= b'9',
-        decreases 10 - j,
-    {
-        v.push(digits[j]);
-        j += 1;
-    }
-    v
-}
-
 /// Where a drop-in goes.
 pub struct DropIn {
     /// `DIR/UNIT.d`
@@ -431,16 +393,37 @@ pub struct DropIn {
     pub path: Vec<u8>,
 }
 
-/// No slash in `s` from `from` on.
-pub open spec fn no_slash_from(s: Seq<u8>, from: int) -> bool {
-    forall|k: int| from <= k < s.len() ==> s[k] != b'/'
+/// The drop-in directory of `unit` below `dir`: `DIR/UNIT.d`.
+pub open spec fn unit_dir_spec(dir: Seq<u8>, unit: Seq<u8>) -> Seq<u8> {
+    path::join_spec(dir, unit + seq![b'.', b'd'])
+}
+
+/// What a drop-in's file name starts with: the level in decimal and a dash,
+/// or nothing.
+pub open spec fn level_prefix(level: Option<u32>) -> Seq<u8> {
+    match level {
+        Some(l) => digits_spec(l as int, 10).push(b'-'),
+        None => Seq::empty(),
+    }
+}
+
+/// `s` is the name of a file in a directory, and one that a drop-in of this
+/// level has: the prefix, something, and `.conf`. So it is not empty and
+/// neither `.` nor `..`.
+pub open spec fn is_drop_in_name(s: Seq<u8>, level: Option<u32>) -> bool {
+    let conf = seq![b'.', b'c', b'o', b'n', b'f'];
+    let prefix = level_prefix(level);
+    &&& prefix.len() + conf.len() < s.len()
+    &&& s.subrange(0, prefix.len() as int) == prefix
+    &&& s.subrange(s.len() - conf.len(), s.len() as int) == conf
+    &&& forall|k: int| 0 <= k < s.len() ==> s[k] != b'/' && s[k] != 0
 }
 
 /// `drop_in_file()`: the directory and the path of the drop-in `name` of
 /// `unit` below `dir`. `name` is escaped (`/`, `.`, the backslash, and
 /// what is not printable ASCII), so that whatever it is, the file is
-/// directly in the unit's drop-in directory: nothing after the slash that
-/// follows `unit_dir` is a slash. `level` is the number the file name
+/// directly in the unit's drop-in directory: what follows `unit_dir` and a
+/// slash is one file name. `level` is the number the file name
 /// starts with, `None` for none (upstream's `UINT_MAX`). `EINVAL` for a
 /// name that is empty or, escaped, longer than a file name may be.
 // port: src/shared/dropin.c drop_in_file tested=dropin_differential
@@ -448,10 +431,12 @@ pub fn drop_in_file(dir: &[u8], unit: &[u8], level: Option<u32>, name: &[u8]) ->
     ensures
         match r {
             Ok(d) => {
-                &&& d.unit_dir.len() < d.path.len()
-                &&& d.path@.subrange(0, d.unit_dir.len() as int) == d.unit_dir@
-                &&& d.path@[d.unit_dir.len() as int] == b'/'
-                &&& no_slash_from(d.path@, d.unit_dir.len() + 1)
+                let n = d.unit_dir.len() as int;
+                &&& d.unit_dir@ == unit_dir_spec(dir@, unit@)
+                &&& n < d.path.len()
+                &&& d.path@.subrange(0, n) == d.unit_dir@
+                &&& d.path@[n] == b'/'
+                &&& is_drop_in_name(d.path@.subrange(n + 1, d.path.len() as int), level)
             },
             Err(e) => e == EINVAL,
         },
@@ -465,186 +450,112 @@ pub fn drop_in_file(dir: &[u8], unit: &[u8], level: Option<u32>, name: &[u8]) ->
     append(&mut unit_d, unit);
     unit_d.push(b'.');
     unit_d.push(b'd');
+    assert(unit_d@ =~= unit@ + seq![b'.', b'd']);
     let unit_dir = path::join(dir, unit_d.as_slice());
 
     // What follows the directory and its slash.
-    let mut tail: Vec<u8> = Vec::new();
+    let mut file: Vec<u8> = Vec::new();
     if let Some(l) = level {
-        let digits = decimal(l);
-        append(&mut tail, digits.as_slice());
-        tail.push(b'-');
-    }
-    assert(no_slash_from(tail@, 0));
-    let ghost prefix = tail@;
-    append(&mut tail, n.as_slice());
-    proof {
-        assert(filename_is_valid_spec(n@));
-        assert forall|k: int| 0 <= k < tail.len() implies tail@[k] != b'/' by {
-            if k >= prefix.len() {
-                assert(tail@[k] == n@[k - prefix.len()]);
-            } else {
-                assert(tail@[k] == prefix[k]);
-            }
+        push_number(&mut file, l as u64, 10);
+        file.push(b'-');
+        proof {
+            lemma_digits_round_trip(l as int, 10);
         }
     }
-    let ghost named = tail@;
-    tail.push(b'.');
-    tail.push(b'c');
-    tail.push(b'o');
-    tail.push(b'n');
-    tail.push(b'f');
-    proof {
-        assert forall|k: int| 0 <= k < tail.len() implies tail@[k] != b'/' by {
-            if k < named.len() {
-                assert(tail@[k] == named[k]);
-            }
-        }
-    }
+    let ghost prefix = level_prefix(level);
+    assert(file@ =~= prefix);
+    append(&mut file, n.as_slice());
+    let conf: [u8; 5] = [b'.', b'c', b'o', b'n', b'f'];
+    append(&mut file, conf.as_slice());
 
     let mut path: Vec<u8> = Vec::new();
     append(&mut path, unit_dir.as_slice());
     path.push(b'/');
-    let ghost head = path@;
-    append(&mut path, tail.as_slice());
+    append(&mut path, file.as_slice());
     proof {
-        assert(head =~= unit_dir@ + seq![b'/']);
-        assert(path@ =~= unit_dir@ + seq![b'/'] + tail@);
-        assert(path@.subrange(0, unit_dir.len() as int) =~= unit_dir@);
-        assert forall|k: int| unit_dir.len() + 1 <= k < path.len() implies path@[k] != b'/' by {
-            assert(path@[k] == tail@[k - unit_dir.len() - 1]);
+        assert(filename_is_valid_spec(n@));
+        assert(conf@ =~= seq![b'.', b'c', b'o', b'n', b'f']);
+        assert(file@ =~= prefix + n@ + conf@);
+        assert(file@.subrange(0, prefix.len() as int) =~= prefix);
+        assert(file@.subrange(file.len() - 5, file.len() as int) =~= conf@);
+        assert forall|k: int| 0 <= k < file.len() implies file@[k] != b'/' && file@[k] != 0 by {
+            if k < prefix.len() {
+                assert(file@[k] == prefix[k]);
+            } else if k < prefix.len() + n.len() {
+                assert(file@[k] == n@[k - prefix.len()]);
+                assert(xescape_out(n[k - prefix.len()], bad@));
+            } else {
+                assert(file@[k] == conf@[k - prefix.len() - n.len()]);
+            }
         }
+        assert(path@ =~= unit_dir@ + seq![b'/'] + file@);
+        assert(path@.subrange(0, unit_dir.len() as int) =~= unit_dir@);
+        assert(path@.subrange(unit_dir.len() + 1, path.len() as int) =~= file@);
     }
     Ok(DropIn { unit_dir, path })
 }
 
 } // verus!
 
-fn errno(e: &std::io::Error) -> i32 {
-    e.raw_os_error().unwrap_or(5)
-}
-
-fn os(p: &[u8]) -> &Path {
-    Path::new(std::ffi::OsStr::from_bytes(p))
-}
-
-/// `mkdirat_parents()` with `0755`: the directories above `path` that are
-/// not there. Each new one is made and then set to exactly `0755`,
-/// whatever the umask (`mkdirat_safe_internal()` calls
-/// `chmod_and_chown_at()`). A path with a `..` in it or with a component
-/// longer than a file name may be is refused with `ENOTDIR`
-/// (`path_is_safe()`), and so is a parent that is there and is not a
-/// directory. What is in the way further up is found by the
-/// `mkdir()` below it.
-// port: src/basic/mkdir.c mkdirat_parents_internal partial
-// port: src/basic/mkdir.c mkdirat_safe_internal partial
-fn mkdir_parents(path: &Path) -> Result<(), i32> {
-    const ENOTDIR: i32 = 20;
-    // path_is_safe(): no "..", no component longer than a file name may
-    // be, and not longer than a path may be.
-    let too_long = path.as_os_str().len() >= 4096 || path.components().any(|c| c.as_os_str().len() > 255);
-    if too_long || path.components().any(|c| c == Component::ParentDir) {
-        return Err(ENOTDIR);
-    }
-    let Some(parent) = path.parent() else {
-        return Ok(());
-    };
-    if parent.as_os_str().is_empty() {
-        return Ok(());
-    }
-    match std::fs::metadata(parent) {
-        Ok(m) if m.is_dir() => return Ok(()),
-        Ok(_) => return Err(ENOTDIR),
-        Err(_) => {}
-    }
-    let mut prefix = std::path::PathBuf::new();
-    for c in parent.components() {
-        prefix.push(c);
-        if !matches!(c, Component::Normal(_)) {
-            continue;
-        }
-        match std::fs::DirBuilder::new().mode(0o755).create(&prefix) {
-            Ok(()) => std::fs::set_permissions(&prefix, std::fs::Permissions::from_mode(0o755)).map_err(|e| errno(&e))?,
-            // Whatever it is: if it is no directory, the next step says so.
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(errno(&e)),
-        }
-    }
-    Ok(())
-}
-
-/// Sixteen hex digits that cannot be guessed, as `tempfn_random()` takes
-/// them from `random_u64()`. From the kernel; if that cannot be read, from
-/// the clock and the process, which is still a name of its own.
-fn random_suffix() -> String {
-    let mut bytes = [0u8; 8];
-    let read = std::fs::File::open("/dev/urandom").and_then(|mut f| std::io::Read::read_exact(&mut f, &mut bytes));
-    if read.is_err() {
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        let mixed = (nanos as u64) ^ (u64::from(std::process::id()) << 32);
-        bytes = mixed.to_le_bytes();
-    }
-    format!("{:016x}", u64::from_le_bytes(bytes))
+/// `fchmod_umask()` for the mode 0644: the mode that a file gets which is
+/// made under this umask.
+fn file_mode(umask: u32) -> Permissions {
+    Permissions::from_mode(0o644 & !umask)
 }
 
 /// `write_string_file()` with `CREATE|ATOMIC|MKDIR_0755`: the directories
 /// above, then a temporary file `.#NAME` and sixteen random hex digits
-/// next to the target, made new, the text and a newline if it has none,
-/// and a rename over the target. The temporary file is removed when
-/// anything fails.
+/// next to the target, the text and a newline if it has none, and a rename
+/// over the target. The temporary file is removed when anything fails after
+/// it was made; if one of that name is there already, that one is not ours
+/// and stays.
 ///
-/// One step is done another way, with the same file at the end. Upstream
-/// makes the temporary file for the owner alone and widens it to `0644`
-/// less the umask before the rename (`fchmod_umask()`), which needs the
-/// umask, and a process cannot ask for its umask without setting it.
-/// Here the file is made with `0644` and the kernel takes the umask off.
-/// So while it is being written, the temporary file can be read by whom
-/// the finished one can be read by. A caller that writes a secret must
-/// not use this.
+/// Until it is complete only the owner may read the temporary file. It then
+/// gets `0644` less the umask, which is not always what the kernel would
+/// have given it: where the directory has a default ACL the kernel leaves
+/// the umask out.
+///
+/// The umask comes from `/proc`, which upstream does not need for it. Where
+/// it cannot be read nothing is written and the error is `ENOSYS`: a guess
+/// could let too many read the file, and leaving it to the owner alone would
+/// go unnoticed.
 // port: src/basic/fileio.c write_string_file_full_label partial
 // port: src/basic/fileio.c write_string_file_atomic_at partial
-// port: src/basic/tmpfile-util.c tempfn_random partial
-fn write_string_file_atomic(path: &Path, data: &[u8]) -> Result<(), i32> {
-    mkdir_parents(path)?;
-    let Some(file_name) = path.file_name() else {
-        return Err(21); // EISDIR, as for a path that ends in a slash.
-    };
-    // tempfn_build(): the name is cut, wherever that falls, to what
-    // leaves room for the two bytes in front and the sixteen behind, and
-    // a path too long to be one is refused before anything is made.
-    const NAME_MAX: usize = 255;
-    const PATH_MAX: usize = 4096;
-    let name = file_name.as_bytes();
-    let kept = &name[..name.len().min(NAME_MAX - 2 - 16)];
-    let mut tmp_name = b".#".to_vec();
-    tmp_name.extend_from_slice(kept);
-    tmp_name.extend_from_slice(random_suffix().as_bytes());
-    if path.as_os_str().len() - name.len() + tmp_name.len() >= PATH_MAX {
-        return Err(EINVAL);
-    }
-    let tmp_name = std::ffi::OsString::from_vec(tmp_name);
-    let tmp = path.with_file_name(tmp_name);
-
-    let written = (|| {
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o644).open(&tmp).map_err(|e| errno(&e))?;
-        f.write_all(data).map_err(|e| errno(&e))?;
+// port: src/basic/fs-util.c fchmod_umask partial
+// port: src/basic/tmpfile-util.c fopen_temporary_at partial
+// port: src/basic/tmpfile-util.c fopen_temporary_internal partial
+fn write_string_file_atomic(path: &[u8], data: &[u8]) -> Result<(), i32> {
+    let mode = file_mode(facts::umask().ok_or(ENOSYS)?);
+    install::mkdir_parents(path)?;
+    let temporary = install::temporary_path(path)?;
+    let temporary = to_path(&temporary);
+    // O_CREAT|O_EXCL, which follows no symlink.
+    let mut file =
+        OpenOptions::new().write(true).create_new(true).mode(0o600).open(temporary).map_err(|e| errno(&e))?;
+    let mut write = || {
+        file.write_all(data)?;
         if data.last() != Some(&b'\n') {
-            f.write_all(b"\n").map_err(|e| errno(&e))?;
+            file.write_all(b"\n")?;
         }
-        f.flush().map_err(|e| errno(&e))?;
-        std::fs::rename(&tmp, path).map_err(|e| errno(&e))
-    })();
-    if written.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    written
+        file.set_permissions(mode.clone())?;
+        fs::rename(temporary, to_path(path))
+    };
+    write().map_err(|e| {
+        let _ = fs::remove_file(temporary);
+        errno(&e)
+    })
 }
 
 /// `write_drop_in()`: `data` as the drop-in `name` of `unit` below `dir`,
 /// written so that a reader sees the old file or the new one and never a
-/// part. The file gets `0644` less the umask, new directories `0755` less
-/// the umask.
+/// part. The file gets `0644` less the umask, new directories exactly
+/// `0755`, whatever the umask.
+///
+/// Upstream also gives the file the security label the policy has for it
+/// (`WRITE_STRING_FILE_LABEL`: SELinux and SMACK). That is left out: the
+/// file has the label the kernel gives a new file there.
 // port: src/shared/dropin.c write_drop_in tested=dropin_differential
 pub fn write_drop_in(dir: &[u8], unit: &[u8], level: Option<u32>, name: &[u8], data: &[u8]) -> Result<(), i32> {
     let d = drop_in_file(dir, unit, level, name)?;
-    write_string_file_atomic(os(&d.path), data)
+    write_string_file_atomic(&d.path, data)
 }

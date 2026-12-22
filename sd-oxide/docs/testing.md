@@ -53,9 +53,11 @@ The drop-in test compares the escapes of a setting and the path of a
 drop-in on generated strings, and then writes drop-ins: the oracle with
 upstream's `write_drop_in()` and we with ours, each into its own copy of a
 prepared directory below the temporary directory (nothing there, parts
-there, a file or a symlink in the way, a file to replace), under four
-umasks. The results and every name, kind, mode and content afterwards
-have to agree. It writes nowhere else.
+there, a file or a symlink in the way, a file to replace, a default ACL),
+under six umasks. The results and every name, kind, mode and content
+afterwards have to agree. It writes nowhere else. The default ACLs are set
+with Python; where that or the file system cannot do it, the test says so
+and does without.
 
 The condition test gives `systemd-analyze condition` and `sd-unit
 condition` the same `Condition…=` and `Assert…=` lines, generated over a
