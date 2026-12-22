@@ -916,6 +916,9 @@ pub fn kernel_version(release: &[u8]) -> (u32, u32) {
 pub fn sched_priority_range(policy: i32, release: &[u8]) -> (r: Option<(i32, i32)>)
     ensures
         r matches Some((min, max)) ==> 0 <= min <= max <= 99,
+        // SCHED_FIFO and SCHED_RR, the real-time policies.
+        policy == 1 || policy == 2 ==> r == Some((1i32, 99i32)),
+        !(policy == 1 || policy == 2) ==> (r matches Some(range) ==> range == (0i32, 0i32)),
 {
     if policy == 1 || policy == 2 {
         Some((1, 99))
