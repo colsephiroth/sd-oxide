@@ -19,6 +19,7 @@ Environment: GITHUB_EVENT_PATH and GITHUB_REPOSITORY, as GitHub Actions sets
 them, and PROJECT_TOKEN, a classic token with the scope "project".
 """
 
+import http.client
 import json
 import os
 import sys
@@ -33,6 +34,8 @@ API = "https://api.github.com/graphql"
 # Seconds to give them, so that they do not overwrite what is written here.
 NEW_ITEM_WAIT = 120
 WRITES = 5
+# Seconds before each new try after an error that may pass, rate limits included.
+RETRY_WAITS = (5, 30, 90)
 
 READ = """
 query($owner: String!, $repo: String!, $issue: Int!, $project: Int!, $field: String!) {
@@ -78,28 +81,31 @@ class Failure(Exception):
     pass
 
 
+class Temporary(Failure):
+    """Worth another try, from the read on: the labels may have changed."""
+
+
 def graphql(token, query, **variables):
     request = urllib.request.Request(
         API,
         data=json.dumps({"query": query, "variables": variables}).encode(),
         headers={"Authorization": f"Bearer {token}", "User-Agent": "sd-oxide-board"},
     )
-    for wait in (5, 20, None):
-        try:
-            with urllib.request.urlopen(request, timeout=30) as response:
-                answer = json.load(response)
-            break
-        except urllib.error.HTTPError as e:
-            if e.code == 401:
-                raise Failure("GitHub refuses PROJECT_TOKEN: it has expired or was revoked") from None
-            if e.code < 500 or wait is None:
-                raise Failure(f"GitHub answered HTTP {e.code}") from None
-        except (OSError, ValueError) as e:
-            if wait is None:
-                raise Failure(f"no answer from GitHub ({type(e).__name__})") from None
-        time.sleep(wait)
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            answer = json.load(response)
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            raise Failure("GitHub refuses PROJECT_TOKEN: it has expired or was revoked") from None
+        kind = Temporary if e.code in (403, 429) or e.code >= 500 else Failure
+        raise kind(f"GitHub answered HTTP {e.code}") from None
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        raise Temporary(f"no answer from GitHub ({type(e).__name__})") from None
     if answer.get("errors"):
-        raise Failure("GitHub: " + "; ".join(ascii(e.get("message")) for e in answer["errors"]))
+        # An error that lasts has a type, such as NOT_FOUND; a passing fault has none.
+        passing = all(e.get("type") in (None, "RATE_LIMITED", "RATE_LIMIT") for e in answer["errors"])
+        kind = Temporary if passing else Failure
+        raise kind("GitHub: " + "; ".join(ascii(e.get("message")) for e in answer["errors"]))
     return answer["data"]
 
 
@@ -120,38 +126,62 @@ def wanted_option(group, labels, options):
     raise Failure(f"{ascii(names[0])} names no option of {FIELDS[group]}; there are {known}")
 
 
-def sync(token, owner, repo, issue, group):
-    field_name = FIELDS[group]
-    give_up = time.monotonic() + NEW_ITEM_WAIT
-    writes = 0
-    while True:
-        data = graphql(token, READ, owner=owner, repo=repo, issue=issue, project=PROJECT, field=field_name)
-        found, board = data["repository"]["issue"], data["user"]["projectV2"]
+class Sync:
+    """Brings one field of one issue in line with its labels."""
+
+    def __init__(self, token, owner, repo, issue, group):
+        self.token, self.group, self.field = token, group, FIELDS[group]
+        self.read = {"owner": owner, "repo": repo, "issue": issue, "project": PROJECT, "field": self.field}
+        self.give_up = time.monotonic() + NEW_ITEM_WAIT
+        self.writes = 0
+
+    def run(self):
+        waits = iter(RETRY_WAITS)
+        while True:
+            try:
+                result = self.step()
+                if result:
+                    return result
+            except Temporary:
+                wait = next(waits, None)
+                if wait is None:
+                    raise
+                time.sleep(wait)
+
+    def step(self):
+        """Reads, and writes if the board differs. The outcome, or None to go on."""
+        data = graphql(self.token, READ, **self.read)
+        issue, board = data["repository"]["issue"], data["user"]["projectV2"]
         if not board or not board["field"]:
-            raise Failure(f"no board {PROJECT} with a field {field_name} that this token can read")
+            raise Failure(f"no board {PROJECT} with a field {self.field} that this token can read")
 
-        option = wanted_option(group, [n["name"] for n in found["labels"]["nodes"]], board["field"]["options"])
-        if option is None:
-            return f"no {group}: label, so the board keeps its {field_name}"
-        if group == "status" and found["state"] == "CLOSED":
+        closed = self.group == "status" and issue["state"] == "CLOSED"
+        if closed and self.writes:
+            raise Failure("the issue was closed at the same moment: set its Status to Done on the board")
+        if closed:
             return "the issue is closed, so the board keeps its Status"
+        option = wanted_option(self.group, [n["name"] for n in issue["labels"]["nodes"]], board["field"]["options"])
+        if option is None:
+            return f"no {self.group}: label, so the board keeps its {self.field}"
 
-        item = next((i for i in found["projectItems"]["nodes"] if i and i["project"]["id"] == board["id"]), None)
+        item = next((i for i in issue["projectItems"]["nodes"] if i and i["project"]["id"] == board["id"]), None)
         if item and item["isArchived"]:
             return "the issue is archived on the board, nothing to do"
-        if not item or (group == "status" and not item["status"]):
-            if time.monotonic() < give_up:
-                time.sleep(10)
-                continue
-            if not item:
-                raise Failure("the issue is not on the board: add it there, then set the label again")
+        new = not item or (self.group == "status" and not item["status"])
+        if new and time.monotonic() < self.give_up:
+            time.sleep(10)
+            return None
+        if not item:
+            raise Failure("the issue is not on the board: add it there, then remove the label and set it again")
 
         if item["value"] and item["value"].get("optionId") == option["id"]:
-            return f"{field_name} is {ascii(option['name'])}"
-        if writes == WRITES:
-            raise Failure(f"{field_name} did not stay as written; does something else set it?")
-        graphql(token, WRITE, project=board["id"], item=item["id"], field=board["field"]["id"], option=option["id"])
-        writes += 1
+            return f"{self.field} is {ascii(option['name'])}"
+        if self.writes == WRITES:
+            raise Failure(f"{self.field} did not stay as written; does something else set it?")
+        self.writes += 1
+        graphql(self.token, WRITE, project=board["id"], item=item["id"], field=board["field"]["id"], option=option["id"])
+        time.sleep(3 * self.writes)
+        return None
 
 
 def main():
@@ -167,7 +197,7 @@ def main():
             return 0
         owner, repo = os.environ["GITHUB_REPOSITORY"].split("/")
         issue = int(event["issue"]["number"])
-        print(f"#{issue}: {sync(token, owner, repo, issue, group)}")
+        print(f"#{issue}: {Sync(token, owner, repo, issue, group).run()}")
         return 0
     except Failure as e:
         print("::error title=Board not updated::" + str(e).replace("%", "%25"))

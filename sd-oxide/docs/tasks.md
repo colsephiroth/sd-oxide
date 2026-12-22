@@ -50,7 +50,8 @@ fails and says why.
 - Once an issue has a label, change the label and not the project, or the
   two disagree until the label is set again.
 - There is no `status:Done`: close the issue. A `status:` label on a closed
-  issue is ignored.
+  issue is ignored; if the issue is reopened, remove the label and set the
+  one that holds.
 - Dependencies and Pull requests are set on the project only. The issue's
   own text says what it depends on.
 
