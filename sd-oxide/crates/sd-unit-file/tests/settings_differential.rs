@@ -36,7 +36,9 @@
 //!   itself prints the first 40). `SD_SETTINGS_KEEP=1` keeps the scratch
 //!   directories.
 //!
-//! The generated units assign a setting again now and then, often with
+//! The generated units are services for the most part, with targets,
+//! slices (some below another one) and devices among them. They assign a
+//! setting again now and then, often with
 //! nothing, and take lines from `COMBINATIONS`, settings that act on each
 //! other. Settings a build can leave out (`SELinuxContext=`, …) are not
 //! generated: the table says what the build it was made from does with
@@ -601,7 +603,7 @@ fn compare(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>], mutati
             // Whether a unit of these types loads is decided by their own
             // sections, which are not covered. Nor is what they are
             // called without a Description=.
-            if !matches!(ty, b"service" | b"target" | b"scope")
+            if !matches!(ty, b"service" | b"target" | b"scope" | b"slice" | b"device")
                 && (prop == "LoadState" || (prop == "Description" && !ours.values.contains_key("Description")))
             {
                 continue;
@@ -614,8 +616,10 @@ fn compare(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>], mutati
             };
             let (t, o) = (pick(&theirs), pick(&our_lines));
             // Without a setting, these are what the manager itself runs with.
+            // That holds only as long as the unit's files did not set them.
             if o.is_empty()
-                && (matches!(prop.as_str(), "Nice" | "OOMScoreAdjust" | "IOSchedulingClass" | "IOSchedulingPriority" | "TasksMax" | "CoredumpFilter")
+                && ((matches!(prop.as_str(), "Nice" | "OOMScoreAdjust" | "TasksMax" | "CoredumpFilter") && !ours.values.contains_key(prop.as_str()))
+                    || matches!(prop.as_str(), "IOSchedulingClass" | "IOSchedulingPriority")
                     || prop.starts_with("Limit"))
             {
                 continue;
@@ -818,7 +822,8 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
         | "config_parse_service_timeout_abort"
         | "config_parse_job_timeout_sec"
         | "config_parse_job_running_timeout_sec" => pick(rng, SECS).to_owned(),
-        "config_parse_unsigned" | "config_parse_exit_status" | "config_parse_exec_io_priority" | "config_parse_tty_size" => {
+        "config_parse_concurrency_max" if rng.below(3) == 0 => pick(rng, &["infinity", "", "Infinity", " infinity", "-1", "4294967296"]).to_owned(),
+        "config_parse_unsigned" | "config_parse_exit_status" | "config_parse_exec_io_priority" | "config_parse_tty_size" | "config_parse_concurrency_max" => {
             pick(rng, NUMBERS).to_owned()
         }
         "config_parse_exec_nice" | "config_parse_exec_oom_score_adjust" => {
@@ -1167,6 +1172,15 @@ const COMBINATIONS: &[(&str, &str)] = &[
     ("Service", "CacheDirectory=x\nCacheDirectoryMode=0700\nCacheDirectory=\n"),
     ("Service", "SyslogFacility=local3\nSyslogLevel=err\nSyslogFacility=mail\n"),
     ("Service", "LogLevelMax=debug\nLogLevelMax=emerg\n"),
+    // Without the directory itself: with it, and a quota, systemctl show fails.
+    ("Service", "StateDirectoryQuota=5%\nStateDirectoryQuota=18446744073709551615\nLogsDirectoryQuota=16777216T\n"),
+    ("Service", "CacheDirectoryQuota=18446744073709551615\nLogsDirectoryQuota=18446744073709551614\n"),
+    ("Slice", "ConcurrencySoftMax=3\nConcurrencySoftMax=infinity\nConcurrencyHardMax=4294967295\nActivatingConcurrencyMax=0\n"),
+    ("Slice", "ConcurrencySoftMax=3\nConcurrencySoftMax=x\nConcurrencyHardMax=7\nConcurrencyHardMax=\n"),
+    ("Slice", "Delegate=yes\nDelegateSubgroup=x\nDelegate=cpu bogus\n"),
+    ("Slice", "MemoryMax=1G\nMemoryMax=\nTasksMax=10\nCPUWeight=50\nAllowedCPUs=0-1\nStartupAllowedCPUs=2\n"),
+    ("Slice", "TasksMax=infinity\nMemoryHigh=50%\nIOWeight=10\nCPUQuota=20%\nManagedOOMPreference=avoid\n"),
+    ("Slice", "TasksMax=5\nTasksMax=\nDevicePolicy=closed\nMemoryAccounting=no\nIPAccounting=yes\n"),
     ("Unit", "OnSuccess=a.service b.service\nOnSuccessJobMode=isolate\n"),
     ("Unit", "OnSuccess=a.service a.service\nOnSuccessJobMode=isolate\n"),
     ("Unit", "OnFailure=a.service\nOnFailure=b.service\nOnFailureJobMode=isolate\n"),
@@ -1210,13 +1224,19 @@ fn gen_section(rng: &mut Rng, section: &str, n: usize, out: &mut String) {
     }
 }
 
-fn gen_file(rng: &mut Rng, service: bool, dropin: bool) -> String {
+fn gen_file(rng: &mut Rng, name: &str, dropin: bool) -> String {
     let mut out = String::new();
-    let sections: &[&str] = if service { &["Unit", "Service", "Install"] } else { &["Unit", "Install"] };
+    let sections: &[&str] = if name.ends_with(".service") {
+        &["Unit", "Service", "Install"]
+    } else if name.ends_with(".slice") {
+        &["Unit", "Slice", "Install"]
+    } else {
+        &["Unit", "Install"]
+    };
     for section in sections {
         let n = match *section {
             "Unit" => rng.below(6),
-            "Service" => rng.below(if dropin { 5 } else { 10 }),
+            "Service" | "Slice" => rng.below(if dropin { 5 } else { 10 }),
             _ => rng.below(3),
         };
         if n == 0 && rng.below(2) == 0 {
@@ -1239,21 +1259,27 @@ fn gen_file(rng: &mut Rng, service: bool, dropin: bool) -> String {
 fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
     let mut names = Vec::new();
     for n in 0..units {
-        let (file, name) = match rng.below(10) {
+        let (file, name) = match rng.below(13) {
+            12 => (format!("d{n}.device"), format!("d{n}.device")),
             0 => (format!("g{n}.target"), format!("g{n}.target")),
+            10 => (format!("s{n}.slice"), format!("s{n}.slice")),
+            // Below a slice that is there, and below one that is not.
+            11 => {
+                let parent = if n > 0 && rng.below(2) == 0 { format!("s{}", rng.below(n)) } else { "sys".to_owned() };
+                (format!("{parent}-c{n}.slice"), format!("{parent}-c{n}.slice"))
+            }
             1 | 2 => (format!("t{n}@.service"), format!("t{n}@in-st\\x2dance.service")),
             3 => (format!("p{n}-q.service"), format!("p{n}-q.service")),
             _ => (format!("g{n}.service"), format!("g{n}.service")),
         };
-        let service = file.ends_with(".service");
         match rng.below(30) {
             0 => world.write(&file, b""),
             1 => {} // No unit file.
-            _ => world.write(&file, gen_file(rng, service, false).as_bytes()),
+            _ => world.write(&file, gen_file(rng, &file, false).as_bytes()),
         }
         for d in 0..rng.below(3).saturating_sub(rng.below(2)) {
             let dir = if rng.below(4) == 0 { format!("{file}.d") } else { format!("{name}.d") };
-            world.write(&format!("{dir}/{}0-x.conf", 5 - d), gen_file(rng, service, true).as_bytes());
+            world.write(&format!("{dir}/{}0-x.conf", 5 - d), gen_file(rng, &file, true).as_bytes());
         }
         names.push(name.into_bytes());
     }
@@ -1323,6 +1349,19 @@ fn matches_upstream_on_generated_units() {
     });
     let total = total.into_inner().unwrap();
     summary("generated", &total);
+    // What is compared for a slice is what the port says it shows: the
+    // list must not shrink unseen. 263 shows these of a slice.
+    let of_slice = Unit::shown_properties(b"x.slice");
+    for name in [
+        "CPUWeight", "StartupCPUWeight", "IOWeight", "StartupIOWeight", "CPUQuotaPerSecUSec", "CPUQuotaPeriodUSec",
+        "ManagedOOMMemoryPressureLimit", "ManagedOOMMemoryPressureDurationUSec", "ManagedOOMPreference", "MemoryPressureWatch",
+        "CPUPressureWatch", "IOPressureWatch", "AllowedCPUs", "DevicePolicy", "CoredumpReceive", "IOAccounting", "IPAccounting",
+        "MemoryAccounting", "MemoryZSwapWriteback", "TasksAccounting", "Delegate", "MemoryMin", "MemoryLow", "StartupMemoryLow",
+        "MemoryHigh", "StartupMemoryHigh", "MemoryMax", "StartupMemoryMax", "MemorySwapMax", "StartupMemorySwapMax",
+        "MemoryZSwapMax", "StartupMemoryZSwapMax", "TasksMax", "ConcurrencySoftMax", "ConcurrencyHardMax", "ActivatingConcurrencyMax",
+    ] {
+        assert!(of_slice.iter().any(|n| n == name), "{name} of a slice is not compared");
+    }
     assert!(total.states.get("loaded").copied().unwrap_or(0) > total.units / 4, "too few units that upstream loads");
     assert!(total.states.get("bad-setting").copied().unwrap_or(0) > 0, "no unit that upstream refuses");
     report("cases", total.units, &total.failures, "systemd 263");

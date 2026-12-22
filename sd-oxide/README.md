@@ -50,13 +50,15 @@ in [`docs/tasks.md`](docs/tasks.md).
   follows `src/shared/specifier.c`, `src/core/unit-printf.c` and
   `src/shared/install-printf.c`), with the parser for os-release style
   files that needs (`env_file.rs`, follows `src/basic/env-file.c`). Typed
-  settings: what the manager makes of `[Unit]`, `[Install]` and `[Service]`
+  settings: what the manager makes of `[Unit]`, `[Install]`, `[Service]`
+  and `[Slice]`
   (`settings.rs` for loading a unit with its drop-ins and for each
   `config_parse_*()` function, with upstream's table of keys converted to
   `settings_table.rs`; `parse.rs` for booleans, numbers, time spans, sizes
   and prefixes, and `command.rs` for `ExecStart=` command lines, both
   verified with Verus; follows `src/core/load-fragment.c`,
-  `src/shared/conf-parser.c`, `src/core/unit.c` and `src/core/service.c`).
+  `src/shared/conf-parser.c`, `src/core/unit.c`, `src/core/service.c` and
+  `src/core/slice.c`).
   The header of `settings.rs` says which keys are read and which are not.
   Dependencies: `sd-verified`, and `vstd`, which erases the Verus
   annotations in a plain build.

@@ -13,7 +13,8 @@
 //! `settings_table.rs`. [`covers`] says which of those functions are
 //! ported; an assignment of any other key is kept out of the result and
 //! out of the diagnostics. Ported are all of `[Unit]` but `Tags=`, all of
-//! `[Install]`, and 250 of the 304 keys of `[Service]`. Not ported, in the
+//! `[Install]`, 250 of the 304 keys of `[Service]` and 58 of the 80 of
+//! `[Slice]`. Not ported, in the
 //! order of how often distributions use them: `SystemCallFilter=`,
 //! `RestrictAddressFamilies=`, `SystemCallArchitectures=`, `Slice=`,
 //! `DeviceAllow=`, `SystemCallErrorNumber=`, `IPAddressAllow=` and
@@ -231,6 +232,7 @@ const PORTED: &[&str] = &[
     "config_parse_unit_cpu_set",
     "config_parse_exec_cpu_affinity",
     "config_parse_numa_mask",
+    "config_parse_concurrency_max",
     "NULL",
     "config_parse_bool",
     "config_parse_bus_name",
@@ -341,7 +343,7 @@ const PORTED: &[&str] = &[
 /// key upstream does not have.
 pub fn covers(section: &str, key: &str) -> Option<bool> {
     let item = find_item(section, key)?;
-    Some(matches!(section, "Unit" | "Install" | "Service") && PORTED.contains(&item.parser))
+    Some(matches!(section, "Unit" | "Install" | "Service" | "Slice") && PORTED.contains(&item.parser))
 }
 
 // ---------------------------------------------------------------------------
@@ -1372,6 +1374,11 @@ impl Loader<'_> {
             if *kind == "Before" && name.ends_with(b".device") {
                 continue;
             }
+            // "Requested dependency OnFailure=… ignored (… units cannot
+            // fail)", logged without a line: the types without can_fail.
+            if *kind == "OnFailure" && [&b".slice"[..], b".device"].iter().any(|t| self.unit.name.ends_with(t)) {
+                continue;
+            }
             for k in [kind, "References"] {
                 if !self.unit.dependencies.iter().any(|(a, b)| *a == k && *b == name) {
                     self.unit.dependencies.push((k, name.clone()));
@@ -1699,6 +1706,30 @@ impl Loader<'_> {
             }
         }
         self.set(key, Value::Strv(list))
+    }
+
+    /// `slice_load()` and `device_load()`: a slice or a device without a
+    /// description is called by its path. A name that has none keeps its
+    /// own. A device gets it masked as well, a slice only when loaded.
+    // port: src/core/slice.c slice_load partial
+    // port: src/core/device.c device_load partial
+    fn describe_by_path(&mut self, suffix: &str) {
+        let prefix: &[u8] = match suffix {
+            "slice" if self.unit.load_state == LoadState::Loaded => b"Slice ",
+            "device" => b"",
+            _ => return,
+        };
+        if !self.get_str("Description").is_empty() {
+            return;
+        }
+        if let Ok(path) = name::to_path_bytes(&self.unit.name) {
+            self.unit.values.insert("Description", Value::Str([prefix, &path].concat()));
+        }
+    }
+
+    /// `can_delegate` of the unit's type: services and scopes.
+    fn can_delegate(&self) -> bool {
+        self.unit.name.ends_with(b".service") || self.unit.name.ends_with(b".scope")
     }
 
     /// `config_parse_unit_cpu_set()` and, under it, the unit file half of
@@ -2114,6 +2145,7 @@ impl Loader<'_> {
     // port: src/core/load-fragment.c config_parse_exec_coredump_filter tested=settings_differential
     // port: src/core/load-fragment.c config_parse_exec_quota tested=settings_differential
     // port: src/core/load-fragment.c config_parse_delegate_subgroup tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_concurrency_max tested=settings_differential
     fn apply(&mut self, item: &'static Item, value: &[u8]) -> Flow {
         let key = item.key;
         match item.parser {
@@ -2225,7 +2257,9 @@ impl Loader<'_> {
                     Err(_) => self.parse_error(key, value),
                 }
             }
-            "config_parse_unsigned" => match atou(value, u64::from(u32::MAX)) {
+            // config_parse_concurrency_max(): no limit, or a number.
+            "config_parse_concurrency_max" if value.is_empty() || value == b"infinity" => self.set(key, Value::U32(u32::MAX)),
+            "config_parse_unsigned" | "config_parse_concurrency_max" => match atou(value, u64::from(u32::MAX)) {
                 Ok(u) => self.set(
                     key,
                     Value::U32(u as u32),
@@ -2352,6 +2386,9 @@ impl Loader<'_> {
                 self.unit.values.insert("IOSchedulingClass", Value::I32(self.ioprio.0));
                 self.set("IOSchedulingPriority", Value::I32(self.ioprio.1))
             }
+            "config_parse_delegate" | "config_parse_delegate_subgroup" if !self.can_delegate() => {
+                self.warn(format!("{key}= setting not supported for this unit type, ignoring."))
+            }
             "config_parse_delegate" => self.delegate(value),
             "config_parse_capability_set" => self.capability_set(key, value),
             "config_parse_namespace_flags" => self.namespace_flags(key, value),
@@ -2465,6 +2502,10 @@ impl Loader<'_> {
                 match parse_permyriad(value) {
                     Ok(r) => self.set(key, Value::U32(scale_from_permyriad(r))),
                     Err(_) => match parse::parse_size(value, true) {
+                        // The largest size is the mark of "no size": the
+                        // quota is then shown as its scale, which was
+                        // left at all of the file system.
+                        Ok(u64::MAX) => self.set(key, Value::U32(u32::MAX)),
                         Ok(bytes) => self.set(key, Value::U64(bytes)),
                         Err(_) => self.parse_error(key, value),
                     },
@@ -3952,6 +3993,7 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
     match &found.fragment {
         Some(_) if found.masked => {
             l.unit.load_state = LoadState::Masked;
+            l.describe_by_path(suffix);
             return Ok(l.unit);
         }
         Some(fragment) => {
@@ -3978,6 +4020,7 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
     if suffix == "service" {
         l.service_loaded();
     }
+    l.describe_by_path(suffix);
     if l.unit.load_state == LoadState::Loaded && !validate_on_termination_job_modes(&l.unit) {
         // unit_load() fails with what unit_validate() returns.
         l.unit.load_state = LoadState::BadSetting;
@@ -4032,6 +4075,30 @@ fn unit_defaults() -> Vec<(&'static str, Value)> {
         s("RebootArgument", ""),
         s("CollectMode", "inactive"),
     ]
+}
+
+/// The properties of the control group context (`bus_cgroup_vtable` in
+/// `dbus-cgroup.c`) among those of [`service_defaults`]: what a slice has
+/// of them.
+const CGROUP_PROPERTIES: &[&str] = &[
+    "CPUWeight", "StartupCPUWeight", "IOWeight", "StartupIOWeight", "CPUQuotaPerSecUSec", "CPUQuotaPeriodUSec",
+    "ManagedOOMMemoryPressureLimit", "ManagedOOMMemoryPressureDurationUSec", "ManagedOOMPreference", "MemoryPressureWatch",
+    "CPUPressureWatch", "IOPressureWatch", "CPUSetPartition", "AllowedCPUs", "StartupAllowedCPUs", "AllowedMemoryNodes",
+    "StartupAllowedMemoryNodes", "DelegateSubgroup", "DevicePolicy", "CoredumpReceive", "IOAccounting", "IPAccounting",
+    "MemoryAccounting", "MemoryZSwapWriteback", "TasksAccounting", "Delegate", "MemoryMin", "MemoryLow", "StartupMemoryLow",
+    "MemoryHigh", "StartupMemoryHigh", "MemoryMax", "StartupMemoryMax", "MemorySwapMax", "StartupMemorySwapMax", "MemoryZSwapMax",
+    "StartupMemoryZSwapMax",
+];
+
+/// The defaults of the settings of `[Slice]`: the control group ones,
+/// and the slice's own (`slice_init()`).
+fn slice_defaults() -> Vec<(&'static str, Value)> {
+    let mut d: Vec<(&'static str, Value)> =
+        service_defaults().into_iter().filter(|(n, _)| CGROUP_PROPERTIES.contains(n)).collect();
+    for name in ["ConcurrencySoftMax", "ConcurrencyHardMax", "ActivatingConcurrencyMax"] {
+        d.push((name, Value::U32(u32::MAX)));
+    }
+    d
 }
 
 /// The same for the settings of `[Service]`.
@@ -4239,8 +4306,11 @@ impl Unit {
 
         let service = self.name.ends_with(b".service");
         let mut defaults = unit_defaults();
+        let slice = self.name.ends_with(b".slice");
         if service {
             defaults.extend(service_defaults());
+        } else if slice {
+            defaults.extend(slice_defaults());
         }
         // device_init(): a device has the manager's device timeout.
         let device_timeout = Value::Usec(90 * USEC_PER_SEC);
@@ -4268,6 +4338,12 @@ impl Unit {
             }
             if let Some(text) = format_value(name, v) {
                 line(name, text);
+            }
+        }
+        if slice {
+            // What the manager's own default decides unless it is set.
+            if let Some(text) = self.values.get("TasksMax").and_then(|v| format_value("TasksMax", v)) {
+                line("TasksMax", text);
             }
         }
         if !service {
@@ -4389,6 +4465,10 @@ impl Unit {
     pub fn shown_properties(name: &[u8]) -> Vec<String> {
         let mut names: Vec<String> = vec!["LoadState".to_owned(), "Description".to_owned(), "IgnoreOnIsolate".to_owned()];
         names.extend(unit_defaults().iter().map(|(n, _)| (*n).to_owned()));
+        if name.ends_with(b".slice") {
+            names.extend(slice_defaults().iter().map(|(n, _)| (*n).to_owned()));
+            names.push("TasksMax".to_owned());
+        }
         if name.ends_with(b".service") {
             names.extend(service_defaults().iter().map(|(n, _)| (*n).to_owned()));
             for k in [
