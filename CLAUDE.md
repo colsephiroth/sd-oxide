@@ -15,10 +15,11 @@ it, and only as far as it needs, `meson_options.txt`, `meson.build` files and
 changes minimal, never change what the build does with the option off, and
 list every changed upstream file in `sd-oxide/docs/swapping.md`.
 
-Two more files outside `sd-oxide/` are ours: `.github/workflows/sd-oxide-gate.yml`
-and `.github/README.md`. The second is a symlink to `sd-oxide/README.md`: GitHub
-shows it as the repository's front page, and reads relative links from where the symlink
-is. So every link in that README starts at the repository root
+Three more files outside `sd-oxide/` are ours: `.github/workflows/sd-oxide-gate.yml`,
+`.github/README.md` and `.github/CONTRIBUTING.md`. The last two are symlinks to
+the files of that name in `sd-oxide/`: GitHub shows them as the repository's front
+page and contributing guide, and reads relative links from where the symlink
+is. So every link in those two files starts at the repository root
 (`/sd-oxide/docs/testing.md`); `tools/readme-status.py --links` checks it.
 
 ## Scope
