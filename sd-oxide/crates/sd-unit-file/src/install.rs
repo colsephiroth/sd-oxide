@@ -735,6 +735,9 @@ impl<'a> Context<'a> {
                 dirs.push(join(dir, &[unit.as_slice(), b".d"].concat()));
             }
         }
+        // Their paths are resolved, the root directory's among them. When
+        // that is named by a symlink or with "..", they do not start with
+        // its name, and reading the first one fails with `ECHRNG`.
         for file in conf_files(&dirs, resolve::dropin_file_ok) {
             self.load_or_readlink(i, &file, Search { dropin: true, ..flags })?;
         }

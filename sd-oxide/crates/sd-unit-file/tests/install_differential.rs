@@ -8,7 +8,8 @@
 //! Half of the trees are asked about as the system manager's, half as the
 //! units of all users (`--global`). A third test asks about the unit
 //! files this machine has, without a root directory, where no systemd
-//! runs.
+//! runs. In every other pair of trees `--root=` names the root directory
+//! by a symlink or by a path with ".." in it.
 //!
 //! Environment:
 //! - `SD_ORACLE_SYSTEMCTL`: v263's `systemctl`. Skipped when unset.
@@ -87,6 +88,8 @@ impl Scratch {
 /// A root directory.
 struct World {
     root: PathBuf,
+    /// What `--root=` and our port are given for it.
+    given: PathBuf,
     scope: Scope,
 }
 
@@ -119,7 +122,23 @@ const GLOBAL_DIRS: &[&str] = &[
 impl World {
     fn new(root: PathBuf, scope: Scope) -> World {
         std::fs::create_dir_all(&root).unwrap();
-        World { root, scope }
+        World { given: root.clone(), root, scope }
+    }
+
+    /// The same tree, and `--root=` names it by another path in every
+    /// other of the trees `n`: by a symlink, or with ".." in it.
+    fn named_otherwise(mut self, n: usize) -> World {
+        let name = self.root.file_name().unwrap().to_str().unwrap().to_owned();
+        match n % 8 {
+            2 | 3 => {
+                self.given = self.root.with_file_name(format!("{name}-link"));
+                let _ = std::fs::remove_file(&self.given);
+                std::os::unix::fs::symlink(&name, &self.given).unwrap();
+            }
+            6 | 7 => self.given = self.root.join("..").join(&name),
+            _ => {}
+        }
+        self
     }
 
     fn dirs(&self) -> &'static [&'static str] {
@@ -221,7 +240,7 @@ impl World {
         let mut cmd = Command::new(systemctl);
         cmd.env_clear();
         if !self.root.as_os_str().is_empty() {
-            cmd.arg("--root").arg(&self.root);
+            cmd.arg("--root").arg(&self.given);
         }
         if self.scope == Scope::Global {
             cmd.arg("--global");
@@ -243,7 +262,7 @@ impl World {
     /// What we say of `name`.
     fn ours(&self, name: &str) -> String {
         let getenv = |_: &str| None;
-        let input = LookupPaths::input_with(self.scope, Some(&self.root), getenv).unwrap();
+        let input = LookupPaths::input_with(self.scope, Some(&self.given), getenv).unwrap();
         let paths = InstallPaths::new(&input).unwrap();
         match unit_file_state(&paths, name.as_bytes(), &getenv) {
             Ok(state) => state.as_str().to_owned(),
@@ -529,7 +548,7 @@ fn compare(systemctl: &OsString, world: &World, mutation: Option<&str>) -> Tally
         if theirs != ours {
             tally.failures.push(format!(
                 "{} {}{name}: upstream {theirs:?}, ours {ours:?}",
-                world.root.display(),
+                world.given.display(),
                 if world.scope == Scope::Global { "--global " } else { "" }
             ));
         }
@@ -543,7 +562,7 @@ fn run(systemctl: &OsString, dir: &Path, seed: u64, worlds: usize, mutation: Opt
     common::parallel(&work, |&w| {
         let mut rng = Rng(seed ^ (w as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let scope = if w % 2 == 0 { Scope::System } else { Scope::Global };
-        let world = World::new(dir.join(format!("w{w}")), scope);
+        let world = World::new(dir.join(format!("w{w}")), scope).named_otherwise(w);
         gen_world(&mut rng, &world, true);
         let tally = compare(systemctl, &world, mutation);
         if tally.failures.is_empty() && std::env::var_os("SD_INSTALL_KEEP").is_none() {
@@ -606,6 +625,29 @@ fn a_link_to_a_link_is_not_another_unit() {
     assert_eq!((world.upstream(&systemctl, "l.service"), world.ours("l.service")), (expected.to_owned(), expected.to_owned()));
 }
 
+/// The path of a drop-in is resolved with the root directory's in it. Where
+/// `--root=` is a symlink or has ".." in it, a unit with a drop-in has
+/// therefore no state, only an error, and one without has one.
+#[test]
+fn dropins_below_a_root_that_is_named_otherwise() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    let scratch = Scratch::new("named");
+    let expected = "error: Channel number out of range";
+    for (n, state) in [(0, "disabled"), (2, expected), (6, expected)] {
+        let world = World::new(scratch.dir.join(format!("w{n}")), Scope::System).named_otherwise(n);
+        for name in ["a.service", "b.service"] {
+            world.write(&format!("/usr/lib/systemd/system/{name}"), "[Install]\nWantedBy=d.target\n");
+        }
+        world.write("/etc/systemd/system/a.service.d/10-x.conf", "[Unit]\n");
+        for (name, state) in [("a.service", state), ("b.service", "disabled")] {
+            let answers = (world.upstream(&systemctl, name), world.ours(name));
+            assert_eq!(answers, (state.to_owned(), state.to_owned()), "{name} below {}", world.given.display());
+        }
+    }
+}
+
 /// The names of this machine's own unit files, for both scopes.
 fn host_names(dirs: &[&str]) -> Vec<String> {
     let mut names = std::collections::BTreeSet::new();
@@ -644,7 +686,7 @@ fn matches_upstream_on_this_machine() {
     }
     let mut total = Tally::default();
     for scope in [Scope::System, Scope::Global] {
-        let world = World { root: PathBuf::new(), scope };
+        let world = World { root: PathBuf::new(), given: PathBuf::new(), scope };
         for name in host_names(world.dirs()) {
             let theirs = world.upstream(&systemctl, &name);
             let ours = world.ours(&name);
