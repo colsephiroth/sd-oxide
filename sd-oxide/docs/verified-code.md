@@ -42,6 +42,13 @@ commands, is proved not to panic; what it returns is compared with 263.
 `settings.rs`, which applies them key by key, is plain Rust and only
 compared.
 
+`json.rs` in `sd-verified` is the parser and the formatter of JSON text,
+all of it in `verus!`: the parser's loop with its own stack, the uniqueness
+of keys (`byte_order.rs`, which sorts them) and the arithmetic of a real.
+An accepted value is proved to be well formed; what a real's value is, is
+not, since Verus lets floating point be computed but knows nothing of the
+result except how it compares.
+
 `cargo build` does not need Verus: the `vstd` crate's macro drops
 specifications and proofs.
 

@@ -10,7 +10,7 @@ There is one file per Rust module, named after it, each with one table:
 the modules of `sd_unit_file`, those of `sd_verified`, the crate of
 shared primitives (`ascii`, `bytes`, `hex`, `num`, `utf8`, and for the
 library `sha256`, `hmac`, `id128`, `bus_signature`, `bus_names`,
-`bus_wire`), those of `sd_oxide_ffi`, the C
+`bus_wire`, `byte_order`, `json`), those of `sd_oxide_ffi`, the C
 interface (`cmem`, `extract_word`, `unit_name`), and those of
 `libsystemd`, the public library (`daemon`, `bus_message`, `cabi`,
 `sys`). No two crates
@@ -57,6 +57,7 @@ when it no longer matches the tables.
 | [bus_names](bus_names.md) | 5 | 0 | 0 | 2 | 0 |
 | [bus_signature](bus_signature.md) | 6 | 0 | 0 | 2 | 0 |
 | [bus_wire](bus_wire.md) | 5 | 0 | 0 | 1 | 0 |
+| [byte_order](byte_order.md) | 2 | 0 | 0 | 0 | 0 |
 | [bytes](bytes.md) | 4 | 0 | 1 | 0 | 0 |
 | [cabi](cabi.md) | 2 | 0 | 1 | 0 | 4 |
 | [cmem](cmem.md) | 3 | 0 | 1 | 0 | 7 |
@@ -68,7 +69,7 @@ when it no longer matches the tables.
 | [hex](hex.md) | 1 | 0 | 0 | 0 | 0 |
 | [hmac](hmac.md) | 0 | 0 | 1 | 0 | 0 |
 | [id128](id128.md) | 6 | 0 | 1 | 1 | 0 |
-| [json](json.md) | 3 | 0 | 2 | 2 | 0 |
+| [json](json.md) | 10 | 0 | 1 | 3 | 0 |
 | [lexer](lexer.md) | 3 | 0 | 2 | 1 | 0 |
 | [name](name.md) | 8 | 0 | 4 | 0 | 0 |
 | [num](num.md) | 2 | 0 | 1 | 0 | 0 |
@@ -80,7 +81,7 @@ when it no longer matches the tables.
 | [specifier](specifier.md) | 2 | 0 | 3 | 0 | 0 |
 | [sys](sys.md) | 1 | 0 | 1 | 0 | 2 |
 | [unit_name](unit_name.md) | 2 | 0 | 1 | 0 | 0 |
-| [utf8](utf8.md) | 2 | 0 | 1 | 0 | 0 |
+| [utf8](utf8.md) | 3 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 3 | 0 | 5 | 1 | 0 |
-| all | 106 | 0 | 53 | 22 | 14 |
+| all | 116 | 0 | 52 | 23 | 14 |
 <!-- end of index -->
