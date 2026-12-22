@@ -683,8 +683,8 @@ src/basic/fileio.c	funlockfilep	1	not-started
 src/basic/fileio.c	get_proc_field	29	partial	libsystemd::login::proc_field
 src/basic/fileio.c	open_memstream_unlocked	7	not-started
 src/basic/fileio.c	read_boolean_file_at	10	not-started
-src/basic/fileio.c	read_full_file_full	21	partial	libsystemd::sd_login::Login::read
-src/basic/fileio.c	read_full_stream_full	137	partial	libsystemd::sd_login::Login::read
+src/basic/fileio.c	read_full_file_full	21	partial	libsystemd::sd_login::read_full_file
+src/basic/fileio.c	read_full_stream_full	137	partial	libsystemd::sd_login::read_full_file
 src/basic/fileio.c	read_line_full	63	partial	sd_unit_file::lexer::read_line
 src/basic/fileio.c	read_one_line_file_at	11	not-started
 src/basic/fileio.c	read_stripped_line	19	not-started
@@ -6905,7 +6905,7 @@ src/libsystemd/sd-device/device-monitor.c	string_bloom64	9	not-started
 src/libsystemd/sd-device/device-monitor.c	string_hash32	3	not-started
 src/libsystemd/sd-device/device-private.c	device_action_from_string	1	not-started
 src/libsystemd/sd-device/device-private.c	device_action_to_string	1	not-started
-src/libsystemd/sd-device/device-private.c	device_add_property	14	not-started
+src/libsystemd/sd-device/device-private.c	device_add_property	14	partial	libsystemd::sd_device::Device::add_property_from_string
 src/libsystemd/sd-device/device-private.c	device_add_propertyf	15	not-started
 src/libsystemd/sd-device/device-private.c	device_amend	107	not-started
 src/libsystemd/sd-device/device-private.c	device_append	33	not-started
@@ -6999,7 +6999,7 @@ src/libsystemd/sd-device/sd-device.c	device_open	59	not-started
 src/libsystemd/sd-device/sd-device.c	device_opendir	23	not-started
 src/libsystemd/sd-device/sd-device.c	device_properties_prepare	44	tested	libsystemd::sd_device::Device::properties_prepare	device_differential
 src/libsystemd/sd-device/sd-device.c	device_property_name_is_valid	3	tested	libsystemd::device::property_name_is_valid	device_differential
-src/libsystemd/sd-device/sd-device.c	device_read_db_internal_filename	62	partial	libsystemd::device::db_lines
+src/libsystemd/sd-device/sd-device.c	device_read_db_internal_filename	62	partial	libsystemd::device::db_lines,libsystemd::sd_device::Device::read_db
 src/libsystemd/sd-device/sd-device.c	device_read_uevent_file	53	tested	libsystemd::sd_device::Device::read_uevent_file	device_differential
 src/libsystemd/sd-device/sd-device.c	device_remove_cached_sysattr_value	11	not-started
 src/libsystemd/sd-device/sd-device.c	device_remove_devlink	15	not-started

@@ -59,7 +59,7 @@ use sd_unit_file::parse::parse_uid;
 use std::ffi::{CString, OsStr};
 use std::io::Read;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The size from which a file is `E2BIG`. `read_full_stream_full()`
 /// allocates `READ_FULL_BYTES_MAX` and two bytes, which is 64 MiB and one,
@@ -84,6 +84,19 @@ fn io_errno(e: &std::io::Error) -> i32 {
         _ if e.kind() == std::io::ErrorKind::OutOfMemory => ENOMEM,
         _ => EIO,
     }
+}
+
+/// `read_full_file()`: the contents of a file or the errno value.
+// port: src/basic/fileio.c read_full_file_full partial
+// port: src/basic/fileio.c read_full_stream_full partial
+pub(crate) fn read_full_file(path: &Path) -> Result<Vec<u8>, i32> {
+    let file = std::fs::File::open(path).map_err(|e| io_errno(&e))?;
+    let mut contents = Vec::new();
+    file.take(TOO_BIG).read_to_end(&mut contents).map_err(|e| io_errno(&e))?;
+    if contents.len() as u64 == TOO_BIG {
+        return Err(E2BIG);
+    }
+    Ok(contents)
 }
 
 /// Upstream's `cached_supported` of `pidfd_get_info()`: once the kernel
@@ -115,22 +128,14 @@ impl Login {
         Login { run, proc }
     }
 
-    /// `read_full_file()`: the contents of `DIR/NAME` or the errno value.
-    // port: src/basic/fileio.c read_full_file_full partial
-    // port: src/basic/fileio.c read_full_stream_full partial
+    /// The contents of `DIR/NAME` or the errno value.
     fn read(&self, dir: &str, name: &[u8]) -> Result<Vec<u8>, i32> {
         // path_join(): the name follows the directory and a slash as it is,
         // also one that starts with a slash.
         let mut path = self.run.join(dir).into_os_string();
         path.push("/");
         path.push(OsStr::from_bytes(name));
-        let file = std::fs::File::open(path).map_err(|e| io_errno(&e))?;
-        let mut contents = Vec::new();
-        file.take(TOO_BIG).read_to_end(&mut contents).map_err(|e| io_errno(&e))?;
-        if contents.len() as u64 == TOO_BIG {
-            return Err(E2BIG);
-        }
-        Ok(contents)
+        read_full_file(Path::new(&path))
     }
 
     /// `get_files_in_directory()`: the names in `DIR` that are files or

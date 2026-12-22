@@ -506,9 +506,26 @@ const DB_LINES: &[&[u8]] = &[
     b"G", b" G:lead", b"E :x=1",
 ];
 
+/// A tag or a device link about as long as one may be.
+fn gen_long_db_line(rng: &mut Rng) -> Vec<u8> {
+    match rng.below(3) {
+        0 => [rng.pick(&[&b"G:"[..], b"Q:"]), &vec![b't'; 254 + rng.below(3)][..], b"\n"].concat(),
+        1 => [b"S:by/", &vec![b'l'; 254 + rng.below(3)][..], b"\n"].concat(),
+        _ => {
+            // PATH_MAX is 4096, with the NUL and the "/dev/" in front.
+            let mut link = [&[b'p'; 99][..], b"/"].concat().repeat(41);
+            link.truncate(4087 + rng.below(8));
+            [b"S:", &link[..], b"\n"].concat()
+        },
+    }
+}
+
 fn gen_db(rng: &mut Rng) -> Vec<u8> {
     let mut out = Vec::new();
     let strict = !rng.chance(3);
+    if rng.chance(12) {
+        out.extend_from_slice(&gen_long_db_line(rng));
+    }
     for _ in 0..rng.below(14) {
         let line = DB_LINES[rng.below(DB_LINES.len())];
         if strict && (line.len() < 3 || line[1] != b':') {
@@ -758,6 +775,23 @@ fn gen_world(rng: &mut Rng, root: PathBuf) -> World {
             }
         }
     }
+    // And from udev's database.
+    if rng.chance(4) {
+        let files: Vec<Vec<u8>> = world
+            .nodes
+            .iter()
+            .filter(|(p, n)| p.starts_with(b"run/udev/data/") && !matches!(n, Node::Link(_)))
+            .map(|(p, _)| p.clone())
+            .collect();
+        for path in files {
+            if rng.chance(4) {
+                world.locked.insert(path, [0o000, 0o200][rng.below(2)]);
+            }
+        }
+        if rng.chance(4) {
+            world.locked.insert(b"run/udev/data".to_vec(), [0o000, 0o400, 0o600][rng.below(3)]);
+        }
+    }
     world
 }
 
@@ -812,7 +846,7 @@ fn gen_path(rng: &mut Rng, world: &World) -> Vec<u8> {
         20..=23 => {
             // Up from a directory that may not let the user do that.
             let locked: Vec<&Vec<u8>> =
-                world.locked.keys().filter(|p| matches!(world.nodes.get(&p[..]), Some(Node::Dir))).collect();
+                world.locked.keys().filter(|p| p.starts_with(b"sys/") && matches!(world.nodes.get(&p[..]), Some(Node::Dir))).collect();
             if !locked.is_empty() {
                 let dir = locked[rng.below(locked.len())];
                 let name = dir[dir.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1)..].to_vec();
@@ -857,7 +891,7 @@ fn gen_calls(rng: &mut Rng) -> String {
     // least that far below the root, and above the root is not the tree.
     const DB: &[&str] = &[
         "props", "pfirst", "pnext", "pnext", "tags", "ctags", "links", "tfirst", "tnext", "cfirst", "cnext", "lfirst",
-        "lnext", "init", "usec", "props", "tags",
+        "lnext", "init", "usec", "props", "tags", "init", "usec", "init",
     ];
     const PROPS: &[&[u8]] = &[
         b"ID_MODEL", b"ID_SERIAL", b"SUBSYSTEM", b"DEVNAME", b"TAGS", b"CURRENT_TAGS", b"DEVLINKS",
@@ -996,6 +1030,49 @@ fn matches_upstream_on_generated_trees() {
         eprintln!("  {call}: {ok} ok, {failed} errors");
     }
     eprintln!("  seen: {}", seen.iter().map(|(k, v)| format!("{v} {k}")).collect::<Vec<_>>().join(", "));
+    // What the comparison is worth: none of these went missing.
+    assert!(cases < 6000 || seen.len() == 5 && seen.values().all(|n| *n >= 10), "too few of something: {seen:?}");
     eprintln!("sd-device, generated trees: compared {cases} cases, {differences} differences");
+    assert!(differences == 0, "{differences} differences");
+}
+
+/// Database files about as large as upstream reads. They are holes: one
+/// that is read has no entries but makes the device initialized, and one
+/// that is too large is `E2BIG` each time it is asked for.
+#[test]
+fn matches_upstream_on_large_databases() {
+    let Some(oracle) = Oracle::from_env(6000) else {
+        return;
+    };
+    const MIB: u64 = 1024 * 1024;
+    let base = std::env::temp_dir().join(format!("sd-oxide-device-{}-large", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    // Not the very byte where it turns: that is up to malloc().
+    let sizes = [MIB, 64 * MIB - 2, 64 * MIB - 1, 64 * MIB, 64 * MIB + 1, 64 * MIB + 8192, 65 * MIB, 200 * MIB];
+    let mut world = World::new(base.clone());
+    let mut commands = Vec::new();
+    for (i, size) in sizes.iter().enumerate() {
+        let n = i + 1;
+        world.add(format!("sys/devices/eth{n}/uevent").as_bytes(), Node::File(format!("IFINDEX={n}\n").into_bytes()));
+        world.add(format!("run/udev/data/n{n}").as_bytes(), Node::Sparse(*size));
+        commands.push(format!("dev {} init usec props init", hex(format!("/sys/devices/eth{n}").as_bytes())));
+    }
+    world.write();
+    let mut script = vec![format!("root {}", hex(base.as_os_str().as_encoded_bytes()))];
+    script.extend(commands.iter().cloned());
+    let theirs = oracle.run(&script);
+    let tree = Tree::at(base);
+    let mut differences = 0;
+    for (i, (command, their)) in commands.iter().zip(&theirs[1..]).enumerate() {
+        let our = ours(&tree, command);
+        if &our != their {
+            differences += 1;
+            eprintln!("size:     {}\nupstream: {their}\nours:     {our}", sizes[i]);
+        }
+        let init = if i < 5 { " init=1" } else { " init=-7" };
+        assert!(their.ends_with(init), "a file of {} bytes: {their}", sizes[i]);
+    }
+    world.remove();
+    eprintln!("sd-device, large databases: compared {} cases, {differences} differences", commands.len());
     assert!(differences == 0, "{differences} differences");
 }
