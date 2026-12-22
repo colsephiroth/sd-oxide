@@ -638,7 +638,7 @@ src/basic/fd-util.c	is_literal_root	6	not-started
 src/basic/fd-util.c	move_fd	28	not-started
 src/basic/fd-util.c	nonblock_resetp	6	not-started
 src/basic/fd-util.c	pack_fds	25	not-started
-src/basic/fd-util.c	path_is_root_at	17	partial	sd_unit_file::install::remove_tree
+src/basic/fd-util.c	path_is_root_at	17	partial	sd_unit_file::rm_rf::is_root
 src/basic/fd-util.c	proc_fd_enoent_errno	9	not-started
 src/basic/fd-util.c	read_nr_open	10	not-started
 src/basic/fd-util.c	rearrange_stdio	61	not-started
@@ -1414,7 +1414,7 @@ src/basic/mountpoint-util.c	fstype_is_network	13	not-started
 src/basic/mountpoint-util.c	fstype_is_ro	8	not-started
 src/basic/mountpoint-util.c	fstype_needs_quota	9	not-started
 src/basic/mountpoint-util.c	fstype_norecovery_option	18	not-started
-src/basic/mountpoint-util.c	is_mount_point_at	32	not-started
+src/basic/mountpoint-util.c	is_mount_point_at	32	partial	sd_unit_file::rm_rf::OpenDir::remove_entry
 src/basic/mountpoint-util.c	is_name_to_handle_at_fatal_error	8	ported	libsystemd::sd_daemon::handle_error_is_fatal
 src/basic/mountpoint-util.c	mount_fd	16	not-started
 src/basic/mountpoint-util.c	mount_new_api_supported	10	not-started
@@ -12092,11 +12092,11 @@ src/shared/rm-rf.c	fstatat_harder	23	not-started
 src/shared/rm-rf.c	is_physical_fs	3	not-started
 src/shared/rm-rf.c	openat_harder	40	not-started
 src/shared/rm-rf.c	patch_dirfd_mode	27	not-started
-src/shared/rm-rf.c	rm_rf_at	65	partial	sd_unit_file::install::remove_tree
+src/shared/rm-rf.c	rm_rf_at	65	partial	sd_unit_file::rm_rf::remove_tree
 src/shared/rm-rf.c	rm_rf_child	11	not-started
-src/shared/rm-rf.c	rm_rf_children	13	not-started
-src/shared/rm-rf.c	rm_rf_children_impl	93	not-started
-src/shared/rm-rf.c	rm_rf_inner_child	53	not-started
+src/shared/rm-rf.c	rm_rf_children	13	partial	sd_unit_file::rm_rf::remove_children
+src/shared/rm-rf.c	rm_rf_children_impl	93	partial	sd_unit_file::rm_rf::remove_children
+src/shared/rm-rf.c	rm_rf_inner_child	53	partial	sd_unit_file::rm_rf::OpenDir::remove_entry
 src/shared/rm-rf.c	rm_rf_physical_and_free	7	not-started
 src/shared/rm-rf.c	rm_rf_safe	7	not-started
 src/shared/rm-rf.c	rm_rf_subvolume_and_free	7	not-started

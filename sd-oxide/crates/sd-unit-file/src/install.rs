@@ -12,13 +12,14 @@
 //! is-enabled` by `tests/install_differential.rs`.
 //!
 //! After that, what changes the file system: `mask`, `unmask`, `link`,
-//! `disable`, `enable`, `reenable`, `add-wants`, `add-requires` and
-//! `set-default`, with the list of changes that `systemctl` prints.
+//! `disable`, `enable`, `reenable`, `add-wants`, `add-requires`,
+//! `set-default` and `revert`, with the list of changes that `systemctl`
+//! prints.
 //!
 //! Not here yet: the user manager's own directories (a root directory
 //! cannot be combined with them, and `is-enabled` asks the running
 //! manager otherwise), the security labels upstream gives what it makes,
-//! and preset and revert.
+//! and preset.
 //!
 //! Errors are `errno` values, as upstream returns them.
 
@@ -29,6 +30,7 @@ use crate::lookup::{chase, conf_files, list, null_or_empty, to_path, ChaseFlags,
 use crate::name;
 use crate::path;
 use crate::resolve::{self, PathInput, Scope};
+use crate::rm_rf::remove_tree;
 use crate::specifier::{self, PrintfError, Table};
 use crate::words::{extract_first_word, ExtractFlags};
 use std::fs;
@@ -38,7 +40,6 @@ use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
-const EPERM: i32 = 1;
 const ENOENT: i32 = 2;
 const EIO: i32 = 5;
 const EACCES: i32 = 13;
@@ -61,7 +62,7 @@ const FOLLOW_SYMLINK_MAX: usize = 64;
 /// `UNIT_NAME_MAX`, the longest result of `install_name_printf()`.
 const UNIT_NAME_MAX: usize = 255;
 
-fn errno(e: &io::Error) -> i32 {
+pub(crate) fn errno(e: &io::Error) -> i32 {
     e.raw_os_error().unwrap_or(match e.kind() {
         // What `lookup::chase()` reports without a system call.
         io::ErrorKind::InvalidInput => ELOOP,
@@ -2376,33 +2377,6 @@ impl InstallPaths {
     fn shall_revert(&self, path: &[u8]) -> Result<bool, i32> {
         Ok(self.is_config(path, true)? || self.is_control(path)? || self.is_transient(path)?)
     }
-}
-
-/// `rm_rf()` with `REMOVE_ROOT|REMOVE_PHYSICAL`: remove a file, a symlink
-/// or a directory with all it holds. Never what is, or leads to, the root
-/// directory; a symlink that cannot be followed for another reason than
-/// its target missing is an error too, as upstream's check for the root
-/// directory makes it one.
-// port: src/shared/rm-rf.c rm_rf_at partial
-// port: src/basic/fd-util.c path_is_root_at partial
-fn remove_tree(path: &[u8]) -> Result<(), i32> {
-    match fs::metadata(to_path(path)) {
-        Ok(m) if m.is_dir() => {
-            let root = fs::metadata("/").map_err(|e| errno(&e))?;
-            if m.dev() == root.dev() && m.ino() == root.ino() {
-                return Err(EPERM);
-            }
-        }
-        // What is no directory is not the root directory.
-        Ok(_) => {}
-        Err(e) if errno(&e) == ENOTDIR => {}
-        // A symlink to nothing may go; nothing at all is ENOENT below.
-        Err(e) if errno(&e) == ENOENT => {}
-        Err(e) => return Err(errno(&e)),
-    }
-    let meta = fs::symlink_metadata(to_path(path)).map_err(|e| errno(&e))?;
-    let removed = if meta.is_dir() { fs::remove_dir_all(to_path(path)) } else { fs::remove_file(to_path(path)) };
-    removed.map_err(|e| errno(&e))
 }
 
 /// `unit_file_revert()`: put these units back to what the vendor
