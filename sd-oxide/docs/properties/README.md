@@ -68,7 +68,7 @@ when it no longer matches the tables.
 | [hex](hex.md) | 1 | 0 | 0 | 0 | 0 |
 | [hmac](hmac.md) | 0 | 0 | 1 | 0 | 0 |
 | [id128](id128.md) | 6 | 0 | 1 | 1 | 0 |
-| [install_rules](install_rules.md) | 5 | 0 | 1 | 0 | 0 |
+| [install_rules](install_rules.md) | 6 | 0 | 1 | 0 | 0 |
 | [lexer](lexer.md) | 3 | 0 | 2 | 1 | 0 |
 | [name](name.md) | 8 | 0 | 4 | 0 | 0 |
 | [num](num.md) | 2 | 0 | 1 | 0 | 0 |
@@ -82,5 +82,5 @@ when it no longer matches the tables.
 | [unit_name](unit_name.md) | 2 | 0 | 1 | 0 | 0 |
 | [utf8](utf8.md) | 2 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 3 | 0 | 5 | 1 | 0 |
-| all | 111 | 0 | 52 | 20 | 14 |
+| all | 112 | 0 | 52 | 20 | 14 |
 <!-- end of index -->

@@ -47,7 +47,8 @@ each turn of upstream's loop over the search path and its order of
 precedence match written specifications, and so does the reading of a
 symlink in a unit directory. `install.rs`, the file system access around
 them, is plain Rust and compared with 263's `systemctl --root=DIR
-is-enabled` on generated trees.
+is-enabled` on generated trees; for `mask`, `unmask` and `link` the
+trees after each operation and the lines logged are compared.
 
 `cargo build` does not need Verus: the `vstd` crate's macro drops
 specifications and proofs.

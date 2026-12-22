@@ -682,9 +682,9 @@ src/basic/fs-util.c	readlink_value	16	not-started
 src/basic/fs-util.c	readlinkat_malloc	25	not-started
 src/basic/fs-util.c	rename_noreplace	26	not-started
 src/basic/fs-util.c	rmdir_and_free	7	not-started
-src/basic/fs-util.c	rmdir_parents	25	not-started
+src/basic/fs-util.c	rmdir_parents	25	partial	sd_unit_file::install::rmdir_parents
 src/basic/fs-util.c	stat_warn_permissions	13	not-started
-src/basic/fs-util.c	symlinkat_atomic_full_label	34	not-started
+src/basic/fs-util.c	symlinkat_atomic_full_label	34	partial	sd_unit_file::install::symlink_atomic
 src/basic/fs-util.c	symlinkat_idempotent	25	not-started
 src/basic/fs-util.c	tmp_dir	4	not-started
 src/basic/fs-util.c	tmp_dir_internal	18	tested	sd_unit_file::facts::tmp_dir	specifier_differential
@@ -1263,9 +1263,9 @@ src/basic/mkdir.c	mkdir_parents_internal	16	not-started
 src/basic/mkdir.c	mkdir_parents_safe	3	not-started
 src/basic/mkdir.c	mkdirat_errno_wrapper	3	not-started
 src/basic/mkdir.c	mkdirat_parents	3	not-started
-src/basic/mkdir.c	mkdirat_parents_internal	38	not-started
+src/basic/mkdir.c	mkdirat_parents_internal	38	partial	sd_unit_file::install::mkdir_parents
 src/basic/mkdir.c	mkdirat_safe	3	not-started
-src/basic/mkdir.c	mkdirat_safe_internal	50	not-started
+src/basic/mkdir.c	mkdirat_safe_internal	50	partial	sd_unit_file::install::mkdir_exact
 src/basic/mkdir.h	mkdir_p_root	3	not-started
 src/basic/mkdir.h	mkdir_parents	3	not-started
 src/basic/mkdir.h	mkdir_safe	3	not-started
@@ -2031,7 +2031,7 @@ src/basic/string-util.c	strrep	17	not-started
 src/basic/string-util.c	strreplace	33	not-started
 src/basic/string-util.c	strrstr_internal	14	not-started
 src/basic/string-util.c	strrstr_no_case_internal	8	not-started
-src/basic/string-util.c	strshorten	8	not-started
+src/basic/string-util.c	strshorten	8	partial	sd_unit_file::install_rules::temporary_name
 src/basic/string-util.c	strspn_from_end	10	not-started
 src/basic/string-util.c	strstrip	5	tested	sd_verified::ascii::strip	settings_differential
 src/basic/string-util.c	truncate_nl_full	9	not-started
@@ -2349,8 +2349,8 @@ src/basic/tmpfile-util.c	mkdtemp_open	15	not-started
 src/basic/tmpfile-util.c	mkostemp_safe	5	not-started
 src/basic/tmpfile-util.c	open_tmpfile_linkable_at_full	22	not-started
 src/basic/tmpfile-util.c	open_tmpfile_unlinkable	20	not-started
-src/basic/tmpfile-util.c	tempfn_build	40	not-started
-src/basic/tmpfile-util.c	tempfn_random	8	not-started
+src/basic/tmpfile-util.c	tempfn_build	40	partial	sd_unit_file::install_rules::temporary_name
+src/basic/tmpfile-util.c	tempfn_random	8	partial	sd_unit_file::install_rules::temporary_name
 src/basic/tmpfile-util.c	tempfn_random_child	13	not-started
 src/basic/tmpfile-util.c	tempfn_xxxxxx	3	not-started
 src/basic/tmpfile-util.c	unlink_tempfilep	5	not-started

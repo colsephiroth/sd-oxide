@@ -11,26 +11,36 @@
 //! with Verus. It is compared with v263's `systemctl --root=DIR
 //! is-enabled` by `tests/install_differential.rs`.
 //!
+//! After that, what changes the file system: `mask`, `unmask` and `link`,
+//! with the list of changes that `systemctl` prints.
+//!
 //! Not here yet: the user manager's own directories (a root directory
 //! cannot be combined with them, and `is-enabled` asks the running
-//! manager otherwise), and everything that changes the file system
-//! (enable, disable, preset, mask, link, revert).
+//! manager otherwise), the security labels upstream gives what it makes,
+//! and enable, disable, preset and revert.
+//!
+//! What differs from upstream: symlinks are removed through the descriptor
+//! of the directory they are in, and without `/proc` that fails with
+//! `ENOSYS`, for the reason `dir_fd.rs` gives. Upstream needs no `/proc`.
 //!
 //! Errors are `errno` values, as upstream returns them.
 
+use crate::dir_fd::{self, DirFd};
 use crate::facts::{self, Getenv};
 use crate::install_rules::{self, DirFindings, InstallMode, UnitFileState};
 use crate::lexer::{lex, Sections};
-use crate::lookup::{chase, conf_files, list, to_path, ChaseFlags, LookupPaths};
+use crate::lookup::{chase, conf_files, list, null_or_empty, to_path, ChaseFlags, LookupPaths};
 use crate::name;
 use crate::path;
 use crate::resolve::{self, PathInput, Scope};
 use crate::specifier::{self, PrintfError, Table};
 use crate::words::{extract_first_word, ExtractFlags};
 use std::fs;
+use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io;
 use std::os::unix::ffi::OsStringExt;
-use std::os::unix::fs::{FileTypeExt, MetadataExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
+use std::path::{Component, Path, PathBuf};
 
 const ENOENT: i32 = 2;
 const EIO: i32 = 5;
@@ -54,7 +64,7 @@ const FOLLOW_SYMLINK_MAX: usize = 64;
 /// `UNIT_NAME_MAX`, the longest result of `install_name_printf()`.
 const UNIT_NAME_MAX: usize = 255;
 
-fn errno(e: &io::Error) -> i32 {
+pub(crate) fn errno(e: &io::Error) -> i32 {
     e.raw_os_error().unwrap_or(match e.kind() {
         // What `lookup::chase()` reports without a system call.
         io::ErrorKind::InvalidInput => ELOOP,
@@ -1016,5 +1026,769 @@ pub fn unit_file_state(paths: &InstallPaths, name: &[u8], getenv: Getenv) -> Res
             Ok(install_rules::unlinked_state(other_names, info.has_rules(), info.has_also()))
         }
         _ => Err(EINVAL),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// What changes the file system: mask, unmask, link.
+// ---------------------------------------------------------------------------
+
+const ETXTBSY: i32 = 26;
+const EEXIST: i32 = 17;
+const ERFKILL: i32 = 132;
+const EDESTADDRREQ: i32 = 89;
+const EADDRNOTAVAIL: i32 = 99;
+const EIDRM: i32 = 43;
+const EUNATCH: i32 = 49;
+
+/// `InstallChangeType`: what was done, or what went wrong.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeKind {
+    Symlink,
+    Unlink,
+    MaskDependency,
+    UnmaskDependency,
+    IsMasked,
+    IsMaskedGenerator,
+    IsDangling,
+    DestinationNotPresent,
+    AuxiliaryFailed,
+    /// An `errno` value.
+    Error(i32),
+}
+
+/// `InstallChange`
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    pub kind: ChangeKind,
+    pub path: Vec<u8>,
+    pub source: Option<Vec<u8>>,
+}
+
+/// `UnitFileFlags`, as far as they are acted on.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Flags {
+    /// `UNIT_FILE_RUNTIME`: below `/run` rather than `/etc`.
+    pub runtime: bool,
+    /// `UNIT_FILE_FORCE`: replace a symlink that leads elsewhere.
+    pub force: bool,
+    /// `UNIT_FILE_DRY_RUN`: say what would be removed, remove nothing.
+    pub dry_run: bool,
+}
+
+/// `install_changes_add()` for something done.
+// port: src/shared/install.c install_changes_add tested=install_differential
+fn change(changes: &mut Vec<Change>, kind: ChangeKind, path: &[u8], source: Option<&[u8]>) {
+    changes.push(Change { kind, path: path::simplify(path), source: source.map(path::simplify) });
+}
+
+/// `install_changes_add()` for an error, which it hands back.
+fn failure(changes: &mut Vec<Change>, e: i32, path: &[u8], source: Option<&[u8]>) -> i32 {
+    change(changes, ChangeKind::Error(e), path, source);
+    e
+}
+
+/// `RET_GATHER()`: the first error stays.
+fn gather(ret: &mut Result<(), i32>, r: Result<(), i32>) {
+    if ret.is_ok() {
+        *ret = r;
+    }
+}
+
+fn strerror(e: i32) -> String {
+    let text = io::Error::from_raw_os_error(e).to_string();
+    text.split(" (os error").next().unwrap_or_default().to_owned()
+}
+
+fn show(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).into_owned()
+}
+
+impl Change {
+    /// `install_change_dump_success()`: the line for something done.
+    // port: src/shared/install.c install_change_dump_success tested=install_differential
+    fn success(&self) -> String {
+        let path = show(&self.path);
+        let source = show(self.source.as_deref().unwrap_or_default());
+        match self.kind {
+            ChangeKind::Symlink => format!("Created symlink '{path}' \u{2192} '{source}'."),
+            ChangeKind::Unlink => format!("Removed '{path}'."),
+            ChangeKind::MaskDependency => format!("Masked dependency '{path}'."),
+            ChangeKind::UnmaskDependency => format!("Unmasked dependency '{path}'."),
+            ChangeKind::IsMasked => format!("Unit {path} is masked, ignoring."),
+            ChangeKind::IsMaskedGenerator => {
+                format!("Unit {path} is masked via a generator and cannot be unmasked, skipping.")
+            }
+            ChangeKind::IsDangling => format!("Unit {path} is an alias to a non-existent unit, ignoring."),
+            ChangeKind::DestinationNotPresent => {
+                format!("Unit {source} is added as a dependency to a non-existent unit {path}.")
+            }
+            ChangeKind::AuxiliaryFailed => format!("Failed to enable auxiliary unit {path}, ignoring."),
+            ChangeKind::Error(_) => String::new(),
+        }
+    }
+
+    /// `install_change_dump_error()`: what an error means for a unit, if
+    /// it is one of those with a meaning.
+    // port: src/shared/install.c install_change_dump_error partial
+    fn error_message(&self, e: i32) -> Option<String> {
+        let path = show(&self.path);
+        let source = self.source.as_deref().map(show);
+        Some(match e {
+            EEXIST => match source {
+                Some(s) => format!("File '{path}' already exists and is a symlink to {s}"),
+                None => format!("File '{path}' already exists"),
+            },
+            ERFKILL => format!("Unit {path} is masked"),
+            EADDRNOTAVAIL => format!("Unit {path} is transient or generated"),
+            ETXTBSY => format!("File '{path}' is under the systemd unit hierarchy already"),
+            EBADSLT => format!("Invalid specifier in unit {path}"),
+            EIDRM => format!(
+                "Refusing to operate on template unit {} when destination unit {path} is a non-template unit",
+                source.unwrap_or_default()
+            ),
+            EUCLEAN => format!("Invalid unit name {path}"),
+            ELOOP => format!("Refusing to operate on linked unit file {path}"),
+            EXDEV => match source {
+                Some(s) => format!("Cannot alias {s} as {path}"),
+                None => format!("Invalid unit reference {path}"),
+            },
+            ENOENT => format!("Unit {path} does not exist"),
+            ENOLINK => format!("Unit {path} is an unresolvable alias"),
+            EUNATCH => format!("Cannot resolve specifiers in unit {path}"),
+            _ => return None,
+        })
+    }
+}
+
+/// `install_changes_dump()`: the lines `systemctl` logs for these changes
+/// and this result of the operation `verb`, and what it then returns: the
+/// first error of the result and of the changes.
+// port: src/shared/install.c install_changes_dump tested=install_differential
+pub fn changes_dump(result: Result<(), i32>, verb: &str, changes: &[Change], quiet: bool) -> (Vec<String>, Result<(), i32>) {
+    let mut lines = Vec::new();
+    let mut error = result;
+    let mut logged = false;
+    for c in changes {
+        match c.kind {
+            ChangeKind::Error(e) => {
+                lines.push(match c.error_message(e) {
+                    Some(m) => format!("Failed to {verb} unit: {m}"),
+                    None => format!("Failed to {verb} unit {}: {}", show(&c.path), strerror(e)),
+                });
+                gather(&mut error, Err(e));
+                logged = true;
+            }
+            _ => {
+                if !quiet {
+                    lines.push(c.success());
+                }
+            }
+        }
+    }
+    if let (Err(e), false) = (error, logged) {
+        lines.push(format!("Failed to {verb} units: {}.", strerror(e)));
+    }
+    (lines, error)
+}
+
+/// The mode of a directory that is made for a unit.
+const DIRECTORY_MODE: u32 = 0o755;
+
+/// One directory of `mkdir_parents()`: made with `DIRECTORY_MODE`, exactly
+/// that and not what the umask leaves of it. What is there already is left
+/// as it is, whatever it is.
+// port: src/basic/mkdir.c mkdirat_safe_internal partial
+fn mkdir_exact(dir: &Path) -> Result<(), i32> {
+    match fs::DirBuilder::new().mode(DIRECTORY_MODE).create(dir) {
+        Ok(()) => {}
+        Err(e) if errno(&e) == EEXIST => return Ok(()),
+        Err(e) => return Err(errno(&e)),
+    }
+    // chmod_and_chown_at(), through a file descriptor as upstream, so that
+    // no symlink in its place is followed. Upstream's is an `O_PATH` one.
+    // Ours has to be readable, which a umask of 0400 keeps it from being
+    // for everyone but root: EACCES then.
+    let meta = fs::symlink_metadata(dir).map_err(|e| errno(&e))?;
+    if meta.is_symlink() || meta.permissions().mode() & 0o7777 == DIRECTORY_MODE {
+        return Ok(());
+    }
+    let made = dir_fd::open_seen(dir, &meta)?;
+    made.set_permissions(fs::Permissions::from_mode(DIRECTORY_MODE)).map_err(|e| errno(&e))
+}
+
+/// `mkdir_parents_label()` with mode 0755: make the directories above
+/// `path` that are missing. PID 1 runs with a umask of 0, so what
+/// `fs::create_dir_all()` makes would be writable for everyone.
+// port: src/shared/mkdir.h mkdir_parents_label partial
+// port: src/basic/mkdir.c mkdirat_parents_internal partial
+fn mkdir_parents(path: &[u8]) -> Result<(), i32> {
+    if !path::is_safe(path) {
+        return Err(ENOTDIR);
+    }
+    let parent = match path::extract_directory(path) {
+        Ok(p) => p,
+        // Nothing is above it.
+        Err(EADDRNOTAVAIL | EDESTADDRREQ) => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    match fs::metadata(to_path(&parent)) {
+        Ok(m) if m.is_dir() => return Ok(()),
+        Ok(_) => return Err(ENOTDIR),
+        Err(_) => {}
+    }
+    let mut at = PathBuf::new();
+    for part in to_path(&parent).components() {
+        at.push(part);
+        if part != Component::RootDir {
+            mkdir_exact(&at)?;
+        }
+    }
+    Ok(())
+}
+
+/// `random_u64()`, for names that must not meet and need not be secret.
+/// The standard library has the kernel's random numbers in the keys of its
+/// hash maps, and new keys for each of them.
+fn random_u64() -> u64 {
+    RandomState::new().build_hasher().finish()
+}
+
+/// `symlink_atomic()`: make `new_path` a symlink to `old_path` in place of
+/// what is there: under a hidden, random name first, then renamed over it.
+// port: src/basic/fs-util.c symlinkat_atomic_full_label partial
+fn symlink_atomic(old_path: &[u8], new_path: &[u8]) -> Result<(), i32> {
+    let (start, len) = path::extract_filename(new_path)?;
+    let name = install_rules::temporary_name(new_path.get(start..start + len).unwrap_or_default(), random_u64());
+    let temporary = match path::extract_directory(new_path) {
+        Ok(dir) => join(&dir, &name),
+        Err(EDESTADDRREQ) => name,
+        Err(e) => return Err(e),
+    };
+    if !path::is_valid(&temporary) {
+        return Err(EINVAL);
+    }
+    std::os::unix::fs::symlink(to_path(old_path), to_path(&temporary)).map_err(|e| errno(&e))?;
+    fs::rename(to_path(&temporary), to_path(new_path)).map_err(|e| {
+        let _ = fs::remove_file(to_path(&temporary));
+        errno(&e)
+    })
+}
+
+/// `rmdir_parents()`: remove the directories above `path` that are empty,
+/// up to `stop`. None when one of the two has ".." in it.
+// port: src/basic/fs-util.c rmdir_parents partial
+fn rmdir_parents(path: &[u8], stop: &[u8]) {
+    if !path::is_safe(path) || !path::is_safe(stop) {
+        return;
+    }
+    let mut p = path.to_vec();
+    while let Ok(parent) = path::extract_directory(&p) {
+        if path::startswith(stop, &parent).is_some() {
+            return;
+        }
+        match fs::remove_dir(to_path(&parent)) {
+            Ok(()) => {}
+            Err(e) if errno(&e) == ENOENT => {}
+            Err(_) => return,
+        }
+        p = parent;
+    }
+}
+
+/// A set of paths, as `path_hash_ops` compares them.
+#[derive(Default)]
+struct PathSet(Vec<Vec<u8>>);
+
+impl PathSet {
+    fn contains(&self, p: &[u8]) -> bool {
+        self.0.iter().any(|q| path::equal(q, p))
+    }
+
+    /// `mark_symlink_for_removal()`: true when the path is new.
+    // port: src/shared/install.c mark_symlink_for_removal tested=install_differential
+    fn mark(&mut self, p: &[u8]) -> bool {
+        if self.contains(p) {
+            return false;
+        }
+        self.0.push(path::simplify(p));
+        true
+    }
+
+    // port: src/shared/install.c set_contains_symlink tested=install_differential
+    fn contains_symlink(&self, name: &[u8], template: Option<&[u8]>, dest: Option<&[u8]>, dest_name: Option<&[u8]>) -> bool {
+        self.contains(name) || [template, dest, dest_name].iter().flatten().any(|p| self.contains(p))
+    }
+}
+
+impl InstallPaths {
+    /// The directory a change goes to: `/etc/systemd/system` and the like,
+    /// or with `runtime` its counterpart below `/run`.
+    // port: src/shared/install.c config_path_from_flags partial
+    fn config_path(&self, flags: Flags) -> &[u8] {
+        if flags.runtime {
+            &self.runtime_config
+        } else {
+            &self.persistent_config
+        }
+    }
+
+    /// The path without the root directory in front, or as it is when it
+    /// is not below the root.
+    fn below_root<'a>(&self, path: &'a [u8]) -> &'a [u8] {
+        install_rules::skip_root(self.root(), path).and_then(|at| path.get(at..)).unwrap_or(path)
+    }
+
+    /// Whether two targets of the symlink `src` mean the same to the
+    /// enablement logic: the same file, or files of one name that are
+    /// both in the search path. An error when one of them has no file
+    /// name, as a target that ends in `..`.
+    // port: src/shared/install.c chroot_unit_symlinks_equivalent tested=install_differential
+    fn symlinks_equivalent(&self, src: &[u8], target_a: &[u8], target_b: &[u8]) -> Result<bool, i32> {
+        let root = self.root().unwrap_or(b"/");
+        let relative = target_a.first() != Some(&b'/') || target_b.first() != Some(&b'/');
+        let dirname = if relative { path::extract_directory(src)? } else { Vec::new() };
+        let full = |t: &[u8]| join(if t.first() == Some(&b'/') { root } else { &dirname }, t);
+        let (a, b) = (full(target_a), full(target_b));
+        let same_inode = || match (fs::metadata(to_path(&a)), fs::metadata(to_path(&b))) {
+            (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+            _ => false,
+        };
+        if path::equal(&a, &b) || same_inode() {
+            return Ok(true);
+        }
+        path::extract_filename(&a)?;
+        path::extract_filename(&b)?;
+        let inside = |p: &[u8]| self.lookup.search_path.iter().any(|d| path::startswith(p, d).is_some());
+        Ok(path::equal_filename(&a, &b) && inside(&a) && inside(&b))
+    }
+
+    /// `create_symlink()`: make `new_path` a symlink to `old_path`, unless
+    /// it is one already.
+    // port: src/shared/install.c create_symlink tested=install_differential
+    fn create_symlink(&self, old_path: &[u8], new_path: &[u8], force: bool, changes: &mut Vec<Change>) -> Result<(), i32> {
+        let old_path = self.below_root(old_path);
+        let resolved;
+        let new_path = match self.root() {
+            Some(root) => match chase(new_path, Some(root), ChaseFlags { nofollow: true, nonexistent: true }) {
+                Ok(p) => {
+                    resolved = p;
+                    resolved.as_slice()
+                }
+                Err(e) => return Err(failure(changes, errno(&e), new_path, None)),
+            },
+            None => new_path,
+        };
+        let _ = mkdir_parents(new_path);
+        match std::os::unix::fs::symlink(to_path(old_path), to_path(new_path)) {
+            Ok(()) => {
+                change(changes, ChangeKind::Symlink, new_path, Some(old_path));
+                return Ok(());
+            }
+            Err(e) if errno(&e) == EEXIST => {}
+            Err(e) => return Err(failure(changes, errno(&e), new_path, None)),
+        }
+        let dest = match fs::read_link(to_path(new_path)) {
+            Ok(d) => d.into_os_string().into_vec(),
+            // Something that is no symlink is in the way.
+            Err(e) if errno(&e) == EINVAL => return Err(failure(changes, EEXIST, new_path, None)),
+            Err(e) => return Err(failure(changes, errno(&e), new_path, None)),
+        };
+        // Upstream takes an error for "the same" here: a symlink to `..`
+        // stays, and masking the unit does nothing and says nothing.
+        if self.symlinks_equivalent(new_path, &dest, old_path).unwrap_or(true) {
+            return Ok(());
+        }
+        if !force {
+            return Err(failure(changes, EEXIST, new_path, Some(&dest)));
+        }
+        if let Err(e) = symlink_atomic(old_path, new_path) {
+            return Err(failure(changes, e, new_path, None));
+        }
+        change(changes, ChangeKind::Unlink, new_path, None);
+        change(changes, ChangeKind::Symlink, new_path, Some(old_path));
+        Ok(())
+    }
+
+    // port: src/shared/install.c path_is_mask tested=install_differential
+    fn path_is_mask(&self, path: &[u8]) -> Result<bool, i32> {
+        match null_or_empty_path_with_root(path, self.root()) {
+            Err(ENOENT | ENOTDIR | ELOOP) => Ok(false),
+            other => other,
+        }
+    }
+
+    /// One pass of `remove_marked_symlinks()` over an open directory, whose
+    /// path `dir` is `config_path` or below it: the symlinks that are named
+    /// like something in `marked` or lead to it go, and are marked
+    /// themselves. An error does not keep the rest from going. The first is
+    /// returned, or the one that ended the list of the directory.
+    // port: src/shared/install.c remove_marked_symlinks_fd partial
+    fn remove_marked_in(
+        &self,
+        marked: &mut PathSet,
+        (fd, dir): (&DirFd, &[u8]),
+        config_path: &[u8],
+        dry_run: bool,
+        restart: &mut bool,
+        changes: &mut Vec<Change>,
+    ) -> Result<(), i32> {
+        let mut ret = Ok(());
+        let (entries, end) = fd.list();
+        for (entry, file_type) in entries {
+            // By the descriptor and not by `dir`, in whose place there may
+            // be a symlink to another directory by now.
+            let by_fd = fd.entry(&entry);
+            let entry = entry.into_vec();
+            if path::hidden_or_backup_file(&entry) {
+                continue;
+            }
+            if file_type.is_dir() {
+                match DirFd::open_nofollow(&by_fd) {
+                    Ok(sub) => {
+                        let r = self.remove_marked_in(marked, (&sub, &join(dir, &entry)), config_path, dry_run, restart, changes);
+                        gather(&mut ret, r);
+                    }
+                    // Gone, or something else by now.
+                    Err(ENOENT | ENOTDIR | ELOOP) => {}
+                    Err(e) => gather(&mut ret, Err(e)),
+                }
+                continue;
+            }
+            if !file_type.is_symlink() || resolve::parse(&entry).is_none() {
+                continue;
+            }
+            let p = path::simplify(&join(dir, &entry));
+            let template = name::template_bytes(&entry).ok();
+            let mut found = marked.contains_symlink(&entry, template.as_deref(), None, None);
+            if !found {
+                // Only now is the symlink followed.
+                let dest = match chase(&p, self.root(), ChaseFlags { nofollow: false, nonexistent: true }) {
+                    Ok(d) => d,
+                    Err(e) if errno(&e) == ENOENT => continue,
+                    Err(e) => {
+                        gather(&mut ret, Err(failure(changes, errno(&e), &p, None)));
+                        continue;
+                    }
+                };
+                let (start, len) = path::extract_filename(&dest)?;
+                let dest_name = dest.get(start..start + len);
+                found = marked.contains_symlink(&entry, template.as_deref(), Some(&dest), dest_name);
+            }
+            if !found {
+                continue;
+            }
+            // Masks stay: removing one would unmask the unit or enable it.
+            if self.path_is_mask(&p)? {
+                continue;
+            }
+            if !dry_run {
+                match fs::remove_file(&by_fd) {
+                    Ok(()) => {}
+                    Err(e) if errno(&e) == ENOENT => {}
+                    Err(e) => {
+                        gather(&mut ret, Err(failure(changes, errno(&e), &p, None)));
+                        continue;
+                    }
+                }
+                if path::startswith(&p, config_path).is_some() {
+                    rmdir_parents(&p, config_path);
+                }
+            }
+            change(changes, ChangeKind::Unlink, &p, None);
+            // What led to the symlink that is gone goes too.
+            if marked.mark(self.below_root(&p)) && !dry_run {
+                *restart = true;
+            }
+        }
+        end.and(ret)
+    }
+
+    /// `remove_marked_symlinks()` for the administrator's directories.
+    // port: src/shared/install.c remove_marked_symlinks partial
+    fn remove_marked(&self, marked: &mut PathSet, config_path: &[u8], dry_run: bool, changes: &mut Vec<Change>) -> Result<(), i32> {
+        if marked.0.is_empty() {
+            return Ok(());
+        }
+        let fd = match DirFd::open(to_path(config_path)) {
+            Ok(fd) => fd,
+            Err(ENOENT) => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let mut ret = Ok(());
+        loop {
+            let mut restart = false;
+            let r = self.remove_marked_in(marked, (&fd, config_path), config_path, dry_run, &mut restart, changes);
+            gather(&mut ret, r);
+            if !restart {
+                return ret;
+            }
+        }
+    }
+}
+
+/// `unit_file_mask()`: a symlink to `/dev/null` for each name.
+// port: src/shared/install.c unit_file_mask tested=install_differential
+pub fn mask(paths: &InstallPaths, flags: Flags, names: &[Vec<u8>], changes: &mut Vec<Change>) -> Result<(), i32> {
+    let config_path = paths.config_path(flags);
+    let mut ret = Ok(());
+    for name in names {
+        if resolve::parse(name).is_none() {
+            gather(&mut ret, Err(EINVAL));
+            continue;
+        }
+        let r = paths.create_symlink(b"/dev/null", &join(config_path, name), flags.force, changes);
+        gather(&mut ret, r);
+    }
+    ret
+}
+
+/// `unit_file_unmask()`: remove the masks of these names, and the
+/// symlinks that led to them.
+// port: src/shared/install.c unit_file_unmask tested=install_differential
+pub fn unmask(paths: &InstallPaths, flags: Flags, names: &[Vec<u8>], changes: &mut Vec<Change>) -> Result<(), i32> {
+    let config_path = paths.config_path(flags);
+    let mut todo: Vec<&[u8]> = Vec::new();
+    for name in names {
+        if resolve::parse(name).is_none() {
+            return Err(EINVAL);
+        }
+        // Without a root directory a generator may be what masks the unit.
+        if paths.root().is_none() {
+            let getenv = |_: &str| None;
+            let mut ctx = Context { paths, getenv: &getenv, infos: Vec::new() };
+            let found = ctx
+                .add(Some(name), None)
+                .and_then(|i| ctx.search(i, Search { load: false, follow_config_symlinks: false, dropin: false }).map(|()| i));
+            if let Some(info) = found.ok().and_then(|i| ctx.infos.get(i)) {
+                if let (Some(InstallMode::Masked), Some(path)) = (info.mode, info.path.as_deref()) {
+                    if paths.is_generator(path).unwrap_or(true) {
+                        change(changes, ChangeKind::IsMaskedGenerator, name, Some(path));
+                    }
+                }
+            }
+        }
+        match null_or_empty(&join(config_path, name)) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(e) if errno(&e) == ENOENT => continue,
+            Err(e) => return Err(errno(&e)),
+        }
+        if !todo.contains(&name.as_slice()) {
+            todo.push(name);
+        }
+    }
+    let mut ret = Ok(());
+    let mut marked = PathSet::default();
+    for name in todo {
+        let path = join(config_path, name);
+        if !flags.dry_run {
+            match fs::remove_file(to_path(&path)) {
+                Ok(()) => {}
+                Err(e) if errno(&e) == ENOENT => continue,
+                Err(e) => {
+                    gather(&mut ret, Err(failure(changes, errno(&e), &path, None)));
+                    continue;
+                }
+            }
+        }
+        change(changes, ChangeKind::Unlink, &path, None);
+        marked.mark(paths.below_root(&path));
+    }
+    let r = paths.remove_marked(&mut marked, config_path, flags.dry_run, changes);
+    gather(&mut ret, r);
+    ret
+}
+
+/// `unit_file_link()`: make unit files from outside the search path
+/// available in it, each by a symlink of its name.
+// port: src/shared/install.c unit_file_link tested=install_differential
+// port: src/shared/install.c in_search_path tested=install_differential
+// port: src/shared/install.c underneath_search_path tested=install_differential
+pub fn link(paths: &InstallPaths, flags: Flags, files: &[Vec<u8>], changes: &mut Vec<Change>) -> Result<(), i32> {
+    let config_path = paths.config_path(flags);
+    let mut todo: Vec<(&[u8], &[u8])> = Vec::new();
+    for file in files {
+        if todo.iter().any(|(path, _)| path::equal(path, file)) {
+            continue;
+        }
+        if file.first() != Some(&b'/') {
+            return Err(failure(changes, EINVAL, file, None));
+        }
+        let name = match path::extract_filename(file) {
+            Ok((start, len)) => file.get(start..start + len).unwrap_or_default(),
+            Err(e) => return Err(failure(changes, e, file, None)),
+        };
+        if resolve::parse(name).is_none() {
+            return Err(failure(changes, EUCLEAN, file, None));
+        }
+        let full = match paths.root() {
+            Some(root) => join(root, file),
+            None => file.clone(),
+        };
+        // verify_regular_at() without following a symlink
+        let verified = match fs::symlink_metadata(to_path(&full)) {
+            Err(e) => Err(errno(&e)),
+            Ok(m) if m.is_dir() => Err(EISDIR),
+            Ok(m) if m.file_type().is_symlink() => Err(ELOOP),
+            Ok(m) if !m.is_file() => Err(EBADFD),
+            Ok(_) => Ok(()),
+        };
+        if let Err(e) = verified {
+            return Err(failure(changes, e, file, None));
+        }
+        match path::extract_directory(file) {
+            Err(e) => return Err(failure(changes, e, file, None)),
+            // Nothing to do for a file that is in the search path already.
+            Ok(parent) if paths.lookup.search_path.iter().any(|d| path::equal(d, &parent)) => continue,
+            Ok(_) => {}
+        }
+        if paths.lookup.search_path.iter().any(|d| path::startswith(file, d).is_some()) {
+            return Err(failure(changes, ETXTBSY, file, None));
+        }
+        todo.push((file, name));
+    }
+    let mut ret = Ok(());
+    for (path, name) in todo {
+        let r = paths.create_symlink(path, &join(config_path, name), flags.force, changes);
+        gather(&mut ret, r);
+    }
+    ret
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+    use std::os::unix::ffi::OsStrExt;
+
+    /// A directory for one test, removed with it.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(tag: &str) -> Scratch {
+            let dir = std::env::temp_dir().join(format!("sdox-{}-install-{tag}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            Scratch(dir)
+        }
+
+        fn at(&self, name: &str) -> Vec<u8> {
+            self.0.join(name).into_os_string().into_vec()
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn mode(path: &[u8]) -> u32 {
+        fs::symlink_metadata(to_path(path)).unwrap().permissions().mode() & 0o7777
+    }
+
+    #[test]
+    fn parents_are_made_with_mode_0755() {
+        let s = Scratch::new("mkdir");
+        let old = s.at("old");
+        fs::create_dir(to_path(&old)).unwrap();
+        // What is there keeps its mode. The bit for the group is one that a
+        // new directory below it inherits, unlike its mode.
+        fs::set_permissions(to_path(&old), fs::Permissions::from_mode(0o2700)).unwrap();
+        assert_eq!(mkdir_parents(&s.at("old/a/b/file")), Ok(()));
+        assert_eq!((mode(&old), mode(&s.at("old/a")), mode(&s.at("old/a/b"))), (0o2700, 0o755, 0o755));
+        assert!(fs::symlink_metadata(to_path(&s.at("old/a/b/file"))).is_err());
+
+        fs::write(to_path(&s.at("plain")), "").unwrap();
+        assert_eq!(mkdir_parents(&s.at("plain/file")), Err(ENOTDIR));
+        assert_eq!(mkdir_parents(&s.at("plain/a/file")), Err(ENOTDIR));
+        assert_eq!(mkdir_parents(&s.at("new/../a/file")), Err(ENOTDIR));
+        assert_eq!(mkdir_parents(b"/file"), Ok(()));
+        // Through a symlink to a directory, and not in place of one that
+        // leads nowhere.
+        std::os::unix::fs::symlink("old", to_path(&s.at("link"))).unwrap();
+        assert_eq!(mkdir_parents(&s.at("link/c/file")), Ok(()));
+        assert_eq!(mode(&s.at("old/c")), 0o755);
+        std::os::unix::fs::symlink("missing", to_path(&s.at("dangling"))).unwrap();
+        assert_eq!(mkdir_parents(&s.at("dangling/file")), Ok(()));
+        assert!(fs::symlink_metadata(to_path(&s.at("missing"))).is_err());
+    }
+
+    #[test]
+    fn empty_directories_go_up_to_a_given_one() {
+        let s = Scratch::new("rmdir");
+        fs::create_dir_all(to_path(&s.at("a/b/c"))).unwrap();
+        let is_there = |name: &str| to_path(&s.at(name)).exists();
+        for (path, stop) in [("a/../a/b/c/file", "a"), ("a/b/c/file", "a/../a")] {
+            rmdir_parents(&s.at(path), &s.at(stop));
+            assert!(is_there("a/b/c"), "{path} up to {stop}");
+        }
+        rmdir_parents(&s.at("a/b/c/file"), &s.at("a"));
+        assert!(is_there("a") && !is_there("a/b"));
+    }
+
+    /// The dependency directory is replaced by a symlink to a directory
+    /// outside of the root directory after it was opened: what is removed
+    /// is in the directory that was there before.
+    #[test]
+    fn removes_from_the_directory_it_opened() {
+        let s = Scratch::new("swap");
+        let etc = s.at("root/etc/systemd/system");
+        let wants = join(&etc, b"d.target.wants");
+        for dir in [&wants, &s.at("outside")] {
+            fs::create_dir_all(to_path(dir)).unwrap();
+            std::os::unix::fs::symlink("../a.service", to_path(&join(dir, b"a.service"))).unwrap();
+        }
+        let root = s.0.join("root");
+        let input = LookupPaths::input_with(Scope::System, Some(&root), |_| None).unwrap();
+        let paths = InstallPaths::new(&input).unwrap();
+        let mut marked = PathSet::default();
+        marked.mark(b"a.service");
+
+        let fd = DirFd::open_nofollow(to_path(&wants)).unwrap();
+        fs::rename(to_path(&wants), to_path(&join(&etc, b"moved"))).unwrap();
+        std::os::unix::fs::symlink(s.0.join("outside"), to_path(&wants)).unwrap();
+        let (mut restart, mut changes) = (false, Vec::new());
+        let r = paths.remove_marked_in(&mut marked, (&fd, &wants), &etc, false, &mut restart, &mut changes);
+        assert_eq!((r, changes.len()), (Ok(()), 1));
+        let is_there = |path: &[u8]| fs::symlink_metadata(to_path(path)).is_ok();
+        assert!(is_there(&s.at("outside/a.service")));
+        assert!(!is_there(&join(&etc, b"moved/a.service")));
+        // And from the start a symlink there is not gone through.
+        let mut changes = Vec::new();
+        assert_eq!(paths.remove_marked(&mut marked, &etc, false, &mut changes), Ok(()));
+        assert!(changes.is_empty() && is_there(&s.at("outside/a.service")));
+    }
+
+    #[test]
+    fn a_symlink_is_replaced_under_a_name_that_fits() {
+        let s = Scratch::new("atomic");
+        let long = "n".repeat(247) + ".service";
+        for name in ["a.service", long.as_str()] {
+            let path = s.at(name);
+            std::os::unix::fs::symlink("/old", to_path(&path)).unwrap();
+            assert_eq!(symlink_atomic(b"/dev/null", &path), Ok(()));
+            assert_eq!(fs::read_link(to_path(&path)).unwrap().as_os_str().as_bytes(), b"/dev/null");
+        }
+        assert_eq!(fs::read_dir(&s.0).unwrap().count(), 2);
+        // Where the rename fails nothing is left behind.
+        fs::create_dir(to_path(&s.at("dir"))).unwrap();
+        assert_eq!(symlink_atomic(b"/dev/null", &s.at("dir")), Err(EISDIR));
+        assert_eq!(fs::read_dir(&s.0).unwrap().count(), 3);
+        assert_eq!(symlink_atomic(b"/dev/null", &s.at("dir/..")), Err(EINVAL));
+    }
+
+    #[test]
+    fn temporary_names() {
+        let name = install_rules::temporary_name(b"waldo", 0xbaa2_a261_1159_84a9);
+        assert_eq!(name, b".#waldobaa2a261115984a9");
+        assert_eq!(install_rules::temporary_name(b"", 0), b".#0000000000000000");
+        for len in [236, 237, 238, 255] {
+            let name = install_rules::temporary_name(&vec![b'x'; len], 1);
+            assert_eq!(name.len(), (len + 18).min(255));
+            assert!(name.ends_with(b"x0000000000000001"));
+        }
+        assert_ne!(random_u64(), random_u64());
     }
 }

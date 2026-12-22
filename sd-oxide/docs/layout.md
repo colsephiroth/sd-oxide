@@ -50,7 +50,8 @@ Paths are relative to `sd-oxide/`.
   (`install.rs` for finding the unit file, reading `[Install]` and looking
   for the symlinks that enable it, `install_rules.rs`, verified with
   Verus, for what they add up to; follows `src/shared/install.c`; system
-  and `--global` scope, nothing that changes the file system yet).
+  and `--global` scope). Of what changes the file system, `mask`, `unmask`
+  and `link` are there, with the list of changes `systemctl` reports.
   Dependencies: `sd-verified`, and `vstd`, which erases the Verus
   annotations in a plain build.
 - `crates/sd-oxide-ffi`: the C interface: finished ports exported under

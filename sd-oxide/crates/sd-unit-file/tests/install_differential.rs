@@ -19,9 +19,23 @@
 //! - `SD_ORACLE_SKIP=1`: skip.
 //! - `SD_INSTALL_KEEP=1`: keep the trees.
 //!
+//! `matches_upstream_on_changes` makes each tree twice and runs a few
+//! random `mask`, `unmask` and `link` operations, v263's `systemctl` on
+//! one copy and `install::mask()` and the others on the other. After each
+//! one the lines `systemctl` logged, whether it failed, and every file,
+//! directory and symlink of the two trees, with its mode, must be the same.
+//! The lines are
+//! compared as a set: the order of removals is the order in which the
+//! file system lists a directory. `changes_under_other_umasks` runs that
+//! test again with umasks other than the one it was started with.
+//! `directories_without_permission` does something only when it is not run
+//! as root.
+//!
 //! Everything a tree holds is made below its root directory by
 //! `World::place()`, which makes no file through a symlink: the kernel
-//! would follow an absolute one to this machine's own directories.
+//! would follow an absolute one to this machine's own directories. Before
+//! an operation that changes a tree `World::assert_contained()` fails the
+//! test if a symlink that a directory may be looked for behind leads out.
 //!
 //! `planted_bugs_are_noticed` changes our answer in one way at a time and
 //! fails unless each change shows up as a difference.
@@ -31,14 +45,14 @@
 mod common;
 
 use common::{report, Rng};
-use sd_unit_file::install::{unit_file_state, InstallPaths};
+use sd_unit_file::install::{self, unit_file_state, Change, Flags, InstallPaths};
 use sd_unit_file::lookup::LookupPaths;
 use sd_unit_file::resolve::Scope;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 fn systemctl() -> Option<OsString> {
@@ -162,6 +176,45 @@ impl World {
         at.symlink_metadata().is_err().then_some(at)
     }
 
+    /// Fail unless what is written to this tree stays in it. Upstream and
+    /// our port go through the directories of the search path and through
+    /// those below them that are not named after a unit, such as
+    /// `d.target.wants` and `a.service.d`. A symlink in the place of one of
+    /// these must lead to somewhere below the root directory for the
+    /// kernel, too. A symlink named after a unit is replaced or removed and
+    /// never gone through.
+    fn assert_contained(&self) {
+        assert!(self.root.is_absolute() && self.root != Path::new("/"), "no root directory");
+        let mut todo = vec![self.root.clone()];
+        while let Some(dir) = todo.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                let meta = path.symlink_metadata().unwrap();
+                if meta.is_dir() {
+                    todo.push(path);
+                } else if meta.is_symlink() && !named_after_a_unit(&path) {
+                    let target = std::fs::read_link(&path).unwrap();
+                    // Never a directory.
+                    if target == Path::new("/dev/null") {
+                        continue;
+                    }
+                    let mut at = dir.clone();
+                    for part in target.components() {
+                        match part {
+                            Component::Normal(c) => at.push(c),
+                            Component::ParentDir => assert!(at.pop()),
+                            Component::CurDir => {}
+                            Component::RootDir | Component::Prefix(_) => at = PathBuf::from("/"),
+                        }
+                        let leads_out = |p: &Path| !p.starts_with(&self.root);
+                        let out = leads_out(&at) || at.canonicalize().is_ok_and(|p| leads_out(&p));
+                        assert!(!out, "{} -> {} leads out of the root directory", path.display(), target.display());
+                    }
+                }
+            }
+        }
+    }
+
     /// Write a file unless something is there.
     fn write(&self, path: &str, contents: &str) {
         if let Some(p) = self.place(path) {
@@ -223,6 +276,10 @@ impl World {
             }
         }
     }
+}
+
+fn named_after_a_unit(path: &Path) -> bool {
+    sd_unit_file::name::classify(path.file_name().unwrap().as_encoded_bytes()).is_some()
 }
 
 /// The names asked about. Files, symlinks and `[Install]` sections are
@@ -390,7 +447,7 @@ fn gen_world(rng: &mut Rng, world: &World, absolute: bool) {
                         }
                         format!("/opt/{there}")
                     }
-                    _ => rng.pick(&["/opt/missing.service", "missing.service", "sub/a.service", name, "/"]).to_string(),
+                    _ => rng.pick(&["/opt/missing.service", "missing.service", "sub/a.service", name, "/", "..", "../..", "."]).to_string(),
                 };
                 world.symlink(&format!("{dir}/{name}"), &target);
             }
@@ -697,6 +754,383 @@ fn planted_bugs_are_noticed() {
     }
     eprintln!("planted bugs: differences per mutation: {noticed:?}");
     for m in MUTATIONS {
+        assert!(noticed.get(m).copied().unwrap_or(0) > 0, "the comparison does not notice the planted bug {m:?}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// What changes the file system.
+// ---------------------------------------------------------------------------
+
+/// Every file below `dir`, with what it is.
+fn snapshot(dir: &Path, rel: &str, out: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let rel = format!("{rel}/{name}");
+        let path = entry.path();
+        let Ok(meta) = path.symlink_metadata() else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            out.push(format!("{rel} -> {}", std::fs::read_link(&path).unwrap().display()));
+            continue;
+        }
+        let mode = meta.permissions().mode() & 0o7777;
+        if meta.is_dir() {
+            out.push(format!("{rel}/ (mode {mode:04o})"));
+            snapshot(&path, &rel, out);
+        } else {
+            out.push(format!("{rel} ({} bytes, mode {mode:04o})", meta.len()));
+        }
+    }
+    out.sort();
+}
+
+#[derive(Clone, Debug)]
+struct Operation {
+    verb: &'static str,
+    runtime: bool,
+    force: bool,
+    names: Vec<String>,
+}
+
+const LINKABLE: &[&str] = &[
+    "/opt/l.service",
+    "/opt/l.service",
+    "/opt/a.service",
+    "/opt/t@.service",
+    "/opt/missing.service",
+    "/opt/dir.service",
+    "/opt/link.service",
+    "/opt/not-a-unit",
+    "/opt/sub/../l.service",
+    "/srv/a.service",
+];
+
+/// A unit name of 255 bytes, the longest there is. There is no room in a
+/// file name to add anything to it.
+fn long_name() -> String {
+    format!("{}.service", "n".repeat(247))
+}
+
+fn gen_operation(rng: &mut Rng, world: &World) -> Operation {
+    let verb = rng.pick(&["mask", "mask", "unmask", "unmask", "link"]);
+    let mut names = Vec::new();
+    for _ in 0..1 + rng.below(3) {
+        names.push(if verb == "link" {
+            match rng.below(8) {
+                0 => format!("{}/{}", world.dirs()[3], rng.pick(NAMES)),
+                1 => format!("{}/sub/x.service", world.dirs()[0]),
+                // With a root directory the search path starts with it, so
+                // only a path that names the root twice is in or under it.
+                2 => format!("{}{}/sub/x.service", world.root.display(), world.dirs()[0]),
+                3 => format!("{}{}/y.service", world.root.display(), world.dirs()[0]),
+                _ => rng.pick(LINKABLE).to_string(),
+            }
+        } else if rng.below(24) == 0 {
+            long_name()
+        } else {
+            rng.pick(NAMES).to_string()
+        });
+    }
+    Operation { verb, runtime: rng.below(4) == 0, force: rng.below(3) == 0, names }
+}
+
+/// What both copies of a tree get besides the random part.
+fn gen_fixtures(world: &World) {
+    world.write("/opt/l.service", "[Service]\nExecStart=/bin/true\n");
+    world.write("/opt/a.service", "[Install]\nWantedBy=d.target\n");
+    world.write("/opt/t@.service", "[Unit]\n");
+    world.write("/srv/a.service", "[Unit]\n");
+    world.write("/opt/dir.service/file", "x");
+    world.write("/opt/not-a-unit", "x");
+    world.symlink(&format!("{}/{}", world.dirs()[0], long_name()), "missing.service");
+    world.write("/opt/sub/file", "x");
+    world.symlink("/opt/link.service", "l.service");
+    world.write(&format!("{}/sub/x.service", world.dirs()[0]), "[Unit]\n");
+    world.write(&format!("{}{}/sub/x.service", world.root.display(), world.dirs()[0]), "[Unit]\n");
+    world.write(&format!("{}{}/y.service", world.root.display(), world.dirs()[0]), "[Unit]\n");
+}
+
+impl World {
+    /// The root directory in a line, replaced by a word.
+    fn neutral(&self, line: &str) -> String {
+        // What it is given as starts with its own path, or is the same.
+        line.replace(self.given.to_str().unwrap(), "ROOT").replace(self.root.to_str().unwrap(), "ROOT")
+    }
+
+    fn upstream_change(&self, systemctl: &OsString, op: &Operation) -> (Vec<String>, bool) {
+        let mut cmd = Command::new(systemctl);
+        cmd.env_clear().arg("--root").arg(&self.given);
+        if self.scope == Scope::Global {
+            cmd.arg("--global");
+        }
+        if op.runtime {
+            cmd.arg("--runtime");
+        }
+        if op.force {
+            cmd.arg("--force");
+        }
+        let out = cmd.arg(op.verb).arg("--").args(&op.names).output().expect("systemctl does not run");
+        let mut lines: Vec<String> = String::from_utf8_lossy(&out.stderr).lines().map(|l| self.neutral(l)).collect();
+        lines.sort();
+        (lines, out.status.success())
+    }
+
+    fn our_change(&self, op: &Operation, mutation: Option<&str>) -> (Vec<String>, bool) {
+        let getenv = |_: &str| None;
+        let input = LookupPaths::input_with(self.scope, Some(&self.given), getenv).unwrap();
+        let paths = InstallPaths::new(&input).unwrap();
+        let flags = Flags {
+            runtime: op.runtime && mutation != Some("flag-runtime"),
+            force: op.force && mutation != Some("flag-force"),
+            dry_run: mutation == Some("dry-run"),
+        };
+        let names: Vec<Vec<u8>> = op.names.iter().map(|n| n.clone().into_bytes()).collect();
+        let mut changes: Vec<Change> = Vec::new();
+        let result = match op.verb {
+            "mask" => install::mask(&paths, flags, &names, &mut changes),
+            "unmask" => install::unmask(&paths, flags, &names, &mut changes),
+            "link" => install::link(&paths, flags, &names, &mut changes),
+            other => panic!("unknown verb {other}"),
+        };
+        if mutation == Some("silent") {
+            changes.clear();
+        }
+        let (lines, result) = install::changes_dump(result, op.verb, &changes, false);
+        let mut lines: Vec<String> = lines.iter().map(|l| self.neutral(l)).collect();
+        lines.sort();
+        (lines, result.is_ok())
+    }
+}
+
+#[derive(Default)]
+struct Changes {
+    operations: usize,
+    /// Per verb: how often upstream succeeded and failed.
+    outcomes: BTreeMap<String, usize>,
+    lines: usize,
+    failures: Vec<String>,
+}
+
+fn compare_changes(systemctl: &OsString, dir: &Path, seed: u64, w: usize, mutation: Option<&str>) -> Changes {
+    let scope = if w % 2 == 0 { Scope::System } else { Scope::Global };
+    let make = |which: &str| {
+        let mut rng = Rng(seed ^ (w as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let world = World::new(dir.join(format!("w{w}{which}")), scope).named_otherwise(w);
+        gen_world(&mut rng, &world, false);
+        gen_fixtures(&world);
+        (world, rng)
+    };
+    let (theirs, mut rng) = make("u");
+    let (ours, _) = make("o");
+    let mut tally = Changes::default();
+    for step in 0..5 {
+        let op = gen_operation(&mut rng, &theirs);
+        theirs.assert_contained();
+        ours.assert_contained();
+        let (their_lines, their_ok) = theirs.upstream_change(systemctl, &op);
+        // A name that holds the root holds each copy's own.
+        let our_op = Operation {
+            names: op.names.iter().map(|n| n.replace(theirs.root.to_str().unwrap(), ours.root.to_str().unwrap())).collect(),
+            ..op.clone()
+        };
+        let (our_lines, our_ok) = ours.our_change(&our_op, mutation);
+        let (mut their_tree, mut our_tree) = (Vec::<String>::new(), Vec::<String>::new());
+        snapshot(&theirs.root, "", &mut their_tree);
+        snapshot(&ours.root, "", &mut our_tree);
+        // The trees hold their own root's path once more, for `link`.
+        let their_tree: Vec<String> = their_tree.iter().map(|l| theirs.neutral(l)).collect();
+        let our_tree: Vec<String> = our_tree.iter().map(|l| ours.neutral(l)).collect();
+        tally.operations += 1;
+        tally.lines += their_lines.len();
+        *tally.outcomes.entry(format!("{} {}", op.verb, if their_ok { "ok" } else { "failed" })).or_default() += 1;
+        let what = if their_ok != our_ok {
+            format!("upstream {}, ours {}", if their_ok { "succeeds" } else { "fails" }, if our_ok { "succeeds" } else { "fails" })
+        } else if their_lines != our_lines {
+            format!("upstream says {their_lines:?}, ours {our_lines:?}")
+        } else if their_tree != our_tree {
+            let only = |a: &[String], b: &[String]| a.iter().filter(|l| !b.contains(l)).cloned().collect::<Vec<_>>();
+            format!("the trees differ: only upstream {:?}, only ours {:?}", only(&their_tree, &our_tree), only(&our_tree, &their_tree))
+        } else {
+            continue;
+        };
+        tally.failures.push(format!("{} step {step} {op:?}: {what}", theirs.root.display()));
+        return tally;
+    }
+    if std::env::var_os("SD_INSTALL_KEEP").is_none() {
+        let _ = std::fs::remove_dir_all(&theirs.root);
+        let _ = std::fs::remove_dir_all(&ours.root);
+    }
+    tally
+}
+
+fn run_changes(systemctl: &OsString, dir: &Path, seed: u64, worlds: usize, mutation: Option<&str>) -> Changes {
+    let work: Vec<usize> = (0..worlds).collect();
+    let total = std::sync::Mutex::new(Changes::default());
+    common::parallel(&work, |&w| {
+        let tally = compare_changes(systemctl, dir, seed, w, mutation);
+        let mut total = total.lock().unwrap();
+        total.operations += tally.operations;
+        total.lines += tally.lines;
+        for (k, v) in tally.outcomes {
+            *total.outcomes.entry(k).or_default() += v;
+        }
+        total.failures.extend(tally.failures);
+        None
+    });
+    total.into_inner().unwrap()
+}
+
+#[test]
+fn matches_upstream_on_changes() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    let cases: usize = std::env::var("SD_ORACLE_CASES").ok().and_then(|s| s.parse().ok()).unwrap_or(4000);
+    let seed: u64 = std::env::var("SD_ORACLE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0x1257_a11e);
+    let scratch = Scratch::new("chg");
+    let total = run_changes(&systemctl, &scratch.dir, seed, cases.div_ceil(5).max(1), None);
+    eprintln!("changes: {:?}, {} lines logged", total.outcomes, total.lines);
+    if std::env::var_os("SD_ORACLE_CASES").is_none() {
+        for outcome in ["mask ok", "mask failed", "unmask ok", "link ok", "link failed"] {
+            assert!(total.outcomes.get(outcome).copied().unwrap_or(0) > 0, "no operation with the outcome {outcome:?}");
+        }
+    }
+    report("cases", total.operations, &total.failures, "systemd 263");
+}
+
+/// The verbs that remove symlinks in all directories below the
+/// administrator's.
+const REMOVING_VERBS: &[&str] = &["unmask"];
+
+/// Directories that the user may not read, search or write to: what is said
+/// and what is removed all the same. Root may do all of it, so this needs
+/// another user.
+#[test]
+fn directories_without_permission() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    let scratch = Scratch::new("perm");
+    if std::fs::metadata(&scratch.dir).unwrap().uid() == 0 {
+        eprintln!("root may read every directory, not comparing directories without permission");
+        return;
+    }
+    let etc = "/etc/systemd/system";
+    let (mut cases, mut failed, mut differences) = (0, 0, Vec::new());
+    for (n, dir) in [etc.to_owned(), format!("{etc}/d.target.wants"), format!("{etc}/d.target.wants/sub")].iter().enumerate() {
+        for mode in [0o000, 0o100, 0o200, 0o300, 0o400, 0o500, 0o600] {
+            for verb in REMOVING_VERBS {
+                let mut said = Vec::new();
+                for which in ["u", "o"] {
+                    let world = World::new(scratch.dir.join(format!("{which}{n}-{mode:o}-{verb}")), Scope::System);
+                    world.write("/usr/lib/systemd/system/a.service", "[Install]\nWantedBy=d.target\nAlias=al.service\n");
+                    world.symlink(&format!("{etc}/m.service"), "/dev/null");
+                    // Before, in and after the directory, whatever the order.
+                    for holder in ["c.target.wants", "d.target.wants", "d.target.wants/sub", "e.target.requires", "z.target.wants"] {
+                        for (name, target) in [("a.service", "/usr/lib/systemd/system/a.service"), ("m.service", "/etc/systemd/system/m.service"), ("m2.service", "/etc/systemd/system/m.service")] {
+                            world.symlink(&format!("{etc}/{holder}/{name}"), target);
+                        }
+                    }
+                    world.assert_contained();
+                    let name = if *verb == "unmask" { "m.service" } else { "a.service" };
+                    let op = Operation { verb, runtime: false, force: false, names: vec![name.to_owned()] };
+                    let locked = world.root.join(dir.trim_start_matches('/'));
+                    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(mode)).unwrap();
+                    let state = if which == "u" { world.upstream(&systemctl, name) } else { world.ours(name) };
+                    let result = if which == "u" { world.upstream_change(&systemctl, &op) } else { world.our_change(&op, None) };
+                    if let Ok(meta) = locked.symlink_metadata() {
+                        assert_eq!(meta.permissions().mode() & 0o777, mode, "{which} {op:?}");
+                        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+                    }
+                    let mut tree = Vec::new();
+                    snapshot(&world.root, "", &mut tree);
+                    said.push((state, result, tree));
+                }
+                cases += 1;
+                failed += usize::from(!said[0].1.1);
+                if said[0] != said[1] {
+                    differences.push(format!("{verb} with {dir} at mode {mode:03o}: upstream {:?}, ours {:?}", said[0], said[1]));
+                }
+            }
+        }
+    }
+    eprintln!("directories without permission: {failed} of {cases} operations fail");
+    assert!(failed > 0 && failed < cases);
+    report("cases", cases, &differences, "systemd 263");
+}
+
+/// `foo.service -> ..`: masking it does nothing and says nothing, and
+/// succeeds, since upstream takes the failure to find the target's file
+/// name for "it is a mask already" (entry 44 of `docs/upstream-issues.md`).
+#[test]
+fn masking_a_symlink_to_the_directory_above() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    let scratch = Scratch::new("dots");
+    for (target, silent) in [("..", true), ("../..", true), ("missing/..", true), ("../x", false)] {
+        for force in [false, true] {
+            let mut said = Vec::new();
+            for which in ["u", "o"] {
+                let world = World::new(scratch.dir.join(format!("{which}{}{force}", target.replace('/', "-"))), Scope::System);
+                world.symlink("/etc/systemd/system/foo.service", target);
+                world.assert_contained();
+                let op = Operation { verb: "mask", runtime: false, force, names: vec!["foo.service".to_owned()] };
+                let result = if which == "u" { world.upstream_change(&systemctl, &op) } else { world.our_change(&op, None) };
+                let mut tree = Vec::new();
+                snapshot(&world.root, "", &mut tree);
+                if silent {
+                    assert_eq!(result, (Vec::new(), true), "{which} {target}");
+                    assert!(tree.contains(&format!("/etc/systemd/system/foo.service -> {target}")), "{which} {tree:?}");
+                }
+                said.push((result, tree));
+            }
+            assert_eq!(said[0], said[1], "foo.service -> {target}, force {force}");
+        }
+    }
+}
+
+/// `matches_upstream_on_changes` once more in processes with another umask,
+/// which `systemctl` and our port then both run with: the directories they
+/// make have one mode whatever it is.
+#[test]
+fn changes_under_other_umasks() {
+    if systemctl().is_none() {
+        return;
+    }
+    for umask in ["000", "077", "027"] {
+        eprintln!("umask {umask}:");
+        let status = Command::new("/bin/sh")
+            .args(["-c", "umask \"$0\" && exec \"$@\"", umask])
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", "matches_upstream_on_changes", "--nocapture"])
+            .env("SD_ORACLE_CASES", "600")
+            .status()
+            .unwrap();
+        assert!(status.success(), "with umask {umask}");
+    }
+}
+
+const CHANGE_MUTATIONS: &[&str] = &["flag-runtime", "flag-force", "dry-run", "silent"];
+
+#[test]
+fn planted_bugs_in_changes_are_noticed() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    let scratch = Scratch::new("chm");
+    let mut noticed = BTreeMap::new();
+    for m in CHANGE_MUTATIONS {
+        let tally = run_changes(&systemctl, &scratch.dir.join(m), 0x00C0_FFEE, 80, Some(m));
+        noticed.insert(*m, tally.failures.len());
+    }
+    eprintln!("planted bugs in changes: differences per mutation: {noticed:?}");
+    for m in CHANGE_MUTATIONS {
         assert!(noticed.get(m).copied().unwrap_or(0) > 0, "the comparison does not notice the planted bug {m:?}");
     }
 }
