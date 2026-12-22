@@ -31,7 +31,7 @@
  *   drain SLOT                      print what arrived on a receiver
  *
  * The functions of sd-journal send to a fixed path. sendmsg(), connect(),
- * openat() and writev() are defined here, in front of the C library's, and
+ * openat(), write() and writev() are defined here, in front of the C library's, and
  * lead what goes to /run/systemd/journal* to a directory of the test, so
  * neither a journald nor any privilege is needed. malloc() is as well, to
  * count the calls of functions that may run in a signal handler.
@@ -41,7 +41,9 @@
  *   journal_fail E...               the next sendmsg() to the journal fails
  *                                   with the first number, and so on; 0 not
  *   journal_nofile 0|1              1: the functions can open no descriptor
- *   journal_short N                 the next writev() takes N bytes
+ *   journal_short N                 the header of the next stream is taken in
+ *                                   parts, the first of N bytes
+ *   journal_nomem 0|1               1: the functions get no memory
  *   progname STR                    program_invocation_short_name
  *   journal_sendv [LOCATION] -- STR...     LOCATION: file, line, func
  *   journal_sendv_many N STR TIMES  N copies of STR, called TIMES times
@@ -554,6 +556,7 @@ static bool journal_away;
 static int journal_fail[4];
 static size_t journal_short;
 static bool journal_nofile;
+static bool journal_nomem;
 static bool counting;
 static unsigned allocations;
 
@@ -562,19 +565,36 @@ void *__libc_malloc(size_t n);
 void *__libc_calloc(size_t n, size_t m);
 void *__libc_realloc(void *p, size_t n);
 
+/* Between before() and stop(): counts, and may say that there is none. */
+static bool no_memory(void) {
+        if (!counting)
+                return false;
+        allocations++;
+        if (journal_nomem)
+                errno = ENOMEM;
+        return journal_nomem;
+}
+
 void *malloc(size_t n) {
-        allocations += counting;
-        return __libc_malloc(n);
+        return no_memory() ? NULL : __libc_malloc(n);
 }
 
 void *calloc(size_t n, size_t m) {
-        allocations += counting;
-        return __libc_calloc(n, m);
+        return no_memory() ? NULL : __libc_calloc(n, m);
 }
 
 void *realloc(void *p, size_t n) {
-        allocations += counting;
-        return __libc_realloc(p, n);
+        return no_memory() ? NULL : __libc_realloc(p, n);
+}
+
+void *reallocarray(void *p, size_t n, size_t m) {
+        size_t size;
+
+        if (__builtin_mul_overflow(n, m, &size)) {
+                errno = ENOMEM;
+                return NULL;
+        }
+        return realloc(p, size);
 }
 
 /* The path in the test's directory for one of the journal's. */
@@ -662,15 +682,21 @@ int openat64(int dir, const char *path, int flags, ...) { return open_at(dir, pa
 int open(const char *path, int flags, ...) { return open_at(AT_FDCWD, path, flags, OPEN_MODE(flags)); }
 int open64(const char *path, int flags, ...) { return open_at(AT_FDCWD, path, flags, OPEN_MODE(flags)); }
 
-ssize_t writev(int fd, const struct iovec *iov, int n) {
-        if (journal_short > 0) {
-                size_t k = journal_short;
+/* Set for the header of a stream only. Upstream writes it with write(). */
+static size_t short_write;
 
-                journal_short = 0;
+ssize_t write(int fd, const void *p, size_t n) {
+        if (short_write > 0 && short_write < n)
+                n = short_write;
+        short_write = 0;
+        return syscall(SYS_write, fd, p, n);
+}
+
+ssize_t writev(int fd, const struct iovec *iov, int n) {
+        if (short_write > 0)
                 for (int i = 0; i < n; i++)
                         if (iov[i].iov_len > 0)
-                                return write(fd, iov[i].iov_base, iov[i].iov_len < k ? iov[i].iov_len : k);
-        }
+                                return write(fd, iov[i].iov_base, iov[i].iov_len);
         return syscall(SYS_writev, fd, iov, n);
 }
 
@@ -757,17 +783,17 @@ static bool location(int *i, char *loc[3]) {
         return has;
 }
 
-/* A sending function is called between these two: the result, errno, which
- * it must leave alone, how often it allocated, if that is asked for, and
+/* A sending function is called between before() and after(), which prints
+ * the result, errno, how often it allocated, where that is asked for, and
  * what arrived. */
 static struct rlimit nofile;
 
-static void before(int e, bool count) {
+static void before(int e) {
         if (getrlimit(RLIMIT_NOFILE, &nofile) < 0 ||
             (journal_nofile && setrlimit(RLIMIT_NOFILE, &(struct rlimit) { 0, nofile.rlim_max }) < 0))
                 die("RLIMIT_NOFILE");
         allocations = 0;
-        counting = count;
+        counting = true;
         errno = e;
 }
 
@@ -776,6 +802,7 @@ static int stop(void) {
         int e = errno;
 
         counting = false;
+        short_write = 0;
         if (setrlimit(RLIMIT_NOFILE, &nofile) < 0)
                 die("RLIMIT_NOFILE");
         return e;
@@ -844,6 +871,8 @@ static void journal(void) {
                 journal_nofile = num(1);
         else if (IS("journal_short"))
                 journal_short = num(1);
+        else if (IS("journal_nomem"))
+                journal_nomem = num(1);
         else if (IS("progname"))
                 program_invocation_short_name = str(1, NULL);
         else if (IS("journal_sendv")) {
@@ -855,7 +884,7 @@ static void journal(void) {
                 has = location(&i, loc);
                 for (; i < n_words; i++, n++)
                         iov[n].iov_base = str(i, &iov[n].iov_len);
-                before(77, true);
+                before(77);
                 if (has)
                         r = sd_journal_sendv_with_location(loc[0], loc[1], loc[2], iov, n);
                 else
@@ -872,20 +901,20 @@ static void journal(void) {
                 for (i = 0; i < n; i++)
                         iov[i] = (struct iovec) { s, len };
                 for (i = 0; i < num(3); i++) {
-                        before(77, true);
+                        before(77);
                         r = sd_journal_sendv(iov, n);
                         after(r, true);
-                        before(77, true);
+                        before(77);
                         r = sd_journal_sendv_with_location("CODE_FILE=f", "CODE_LINE=1", "f", iov, n);
                         after(r, true);
                 }
                 free(s);
                 free(iov);
         } else if (IS("journal_sendv_null")) {
-                before(77, true);
+                before(77);
                 r = sd_journal_sendv(NULL, num(1));
                 after(r, true);
-                before(77, true);
+                before(77);
                 r = sd_journal_sendv_with_location("CODE_FILE=f", "CODE_LINE=1", "f", NULL, num(1));
                 after(r, true);
         } else if (IS("journal_print")) {
@@ -895,13 +924,13 @@ static void journal(void) {
                 i = 3;
                 has = location(&i, loc);
                 if (strcmp(word(i), "-") == 0) {
-                        before(e, false);
+                        before(e);
                         r = has ? sd_journal_print_with_location(prio, loc[0], loc[1], loc[2], NULL) : sd_journal_print(prio, NULL);
                 } else {
                         int form = num(i), d = num(i + 1);
                         char *s = str(i + 2, NULL);
 
-                        before(e, false);
+                        before(e);
                         if (has) {
 #define CALL(...) r = sd_journal_print_with_location(prio, loc[0], loc[1], loc[2], __VA_ARGS__)
                                 FORMS(CALL)
@@ -913,7 +942,7 @@ static void journal(void) {
                         }
                         free(s);
                 }
-                after(r, false);
+                after(r, true);
         } else if (IS("journal_send")) {
                 int e = num(1);
                 bool has;
@@ -923,7 +952,7 @@ static void journal(void) {
                 if (strcmp(word(i), "-") == 0) {
                         const char *none = NULL;
 
-                        before(e, false);
+                        before(e);
                         r = has ? sd_journal_send_with_location(loc[0], loc[1], loc[2], none, NULL) : sd_journal_send(none, NULL);
                 } else {
                         /* The form is in the middle: what comes after it is
@@ -931,7 +960,7 @@ static void journal(void) {
                         int form = num(i), d = num(i + 1);
                         char *s = str(i + 2, NULL);
 
-                        before(e, false);
+                        before(e);
                         if (has) {
 #define CALL(...) r = sd_journal_send_with_location(loc[0], loc[1], loc[2], "FIRST=%d", 1, __VA_ARGS__, "N=%s%d", "last", 2, "E=%m", NULL)
                                 FORMS(CALL)
@@ -952,9 +981,9 @@ static void journal(void) {
                 i = 2;
                 has = location(&i, loc);
                 s = str(i, NULL);
-                before(e, false);
+                before(e);
                 r = has ? sd_journal_perror_with_location(loc[0], loc[1], loc[2], s) : sd_journal_perror(s);
-                after(r, false);
+                after(r, true);
                 free(s);
         } else if (IS("journal_stream") || IS("journal_stream_ns")) {
                 bool ns = IS("journal_stream_ns");
@@ -974,7 +1003,9 @@ static void journal(void) {
                 if (listener < 0 || (dir >= 0 && (bind(listener, (struct sockaddr*) &un, sizeof un) < 0 || listen(listener, 4) < 0)))
                         die(path);
 
-                before(77, true);
+                short_write = journal_short;
+                journal_short = 0;
+                before(77);
                 if (ns)
                         r = sd_journal_stream_fd_with_namespace(name, id, prio, prefix);
                 else

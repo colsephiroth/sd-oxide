@@ -9,7 +9,7 @@
 
 use sd_libsystemd::cabi::{
     array_out, cbuf_copy, cstr_null, cstr_out, names_out, ptr_put_null, ret_out, strv_put_null, AddrLen, Arg, ArrSlot,
-    FdsPtr, Handle, Id128, IoVecC, IoVecsPtr, NamesSlot, OptStr, Out, OutBuf, OwnedHandle, PathPtr, SockAddrPtr,
+    FdsPtr, Handle, Id128, IoVecC, IoVecCount, IoVecsPtr, NamesSlot, OptStr, Out, OutBuf, OwnedHandle, PathPtr, SockAddrPtr,
     StrSlot, UnixPath,
 };
 use sd_libsystemd::sd_login::{
@@ -150,12 +150,11 @@ fn iovec_arguments() {
     let got: Vec<&[u8]> = (0..6).map(|i| v.get(i)).collect();
     assert_eq!(got, [&b"MESSAGE=hello"[..], b"", b"", b"", b"A=", b""]);
     // No list: NULL, or a count that is not positive.
-    let (p, n) = IoVecsPtr::null(1);
-    assert!(p.with(n).is_none());
+    let (_, n) = IoVecsPtr::from_slice(&list);
+    assert!(IoVecsPtr::null().with(n).is_none());
     for count in [0, -1] {
         let (p, _) = IoVecsPtr::from_slice(&list);
-        let (_, n) = IoVecsPtr::null(count);
-        assert!(p.with(n).is_none());
+        assert!(p.with(IoVecCount::none(count)).is_none());
     }
 }
 

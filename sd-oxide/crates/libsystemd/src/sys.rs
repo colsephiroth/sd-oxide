@@ -991,21 +991,25 @@ impl Drop for ErrnoGuard {
     }
 }
 
-/// `strerror_r()` (the GNU variant): the message for `errnum`, copied, or
-/// the `errno` it sets.
-pub fn strerror(errnum: i32) -> Result<Vec<u8>, i32> {
+/// Calls `f` with the message for `errnum` of `strerror_r()` (the GNU
+/// variant), or with the `errno` it sets. `errno` is 0 while `f` runs, as in
+/// upstream.
+pub fn with_strerror<T>(errnum: i32, f: impl FnOnce(Result<&[u8], i32>) -> T) -> T {
     let mut buf = [0 as c_char; 257];
     // SAFETY: this thread's errno is writable; `buf` is writable storage of
     // the length passed. The GNU strerror_r() returns a NUL-terminated
-    // string, `buf` or one of its own, which is copied at once.
-    unsafe {
+    // string, `buf` or one of the C library's own, which stays as it is
+    // while `f` has it.
+    let text = unsafe {
         *__errno_location() = 0;
         let p = strerror_r(errnum, buf.as_mut_ptr(), buf.len());
         if *__errno_location() != 0 || p.is_null() {
-            return Err(errno());
+            Err(errno())
+        } else {
+            Ok(CStr::from_ptr(p).to_bytes())
         }
-        Ok(CStr::from_ptr(p).to_bytes().to_vec())
-    }
+    };
+    f(text)
 }
 
 /// Calls `f` with the program's name, `program_invocation_short_name`, or

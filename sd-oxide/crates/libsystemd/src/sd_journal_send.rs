@@ -15,10 +15,13 @@
 //! - `sd_journal_sendv()`, `sd_journal_sendv_with_location()` and the two
 //!   `sd_journal_stream_fd()` may be called from a signal handler
 //!   (sd_journal_print(3), sd_journal_stream_fd(3)), so they allocate no
-//!   memory and take no lock. Where upstream uses `alloca()`, the arrays
-//!   here come in a few sizes ([`sendv`], [`with_code_func`]), so that a
-//!   short message needs as little stack as it does there. The one exception
-//!   is a function name of 256 KiB or more, which is copied to the heap.
+//!   memory and take no lock. `sd_journal_perror()` allocates none either.
+//!   Where upstream uses `alloca()`, the arrays here come in a few sizes
+//!   ([`sendv`], [`with_joined`]): one field needs about as much stack as
+//!   there, many need up to three times and a long string up to four times
+//!   as much. The one exception is a string of more than 512 KiB, a function
+//!   name or the message of `sd_journal_perror()`, which is joined on the
+//!   heap.
 //! - The sending functions leave `errno` as it was ([`ErrnoGuard`]).
 //! - One socket serves the whole process ([`journal_fd`]), so a process
 //!   that can open no more descriptors can still log.
@@ -31,7 +34,7 @@ use crate::journal_send::{build, check_field, measure, Shape};
 use crate::sd_daemon::fd_inc_sndbuf;
 use crate::shim;
 use crate::sys::{
-    self, ErrnoGuard, Fd, Iovs, AF_UNIX, EAGAIN, EINTR, EINVAL, EIO, EMSGSIZE, ENOBUFS, ENOENT, EREMOTE, SOCK_DGRAM,
+    self, ErrnoGuard, Fd, Iovs, AF_UNIX, EAGAIN, EINTR, EINVAL, EIO, EMSGSIZE, ENOBUFS, ENOENT, ENOMEM, EREMOTE, SOCK_DGRAM,
     SOCK_STREAM,
 };
 use core::ffi::{c_int, CStr};
@@ -213,11 +216,16 @@ fn sendv(all: &Fields<'_>) -> c_int {
     let _errno = ErrnoGuard::new();
     let r = match all.len() {
         0 => Err(EINVAL),
-        1..=8 => sendv_sized::<8, 43>(all),
-        9..=32 => sendv_sized::<32, 163>(all),
-        33..=128 => sendv_sized::<128, 643>(all),
-        129..=512 => sendv_sized::<512, IOV_MAX>(all),
-        // Two pieces each at the least.
+        1..=5 => sendv_sized::<5, 28>(all),
+        6..=8 => sendv_sized::<8, 43>(all),
+        9..=16 => sendv_sized::<16, 83>(all),
+        17..=32 => sendv_sized::<32, 163>(all),
+        33..=64 => sendv_sized::<64, 323>(all),
+        65..=128 => sendv_sized::<128, 643>(all),
+        129..=256 => sendv_sized::<256, IOV_MAX>(all),
+        257..=512 => sendv_sized::<512, IOV_MAX>(all),
+        // Two pieces each at the least. (Upstream ends the process for some
+        // 47000 fields and more, whose arrays are over ALLOCA_MAX.)
         n => {
             if (0..n).all(|i| check_field(all.get(i)).is_some()) {
                 Err(too_many_pieces())
@@ -238,31 +246,47 @@ fn bytes(s: Option<&CStr>) -> &[u8] {
     s.map_or(&[], CStr::to_bytes)
 }
 
-/// `ALLOCA_CODE_FUNC()`: calls `f` with `CODE_FUNC=` and the function name,
-/// which is a bare `__func__` where `file` and `line` come with their field
-/// names.
-fn with_code_func(func: Option<&CStr>, f: impl FnOnce(&[u8]) -> c_int) -> c_int {
-    const NAME: &[u8] = b"CODE_FUNC=";
+/// Calls `f` with `parts` joined, on the stack: upstream's `alloca()`. Each
+/// size has its own stack frame. Beyond the largest it is memory from the
+/// heap, or `-ENOMEM`.
+fn with_joined(parts: &[&[u8]], f: impl FnOnce(&[u8]) -> c_int) -> c_int {
     #[inline(never)]
-    fn sized<const N: usize>(func: &[u8], f: impl FnOnce(&[u8]) -> c_int) -> c_int {
+    fn sized<const N: usize>(parts: &[&[u8]], f: impl FnOnce(&[u8]) -> c_int) -> c_int {
         let mut buf = Buf::<N>::new();
-        match buf.push(NAME).and_then(|()| buf.push(func)) {
+        match parts.iter().try_for_each(|p| buf.push(p)) {
             Some(()) => f(buf.get()),
             None => -EINVAL,
         }
     }
-    let func = bytes(func);
-    match func.len() {
-        0..=118 => sized::<128>(func, f),
-        119..=1014 => sized::<1024>(func, f),
-        1015..=16374 => sized::<16384>(func, f),
-        16375..=262_134 => sized::<262_144>(func, f),
+    let n = parts.iter().fold(0usize, |n, p| n.saturating_add(p.len()));
+    match n {
+        0..=128 => sized::<128>(parts, f),
+        129..=512 => sized::<512>(parts, f),
+        513..=2048 => sized::<2048>(parts, f),
+        2049..=8192 => sized::<8192>(parts, f),
+        8193..=32768 => sized::<32768>(parts, f),
+        32769..=131_072 => sized::<131_072>(parts, f),
+        131_073..=524_288 => sized::<524_288>(parts, f),
         _ => {
             // Allocating may set errno.
             let _errno = ErrnoGuard::new();
-            f(&[NAME, func].concat())
+            let mut heap = Vec::new();
+            if heap.try_reserve_exact(n).is_err() {
+                return -ENOMEM;
+            }
+            for p in parts {
+                heap.extend_from_slice(p);
+            }
+            f(&heap)
         },
     }
+}
+
+/// `ALLOCA_CODE_FUNC()`: calls `f` with `CODE_FUNC=` and the function name,
+/// which is a bare `__func__` where `file` and `line` come with their field
+/// names.
+fn with_code_func(func: Option<&CStr>, f: impl FnOnce(&[u8]) -> c_int) -> c_int {
+    with_joined(&[b"CODE_FUNC=", bytes(func)], f)
 }
 
 shim! {
@@ -300,27 +324,38 @@ shim! {
     }
 }
 
-/// `fill_iovec_perror_and_send()`: after the fields of the location, the
-/// message for `errno` with the caller's before it, and the number.
+/// `fill_iovec_perror_and_send()`: after the fields of the location, if
+/// there is one, the message for `errno` with the caller's before it, and
+/// the number. Nothing is allocated: being out of memory is a typical thing
+/// to report with this.
 // port: src/libsystemd/sd-journal/journal-send.c fill_iovec_perror_and_send tested=journal_send_differential
-fn perror(location: &[&[u8]], message: Option<&CStr>) -> c_int {
+fn perror(location: Option<[&[u8]; 3]>, message: Option<&CStr>) -> c_int {
     let errno = ErrnoGuard::new();
-    let text = match sys::strerror(errno.saved()) {
-        Ok(text) => text,
-        Err(e) => return -e,
-    };
+    let mut number = Buf::<{ "ERRNO=-2147483648".len() }>::new();
+    if write!(number, "ERRNO={}", errno.saved()).is_err() {
+        return -EINVAL;
+    }
     let message = bytes(message);
     let separator: &[u8] = if message.is_empty() { b"" } else { b": " };
-    let message = [b"MESSAGE=", message, separator, &text].concat();
-    let number = format!("ERRNO={}", errno.saved());
-    let more = [location, &[b"PRIORITY=3", &message, number.as_bytes()]].concat();
-    sendv(&Fields { iov: None, more: &more })
+    sys::with_strerror(errno.saved(), |text| match text {
+        Ok(text) => with_joined(&[b"MESSAGE=", message, separator, text], |message| {
+            let ours: [&[u8]; 3] = [b"PRIORITY=3", message, number.get()];
+            match location {
+                Some([file, line, func]) => {
+                    let [priority, message, number] = ours;
+                    sendv(&Fields { iov: None, more: &[file, line, func, priority, message, number] })
+                },
+                None => sendv(&Fields { iov: None, more: &ours }),
+            }
+        }),
+        Err(e) => -e,
+    })
 }
 
 shim! {
     // port: src/libsystemd/sd-journal/journal-send.c sd_journal_perror tested=journal_send_differential
     fn sd_journal_perror<'a>(message: OptStr<'a>) -> c_int {
-        perror(&[], message)
+        perror(None, message)
     }
 }
 
@@ -332,7 +367,7 @@ shim! {
         func: OptStr<'a>,
         message: OptStr<'a>,
     ) -> c_int {
-        with_code_func(func, |func| perror(&[bytes(file), bytes(line), func], message))
+        with_code_func(func, |func| perror(Some([bytes(file), bytes(line), func]), message))
     }
 }
 
@@ -462,8 +497,9 @@ mod tests {
     }
 
     #[test]
-    fn code_func_has_every_length() {
-        for n in [0, 1, 117, 118, 119, 1014, 1015, 16374, 16375, 262_134, 262_135] {
+    fn joined_strings_of_every_length() {
+        let sizes = [128, 512, 2048, 8192, 32768, 131_072, 524_288];
+        for n in [10, 11].into_iter().chain(sizes.into_iter().flat_map(|n| [n - 1, n, n + 1])).map(|n| n - 10) {
             let name = std::ffi::CString::new(vec![b'f'; n]).unwrap();
             let mut seen = 0;
             let r = with_code_func(Some(&name), |f| {

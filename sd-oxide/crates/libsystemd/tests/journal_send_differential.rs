@@ -5,8 +5,8 @@
 //! `tools/oracle/libsystemd-driver.c`, and any difference fails. Compared
 //! are the result, `errno` after the call, the bytes of every datagram that
 //! arrives, and the name, seals and whole content of a memfd that is passed
-//! in the place of one. For the functions that may run in a signal handler
-//! the number of calls of `malloc()` is compared too: upstream makes none.
+//! in the place of one. For all but `sd_journal_send()` the number of calls
+//! of `malloc()` is compared too: upstream makes none.
 //!
 //! The functions send to a fixed path. The driver defines `sendmsg()`,
 //! `connect()` and a few others in front of the C library's, and leads that
@@ -109,7 +109,7 @@ fn location(rng: &mut Rng) -> String {
         1 => hex(b"a\nb"),
         2 => hex(b"a=b"),
         // The lengths at which the Rust takes another buffer.
-        3 if rng.chance(4) => format!("r{}x66", rng.pick(&[&117usize, &118, &119, &1014, &1015, &16374, &16375, &262_134])),
+        3 if rng.chance(4) => format!("r{}x66", rng.pick(&[&117usize, &118, &119, &502, &503, &2039, &8183, &33000, &262_134])),
         _ => hex(b"some_function"),
     };
     format!("{f} {l} {func} --")
@@ -149,9 +149,12 @@ fn form(rng: &mut Rng) -> String {
 /// One random call.
 fn gen(rng: &mut Rng, s: &mut String) {
     if rng.chance(12) {
-        // Up to three failures in a row: of the message, then of the memfd.
+        // Of the message, then of the memfd.
         let e = |rng: &mut Rng| *rng.pick(&[&0, &1, &2, &4, &EAGAIN, &EMSGSIZE, &EMSGSIZE, &ENOBUFS, &104, &111]);
         writeln!(s, "journal_fail {} {}", e(rng), e(rng)).unwrap();
+    }
+    if rng.chance(40) {
+        writeln!(s, "journal_nomem {}", rng.below(2)).unwrap();
     }
     match rng.below(12) {
         0..=3 => {
@@ -248,7 +251,7 @@ fn limits_and_failures() {
     for n in 502..516 {
         writeln!(s, "journal_sendv_many {n} {} 1", hex(b"SYSLOG_IDENTIFIER=x")).unwrap();
     }
-    for n in [1, 5, 6, 8, 9, 29, 30, 32, 33, 125, 126, 128, 129, 1024, 1025, 3000] {
+    for n in [1, 2, 3, 5, 6, 8, 9, 13, 14, 16, 17, 30, 33, 61, 62, 64, 65, 126, 129, 253, 254, 256, 257, 1024, 1025, 3000] {
         writeln!(s, "journal_sendv_many {n} x413d62 2\njournal_sendv_many {n} x413d0a 1\njournal_sendv_many {n} x6262 1").unwrap();
     }
     for n in [0, 1, -1, i32::MIN, i32::MAX] {
@@ -272,6 +275,18 @@ fn limits_and_failures() {
     for n in [1, 3, 8] {
         writeln!(s, "journal_short {n}\njournal_stream x616263 4 1\njournal_short {n}\njournal_stream x 4 1").unwrap();
     }
+
+    // Without memory: sd_journal_send() needs some, the others do not.
+    writeln!(s, "journal_nomem 1").unwrap();
+    for location in ["--", "x46494c453d66 x4c494e453d31 x66 --", "x46494c453d66 x4c494e453d31 r9000x66 --"] {
+        writeln!(s, "journal_sendv {location} x413d62\njournal_print 3 12 {location} 0 1 x61\njournal_print 3 12 {location} 2 1 x61").unwrap();
+        writeln!(s, "journal_print 3 12 {location} 0 1 r100000x61\njournal_perror 12 {location} x6869\njournal_perror 99999 {location} -").unwrap();
+        writeln!(s, "journal_send 12 {location} 0 1 x413d61\njournal_send 12 {location} -").unwrap();
+    }
+    for n in [100, 512, 2048, 8192, 32768, 131072, 500000] {
+        writeln!(s, "journal_perror 12 -- r{n}x61").unwrap();
+    }
+    writeln!(s, "journal_stream r9000x61 3 0\njournal_stream_ns r222x61 x61 3 0\njournal_nomem 0").unwrap();
 
     // The longest formatted message.
     for n in [2038, 2039, 2040, 2047, 2048, 2049, 1048566, 1048567, 1048568, 1048569, 2000000] {

@@ -15,6 +15,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include <alloca.h>
 #include <errno.h>
 #include <printf.h>
 #include <stdarg.h>
@@ -86,9 +87,9 @@ _public_ int sd_pid_notifyf_with_fds(pid_t pid, int unset_environment, const int
 /* The six printf-style sending functions of sd-journal, as in
  * src/libsystemd/sd-journal/journal-send.c of systemd v263. The formatting is
  * the C library's; the fields go to sd_journal_sendv() of
- * crates/libsystemd/src/sd_journal_send.rs. Where upstream takes memory from
- * the stack for a long message, this takes it from malloc(): unlike
- * sd_journal_sendv(), these are not async-signal-safe upstream either. */
+ * crates/libsystemd/src/sd_journal_send.rs. As upstream, the print functions
+ * take what memory they need from the stack, so that they work when there is
+ * no other, and the send functions allocate. */
 
 #define LINE_MAX_ 2048
 #define LONG_LINE_MAX_ (1U * 1024U * 1024U)
@@ -107,15 +108,6 @@ static struct iovec string_iovec(const char *s) {
         return (struct iovec) { .iov_base = (char*) s, .iov_len = s ? strlen(s) : 0 };
 }
 
-/* malloc() that leaves errno alone when it succeeds, for a later %m. */
-static void *allocate(size_t size) {
-        int e = errno;
-        void *p = malloc(size);
-        if (p)
-                errno = e;
-        return p;
-}
-
 /* delete_trailing_chars(s, WHITESPACE) */
 static void strip_trailing_whitespace(char *s) {
         size_t n = strlen(s);
@@ -125,28 +117,34 @@ static void strip_trailing_whitespace(char *s) {
         s[n] = 0;
 }
 
-/* ALLOCA_CODE_FUNC(), to be freed */
-static char *code_func(const char *func) {
-        size_t n = func ? strlen(func) : 0;
-        char *f = allocate(n + 11);
+/* newa(): ends the process above ALLOCA_MAX */
+#define STACK(size)                                                     \
+        ({                                                              \
+                size_t _size = (size);                                  \
+                if (_size > 4U * 1024U * 1024U)                         \
+                        abort();                                        \
+                alloca(_size);                                          \
+        })
 
-        if (!f)
-                return NULL;
-        memcpy(f, "CODE_FUNC=", 10);
-        if (n > 0)
-                memcpy(f + 10, func, n);
-        f[10 + n] = 0;
-        return f;
-}
+/* ALLOCA_CODE_FUNC() */
+#define CODE_FUNC(func)                                                 \
+        ({                                                              \
+                const char *_func = (func) ?: "";                       \
+                size_t _n = strlen(_func) + 1;                          \
+                char *_f = STACK(_n + 10);                              \
+                memcpy(_f, "CODE_FUNC=", 10);                           \
+                memcpy(_f + 10, _func, _n);                             \
+                _f;                                                     \
+        })
 
 /* sd_journal_printv(), and with `location` sd_journal_printv_with_location(). */
 __attribute__((format(printf, 6, 0)))
 static int journal_printv(int priority, bool location, const char *file, const char *line, const char *func, const char *format, va_list ap) {
         char p[] = "PRIORITY=0";
         char sbuf[LINE_MAX_ + 8] = "MESSAGE=";
-        char *buffer = sbuf, *large = NULL, *f = NULL;
+        char *buffer = sbuf;
         struct iovec iov[5];
-        int len, n = 0, r;
+        int len, n = 0;
         va_list aq;
 
         if (priority < 0 || priority > 7 || !format)
@@ -164,9 +162,7 @@ static int journal_printv(int priority, bool location, const char *file, const c
                 return -ENOBUFS;
 
         if (len >= LINE_MAX_) {
-                buffer = large = allocate(len + 9);
-                if (!large)
-                        return -ENOMEM;
+                buffer = STACK(len + 9);
                 memcpy(buffer, "MESSAGE=", 8);
                 if (vsnprintf(buffer + 8, len + 1, format, ap) != len)
                         abort(); /* upstream: assert_se() */
@@ -175,28 +171,18 @@ static int journal_printv(int priority, bool location, const char *file, const c
         strip_trailing_whitespace(buffer);
 
         /* Suppress empty lines */
-        if (buffer[8] == 0) {
-                free(large);
+        if (buffer[8] == 0)
                 return 0;
-        }
 
         iov[n++] = string_iovec(buffer);
         iov[n++] = string_iovec(p);
         if (location) {
-                f = code_func(func);
-                if (!f) {
-                        free(large);
-                        return -ENOMEM;
-                }
                 iov[n++] = string_iovec(file);
                 iov[n++] = string_iovec(line);
-                iov[n++] = string_iovec(f);
+                iov[n++] = string_iovec(CODE_FUNC(func));
         }
 
-        r = sd_journal_sendv(iov, n);
-        free(f);
-        free(large);
-        return r;
+        return sd_journal_sendv(iov, n);
 }
 
 _public_ int sd_journal_printv(int priority, const char *format, va_list ap) {
@@ -284,26 +270,19 @@ static void free_fields(struct iovec *iov, size_t extra, size_t n) {
  * the caller to fill. Free the result with free_fields(). */
 __attribute__((format(printf, 1, 0)))
 static int format_fields(const char *format, va_list ap, size_t extra, struct iovec **ret_iov, size_t *ret_n) {
-        size_t n = extra, room = extra + 8;
-        struct iovec *iov = malloc(room * sizeof(struct iovec));
+        size_t n = extra, room = extra;
+        struct iovec *iov = NULL;
 
-        if (!iov)
-                return -ENOMEM;
+        if (extra > 0) {
+                iov = calloc(extra, sizeof(struct iovec));
+                if (!iov)
+                        return -ENOMEM;
+        }
 
         while (format) {
                 char *s = NULL;
                 va_list aq;
                 int r;
-
-                if (n == room) {
-                        struct iovec *t = reallocarray(iov, room * 2, sizeof(struct iovec));
-                        if (!t) {
-                                free_fields(iov, extra, n);
-                                return -ENOMEM;
-                        }
-                        iov = t;
-                        room *= 2;
-                }
 
                 va_copy(aq, ap);
                 r = vasprintf(&s, format, aq);
@@ -315,6 +294,17 @@ static int format_fields(const char *format, va_list ap, size_t extra, struct io
 
                 VA_FORMAT_ADVANCE_(format, ap);
                 format = va_arg(ap, char*);
+
+                if (n == room) {
+                        struct iovec *t = reallocarray(iov, room * 2 + 8, sizeof(struct iovec));
+                        if (!t) {
+                                free(s);
+                                free_fields(iov, extra, n);
+                                return -ENOMEM;
+                        }
+                        iov = t;
+                        room = room * 2 + 8;
+                }
 
                 strip_trailing_whitespace(s);
                 iov[n++] = string_iovec(s);
@@ -358,7 +348,6 @@ _public_ int sd_journal_send_with_location(const char *file, const char *line, c
         struct iovec *iov;
         va_list ap;
         size_t n;
-        char *f;
         int r;
 
         va_start(ap, format);
@@ -367,17 +356,11 @@ _public_ int sd_journal_send_with_location(const char *file, const char *line, c
         if (r < 0)
                 return r;
 
-        f = code_func(func);
-        if (!f) {
-                free_fields(iov, 3, n);
-                return -ENOMEM;
-        }
         iov[0] = string_iovec(file);
         iov[1] = string_iovec(line);
-        iov[2] = string_iovec(f);
+        iov[2] = string_iovec(CODE_FUNC(func));
 
         r = sd_journal_sendv(iov, n);
-        free(f);
         free_fields(iov, 3, n);
         return r;
 }

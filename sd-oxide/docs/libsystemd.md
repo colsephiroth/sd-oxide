@@ -142,10 +142,12 @@ How it is built up:
   memfd for a message that does not fit a datagram, and the exported
   functions. The man pages promise that `sd_journal_sendv()`,
   `sd_journal_sendv_with_location()` and the two `sd_journal_stream_fd()`
-  may be called from a signal handler: they allocate nothing, where
-  upstream uses `alloca()` they have arrays of a few sizes on the stack,
-  and the differential test counts the calls of `malloc()`. Only a function
-  name of 256 KiB or more is copied to the heap. The sending functions
+  may be called from a signal handler, and `sd_journal_perror()` has to work
+  when memory has run out: they allocate nothing, as upstream. Where that
+  uses `alloca()` they have arrays of a few sizes on the stack, up to four
+  times as large. The differential test counts the calls of `malloc()` and
+  runs without memory. Only a function name or message of more than 512 KiB
+  is joined on the heap. The sending functions
   leave `errno` alone.
 - `sd_daemon.rs` and `sd_id128.rs` are the exported functions: `shim!`s
   with safe bodies, outside `verus!`, that read the environment and
@@ -221,7 +223,7 @@ another version answers differently):
   locations, namespaces and program names; in a second test the limits
   (1024 pieces, `LINE_MAX`, 1 MiB, a namespace whose path does not fit an
   address), every `errno` value as the kernel's answer to the message and
-  to the memfd, no free descriptor, nobody listening; in a third every
+  to the memfd, no free descriptor, no memory, nobody listening; in a third every
   byte in a field, a namespace and the program's name.
 - `tests/journal_socket.rs`: that there is one socket for all threads, and
   that `journal_fd_nonblock()`, which `systemd-coredump` uses in the
@@ -393,9 +395,9 @@ hangs. What else was looked at, in all of the crate and what it calls of
   else: no environment, no allocation, no lock;
 - `sd_journal_sendv()`, `sd_journal_sendv_with_location()` and the
   functions for the stream allocate nothing and take no lock. The child
-  sends on the socket of its parent, as in upstream's C. The other sending
-  functions allocate, where upstream's `sd_journal_send()` and its
-  `_with_location` form do as well and the rest use the stack;
+  sends on the socket of its parent, as in upstream's C. Of the other
+  sending functions only `sd_journal_send()` and its `_with_location` form
+  allocate, as upstream's do;
 - the sd-login functions of `sd_login.rs` read files, directories and
   links with `std::fs` and allocate, where upstream reads them with
   stdio and allocates too.

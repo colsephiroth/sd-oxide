@@ -983,9 +983,17 @@ impl<'a> IoVecsPtr<'a> {
         (IoVecsPtr { ptr: s.as_ptr() }, IoVecCount(c_int::try_from(s.len()).unwrap_or(0)))
     }
 
-    /// A NULL pointer with a count, for tests.
-    pub fn null(n: c_int) -> (IoVecsPtr<'a>, IoVecCount) {
-        (IoVecsPtr { ptr: core::ptr::null() }, IoVecCount(n))
+    /// A NULL pointer, for tests.
+    pub fn null() -> IoVecsPtr<'a> {
+        IoVecsPtr { ptr: core::ptr::null() }
+    }
+}
+
+impl IoVecCount {
+    /// A count that is not positive, `n` or else 0, for tests: any other
+    /// comes with its pointer, from from_slice().
+    pub fn none(n: c_int) -> IoVecCount {
+        IoVecCount(n.min(0))
     }
 }
 
