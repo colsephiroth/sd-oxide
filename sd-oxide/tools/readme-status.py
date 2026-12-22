@@ -9,9 +9,14 @@ README.md, generated from stats/history.jsonl and docs/upstream-issues.md.
   tools/readme-status.py --check   fail if any of them is out of date
   tools/readme-status.py --of FILE print the figures of the rows in FILE,
                                    wherever they were measured
+  tools/readme-status.py --totals FILE
+                                   print one row with the totals of the tests
+                                   and of Verus in FILE, short enough for the
+                                   notice of a workflow run
 
 Only rows measured on what sd-oxide holds count (see merged()). For each kind
-of row, the rows of the newest such run that recorded that kind are used; the
+of row, the rows of the newest such run that recorded that kind are used (a
+"totals" row stands for the tests and Verus of its whole run); the
 graph has every such run that counted ported functions. tools/stats.sh runs
 --write at its end.
 """
@@ -90,17 +95,46 @@ def as_of(rows):
     return f"{newest['time'][:10]} (commit `{newest['commit']}`)"
 
 
+def checks(rows):
+    """The rows that say how the tests and Verus went: the newest "totals" row
+    alone, if no full run is newer, or else those of the full runs."""
+    full = [r for r in rows if r["kind"] not in COUNTS and r["kind"] != "totals"]
+    totals = [r for r in rows if r["kind"] == "totals"]
+    newest = max((r["time"] for r in full), default="")
+    return totals if totals and totals[0]["time"] > newest else full
+
+
+def verus_and_cases(rows):
+    """What Verus said (None without it), the cases compared, the differences."""
+    ver = next((r["verus"] for r in rows if r["kind"] == "totals" or
+                r["kind"] == "verified" and r["corpus"] == "sd-oxide crates"), None)
+    diffs = [r for r in rows if any(f in r for f in DIFF_FIELDS)]
+    return (ver, sum(r.get("cases", 0) for r in diffs),
+            sum(r.get(f, 0) for r in diffs for f in DIFF_FIELDS)) if diffs else (ver, None, None)
+
+
+def totals(rows):
+    """One row for a whole run."""
+    rows = checks(rows)
+    ver, cases, differences = verus_and_cases(rows)
+    if ver is None or cases is None:
+        sys.exit("error: no row of Verus or of the comparisons in that file")
+    row = {k: rows[0][k] for k in ("time", "commit")}
+    row |= {"kind": "totals", "corpus": "all of the run", "oracle": "systemd 263 and verus",
+            "verus": ver, "cases": cases, "differences": differences,
+            "rows": len(rows)}
+    if all(r.get("merged") for r in rows):
+        row["merged"] = True
+    return json.dumps(row, separators=(",", ":"))
+
+
 def figures(rows):
     out = []
 
-    ver = next((r for r in rows if r["kind"] == "verified" and r["corpus"] == "sd-oxide crates"), None)
+    ver, cases, differences = verus_and_cases(checks(rows))
     if ver is not None:
-        out.append(f"- Verus: `{ver['verus']}`.")
-
-    diffs = [r for r in rows if any(f in r for f in DIFF_FIELDS)]
-    if diffs:
-        cases = sum(r.get("cases", 0) for r in diffs)
-        differences = sum(r.get(f, 0) for r in diffs for f in DIFF_FIELDS)
+        out.append(f"- Verus: `{ver}`.")
+    if cases is not None:
         out.append(f"- Compared with systemd 263: {num(differences)} differences "
                    f"in {num(cases)} cases.")
 
@@ -136,8 +170,8 @@ def block():
 
     # tools/stats.sh --counts leaves the tests and the proofs out.
     counts = as_of([r for r in rows if r["kind"] in COUNTS])
-    checks = as_of([r for r in rows if r["kind"] not in COUNTS])
-    when = counts if counts == checks else f"{counts}, Verus and the comparisons as of {checks}"
+    others = as_of(checks(rows))
+    when = counts if counts == others else f"{counts}, Verus and the comparisons as of {others}"
     out += ["", f"As of {when}; every run is in [`stats/history.jsonl`](stats/history.jsonl)."]
     return [BEGIN] + out + [END]
 
@@ -172,6 +206,9 @@ def main():
     arg = sys.argv[1] if len(sys.argv) > 1 else ""
     if arg == "--of" and len(sys.argv) == 3:
         print("\n".join(figures(latest_rows(load(sys.argv[2])))))
+        return 0
+    if arg == "--totals" and len(sys.argv) == 3:
+        print(totals(latest_rows(load(sys.argv[2]))))
         return 0
     new = block()
     if arg == "":
