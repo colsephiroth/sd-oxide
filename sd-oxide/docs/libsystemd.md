@@ -83,7 +83,10 @@ How it is built up:
   (`sd_device_new_from_subsystem_sysname()`) and from its id
   (`sd_device_new_from_device_id()`, but not yet the id of a network
   interface, `n3`, which needs the kernel's answer for the interface's
-  name). `sd_device_get_usec_since_initialized()`, listing and writing
+  name). The names of its attributes (`sd_device_get_sysattr_first()`,
+  `_next()`) and its child devices (`sd_device_get_child_first()`,
+  `_next()`) are read from its directory, and sorted like the tags.
+  `sd_device_get_usec_since_initialized()`, writing
   attributes, the constructors from a device node, an interface or a
   `struct stat`, the enumerator and the monitor are not there, and no
   `sd_device_*` symbol is exported or swapped until the whole of

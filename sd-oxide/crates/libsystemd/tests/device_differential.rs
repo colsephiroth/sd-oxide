@@ -4,7 +4,8 @@
 //! attributes say, its parent and its id, and what udev's database says:
 //! properties, tags, device links and whether the device is set up. A
 //! device is also made from its device number, from subsystem and name,
-//! and from its id.
+//! and from its id. The names of its attributes and its child devices
+//! are listed.
 //!
 //! Each round builds a directory that stands for `/`, with a generated
 //! `sys` in it: devices and plain directories, uevent files with good and
@@ -251,6 +252,31 @@ fn ours(tree: &Tree, command: &str) -> String {
             "cnext" => out.push_str(&format!(" cnext={}", some_or_null(d.current_tag_next()))),
             "lfirst" => out.push_str(&format!(" lfirst={}", some_or_null(d.devlink_first()))),
             "lnext" => out.push_str(&format!(" lnext={}", some_or_null(d.devlink_next()))),
+            "sysattrs" => {
+                let mut all = Vec::new();
+                let mut next = d.sysattr_first().map(<[u8]>::to_vec);
+                while let Some(t) = next {
+                    all.push(t);
+                    next = d.sysattr_next().map(<[u8]>::to_vec);
+                }
+                out.push_str(&format!(" sysattrs={}", sorted(all)));
+            },
+            "sfirst" => out.push_str(&format!(" sfirst={}", some_or_null(d.sysattr_first()))),
+            "snext" => out.push_str(&format!(" snext={}", some_or_null(d.sysattr_next()))),
+            "kfirst" => out.push_str(&format!(" kfirst={}", if d.child_first().is_some() { "some" } else { "null" })),
+            "knext" => out.push_str(&format!(" knext={}", if d.child_next().is_some() { "some" } else { "null" })),
+            "children" => {
+                let mut all = Vec::new();
+                let mut next = d.child_first().map(|(suffix, child)| (suffix.to_vec(), child.syspath().to_vec()));
+                while let Some(t) = next {
+                    all.push(t);
+                    next = d.child_next().map(|(suffix, child)| (suffix.to_vec(), child.syspath().to_vec()));
+                }
+                // In the order of the printed items, as in the oracle program.
+                let mut all: Vec<String> = all.iter().map(|(suffix, path)| format!("{}>{}", hex(suffix), hex(path))).collect();
+                all.sort();
+                out.push_str(&format!(" children={}", all.join(",")));
+            },
             "init" => match d.is_initialized() {
                 Err(e) => out.push_str(&format!(" init=-{e}")),
                 Ok(yes) => out.push_str(&format!(" init={}", i32::from(yes))),
@@ -354,7 +380,23 @@ impl World {
             let real = self.real(path);
             match node {
                 Node::Dir => std::fs::create_dir(&real).unwrap(),
-                Node::File(content) => std::fs::write(&real, content).unwrap(),
+                Node::File(content) => {
+                    use std::os::unix::fs::PermissionsExt;
+                    let name = &path[path.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1)..];
+                    if name == b"sock" {
+                        // Neither file, link nor directory.
+                        drop(std::os::unix::net::UnixListener::bind(&real).unwrap());
+                        continue;
+                    }
+                    std::fs::write(&real, content).unwrap();
+                    let mode = match name {
+                        b"noperm" => 0o000,
+                        b"wonly" => 0o200,
+                        b"gronly" => 0o044,
+                        _ => continue,
+                    };
+                    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(mode)).unwrap();
+                },
                 Node::Link(target) => {
                     std::os::unix::fs::symlink(PathBuf::from(OsString::from_vec(target.clone())), &real).unwrap();
                 },
@@ -761,7 +803,25 @@ fn gen_world(rng: &mut Rng, root: PathBuf) -> World {
         }
 
         // Attributes.
-        for attr in [&b"mtu"[..], b"size", b"name with space", b"power/control", b"dev", b"module", b"\xff"] {
+        // A directory in it whose uevent decides whether it is listed
+        // with the device: none, a file, a link in a circle, a dangling one.
+        if rng.chance(3) {
+            let sub = [&path[..], b"/sub"].concat();
+            world.add(&sub, Node::Dir);
+            world.add(&[&sub[..], b"/inner"].concat(), Node::File(b"1\n".to_vec()));
+            world.add(&[&sub[..], b"/deep/er/value"].concat(), Node::File(b"2\n".to_vec()));
+            match rng.below(5) {
+                0 => world.add(&[&sub[..], b"/uevent"].concat(), Node::File(Vec::new())),
+                1 => world.add(&[&sub[..], b"/uevent"].concat(), Node::Link(b"uevent".to_vec())),
+                2 => world.add(&[&sub[..], b"/uevent"].concat(), Node::Link(b"nowhere".to_vec())),
+                3 => world.add(&[&sub[..], b"/deep/uevent"].concat(), Node::File(b"SUBSYSTEM=deep\n".to_vec())),
+                _ => {},
+            }
+        }
+        for attr in [
+            &b"mtu"[..], b"size", b"name with space", b"power/control", b"dev", b"module", b"\xff", b"noperm", b"wonly",
+            b"gronly", b"queue/iosched/quantum", b"sock",
+        ] {
             let file = [&path[..], b"/", attr].concat();
             match rng.below(16) {
                 0..=3 => {},
@@ -982,7 +1042,8 @@ fn gen_calls(rng: &mut Rng) -> String {
     // least that far below the root, and above the root is not the tree.
     const DB: &[&str] = &[
         "props", "pfirst", "pnext", "pnext", "tags", "ctags", "links", "tfirst", "tnext", "cfirst", "cnext", "lfirst",
-        "lnext", "init", "usec", "props", "tags",
+        "lnext", "init", "usec", "props", "tags", "sysattrs", "sysattrs", "sfirst", "snext", "snext", "children",
+        "children", "kfirst", "knext", "knext",
     ];
     const PROPS: &[&[u8]] = &[
         b"ID_MODEL", b"ID_SERIAL", b"SUBSYSTEM", b"DEVNAME", b"TAGS", b"CURRENT_TAGS", b"DEVLINKS",
@@ -1077,6 +1138,10 @@ fn matches_upstream_on_generated_trees() {
                     ("lists of current tags", word.starts_with("ctags=x")),
                     ("lists of device links", word.starts_with("links=x")),
                     ("property iterations at their end or cut short", word == "pnext=null"),
+                    ("lists of attributes", word.starts_with("sysattrs=x")),
+                    ("lists of children", word.starts_with("children=x")),
+                    ("children in a directory below", result.split(',').any(|i| call == "children" && i.split('>').next().is_some_and(|p| p.contains("2f")))),
+                    ("attributes in a directory below", result.split(',').any(|i| call == "sysattrs" && i.contains("2f"))),
                 ] {
                     if found {
                         *seen.entry(what).or_default() += 1;

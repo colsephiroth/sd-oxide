@@ -31,7 +31,11 @@
  * "tfirst", "tnext", "cfirst", "cnext", "lfirst", "lnext" (one step:
  * "some" or "null"); "hastag:TAG" and "hasctag:TAG"; "init"
  * (sd_device_get_is_initialized()); "usec"
- * (sd_device_get_usec_initialized()). The values of the properties TAGS,
+ * (sd_device_get_usec_initialized()). "sysattrs" (every name of
+ * sd_device_get_sysattr_first() and _next(), sorted), "sfirst" and
+ * "snext" (one step); "children" (every device of
+ * sd_device_get_child_first() and _next(), as PATH>SYSPATH, sorted),
+ * "kfirst" and "knext" (one step). The values of the properties TAGS,
  * CURRENT_TAGS and DEVLINKS are lists in that same unordered order: they
  * are printed with their items sorted.
  *
@@ -240,6 +244,20 @@ static void put_hex(const char *s, size_t n) {
                 printf("%02x", (unsigned char) s[i]);
 }
 
+/* "x" and the bytes in hex, as a new string. */
+static char* hex_string(const char *s) {
+        size_t n = strlen(s);
+        char *out = malloc(2 * n + 2);
+
+        if (!out)
+                exit(2);
+        out[0] = 'x';
+        for (size_t i = 0; i < n; i++)
+                sprintf(out + 1 + 2 * i, "%02x", (unsigned char) s[i]);
+        out[2 * n + 1] = 0;
+        return out;
+}
+
 static void put_string(const char *call, int r, const char *s) {
         printf(" %s=%d", call, r);
         if (r < 0)
@@ -422,6 +440,39 @@ static void call(sd_device *top, sd_device **cur, char *what) {
                 put_string("pws", r, s);
                 free(subsystem);
                 free(devtype);
+        } else if (strcmp(what, "sysattrs") == 0)
+                put_sorted(what, sd_device_get_sysattr_first(d), sd_device_get_sysattr_next, d);
+        else if (strcmp(what, "sfirst") == 0)
+                printf(" sfirst=%s", sd_device_get_sysattr_first(d) ? "some" : "null");
+        else if (strcmp(what, "snext") == 0)
+                printf(" snext=%s", sd_device_get_sysattr_next(d) ? "some" : "null");
+        else if (strcmp(what, "kfirst") == 0)
+                printf(" kfirst=%s", sd_device_get_child_first(d, NULL) ? "some" : "null");
+        else if (strcmp(what, "knext") == 0)
+                printf(" knext=%s", sd_device_get_child_next(d, NULL) ? "some" : "null");
+        else if (strcmp(what, "children") == 0) {
+                char *items[4096];
+                const char *suffix = NULL;
+                size_t n = 0;
+
+                for (sd_device *c = sd_device_get_child_first(d, &suffix); c; c = sd_device_get_child_next(d, &suffix)) {
+                        const char *path = NULL;
+                        char *a, *b;
+                        (void) sd_device_get_syspath(c, &path);
+                        a = hex_string(suffix);
+                        b = hex_string(path ?: "");
+                        if (n >= 4096 || asprintf(&items[n++], "%s>%s", a, b) < 0)
+                                exit(2);
+                        free(a);
+                        free(b);
+                }
+                /* In the order of the printed items. */
+                qsort(items, n, sizeof(char*), compare_strings);
+                printf(" children=");
+                for (size_t i = 0; i < n; i++) {
+                        printf("%s%s", i > 0 ? "," : "", items[i]);
+                        free(items[i]);
+                }
         } else if (strncmp(what, "prop:", 5) == 0) {
                 char *name = unhex(what + 5), *v = NULL;
                 r = sd_device_get_property_value(d, name, &s);

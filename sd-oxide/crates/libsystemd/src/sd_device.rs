@@ -17,6 +17,9 @@
 //! from one process to the next. Here they are sorted, and so are the
 //! lists in the properties `TAGS`, `CURRENT_TAGS` and `DEVLINKS`.
 //!
+//! The names of a device's attributes and its child devices are found
+//! by reading its directory. They are kept sorted too.
+//!
 //! Besides its path, a device can be named by its device number, by
 //! subsystem and name, and by its id; the id of a network interface is
 //! not resolved yet.
@@ -39,14 +42,14 @@ use crate::device::{
 };
 use crate::sys;
 use sd_unit_file::parse::parse_boolean;
-use sd_unit_file::path::{is_normalized, extract_directory, extract_filename, find_first_component, simplify, Component};
-use std::collections::HashMap;
+use sd_unit_file::path::{is_normalized, is_safe, extract_directory, extract_filename, find_first_component, simplify, Component};
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::PathBuf;
 
 const EIO: i32 = 5;
@@ -321,6 +324,14 @@ pub struct Device {
     devlinks_generation: u64,
     devlinks_outdated: bool,
     devlinks_iterator: (u64, usize),
+    /// The names of the attributes, sorted.
+    sysattr_names: BTreeSet<Vec<u8>>,
+    sysattrs_read: bool,
+    sysattrs_iterator: usize,
+    /// The devices below this one, by their path from it, sorted.
+    children: Vec<(Vec<u8>, Device)>,
+    children_enumerated: bool,
+    children_iterator: usize,
     sysattrs: HashMap<Vec<u8>, Attr>,
 }
 
@@ -372,6 +383,12 @@ impl Device {
             devlinks_generation: 0,
             devlinks_outdated: false,
             devlinks_iterator: (0, 0),
+            sysattr_names: BTreeSet::new(),
+            sysattrs_read: false,
+            sysattrs_iterator: 0,
+            children: Vec::new(),
+            children_enumerated: false,
+            children_iterator: 0,
             sysattrs: HashMap::new(),
         };
         device.set_syspath(syspath)?;
@@ -1372,6 +1389,208 @@ impl Device {
             return Err(ENODATA);
         }
         Ok(self.usec_initialized)
+    }
+}
+
+/// What a directory entry is, as `d_type` says it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Dir,
+    Link,
+    File,
+    Other,
+}
+
+impl Device {
+    /// `device_opendir()` and the loop over what it has: the entries of
+    /// the device's directory, or of `subdir` in it, without `.` and
+    /// `..`.
+    // port: src/libsystemd/sd-device/sd-device.c device_opendir tested=device_differential
+    fn read_dir(&self, subdir: Option<&[u8]>) -> Result<Vec<(Vec<u8>, Kind)>, i32> {
+        let path = match subdir {
+            None => self.syspath.clone(),
+            Some(subdir) => {
+                if !is_safe(subdir) {
+                    return Err(EINVAL);
+                }
+                path_join(&self.syspath, subdir)
+            },
+        };
+        let mut entries = Vec::new();
+        for entry in std::fs::read_dir(self.tree.real(&path)).map_err(|e| errno(&e))? {
+            let entry = entry.map_err(|e| errno(&e))?;
+            let kind = match entry.file_type() {
+                Ok(t) if t.is_dir() => Kind::Dir,
+                Ok(t) if t.is_symlink() => Kind::Link,
+                Ok(t) if t.is_file() => Kind::File,
+                _ => Kind::Other,
+            };
+            entries.push((entry.file_name().into_vec(), kind));
+        }
+        Ok(entries)
+    }
+
+    /// `device_sysattrs_read_all_internal()`: the attributes in the
+    /// device's directory or in `subdir` of it. Directories go to
+    /// `stack`; one that is a device of its own is left alone.
+    // port: src/libsystemd/sd-device/sd-device.c device_sysattrs_read_all_internal tested=device_differential
+    fn sysattrs_read_dir(&mut self, subdir: Option<&[u8]>, stack: &mut BTreeSet<Vec<u8>>) -> Result<(), i32> {
+        let entries = match self.read_dir(subdir) {
+            // A child device that is gone by now.
+            Err(ENOENT) if subdir.is_some() => return Ok(()),
+            Err(e) => return Err(e),
+            Ok(entries) => entries,
+        };
+        if let Some(subdir) = subdir {
+            let uevent = path_join(&path_join(&self.syspath, subdir), b"uevent");
+            match std::fs::metadata(self.tree.real(&uevent)) {
+                // A child device.
+                Ok(_) => return Ok(()),
+                Err(e) if errno(&e) == ENOENT => {},
+                Err(_) => return Ok(()),
+            }
+        }
+        for (name, kind) in entries {
+            if kind == Kind::Other {
+                continue;
+            }
+            let p = match subdir {
+                None => name,
+                Some(subdir) => path_join(subdir, &name),
+            };
+            if kind == Kind::Dir {
+                stack.insert(p);
+                continue;
+            }
+            let Ok(meta) = std::fs::symlink_metadata(self.tree.real(&path_join(&self.syspath, &p))) else {
+                continue;
+            };
+            // Neither readable nor writable by its owner.
+            if meta.mode() & 0o600 == 0 {
+                continue;
+            }
+            self.sysattr_names.insert(p);
+        }
+        Ok(())
+    }
+
+    /// `device_sysattrs_read_all()`
+    // port: src/libsystemd/sd-device/sd-device.c device_sysattrs_read_all tested=device_differential
+    fn sysattrs_read_all(&mut self) -> Result<(), i32> {
+        if self.sysattrs_read {
+            return Ok(());
+        }
+        let mut stack = BTreeSet::new();
+        self.sysattrs_read_dir(None, &mut stack)?;
+        while let Some(subdir) = stack.pop_first() {
+            self.sysattrs_read_dir(Some(&subdir), &mut stack)?;
+        }
+        self.sysattrs_read = true;
+        Ok(())
+    }
+
+    /// `sd_device_get_sysattr_first()`: the first of the names of the
+    /// device's attributes: the files and links in its directory and in
+    /// the directories below that are no devices themselves. `None` if
+    /// there is none or the directory cannot be read.
+    // port: src/libsystemd/sd-device/sd-device.c sd_device_get_sysattr_first tested=device_differential
+    pub fn sysattr_first(&mut self) -> Option<&[u8]> {
+        self.sysattrs_read_all().ok()?;
+        self.sysattrs_iterator = 0;
+        self.sysattr_step()
+    }
+
+    /// `sd_device_get_sysattr_next()`: `None` after the last, and before
+    /// `sysattr_first()` has read the names.
+    // port: src/libsystemd/sd-device/sd-device.c sd_device_get_sysattr_next tested=device_differential
+    pub fn sysattr_next(&mut self) -> Option<&[u8]> {
+        if !self.sysattrs_read {
+            return None;
+        }
+        self.sysattr_step()
+    }
+
+    fn sysattr_step(&mut self) -> Option<&[u8]> {
+        let name = self.sysattr_names.iter().nth(self.sysattrs_iterator)?;
+        self.sysattrs_iterator += 1;
+        Some(name)
+    }
+
+    /// `sd_device_new_child()`: the device at `suffix` below this one.
+    // port: src/libsystemd/sd-device/sd-device.c sd_device_new_child partial
+    fn new_child(&self, suffix: &[u8]) -> Result<Device, i32> {
+        if !is_safe(suffix) {
+            return Err(EINVAL);
+        }
+        Device::new_from_syspath(&self.tree, &path_join(&self.syspath, suffix))
+    }
+
+    /// `device_enumerate_children_internal()`: the devices among the
+    /// directories and links of the device's directory or of `subdir`.
+    /// A directory that is no device goes to `stack`; a link is not
+    /// followed further.
+    // port: src/libsystemd/sd-device/sd-device.c device_enumerate_children_internal tested=device_differential
+    fn children_read_dir(
+        &self,
+        subdir: Option<&[u8]>,
+        stack: &mut BTreeSet<Vec<u8>>,
+        children: &mut Vec<(Vec<u8>, Device)>,
+    ) -> Result<(), i32> {
+        for (name, kind) in self.read_dir(subdir)? {
+            if kind != Kind::Dir && kind != Kind::Link {
+                continue;
+            }
+            let p = match subdir {
+                None => name,
+                Some(subdir) => path_join(subdir, &name),
+            };
+            match self.new_child(&p) {
+                Ok(child) => children.push((p, child)),
+                Err(ENODEV) => {
+                    if kind == Kind::Dir {
+                        stack.insert(p);
+                    }
+                },
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+
+    /// `device_enumerate_children()`
+    // port: src/libsystemd/sd-device/sd-device.c device_enumerate_children tested=device_differential
+    fn enumerate_children(&mut self) -> Result<(), i32> {
+        if self.children_enumerated {
+            return Ok(());
+        }
+        let mut stack = BTreeSet::new();
+        let mut children = Vec::new();
+        self.children_read_dir(None, &mut stack, &mut children)?;
+        while let Some(subdir) = stack.pop_first() {
+            self.children_read_dir(Some(&subdir), &mut stack, &mut children)?;
+        }
+        children.sort_by(|a, b| a.0.cmp(&b.0));
+        self.children = children;
+        self.children_enumerated = true;
+        Ok(())
+    }
+
+    /// `sd_device_get_child_first()`: the first of the devices below
+    /// this one, with its path from here. `None` if there is none or
+    /// they cannot be found.
+    // port: src/libsystemd/sd-device/sd-device.c sd_device_get_child_first tested=device_differential
+    pub fn child_first(&mut self) -> Option<(&[u8], &mut Device)> {
+        self.enumerate_children().ok()?;
+        self.children_iterator = 0;
+        self.child_next()
+    }
+
+    /// `sd_device_get_child_next()`
+    // port: src/libsystemd/sd-device/sd-device.c sd_device_get_child_next tested=device_differential
+    pub fn child_next(&mut self) -> Option<(&[u8], &mut Device)> {
+        let (suffix, child) = self.children.get_mut(self.children_iterator)?;
+        self.children_iterator += 1;
+        Some((suffix, child))
     }
 }
 
