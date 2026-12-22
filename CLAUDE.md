@@ -120,14 +120,15 @@ Run from `sd-oxide/`:
   `SD_ORACLE_SYSTEMCTL`, `SD_ORACLE_UNIT` (see `docs/testing.md`). The typed
   settings test (`settings_differential`) needs the last three together,
   and for its corpus half the unit file corpus, `sd-oxide/corpus` unless
-  `SD_CORPUS` names another.
+  `SD_CORPUS` names another. The unit file state test
+  (`install_differential`) needs `SD_ORACLE_SYSTEMCTL` alone.
 - `cargo clippy --all-targets`: must be clean.
 - `tools/verus.sh`: checks the proofs in the `verus!` blocks, crate by
   crate: all of `sd-verified` (shared primitives; general helpers on bytes
   and numbers go there, not into `sd-unit-file`), then `sd-unit-file`
   (`escape.rs`, `path.rs`, `resolve.rs`, `specifier.rs`, `env_file.rs`,
   `name.rs`, `words.rs`, `lexer.rs`, `siphash.rs`, `parse.rs`,
-  `command.rs`). Must pass when that code changes.
+  `command.rs`, `install_rules.rs`). Must pass when that code changes.
   Then `sd-oxide-ffi` (`cmem.rs` and the verified ends of the shims).
   `VERUS` names the `verus` binary; see `docs/verified-code.md` for the version.
   Then `libsystemd` (`daemon.rs`, the verified ends of `cabi.rs`).

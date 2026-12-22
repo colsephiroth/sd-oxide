@@ -1,0 +1,702 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! Differential test for the state of unit files: random trees of unit
+//! files, masks, aliases, linked unit files, drop-ins and enablement
+//! symlinks are given to systemd v263's `systemctl --root=DIR is-enabled`
+//! and to `install::unit_file_state()`, and the two must say the same of
+//! every name: the state, "not-found", or the same error.
+//!
+//! Half of the trees are asked about as the system manager's, half as the
+//! units of all users (`--global`). A third test asks about the unit
+//! files this machine has, without a root directory, where no systemd
+//! runs. In every other pair of trees `--root=` names the root directory
+//! by a symlink or by a path with ".." in it. `states_without_permission`
+//! does something only when it is not run as root.
+//!
+//! Environment:
+//! - `SD_ORACLE_SYSTEMCTL`: v263's `systemctl`. Skipped when unset.
+//! - `SD_ORACLE_CASES`: names to ask about (default 12000).
+//! - `SD_ORACLE_SEED`: PRNG seed.
+//! - `SD_ORACLE_SKIP=1`: skip.
+//! - `SD_INSTALL_KEEP=1`: keep the trees.
+//!
+//! Everything a tree holds is made below its root directory by
+//! `World::place()`, which makes no file through a symlink: the kernel
+//! would follow an absolute one to this machine's own directories.
+//!
+//! `planted_bugs_are_noticed` changes our answer in one way at a time and
+//! fails unless each change shows up as a difference.
+#![forbid(unsafe_code)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+
+mod common;
+
+use common::{report, Rng};
+use sd_unit_file::install::{unit_file_state, InstallPaths};
+use sd_unit_file::lookup::LookupPaths;
+use sd_unit_file::resolve::Scope;
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::fmt::Write as _;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn systemctl() -> Option<OsString> {
+    if std::env::var_os("SD_ORACLE_SKIP").is_some() {
+        eprintln!("SD_ORACLE_SKIP set, not comparing unit file states");
+        return None;
+    }
+    let v = std::env::var_os("SD_ORACLE_SYSTEMCTL");
+    if v.is_none() {
+        eprintln!("SD_ORACLE_SYSTEMCTL not set, not comparing unit file states");
+    }
+    v
+}
+
+struct Scratch {
+    dir: PathBuf,
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if std::env::var_os("SD_INSTALL_KEEP").is_none() {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+}
+
+impl Scratch {
+    fn new(tag: &str) -> Scratch {
+        let dir = std::env::temp_dir().join(format!("sdox-{}-inst-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Scratch { dir: dir.canonicalize().unwrap() }
+    }
+}
+
+/// A root directory.
+struct World {
+    root: PathBuf,
+    /// What `--root=` and our port are given for it.
+    given: PathBuf,
+    scope: Scope,
+}
+
+const SYSTEM_DIRS: &[&str] = &[
+    "/etc/systemd/system",
+    "/etc/systemd/system",
+    "/run/systemd/system",
+    "/usr/lib/systemd/system",
+    "/usr/lib/systemd/system",
+    "/usr/local/lib/systemd/system",
+    "/run/systemd/generator",
+    "/run/systemd/generator.late",
+    "/run/systemd/transient",
+    "/etc/systemd/system.control",
+    "/run/systemd/system.control",
+    "/etc/systemd/system.attached",
+];
+
+const GLOBAL_DIRS: &[&str] = &[
+    "/etc/systemd/user",
+    "/etc/systemd/user",
+    "/run/systemd/user",
+    "/usr/lib/systemd/user",
+    "/usr/lib/systemd/user",
+    "/usr/local/lib/systemd/user",
+    "/usr/share/systemd/user",
+    "/etc/xdg/systemd/user",
+];
+
+impl World {
+    fn new(root: PathBuf, scope: Scope) -> World {
+        std::fs::create_dir_all(&root).unwrap();
+        World { given: root.clone(), root, scope }
+    }
+
+    /// The same tree, and `--root=` names it by another path in every
+    /// other of the trees `n`: by a symlink, or with ".." in it.
+    fn named_otherwise(mut self, n: usize) -> World {
+        let name = self.root.file_name().unwrap().to_str().unwrap().to_owned();
+        match n % 8 {
+            2 | 3 => {
+                self.given = self.root.with_file_name(format!("{name}-link"));
+                let _ = std::fs::remove_file(&self.given);
+                std::os::unix::fs::symlink(&name, &self.given).unwrap();
+            }
+            6 | 7 => self.given = self.root.join("..").join(&name),
+            _ => {}
+        }
+        self
+    }
+
+    fn dirs(&self) -> &'static [&'static str] {
+        if self.scope == Scope::System {
+            SYSTEM_DIRS
+        } else {
+            GLOBAL_DIRS
+        }
+    }
+
+    /// Where `path` is below the root directory, with the directories above
+    /// it made. `None` when something is there already, or when one of the
+    /// directories is a file or a symlink. The kernel knows nothing of the
+    /// root directory: through a symlink such as `d.target.wants ->
+    /// /usr/lib/systemd/system/d.target.wants` it would write to this
+    /// machine's own unit files.
+    fn place(&self, path: &str) -> Option<PathBuf> {
+        assert!(self.root.is_absolute() && self.root != Path::new("/"), "no root directory to write {path} to");
+        let parts: Vec<&str> = path.split('/').filter(|c| !c.is_empty()).collect();
+        assert!(!parts.iter().any(|c| *c == ".." || *c == "."), "{path} may be outside of the root directory");
+        let (last, dirs) = parts.split_last().unwrap();
+        let mut at = self.root.clone();
+        for dir in dirs {
+            at.push(dir);
+            match at.symlink_metadata() {
+                Ok(meta) if meta.is_dir() => {}
+                Ok(_) => return None,
+                Err(_) => std::fs::create_dir(&at).unwrap(),
+            }
+        }
+        at.push(last);
+        at.symlink_metadata().is_err().then_some(at)
+    }
+
+    /// Write a file unless something is there.
+    fn write(&self, path: &str, contents: &str) {
+        if let Some(p) = self.place(path) {
+            std::fs::write(p, contents).unwrap();
+        }
+    }
+
+    fn symlink(&self, path: &str, target: &str) {
+        if let Some(p) = self.place(path) {
+            std::os::unix::fs::symlink(target, p).unwrap();
+        }
+    }
+
+    /// A symlink to a directory. Unless it may be absolute, it is one that
+    /// stays below the root directory for the kernel too.
+    fn symlink_to_dir(&self, path: &str, target: &str, absolute: bool) {
+        if absolute {
+            return self.symlink(path, target);
+        }
+        let above = path.split('/').filter(|c| !c.is_empty()).count() - 1;
+        self.symlink(path, &format!("{}{}", "../".repeat(above), target.trim_start_matches('/')));
+    }
+
+    /// What v263 says of `name`.
+    fn upstream(&self, systemctl: &OsString, name: &str) -> String {
+        let mut cmd = Command::new(systemctl);
+        cmd.env_clear();
+        if !self.root.as_os_str().is_empty() {
+            cmd.arg("--root").arg(&self.given);
+        }
+        if self.scope == Scope::Global {
+            cmd.arg("--global");
+        }
+        let out = cmd.arg("is-enabled").arg("--").arg(name).output().expect("systemctl does not run");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stdout = stdout.trim();
+        if !stdout.is_empty() {
+            return stdout.to_owned();
+        }
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let prefix = format!("Failed to get unit file state for {name}: ");
+        match stderr.lines().find_map(|l| l.strip_prefix(prefix.as_str())) {
+            Some(message) => format!("error: {message}"),
+            None => format!("unexpected: {stderr:?}"),
+        }
+    }
+
+    /// What we say of `name`.
+    fn ours(&self, name: &str) -> String {
+        let getenv = |_: &str| None;
+        let input = LookupPaths::input_with(self.scope, Some(&self.given), getenv).unwrap();
+        let paths = InstallPaths::new(&input).unwrap();
+        match unit_file_state(&paths, name.as_bytes(), &getenv) {
+            Ok(state) => state.as_str().to_owned(),
+            Err(2) => "not-found".to_owned(),
+            Err(e) => {
+                let text = std::io::Error::from_raw_os_error(e).to_string();
+                format!("error: {}", text.split(" (os error").next().unwrap_or_default())
+            }
+        }
+    }
+}
+
+/// The names asked about. Files, symlinks and `[Install]` sections are
+/// made from the same pool, so that they meet.
+const NAMES: &[&str] = &[
+    "a.service",
+    "b.service",
+    "c.socket",
+    "d.target",
+    "e.timer",
+    "f.path",
+    "g.mount",
+    "h.slice",
+    "t@.service",
+    "t@i.service",
+    "t@j.service",
+    "u@.target",
+    "u@i.target",
+    "w@.mount",
+    "al.service",
+    "a-al.service",
+    "t@def.service",
+];
+
+const TARGETS: &[&str] =
+    &["d.target", "multi-user.target", "%p.target", "u@%i.target", "b.service", "d.target d.target", "u@.target", "%j.target", "%z.target", ""];
+
+const ALIASES: &[&str] = &[
+    "al.service",
+    "%p-al.service",
+    "b.service",
+    "a.service",
+    "c.socket",
+    "t@.service",
+    "t@def.service",
+    "d.target.wants/%n",
+    "d.target.requires/a.service",
+    "d.target.upholds/%n",
+    "d.target.requires/%n",
+    "u@.target.wants/%n",
+    "multi-user.target.wants/%n",
+    "u@.target.wants/t@.service",
+    "al.socket",
+    "not a name",
+    "%q.service",
+    "",
+];
+
+const ALSO: &[&str] = &["b.service", "c.socket", "%p.socket", "t@%i.service", "bad name", "", "%q.service", "b.service c.socket"];
+
+const INSTANCES: &[&str] = &["def", "i", "%p", "a/b", "", "%q", "j"];
+
+const DEP_SUFFIXES: &[&str] = &[".wants", ".wants", ".requires", ".upholds"];
+
+const DEP_DIRS: &[&str] = &["d.target", "multi-user.target", "a.target", "t.target", "u@i.target", "u@.target", "b.service", "target", "u@def.target"];
+
+fn gen_install(rng: &mut Rng, out: &mut String) {
+    for _ in 0..rng.below(4) {
+        match rng.below(12) {
+            0..=3 => {
+                let key = rng.pick(&["WantedBy", "WantedBy", "RequiredBy", "UpheldBy"]);
+                let _ = writeln!(out, "{key}={}", rng.pick(TARGETS));
+            }
+            4..=6 => {
+                let _ = writeln!(out, "Alias={}", rng.pick(ALIASES));
+            }
+            7..=8 => {
+                let _ = writeln!(out, "Also={}", rng.pick(ALSO));
+            }
+            9 => {
+                let _ = writeln!(out, "DefaultInstance={}", rng.pick(INSTANCES));
+            }
+            10 => {
+                let _ = writeln!(out, "{}", rng.pick(&["Bogus=1", "no assignment", "# comment", "WantedBy=d.target \\", "Alias=\"al.service\" 'b.service'"]));
+            }
+            _ => {
+                let _ = writeln!(out, "WantedBy=d.target\nAlias=al.service");
+            }
+        }
+    }
+}
+
+fn gen_file(rng: &mut Rng) -> String {
+    let mut out = String::new();
+    if rng.below(4) != 0 {
+        out.push_str("[Unit]\nDescription=x\n");
+    }
+    if rng.below(3) != 0 {
+        out.push_str("[Service]\nExecStart=/bin/true\nAlias=in-the-wrong-section.service\n");
+    }
+    match rng.below(10) {
+        0 => {}
+        1 => out.push_str("[Install]\n"),
+        2 => {
+            out.push_str("[Nonsense]\nWantedBy=d.target\n");
+        }
+        _ => {
+            out.push_str("[Install]\n");
+            gen_install(rng, &mut out);
+        }
+    }
+    if rng.below(40) == 0 {
+        out.push_str("[Install\nWantedBy=d.target\n");
+    }
+    out
+}
+
+/// A symlink outside of the search path, which a unit may be linked to.
+fn gen_link_in_opt(rng: &mut Rng, world: &World, name: &str) {
+    let other = rng.pick(NAMES);
+    let dirs = world.dirs();
+    let target = match rng.below(9) {
+        0..=2 => format!("{}/{other}", dirs[3]),
+        3 => format!("{}/{name}", dirs[3]),
+        4 => format!("{}/{other}", dirs[0]),
+        5 => format!("/opt/{other}"),
+        6 => {
+            world.write(&format!("/srv/{other}"), &gen_file(rng));
+            format!("/srv/{other}")
+        }
+        7 => (*other).to_owned(),
+        _ => rng.pick(&["/dev/null", "missing.service", name]).to_owned(),
+    };
+    world.symlink(&format!("/opt/{name}"), &target);
+}
+
+/// Fill a tree. `absolute`: symlinks to directories may be absolute, which
+/// is only for trees that nothing is written to afterwards.
+fn gen_world(rng: &mut Rng, world: &World, absolute: bool) {
+    let dirs = world.dirs();
+    let vendor = dirs[3];
+    for _ in 0..4 + rng.below(36) {
+        let dir = rng.pick(dirs);
+        let name = rng.pick(NAMES);
+        match rng.below(27) {
+            // A unit file, most often where the vendor puts it.
+            0..=6 => {
+                let dir = if rng.below(2) == 0 { vendor } else { dir };
+                world.write(&format!("{dir}/{name}"), &gen_file(rng));
+            }
+            // Masks.
+            7 => world.write(&format!("{dir}/{name}"), ""),
+            8 => world.symlink(&format!("{dir}/{name}"), rng.pick(&["/dev/null", "/dev/null", "../../../dev/null", "/dev//null"])),
+            // Another name for a unit, or a unit file linked in.
+            9..=11 => {
+                let other = rng.pick(NAMES);
+                let target = match rng.below(11) {
+                    0..=2 => (*other).to_owned(),
+                    3 => format!("{vendor}/{other}"),
+                    4 => format!("../../../{}/{other}", vendor.trim_start_matches('/')),
+                    5 => {
+                        world.write(&format!("/opt/{other}"), &gen_file(rng));
+                        format!("/opt/{other}")
+                    }
+                    6 => {
+                        world.write(&format!("/opt/{name}"), &gen_file(rng));
+                        format!("/opt/{name}")
+                    }
+                    // A symlink that leads to another one.
+                    7..=9 => {
+                        let there = if rng.below(2) == 0 { name } else { other };
+                        gen_link_in_opt(rng, world, there);
+                        if rng.below(2) == 0 {
+                            world.write(&format!("{vendor}/{there}"), &gen_file(rng));
+                        }
+                        format!("/opt/{there}")
+                    }
+                    _ => rng.pick(&["/opt/missing.service", "missing.service", "sub/a.service", name, "/"]).to_string(),
+                };
+                world.symlink(&format!("{dir}/{name}"), &target);
+            }
+            // What enabling makes, and what looks like it.
+            12..=17 => {
+                let holder = format!("{}{}", rng.pick(DEP_DIRS), rng.pick(DEP_SUFFIXES));
+                let path = format!("{dir}/{holder}/{name}");
+                match rng.below(10) {
+                    0..=4 => world.symlink(&path, &format!("../{}", name)),
+                    5 => world.symlink(&path, &format!("{vendor}/{}", rng.pick(NAMES))),
+                    6 => world.symlink(&path, "/dev/null"),
+                    7 => world.write(&path, if rng.below(2) == 0 { "" } else { "[Unit]\n" }),
+                    8 => world.symlink(&path, "/opt/missing"),
+                    _ => {
+                        let absolute = absolute && rng.below(2) == 0;
+                        world.symlink_to_dir(&format!("{dir}/{holder}"), &format!("{vendor}/{holder}"), absolute);
+                    }
+                }
+            }
+            // Drop-ins.
+            18..=20 => {
+                let mut text = String::from("[Install]\n");
+                gen_install(rng, &mut text);
+                let file = rng.pick(&["10-x.conf", "10-x.conf", "20-y.conf", "z.txt"]);
+                match rng.below(8) {
+                    0 => world.symlink(&format!("{dir}/{name}.d/{file}"), "/dev/null"),
+                    1 => world.write(&format!("{dir}/{name}.d/{file}"), ""),
+                    2 => world.symlink(&format!("{dir}/{name}.d/{file}"), "missing.conf"),
+                    _ => world.write(&format!("{dir}/{name}.d/{file}"), &text),
+                }
+            }
+            // An alias in a dependency directory, and the symlink it asks
+            // for, where the vendor puts it or elsewhere.
+            21..=23 => {
+                let holder = format!("{}{}", rng.pick(DEP_DIRS), rng.pick(DEP_SUFFIXES));
+                let alias = if rng.below(4) == 0 { format!("{holder}/{}", rng.pick(NAMES)) } else { format!("{holder}/%n") };
+                world.write(&format!("{vendor}/{name}"), &format!("[Install]\nAlias={alias}\n"));
+                let place = if rng.below(4) == 0 { dir } else { vendor };
+                let entry = if rng.below(4) == 0 { rng.pick(NAMES) } else { name };
+                world.symlink(&format!("{place}/{holder}/{entry}"), &format!("../{name}"));
+            }
+            // Things in the way.
+            24 => world.write(&format!("{dir}/{name}/file"), "x"),
+            25 => world.symlink(&format!("{dir}/{name}"), name),
+            _ => world.write(&format!("{dir}/{}{}", rng.pick(DEP_DIRS), rng.pick(DEP_SUFFIXES)), "not a directory"),
+        }
+    }
+}
+
+const MUTATIONS: &[&str] = &["runtime", "masked", "alias", "indirect", "linked", "generated", "static", "not-found"];
+
+/// A bug of ours: the answer with one distinction lost.
+fn mutate(answer: String, what: &str) -> String {
+    let to = |from: &[&str], to: &str| if from.contains(&answer.as_str()) { to.to_owned() } else { answer.clone() };
+    match what {
+        "runtime" => to(&["enabled-runtime"], "enabled"),
+        "masked" => to(&["masked-runtime"], "masked"),
+        "alias" => to(&["alias"], "static"),
+        "indirect" => to(&["indirect"], "disabled"),
+        "linked" => to(&["linked", "linked-runtime"], "enabled"),
+        "generated" => to(&["generated", "transient"], "static"),
+        "static" => to(&["static"], "disabled"),
+        "not-found" => {
+            if answer.starts_with("error: ") {
+                "not-found".to_owned()
+            } else {
+                answer
+            }
+        }
+        _ => panic!("unknown mutation {what}"),
+    }
+}
+
+#[derive(Default)]
+struct Tally {
+    names: usize,
+    answers: BTreeMap<String, usize>,
+    failures: Vec<String>,
+}
+
+impl Tally {
+    fn add(&mut self, other: Tally) {
+        self.names += other.names;
+        for (k, v) in other.answers {
+            *self.answers.entry(k).or_default() += v;
+        }
+        self.failures.extend(other.failures);
+    }
+}
+
+fn compare(systemctl: &OsString, world: &World, mutation: Option<&str>) -> Tally {
+    let mut tally = Tally::default();
+    for name in NAMES {
+        let theirs = world.upstream(systemctl, name);
+        let mut ours = world.ours(name);
+        if let Some(m) = mutation {
+            ours = mutate(ours, m);
+        }
+        tally.names += 1;
+        *tally.answers.entry(theirs.clone()).or_default() += 1;
+        if theirs != ours {
+            tally.failures.push(format!(
+                "{} {}{name}: upstream {theirs:?}, ours {ours:?}",
+                world.given.display(),
+                if world.scope == Scope::Global { "--global " } else { "" }
+            ));
+        }
+    }
+    tally
+}
+
+fn run(systemctl: &OsString, dir: &Path, seed: u64, worlds: usize, mutation: Option<&str>) -> Tally {
+    let work: Vec<usize> = (0..worlds).collect();
+    let total = std::sync::Mutex::new(Tally::default());
+    common::parallel(&work, |&w| {
+        let mut rng = Rng(seed ^ (w as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let scope = if w % 2 == 0 { Scope::System } else { Scope::Global };
+        let world = World::new(dir.join(format!("w{w}")), scope).named_otherwise(w);
+        gen_world(&mut rng, &world, true);
+        let tally = compare(systemctl, &world, mutation);
+        if tally.failures.is_empty() && std::env::var_os("SD_INSTALL_KEEP").is_none() {
+            let _ = std::fs::remove_dir_all(&world.root);
+        }
+        total.lock().unwrap().add(tally);
+        None
+    });
+    total.into_inner().unwrap()
+}
+
+#[test]
+fn matches_upstream_on_generated_trees() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    let cases: usize = std::env::var("SD_ORACLE_CASES").ok().and_then(|s| s.parse().ok()).unwrap_or(12000);
+    let seed: u64 = std::env::var("SD_ORACLE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0x1257_a11e);
+    let scratch = Scratch::new("gen");
+    let total = run(&systemctl, &scratch.dir, seed, cases.div_ceil(NAMES.len()).max(1), None);
+    eprintln!("unit file states: {:?}", total.answers);
+    if std::env::var_os("SD_ORACLE_CASES").is_none() {
+        for state in [
+            "enabled",
+            "enabled-runtime",
+            "linked",
+            "linked-runtime",
+            "alias",
+            "masked",
+            "masked-runtime",
+            "static",
+            "disabled",
+            "indirect",
+            "generated",
+            "transient",
+            "not-found",
+        ] {
+            assert!(total.answers.get(state).copied().unwrap_or(0) > 0, "no name that upstream calls {state}");
+        }
+        assert!(total.answers.keys().any(|k| k.starts_with("error: ")), "no name that upstream fails on");
+    }
+    assert!(!total.answers.keys().any(|k| k.starts_with("unexpected: ")), "systemctl said something else: {:?}", total.answers);
+    report("cases", total.names, &total.failures, "systemd 263");
+}
+
+/// A unit file linked in from `/opt` that is a symlink to a unit of another
+/// name: neither that unit nor the one the link in `/opt` is named after.
+#[test]
+fn a_link_to_a_link_is_not_another_unit() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    let scratch = Scratch::new("opt");
+    let world = World::new(scratch.dir.join("w"), Scope::System);
+    world.symlink("/etc/systemd/system/l.service", "/opt/x.service");
+    world.symlink("/opt/x.service", "/usr/lib/systemd/system/c.socket");
+    world.write("/usr/lib/systemd/system/x.service", "[Install]\nWantedBy=d.target\n");
+    world.write("/usr/lib/systemd/system/c.socket", "[Install]\nWantedBy=d.target\n");
+    let expected = "error: Invalid cross-device link";
+    assert_eq!((world.upstream(&systemctl, "l.service"), world.ours("l.service")), (expected.to_owned(), expected.to_owned()));
+}
+
+/// The path of a drop-in is resolved with the root directory's in it. Where
+/// `--root=` is a symlink or has ".." in it, a unit with a drop-in has
+/// therefore no state, only an error, and one without has one.
+#[test]
+fn dropins_below_a_root_that_is_named_otherwise() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    let scratch = Scratch::new("named");
+    let expected = "error: Channel number out of range";
+    for (n, state) in [(0, "disabled"), (2, expected), (6, expected)] {
+        let world = World::new(scratch.dir.join(format!("w{n}")), Scope::System).named_otherwise(n);
+        for name in ["a.service", "b.service"] {
+            world.write(&format!("/usr/lib/systemd/system/{name}"), "[Install]\nWantedBy=d.target\n");
+        }
+        world.write("/etc/systemd/system/a.service.d/10-x.conf", "[Unit]\n");
+        for (name, state) in [("a.service", state), ("b.service", "disabled")] {
+            let answers = (world.upstream(&systemctl, name), world.ours(name));
+            assert_eq!(answers, (state.to_owned(), state.to_owned()), "{name} below {}", world.given.display());
+        }
+    }
+}
+
+/// Directories that the user may not read or search. Root may do both, so
+/// this needs another user.
+#[test]
+fn states_without_permission() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    let scratch = Scratch::new("state");
+    if std::fs::metadata(&scratch.dir).unwrap().uid() == 0 {
+        eprintln!("root may read every directory, not comparing states without permission");
+        return;
+    }
+    let (etc, vendor) = ("/etc/systemd/system", "/usr/lib/systemd/system");
+    let mut total = Tally::default();
+    for dir in ["etc/systemd/system", "etc/systemd/system/a.service.d", "etc/systemd/system/d.target.wants", "usr/lib/systemd/system", "usr/lib/systemd/system/d.target.wants"] {
+        for mode in [0o000, 0o100, 0o200, 0o300, 0o400, 0o500, 0o600] {
+            let world = World::new(scratch.dir.join("w"), Scope::System);
+            for name in ["a.service", "b.service", "t@.service"] {
+                world.write(&format!("{vendor}/{name}"), "[Install]\nWantedBy=d.target\n");
+            }
+            world.write(&format!("{etc}/a.service.d/10-x.conf"), "[Install]\nAlias=al.service\n");
+            world.symlink(&format!("{etc}/d.target.wants/a.service"), &format!("{vendor}/a.service"));
+            world.symlink(&format!("{etc}/al.service"), &format!("{vendor}/b.service"));
+            world.symlink(&format!("{etc}/c.socket"), "/dev/null");
+            world.symlink(&format!("{vendor}/d.target.wants/t@i.service"), "../t@.service");
+            std::fs::set_permissions(world.root.join(dir), std::fs::Permissions::from_mode(mode)).unwrap();
+            let mut tally = compare(&systemctl, &world, None);
+            std::fs::set_permissions(world.root.join(dir), std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::remove_dir_all(&world.root).unwrap();
+            tally.failures.iter_mut().for_each(|f| f.push_str(&format!(" with {dir} at mode {mode:03o}")));
+            total.add(tally);
+        }
+    }
+    eprintln!("states without permission: {:?}", total.answers);
+    report("cases", total.names, &total.failures, "systemd 263");
+}
+
+/// The names of this machine's own unit files, for both scopes.
+fn host_names(dirs: &[&str]) -> Vec<String> {
+    let mut names = std::collections::BTreeSet::new();
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.filter_map(Result::ok) {
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if sd_unit_file::name::classify(name.as_bytes()).is_none() {
+                continue;
+            }
+            // An instance of each template too.
+            if let Some((prefix, suffix)) = name.split_once("@.") {
+                names.insert(format!("{prefix}@tty1.{suffix}"));
+            }
+            names.insert(name);
+        }
+    }
+    names.into_iter().collect()
+}
+
+/// Without a root directory: the unit files this machine has, as they
+/// are. Only where no systemd runs, since `systemctl` asks the manager
+/// otherwise.
+#[test]
+fn matches_upstream_on_this_machine() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    if Path::new("/run/systemd/system").exists() {
+        eprintln!("systemd runs here, not comparing this machine's unit files");
+        return;
+    }
+    let mut total = Tally::default();
+    for scope in [Scope::System, Scope::Global] {
+        let world = World { root: PathBuf::new(), given: PathBuf::new(), scope };
+        for name in host_names(world.dirs()) {
+            let theirs = world.upstream(&systemctl, &name);
+            let ours = world.ours(&name);
+            total.names += 1;
+            *total.answers.entry(theirs.clone()).or_default() += 1;
+            if theirs != ours {
+                total.failures.push(format!("{scope:?} {name}: upstream {theirs:?}, ours {ours:?}"));
+            }
+        }
+    }
+    eprintln!("this machine's unit file states: {:?}", total.answers);
+    report("cases", total.names, &total.failures, "systemd 263");
+}
+
+#[test]
+fn planted_bugs_are_noticed() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    let scratch = Scratch::new("mut");
+    let mut noticed = BTreeMap::new();
+    for m in MUTATIONS {
+        let tally = run(&systemctl, &scratch.dir.join(m), 0x00C0_FFEE, 120, Some(m));
+        noticed.insert(*m, tally.failures.len());
+    }
+    eprintln!("planted bugs: differences per mutation: {noticed:?}");
+    for m in MUTATIONS {
+        assert!(noticed.get(m).copied().unwrap_or(0) > 0, "the comparison does not notice the planted bug {m:?}");
+    }
+}

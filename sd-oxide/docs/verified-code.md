@@ -42,6 +42,13 @@ commands, is proved not to panic; what it returns is compared with 263.
 `settings.rs`, which applies them key by key, is plain Rust and only
 compared.
 
+`install_rules.rs` holds the decisions behind the state of a unit file:
+each turn of upstream's loop over the search path and its order of
+precedence match written specifications, and so does the reading of a
+symlink in a unit directory. `install.rs`, the file system access around
+them, is plain Rust and compared with 263's `systemctl --root=DIR
+is-enabled` on generated trees.
+
 `cargo build` does not need Verus: the `vstd` crate's macro drops
 specifications and proofs.
 

@@ -1455,8 +1455,8 @@ src/basic/path-util.c	is_device_path	4	tested	sd_unit_file::path::is_device_path
 src/basic/path-util.c	is_path	5	not-started
 src/basic/path-util.c	last_path_component	15	not-started
 src/basic/path-util.c	open_and_check_executable	37	not-started
-src/basic/path-util.c	path_compare	34	partial	sd_unit_file::settings::path_compare
-src/basic/path-util.c	path_compare_filename	18	not-started
+src/basic/path-util.c	path_compare	34	partial	sd_unit_file::path::equal,sd_unit_file::settings::path_compare
+src/basic/path-util.c	path_compare_filename	18	tested	sd_unit_file::path::equal_filename	install_differential
 src/basic/path-util.c	path_equal_or_inode_same_full	7	not-started
 src/basic/path-util.c	path_extend_internal	45	partial	sd_unit_file::resolve::join
 src/basic/path-util.c	path_find_first_component	30	tested	sd_unit_file::path::find_first_component	escape_differential
@@ -1492,7 +1492,7 @@ src/basic/path-util.h	find_executable	3	not-started
 src/basic/path-util.h	path_equal	3	not-started
 src/basic/path-util.h	path_equal_filename	3	not-started
 src/basic/path-util.h	path_equal_or_inode_same	3	not-started
-src/basic/path-util.h	path_extract_directory	4	not-started
+src/basic/path-util.h	path_extract_directory	4	tested	sd_unit_file::path::extract_directory	install_differential
 src/basic/path-util.h	path_extract_filename	3	tested	sd_unit_file::path::extract_filename	settings_differential
 src/basic/path-util.h	path_is_absolute	5	not-started
 src/basic/path-util.h	path_is_safe	3	tested	sd_unit_file::path::is_normalized	escape_differential
@@ -1920,7 +1920,7 @@ src/basic/stat-util.c	is_temporary_fs	3	not-started
 src/basic/stat-util.c	mode_verify_directory	7	not-started
 src/basic/stat-util.c	mode_verify_regular	9	not-started
 src/basic/stat-util.c	mode_verify_socket	9	not-started
-src/basic/stat-util.c	null_or_empty_path_with_root	24	not-started
+src/basic/stat-util.c	null_or_empty_path_with_root	24	tested	sd_unit_file::install::null_or_empty_path_with_root	install_differential
 src/basic/stat-util.c	path_is_read_only_fs	8	not-started
 src/basic/stat-util.c	path_is_temporary_fs	6	not-started
 src/basic/stat-util.c	proc_mounted	8	ported	libsystemd::sd_id128::proc_mounted
@@ -5126,9 +5126,9 @@ src/libsystemd/sd-network/sd-network.c	sd_network_monitor_get_fd	4	not-started
 src/libsystemd/sd-network/sd-network.c	sd_network_monitor_get_timeout	6	not-started
 src/libsystemd/sd-network/sd-network.c	sd_network_monitor_new	19	not-started
 src/libsystemd/sd-network/sd-network.c	sd_network_monitor_unref	5	not-started
-src/libsystemd/sd-path/path-lookup.c	acquire_generator_dirs	39	not-started
-src/libsystemd/sd-path/path-lookup.c	acquire_lookup_dirs	60	not-started
-src/libsystemd/sd-path/path-lookup.c	acquire_transient_dir	17	not-started
+src/libsystemd/sd-path/path-lookup.c	acquire_generator_dirs	39	partial	sd_unit_file::install::InstallPaths::new
+src/libsystemd/sd-path/path-lookup.c	acquire_lookup_dirs	60	partial	sd_unit_file::install::InstallPaths::new
+src/libsystemd/sd-path/path-lookup.c	acquire_transient_dir	17	partial	sd_unit_file::install::InstallPaths::new
 src/libsystemd/sd-path/path-lookup.c	config_directory_generic	16	not-started
 src/libsystemd/sd-path/path-lookup.c	generator_binary_paths_internal	34	not-started
 src/libsystemd/sd-path/path-lookup.c	get_paths_from_environ	18	not-started

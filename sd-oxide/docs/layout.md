@@ -46,6 +46,11 @@ Paths are relative to `sd-oxide/`.
   verified with Verus; follows `src/core/load-fragment.c`,
   `src/shared/conf-parser.c`, `src/core/unit.c` and `src/core/service.c`).
   The header of `settings.rs` says which keys are read and which are not.
+  The state of a unit file, what `systemctl is-enabled` prints
+  (`install.rs` for finding the unit file, reading `[Install]` and looking
+  for the symlinks that enable it, `install_rules.rs`, verified with
+  Verus, for what they add up to; follows `src/shared/install.c`; system
+  and `--global` scope, nothing that changes the file system yet).
   Dependencies: `sd-verified`, and `vstd`, which erases the Verus
   annotations in a plain build.
 - `crates/sd-oxide-ffi`: the C interface: finished ports exported under
