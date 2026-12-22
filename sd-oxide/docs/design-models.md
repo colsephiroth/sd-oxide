@@ -53,14 +53,21 @@ that merge and all eight active states of a unit. Upstream's
 
 `JobMerge.tla` merges up to four requested jobs for one unit in every
 order. `nop` jobs are left out (they have a slot of their own), and so is
-what a transaction does about a conflict: here it stays a conflict.
+what becomes of a conflict: here it stays a conflict, whatever is merged
+after it. Upstream does something else in each of the two places that
+merge. A transaction drops one of the jobs or fails. `job_install()`
+cancels the installed job and installs the new one in its place, so
+`start` and then `stop` leaves `stop`, and `stop` and then `start` leaves
+`start`. (A transaction in mode `fail` or `lenient`, or against an
+`irreversible` job, does not get that far.) So the answers about an
+installed job below are for requests that do not conflict with it.
 
 | Question | Answer | Checked by |
 |---|---|---|
 | A transaction merges its jobs for a unit in the order of a list built from a hash map, in one go. Does that order change the job? | No. With the same state at every merge, every order gives the same job, or the same conflict | `JobMerge.cfg`, `OrderDoesNotMatter` |
-| Can an order hide a conflict, or make one? | No. There is a conflict exactly when two of the requests do not merge with each other, whatever the order and the states | `ConflictIsBetweenTwoRequests`, both configurations |
-| An installed job takes in later jobs as they are installed, and the unit can change state in between. Does the order matter then? | Yes. `start`, `start`, `reload` with the unit active, then inactive, then active: merged as written the job is `reload`, with the last two swapped it is `start` | `JobMergeInstalledOrder.cfg`: TLC has to find a counterexample |
-| How far can the result drift? | Only between `start` and `reload`, and only when both were requested and neither `restart` nor `stop` was. The job is always one that some single state would have given | `JobMergeInstalled.cfg`, `OnlyStartOrReloadIsOpen`, `OpenOnlyWithStartAndReload`, `SomeStateGivesTheSameJob` |
+| Can an order hide a conflict, or make one? | Not as long as a conflict stays one, as in a transaction before it is resolved. There is a conflict exactly when two of the requests do not merge with each other, whatever the order and the states | `ConflictIsBetweenTwoRequests`, both configurations |
+| An installed job takes in later jobs as they are installed, and the unit can change state in between. Does the order matter then? | Yes, already without a conflict. `start`, `start`, `reload` with the unit active, then inactive, then active: merged as written the job is `reload`, with the last two swapped it is `start` | `JobMergeInstalledOrder.cfg`: TLC has to find a counterexample |
+| How far can the result drift, if no two requests conflict? | Only between `start` and `reload`, and only when both were requested and `restart` was not. The job is always one that some single state would have given | `JobMergeInstalled.cfg`, `OnlyStartOrReloadIsOpen`, `OpenOnlyWithStartAndReload`, `SomeStateGivesTheSameJob` |
 
 What this says for the job engine (U8):
 
@@ -72,6 +79,11 @@ What this says for the job engine (U8):
   installed, with the unit's state at that moment. Putting several
   installs together and merging them later can give `start` where upstream
   gives `reload`, or the reverse.
+- A new job that conflicts with the installed one replaces it: the
+  installed one is finished as canceled, and later jobs merge into the new
+  one. With a `stop` among the requests the order therefore decides far
+  more than between `start` and `reload`: the last conflict settles what
+  the later requests merge into. None of this is in the model.
 - Whether two jobs conflict can be decided from their types alone.
 
 The third answer is no finding against upstream: `job.h` says that
@@ -87,6 +99,7 @@ no error, in ten minutes.
 
 - That the Rust of the job engine does what the model does. There is no
   such Rust yet.
+- What becomes of the installed job at a conflict (see above).
 - Anything about a job but its type: its state, its result, which of two
   merged jobs is kept, `irreversible`, `ignore_order`.
 - More than four jobs. For the questions about order three are enough to

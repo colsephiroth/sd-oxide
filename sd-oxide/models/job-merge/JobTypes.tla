@@ -12,8 +12,8 @@
 (* module. JobMerge.tla puts jobs that arrive in some order on top of it.  *)
 (*                                                                         *)
 (* A type is the string upstream's job_type_to_string() gives, a state the *)
-(* one unit_active_state_to_string() gives. tools/tlc.sh compares the      *)
-(* functions here with the C functions of a 263 build, value by value.     *)
+(* one unit_active_state_to_string() gives. tools/check-models.py compares *)
+(* the functions here with the C functions of a 263 build, value by value. *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences
 

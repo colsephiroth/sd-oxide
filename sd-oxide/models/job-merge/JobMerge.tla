@@ -21,9 +21,15 @@
 (* written order compares every order with that one, under the same       *)
 (* states.                                                                 *)
 (*                                                                         *)
-(* Left out: "nop" jobs, which have a slot of their own and merge with    *)
-(* nothing; what a transaction does about a conflict (it drops a job or   *)
-(* fails; here the conflict stays); everything else about a job.           *)
+(* Left out: "nop" jobs, which have a slot of their own and merge with     *)
+(* nothing; everything else about a job but its type; and what happens to  *)
+(* a conflict. Here a conflict stays one, whatever is merged after it. In  *)
+(* v263 a transaction drops a job or fails. job_install() does neither: it *)
+(* cancels the installed job and installs the new one in its place, so     *)
+(* "start" and then "stop" leaves "stop", and the other way round "start". *)
+(* With StateMayChange = TRUE the model is therefore the installed job     *)
+(* only as long as no request conflicts with it. After a conflict the      *)
+(* merging starts again from the request that conflicted.                  *)
 (***************************************************************************)
 EXTENDS JobTypes, FiniteSets
 
@@ -113,15 +119,18 @@ SomeStateGivesTheSameJob ==
     Done => \E s \in UnitStates :
         job = InOrder(requests, Len(requests), Always(s, Len(requests)))
 
-(* The only choice the states and the order make together is between      *)
-(* "start" and "reload".                                                   *)
+(* Without a conflict, the only choice the states and the order make       *)
+(* together is between "start" and "reload". With one, the job is Conflict *)
+(* here for every order and state; what job_install() leaves then depends  *)
+(* on the order and is not in the model.                                   *)
 OnlyStartOrReloadIsOpen ==
     Done => \A s \in UnitStates :
         LET other == InOrder(requests, Len(requests), Always(s, Len(requests)))
         IN  job = other \/ {job, other} = {"start", "reload"}
 
 (* And that choice is open only when both were requested, with nothing    *)
-(* that settles it ("restart" wins over both, "stop" conflicts).           *)
+(* that settles it: "restart" wins over both, and "stop" conflicts, which  *)
+(* ends the comparison here (see above).                                   *)
 OpenOnlyWithStartAndReload ==
     Done /\ job # InOrder(requests, Len(requests), states) =>
         /\ \E i \in DOMAIN requests : requests[i] = "start"
