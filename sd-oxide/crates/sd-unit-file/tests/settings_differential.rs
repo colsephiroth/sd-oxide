@@ -16,7 +16,10 @@
 //!   does not print.
 //! - `systemd-analyze verify`, v263's own: the (file, line) pairs it
 //!   complains about must be the ones we have a diagnostic for, for the
-//!   lines that assign a covered setting or that the lexer rejects.
+//!   lines that assign a covered setting or that the lexer rejects. Its
+//!   warnings about entries of `.wants`, `.requires` and `.upholds`
+//!   directories (`process_deps()`) must be ours, word for word up to the
+//!   error text.
 //!
 //! Each manager is asked once as the system and once as the user manager.
 //!
@@ -162,6 +165,12 @@ impl World {
         std::fs::write(p, contents).unwrap();
     }
 
+    fn symlink(&self, rel: &str, target: &str) {
+        let p = self.units.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(target, p).unwrap();
+    }
+
     fn files(&self, scope: Scope) -> UnitFiles {
         let input = LookupPaths::input_with(scope, None, |name| self.env.get(name).cloned()).unwrap();
         UnitFiles::load(&LookupPaths::new(&input).unwrap())
@@ -290,9 +299,22 @@ impl Session {
     }
 }
 
-/// The (file, line) pairs `systemd-analyze verify` logs about.
-fn analyze(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>]) -> BTreeSet<(PathBuf, u32)> {
-    let mut found = BTreeSet::new();
+/// What `systemd-analyze verify` logs.
+#[derive(Default)]
+struct Complaints {
+    /// The (file, line) pairs it logs about.
+    lines: BTreeSet<(PathBuf, u32)>,
+    /// Its warnings about entries of `.wants`, `.requires` and `.upholds`
+    /// directories, as "UNIT: MESSAGE", without the error text after
+    /// "ignoring".
+    dependency_dirs: BTreeSet<String>,
+}
+
+const DEPENDENCY_DIR_WARNINGS: &[&str] =
+    &[" dependency dropin ", " dropin ", ": readlink(\"", ": Failed to extract file name for dropin target "];
+
+fn analyze(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>]) -> Complaints {
+    let mut found = Complaints::default();
     for batch in names.chunks(40) {
         let mut cmd = world.command(&tools.analyze);
         cmd.args(["verify", "--man=no"]);
@@ -321,6 +343,17 @@ fn analyze(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>]) -> BTr
         for l in out.stderr.split(|&c| c == b'\n') {
             // "/path/to/file:LINE: message"
             if l.first() != Some(&b'/') {
+                let text = lossy(l);
+                // "Cannot add dependency job" is another matter.
+                if DEPENDENCY_DIR_WARNINGS.iter().any(|m| text.contains(m))
+                    || (text.contains(": Cannot add ") && text.contains(" dependency on "))
+                {
+                    let text = match text.find(", ignoring: ") {
+                        Some(at) => text[..at + ", ignoring".len()].to_owned(),
+                        None => text,
+                    };
+                    found.dependency_dirs.insert(text);
+                }
                 continue;
             }
             let Some(colon) = l.iter().position(|&c| c == b':') else {
@@ -332,7 +365,7 @@ fn analyze(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>]) -> BTr
                 continue;
             }
             let line = std::str::from_utf8(&rest[..digits]).unwrap().parse().unwrap();
-            found.insert((PathBuf::from(OsString::from_vec(l[..colon].to_vec())), line));
+            found.lines.insert((PathBuf::from(OsString::from_vec(l[..colon].to_vec())), line));
         }
     }
     found
@@ -407,6 +440,9 @@ struct Tally {
     dependencies: usize,
     conditions: usize,
     diagnostics: usize,
+    dependency_dirs: usize,
+    /// Our warnings about dependency directories, by kind.
+    dependency_dir_kinds: BTreeMap<String, usize>,
     /// Units that systemd-analyze verify cannot be asked about.
     unverified: usize,
     /// How upstream left the units: `loaded`, `bad-setting`, ...
@@ -423,6 +459,10 @@ impl Tally {
         self.dependencies += other.dependencies;
         self.conditions += other.conditions;
         self.diagnostics += other.diagnostics;
+        self.dependency_dirs += other.dependency_dirs;
+        for (k, n) in other.dependency_dir_kinds {
+            *self.dependency_dir_kinds.entry(k).or_default() += n;
+        }
         self.unverified += other.unverified;
         for (k, v) in other.states {
             *self.states.entry(k).or_default() += v;
@@ -472,6 +512,16 @@ fn mutate(unit: &mut Unit, what: &str) {
         // A warning less.
         "diagnostic" => {
             unit.diagnostics.pop();
+        }
+        // A warning about a dependency directory less.
+        "dependency-dir" => {
+            unit.dependency_warnings.pop();
+        }
+        // The unit files the manager carries not known.
+        "builtin" => {
+            if unit.fragment.is_none() && settings::builtin_unit_lookup(&unit.name).is_some() {
+                unit.load_state = settings::LoadState::NotFound;
+            }
         }
         // A unit that is refused taken for a good one.
         "state" => unit.load_state = settings::LoadState::Loaded,
@@ -696,7 +746,7 @@ fn compare(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>], mutati
                 }
                 covered.insert(e.line, c != Some(false));
             }
-            for (f, line) in complaints.iter().filter(|(f, _)| f == file) {
+            for (f, line) in complaints.lines.iter().filter(|(f, _)| f == file) {
                 if covered.get(line).copied().unwrap_or(true) {
                     t.insert((f.clone(), *line));
                 }
@@ -715,6 +765,23 @@ fn compare(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>], mutati
                 "diagnostics (only on one side)",
                 &t.difference(&o).collect::<Vec<_>>(),
                 &(o.difference(&t).collect::<Vec<_>>(), messages),
+            );
+        }
+
+        // Warnings about the unit's dependency directories.
+        let prefix = format!("{}: ", lossy(name));
+        let t: BTreeSet<String> = complaints.dependency_dirs.iter().filter(|l| l.starts_with(&prefix)).cloned().collect();
+        let o: BTreeSet<String> = ours.dependency_warnings.iter().map(|w| format!("{prefix}{}", w.message())).collect();
+        tally.dependency_dirs += t.len();
+        for w in &ours.dependency_warnings {
+            let kind = format!("{:?}", w.problem);
+            *tally.dependency_dir_kinds.entry(kind.split('(').next().unwrap_or_default().to_owned()).or_default() += 1;
+        }
+        if t != o {
+            fail(
+                "dependency directory warnings (only on one side)",
+                &t.difference(&o).collect::<Vec<_>>(),
+                &o.difference(&t).collect::<Vec<_>>(),
             );
         }
     }
@@ -784,6 +851,12 @@ const URLS: &[&str] = &[
     "man:foo(1) http://x/ bad", "", "%n", "man:%p(8)", "http://caf\u{e9}/", "'https://x/y z'",
 ];
 
+/// The syslog facilities by name.
+const FACILITIES: &[&str] = &[
+    "kern", "user", "mail", "daemon", "auth", "syslog", "lpr", "news", "uucp", "cron", "authpriv", "ftp", "local0", "local1", "local2",
+    "local3", "local4", "local5", "local6", "local7",
+];
+
 fn pick<'a>(rng: &mut Rng, pool: &[&'a str]) -> &'a str {
     pool[rng.below(pool.len())]
 }
@@ -833,12 +906,10 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
               "-1", "x", "4294967296", "1.5"],
         )
         .to_owned(),
-        "config_parse_log_facility" => pick(
-            rng,
-            &["kern", "user", "mail", "daemon", "auth", "syslog", "lpr", "news", "uucp", "cron", "authpriv", "ftp", "local0", "local3", "local7",
-              "0", "12", "15", "23", "24", "127", "128", "-1", "local8", "DAEMON", "0x10", "x"],
-        )
-        .to_owned(),
+        "config_parse_log_facility" => match rng.below(3) {
+            0 => pick(rng, &["0", "12", "15", "23", "24", "127", "128", "-1", "local8", "DAEMON", "0x10", "x"]).to_owned(),
+            _ => pick(rng, FACILITIES).to_owned(),
+        },
         "config_parse_cg_cpu_weight" | "config_parse_cg_weight" => {
             pick(rng, &["1", "100", "10000", "10001", "0", "idle", "IDLE", "-1", "50%", "0x64", "+7", " 9", "x", "1.5", "18446744073709551616", "010"]).to_owned()
         }
@@ -1278,6 +1349,51 @@ fn gen_file(rng: &mut Rng, service: bool, dropin: bool) -> String {
 }
 
 /// Fills `world` with unit files and returns the units to load.
+/// One entry of a `.wants`, `.requires` or `.upholds` directory of the unit
+/// `name` with the unit file `file`: mostly what `systemctl enable` makes,
+/// and everything else `process_deps()` tells apart.
+fn gen_dependency_entry(rng: &mut Rng, world: &World, file: &str, name: &str) {
+    let suffix = pick(rng, &["wants", "wants", "requires", "upholds"]);
+    let owner = match rng.below(8) {
+        // The template's directory, for all instances.
+        0 | 1 => file.to_owned(),
+        // "p-.service.wants" for "p-q.service", and the directory of the type.
+        2 => match name.split_once('-') {
+            Some((prefix, _)) if !name.contains('@') => format!("{prefix}-.service"),
+            _ => name.to_owned(),
+        },
+        3 if rng.below(4) == 0 => name.rsplit_once('.').unwrap().1.to_owned(),
+        _ => name.to_owned(),
+    };
+    let dir = format!("{owner}.{suffix}");
+    let units = world.units.to_str().unwrap().to_owned();
+    let entry = pick(
+        rng,
+        &["a.service", "a.service", "b.target", "foo@.service", "foo@x.service", "gone.service", "other.service", "bad name", "noext", ".hidden.service", "c.service~", "g0.service"],
+    );
+    let rel = format!("{dir}/{entry}");
+    if std::fs::symlink_metadata(world.units.join(&rel)).is_ok() {
+        return;
+    }
+    match rng.below(20) {
+        // Masks.
+        0 => world.symlink(&rel, "/dev/null"),
+        1 => world.write(&rel, b""),
+        // Not symlinks.
+        2 => world.write(&rel, b"[Unit]\nDescription=not a link\n"),
+        3 => std::fs::create_dir_all(world.units.join(&rel)).unwrap(),
+        // Links that lead nowhere, to themselves, or to no file name.
+        4 => world.symlink(&rel, "../gone.service"),
+        5 => world.symlink(&rel, entry),
+        6 => world.symlink(&rel, pick(rng, &["/", "..", ".", "../", "/..", "a/.."])),
+        // Another name than the link's.
+        7 | 8 => world.symlink(&rel, pick(rng, &["../a.service", "../b.target", "../foo@.service", "../foo@y.service", "/dev/zero"])),
+        // What enabling a unit leaves, relative or absolute.
+        9..=14 => world.symlink(&rel, &format!("../{}", entry.replace("@x.", "@."))),
+        _ => world.symlink(&rel, &format!("{units}/{}", entry.replace("@x.", "@."))),
+    }
+}
+
 fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
     let mut names = Vec::new();
     for n in 0..units {
@@ -1297,6 +1413,9 @@ fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
             let dir = if rng.below(4) == 0 { format!("{file}.d") } else { format!("{name}.d") };
             world.write(&format!("{dir}/{}0-x.conf", 5 - d), gen_file(rng, service, true).as_bytes());
         }
+        for _ in 0..rng.below(4).saturating_sub(1) {
+            gen_dependency_entry(rng, world, &file, &name);
+        }
         names.push(name.into_bytes());
     }
     // The units the generated dependencies name, so that some exist.
@@ -1314,6 +1433,19 @@ fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
     // was checked once with an oracle built to log (the debug message
     // "Dropping dependency ... that likely leads to infinite recursion").
     world.write("nf.slice.d/50-x.conf", b"[Unit]\nWants=nf@%n-y.slice nf@z.slice\nAfter=nf@pre-%N.slice nf@%i.slice\n");
+    // Units the system manager carries a copy of (builtin_units): as they
+    // are, with a drop-in and a dependency directory, and with a file or a
+    // mask on disk, which comes first.
+    world.write("sysinit.target.d/50-x.conf", gen_file(rng, false, true).as_bytes());
+    world.symlink("sysinit.target.wants/a.service", "../a.service");
+    match rng.below(4) {
+        0 => world.write("halt.target", gen_file(rng, false, false).as_bytes()),
+        1 => world.symlink("halt.target", "/dev/null"),
+        _ => {}
+    }
+    for n in ["sysinit.target", "halt.target", "systemd-halt.service", "umount.target", "basic.target"] {
+        names.push(n.as_bytes().to_vec());
+    }
     names.push(b"nf.slice".to_vec());
     names.push(b"a.service".to_vec());
     names.push(b"foo@bar.service".to_vec());
@@ -1324,15 +1456,29 @@ fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
     names
 }
 
+/// A service for each word that chance does not bring up often enough for
+/// every one of them to be compared in a run.
+fn word_services(world: &World) -> Vec<Vec<u8>> {
+    FACILITIES
+        .iter()
+        .map(|word| {
+            let name = format!("facility-{word}.service");
+            world.write(&name, format!("[Service]\nExecStart=/bin/true\nSyslogFacility={word}\n").as_bytes());
+            name.into_bytes()
+        })
+        .collect()
+}
+
 fn summary(what: &str, tally: &Tally) {
     if let Some(path) = std::env::var_os("SD_SETTINGS_FAILURES") {
         std::fs::write(path, tally.failures.join("\n")).unwrap();
     }
     eprintln!(
-        "{what}: {} units, {} properties, {} dependencies, {} conditions, {} complaints of systemd-analyze verify ({} units with a colon in their name not verified)",
-        tally.units, tally.properties, tally.dependencies, tally.conditions, tally.diagnostics, tally.unverified
+        "{what}: {} units, {} properties, {} dependencies, {} conditions, {} complaints of systemd-analyze verify, {} warnings about dependency directories ({} units with a colon in their name not verified)",
+        tally.units, tally.properties, tally.dependencies, tally.conditions, tally.diagnostics, tally.dependency_dirs, tally.unverified
     );
     eprintln!("{what}: upstream load states: {:?}", tally.states);
+    eprintln!("{what}: warnings about dependency directories by kind: {:?}", tally.dependency_dir_kinds);
     let mut keys: Vec<(&String, &usize)> = tally.keys.iter().collect();
     keys.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
     eprintln!(
@@ -1357,7 +1503,10 @@ fn matches_upstream_on_generated_units() {
     common::parallel(&worlds, |&w| {
         let mut rng = Rng(seed ^ (w as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let world = World::new(&scratch.dir.join(format!("w{w}")));
-        let names = gen_world(&mut rng, &world, PER_WORLD);
+        let mut names = gen_world(&mut rng, &world, PER_WORLD);
+        if w == 0 {
+            names.extend(word_services(&world));
+        }
         let mut tally = compare(&tools, &world, Scope::System, &names, None);
         tally.add(compare(&tools, &world, Scope::User, &names, None));
         total.lock().unwrap().add(tally);
@@ -1370,7 +1519,7 @@ fn matches_upstream_on_generated_units() {
     report("cases", total.units, &total.failures, "systemd 263");
 }
 
-const MUTATIONS: &[&str] = &["usec", "bool", "dep", "exec", "condition", "diagnostic", "state", "environment"];
+const MUTATIONS: &[&str] = &["usec", "bool", "dep", "exec", "condition", "diagnostic", "dependency-dir", "builtin", "state", "environment"];
 
 #[test]
 fn planted_bugs_are_noticed() {
@@ -1433,13 +1582,15 @@ fn corpus_place(path: &str) -> Option<(bool, &'static str, String)> {
 }
 
 /// The unit to load for a file at `rel`: the unit file's own name, or the
-/// unit of the `.d` directory of a drop-in. A template becomes an instance.
+/// unit of the `.d` directory of a drop-in or of the dependency directory
+/// of a link. A template becomes an instance.
 fn corpus_unit(rel: &str) -> Option<String> {
     let mut parts = rel.split('/');
     let (first, second, third) = (parts.next()?, parts.next(), parts.next());
     let mut name = match (second, third) {
         (None, _) => first.to_owned(),
         (Some(file), None) if file.ends_with(".conf") => first.strip_suffix(".d")?.to_owned(),
+        (Some(_), None) => dependency_dir(rel)?.to_owned(),
         _ => return None,
     };
     if let Some(at) = name.find("@.") {
@@ -1449,7 +1600,21 @@ fn corpus_unit(rel: &str) -> Option<String> {
         .then_some(name)
 }
 
-/// The files of one unit: directory, path below it, blob.
+/// The unit whose `.wants`, `.requires` or `.upholds` directory `rel` is
+/// an entry of.
+fn dependency_dir(rel: &str) -> Option<&str> {
+    let (dir, entry) = rel.split_once('/')?;
+    if entry.contains('/') {
+        return None;
+    }
+    [".wants", ".requires", ".upholds"].iter().find_map(|s| dir.strip_suffix(s))
+}
+
+/// What marks a symlink among the blobs of a world, before its target.
+const LINK: &str = "link:";
+
+/// The files of one unit: directory, path below it, and the blob, the
+/// target of a link after `LINK`, or nothing for a mask.
 type UnitFilesOf = Vec<(String, String, Option<String>)>;
 
 /// One world of the corpus: the files of one release of one distribution
@@ -1475,7 +1640,7 @@ fn matches_upstream_on_corpus_units() {
     // the same path with different contents; the later one opens another
     // world.
     let mut worlds: BTreeMap<(String, String, bool, usize), CorpusWorld> = BTreeMap::new();
-    let (mut rows, mut aliases) = (0usize, 0usize);
+    let (mut rows, mut aliases, mut enablement) = (0usize, 0usize, 0usize);
     for line in provenance.lines() {
         let (Some(source), Some(release), Some(path), Some(kind)) =
             (json_field(line, "source"), json_field(line, "release"), json_field(line, "path"), json_field(line, "type"))
@@ -1487,10 +1652,16 @@ fn matches_upstream_on_corpus_units() {
         };
         let content = match kind {
             "file" => Some(json_field(line, "sha256").unwrap().to_owned()),
-            // A mask. The other symlinks are aliases and enablement
-            // (foo.target.wants/), which is the state of an installation
-            // rather than what a unit file says.
+            // A mask.
             "symlink" if json_field(line, "target") == Some("/dev/null") && !rel.contains('/') => None,
+            // Enablement that a package ships (foo.target.wants/): the
+            // link as it is, wherever it leads in this layout.
+            "symlink" if dependency_dir(&rel).is_some() => {
+                enablement += 1;
+                Some(format!("{LINK}{}", json_field(line, "target").unwrap()))
+            }
+            // The other symlinks are aliases, which is the state of an
+            // installation rather than what a unit file says.
             _ => {
                 aliases += 1;
                 continue;
@@ -1530,6 +1701,7 @@ fn matches_upstream_on_corpus_units() {
             let target = world.units.join(tier).join(rel);
             std::fs::create_dir_all(target.parent().unwrap()).unwrap();
             match content {
+                Some(link) if link.starts_with(LINK) => std::os::unix::fs::symlink(&link[LINK.len()..], &target).unwrap(),
                 Some(sha) => {
                     std::fs::copy(corpus.join("blobs").join(sha), &target).unwrap();
                 }
@@ -1557,7 +1729,7 @@ fn matches_upstream_on_corpus_units() {
     }
     let units: usize = jobs.iter().map(|j| j.names.len()).sum();
     eprintln!(
-        "corpus: {rows} unit files, drop-ins and masks in {} worlds ({aliases} alias and enablement symlinks left out); {units} distinct units, {duplicates} repeats left out",
+        "corpus: {rows} unit files, drop-ins, masks and {enablement} enablement symlinks in {} worlds ({aliases} alias symlinks left out); {units} distinct units, {duplicates} repeats left out",
         worlds.len()
     );
 

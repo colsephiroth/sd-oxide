@@ -5,7 +5,9 @@
 //! `src/shared/conf-parser.c` for `[Unit]`, `[Install]` and `[Service]`,
 //! of the loading around them (`unit_load_fragment()`,
 //! `unit_load_dropin()` in `src/core/load-dropin.c`, `unit_load()` in
-//! `src/core/unit.c`) and of what a service adds to itself once it is
+//! `src/core/unit.c`, with the `.wants`, `.requires` and `.upholds`
+//! directories and the unit files the system manager carries for when
+//! none is on disk, `builtin_units.rs`) and of what a service adds to itself once it is
 //! loaded (`service_add_extras()`, `service_verify()` in
 //! `src/core/service.c`).
 //!
@@ -57,12 +59,13 @@
 use crate::command::{self, ExecEnd};
 use crate::context::{self, ExecQuota, Refused};
 use crate::cpu_set::{self, CpuSet, ParsedCpuSet, Problem};
+use crate::env::{self, ARG_MAX};
 use crate::facts::{self, FactsError, Getenv, UnitInput};
 use crate::lexer::{lex, Sections};
-use crate::lookup::{ResolvedUnit, UnitFiles};
+use crate::lookup::{self, DependencyEntry, ResolvedUnit, UnitFiles};
 use crate::name;
 use crate::parse::{self, AtoFlags, EINVAL, ERANGE, USEC_INFINITY, USEC_PER_MSEC, USEC_PER_SEC};
-use crate::path;
+use crate::path::{self, PathProblem};
 use crate::percent;
 use crate::resolve::{self, Scope};
 use crate::settings_table::{Item, ITEMS};
@@ -71,11 +74,10 @@ use crate::unit::sections_for_unit_type;
 use crate::words::{extract_first_word, ExtractError, ExtractFlags};
 use sd_verified::hex::hexmem;
 use std::collections::BTreeMap;
-use std::os::unix::ffi::OsStrExt;
+use std::ffi::OsStr;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-/// `sysconf(_SC_ARG_MAX)` with the usual 8M stack limit.
-const ARG_MAX: usize = 2 * 1024 * 1024;
 /// `SD_BUS_MAXIMUM_NAME_LENGTH`
 const BUS_NAME_MAX: usize = 255;
 const ENOEXEC: i32 = 8;
@@ -204,6 +206,61 @@ pub struct Unit {
     pub environment_files: Vec<(Vec<u8>, bool)>,
     pub install: Install,
     pub diagnostics: Vec<Diagnostic>,
+    /// What upstream warns about in the unit's `.wants`, `.requires` and
+    /// `.upholds` directories: nothing where the unit file's
+    /// `LogLevelMax=` keeps warnings out of the log.
+    pub dependency_warnings: Vec<DependencyWarning>,
+}
+
+/// A warning about an entry of a `.wants`, `.requires` or `.upholds`
+/// directory. All but `DifferentName` mean the entry adds no dependency.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyWarning {
+    /// `Wants`, `Requires` or `Upholds`.
+    pub kind: &'static str,
+    pub path: PathBuf,
+    pub problem: DependencyProblem,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DependencyProblem {
+    /// "dropin ... unreadable, ignoring"
+    Unreadable,
+    /// "is not a symlink, ignoring"
+    NotSymlink,
+    /// "is not a valid unit name, ignoring"
+    InvalidName,
+    /// "readlink(...) failed, ignoring"
+    Readlink,
+    /// "Failed to extract file name for dropin target ..., ignoring", with
+    /// the target.
+    TargetName(Vec<u8>),
+    /// "target ... has different name", with the target: the dependency is
+    /// added all the same.
+    DifferentName(Vec<u8>),
+    /// "Cannot add ... dependency on ..., ignoring", with the name.
+    CannotAdd(Vec<u8>),
+}
+
+impl DependencyWarning {
+    /// The warning as `process_deps()` words it, after the unit's name and
+    /// without the error text that follows "ignoring" in some of them.
+    pub fn message(&self) -> String {
+        let kind = self.kind;
+        let path = self.path.display();
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        match &self.problem {
+            DependencyProblem::Unreadable => format!("{kind} dropin {path} unreadable, ignoring"),
+            DependencyProblem::NotSymlink => format!("{kind} dependency dropin {path} is not a symlink, ignoring."),
+            DependencyProblem::InvalidName => format!("{kind} dependency dropin {path} is not a valid unit name, ignoring."),
+            DependencyProblem::Readlink => format!("readlink(\"{path}\") failed, ignoring"),
+            DependencyProblem::TargetName(t) => format!("Failed to extract file name for dropin target {}, ignoring", text(t)),
+            DependencyProblem::DifferentName(t) => {
+                format!("{kind} dependency dropin {path} target {} has different name", text(t))
+            }
+            DependencyProblem::CannotAdd(n) => format!("Cannot add {kind} dependency on {}, ignoring", text(n)),
+        }
+    }
 }
 
 /// Why nothing could be loaded.
@@ -682,27 +739,6 @@ fn documentation_url_is_valid(url: &[u8]) -> bool {
     matches!(rest, Some(r) if !r.is_empty() && ascii_is_valid(r))
 }
 
-/// `env_assignment_is_valid()`
-// port: src/basic/env-util.c env_assignment_is_valid tested=settings_differential
-// port: src/basic/env-util.c env_value_is_valid tested=settings_differential
-fn env_assignment_is_valid(e: &[u8]) -> bool {
-    let Some(eq) = e.iter().position(|&c| c == b'=') else {
-        return false;
-    };
-    let (name, value) = (e.get(..eq).unwrap_or_default(), e.get(eq + 1..).unwrap_or_default());
-    env_name_is_valid(name) && sd_verified::utf8::utf8_valid(value) && e.len() < ARG_MAX
-}
-
-/// `env_name_is_valid()`
-// port: src/basic/env-util.c env_name_is_valid tested=settings_differential
-// port: src/basic/env-util.c env_name_is_valid_n tested=settings_differential
-fn env_name_is_valid(name: &[u8]) -> bool {
-    !name.is_empty()
-        && !name.first().is_some_and(u8::is_ascii_digit)
-        && name.len() <= ARG_MAX - 2
-        && name.iter().all(|&c| c.is_ascii_alphanumeric() || c == b'_')
-}
-
 /// `parse_uid()`: decimal, no sign, no leading zero or white space, and
 /// neither of the two IDs that mean "none".
 // port: src/basic/user-util.c parse_uid tested=settings_differential
@@ -1085,31 +1121,26 @@ impl Loader<'_> {
 
     /// The same, with `PATH_CHECK_RELATIVE` in place of
     /// `PATH_CHECK_ABSOLUTE` if `relative`.
-    // port: src/shared/parse-helpers.c path_simplify_and_warn partial
     fn simplify_path_as(&mut self, p: &[u8], key: &str, fatal: bool, non_api_vfs: bool, relative: bool) -> Option<Vec<u8>> {
-        let severity = if fatal { Severity::Error } else { Severity::Warning };
-        let complaint = if !sd_verified::utf8::utf8_valid(p) {
-            // log_syntax_invalid_utf8() is always an error.
-            self.log(Severity::Error, format!("{key}= path is not valid UTF-8"));
-            return None;
-        } else if !relative && p.first() != Some(&b'/') {
-            "is not absolute"
-        } else if relative && p.first() == Some(&b'/') {
-            "is not relative"
-        } else {
-            let s = path::simplify(p);
-            if !path::is_valid(&s) {
-                "has invalid length"
-            } else if !path::is_normalized(&s) {
-                "is not normalized"
-            } else if non_api_vfs && below_api_vfs(&s) {
-                "is below API VFS"
-            } else {
-                return Some(s);
+        match path::check_setting(p, non_api_vfs, relative) {
+            Ok(s) => Some(s),
+            Err(problem) => {
+                self.refused_path(p, key, fatal, problem);
+                None
             }
-        };
-        self.log(severity, format!("{key}= path {complaint}: {}", String::from_utf8_lossy(p)));
-        None
+        }
+    }
+
+    /// The log message of `path_simplify_and_warn()`.
+    fn refused_path(&mut self, p: &[u8], key: &str, fatal: bool, problem: PathProblem) {
+        let what = problem.describe();
+        if problem == PathProblem::InvalidUtf8 {
+            // log_syntax_invalid_utf8() is always an error.
+            self.log(Severity::Error, format!("{key}= path {what}"));
+        } else {
+            let severity = if fatal { Severity::Error } else { Severity::Warning };
+            self.log(severity, format!("{key}= path {what}: {}", String::from_utf8_lossy(p)));
+        }
     }
 
     /// The next word of `p`, or `None` at the end or after logging that
@@ -1183,6 +1214,63 @@ impl Loader<'_> {
             self.warn("Invalid URL, ignoring".to_owned());
         }
         self.set("Documentation", Value::Strv(list))
+    }
+
+    /// `process_deps()`: a dependency of `kind` on the unit each symlink in
+    /// `paths` is named after. Where the symlink points only matters for a
+    /// warning, and for a target that has no file name.
+    // port: src/core/load-dropin.c process_deps tested=settings_differential
+    fn process_deps(&mut self, kind: &'static str, paths: &[PathBuf]) {
+        let is_instance = resolve::parse(&self.unit.name).is_some_and(|p| p.is_instance());
+        // What the manager logs about a unit is held to the unit's own
+        // LogLevelMax= (unit_get_log_level_max()), and these are warnings,
+        // level 4. The unit file has been read by now, the drop-ins not.
+        let logged = !matches!(self.unit.values.get("LogLevelMax"), Some(Value::I32(0..=3)));
+        for p in paths {
+            let warn = |unit: &mut Unit, problem| {
+                if logged {
+                    unit.dependency_warnings.push(DependencyWarning { kind, path: p.clone(), problem });
+                }
+            };
+            let (entry_type, entry) = match lookup::classify_dependency_entry(p.as_os_str().as_bytes()) {
+                Ok(r) => r,
+                Err(_) => {
+                    warn(&mut self.unit, DependencyProblem::Unreadable);
+                    continue;
+                }
+            };
+            match entry_type {
+                // Logged at debug level only.
+                DependencyEntry::Mask => continue,
+                DependencyEntry::NotSymlink => {
+                    warn(&mut self.unit, DependencyProblem::NotSymlink);
+                    continue;
+                }
+                DependencyEntry::InvalidName => {
+                    warn(&mut self.unit, DependencyProblem::InvalidName);
+                    continue;
+                }
+                DependencyEntry::Symlink => {}
+            }
+            let Ok(target) = std::fs::read_link(p) else {
+                warn(&mut self.unit, DependencyProblem::Readlink);
+                continue;
+            };
+            let target = target.into_os_string().into_vec();
+            let Ok((start, len)) = path::extract_filename(&target) else {
+                warn(&mut self.unit, DependencyProblem::TargetName(target));
+                continue;
+            };
+            let target_file = target.get(start..start + len).unwrap_or_default();
+            // Not an error, "especially because we didn't check this for a
+            // long time".
+            if !resolve::symlink_name_compatible(&entry, target_file, is_instance) {
+                warn(&mut self.unit, DependencyProblem::DifferentName(target.clone()));
+            }
+            if self.add_dependency(&[kind], &entry).is_err() {
+                warn(&mut self.unit, DependencyProblem::CannotAdd(entry));
+            }
+        }
     }
 
     /// `unit_add_dependency_by_name()` with `UNIT_DEPENDENCY_FILE`, as far
@@ -1490,7 +1578,7 @@ impl Loader<'_> {
                     continue;
                 }
             };
-            if !env_assignment_is_valid(&resolved) {
+            if !env::assignment_is_valid(&resolved) {
                 self.warn("Invalid environment assignment, ignoring".to_owned());
                 continue;
             }
@@ -1505,41 +1593,34 @@ impl Loader<'_> {
         self.set("Environment", Value::Strv(env))
     }
 
-    /// `config_parse_pass_environ()` and, with `assignments`,
-    /// `config_parse_unset_environ()`: a list of variable names (or
-    /// assignments too), added to what is there without duplicates.
-    // port: src/core/load-fragment.c config_parse_pass_environ tested=settings_differential
-    // port: src/core/load-fragment.c config_parse_unset_environ tested=settings_differential
+    /// The list of strings `key` has now, to be set again.
+    fn take_strv(&mut self, key: &str) -> Vec<Vec<u8>> {
+        match self.unit.values.remove(key) {
+            Some(Value::Strv(l)) => l,
+            _ => Vec::new(),
+        }
+    }
+
+    /// `PassEnvironment=` and, with `assignments`, `UnsetEnvironment=`: see
+    /// [`env::names_parse`].
     fn environment_names(&mut self, key: &'static str, assignments: bool, value: &[u8]) -> Flow {
         if value.is_empty() {
             return self.set(key, Value::Strv(Vec::new()));
         }
-        let mut list = match self.unit.values.remove(key) {
-            Some(Value::Strv(l)) => l,
-            _ => Vec::new(),
-        };
-        let flags = if assignments { ExtractFlags::CUNESCAPE | ExtractFlags::UNQUOTE } else { ExtractFlags::UNQUOTE };
-        let mut p = Some(value);
-        // What came before a word that cannot be extracted is kept.
-        while let Some(word) = self.word(&mut p, flags, value) {
-            // unit_env_printf()
-            let resolved = match self.printf(&word, ARG_MAX, Table::UnitFull) {
-                Ok(r) => r,
-                Err(e) => {
-                    self.unresolved(&word, e);
-                    continue;
+        let before = self.take_strv(key);
+        let names = env::names_parse(before, value, assignments, self.scope, &self.facts);
+        for c in names.complaints {
+            match c {
+                env::Complaint::Unreadable => {
+                    self.warn(format!("Trailing garbage in {key}, ignoring: {}", String::from_utf8_lossy(value)))
+                }
+                env::Complaint::Unresolved { word, error } => self.unresolved(&word, error),
+                env::Complaint::Invalid(k) => {
+                    self.warn(format!("Invalid environment name for {key}, ignoring: {}", String::from_utf8_lossy(&k)))
                 }
             };
-            if !env_name_is_valid(&resolved) && !(assignments && env_assignment_is_valid(&resolved)) {
-                self.warn(format!("Invalid environment name for {key}, ignoring: {}", String::from_utf8_lossy(&resolved)));
-                continue;
-            }
-            // strv_extend_strv_consume() with filter_duplicates
-            if !list.contains(&resolved) {
-                list.push(resolved);
-            }
         }
-        self.set(key, Value::Strv(list))
+        self.set(key, Value::Strv(names.list))
     }
 
     /// `config_parse_unit_cpu_set()` and, under it, the unit file half of
@@ -1609,40 +1690,24 @@ impl Loader<'_> {
         self.cpu_set("NUMAMask", value).0
     }
 
-    /// `config_parse_colon_separated_paths()`: `ExecSearchPath=`. The
-    /// first entry that will not do ends the line; the ones before it stay.
-    // port: src/core/load-fragment.c config_parse_colon_separated_paths tested=settings_differential
+    /// `ExecSearchPath=`: see [`env::search_path_parse`].
     fn colon_separated_paths(&mut self, key: &'static str, value: &[u8]) -> Flow {
         if value.is_empty() {
             return self.set(key, Value::Strv(Vec::new()));
         }
-        let mut list = match self.unit.values.remove(key) {
-            Some(Value::Strv(l)) => l,
-            _ => Vec::new(),
-        };
-        let mut p = Some(value);
-        loop {
-            let word = match extract_first_word(&mut p, Some(b":"), ExtractFlags::DONT_COALESCE_SEPARATORS) {
-                Ok(Some(w)) => w,
-                Ok(None) => break,
-                Err(_) => {
-                    self.warn(format!("Failed to extract first word, ignoring: {}", String::from_utf8_lossy(value)));
-                    break;
-                }
-            };
-            let k = match self.path(&word) {
-                Ok(k) => k,
-                Err(e) => {
-                    self.unresolved(&word, e);
-                    break;
-                }
-            };
-            match self.simplify_path(&k, key, false, false) {
-                Some(path) => list.push(path),
-                None => break,
+        let before = self.take_strv(key);
+        let paths = env::search_path_parse(before, value, self.scope, &self.facts);
+        match paths.stop {
+            None => {}
+            Some(env::Stop::Unreadable) => {
+                self.warn(format!("Failed to extract first word, ignoring: {}", String::from_utf8_lossy(value)));
             }
+            Some(env::Stop::Unresolved { word, error }) => {
+                self.unresolved(&word, error);
+            }
+            Some(env::Stop::Refused { path, problem }) => self.refused_path(&path, key, false, problem),
         }
-        self.set(key, Value::Strv(list))
+        self.set(key, Value::Strv(paths.list))
     }
 
     /// `config_parse_log_namespace()`
@@ -2911,7 +2976,12 @@ impl Loader<'_> {
     /// `config_parse()` for one file. Returns the `errno` it fails with.
     fn read_file(&mut self, file: &Path, sections: &[&str]) -> Result<(), i32> {
         let data = std::fs::read(file).map_err(|e| e.raw_os_error().unwrap_or(EINVAL))?;
-        let lexed = lex(&data, Sections::Known(sections));
+        self.read_data(file, &data, sections)
+    }
+
+    /// `config_parse()` for the contents of `file`.
+    fn read_data(&mut self, file: &Path, data: &[u8], sections: &[&str]) -> Result<(), i32> {
+        let lexed = lex(data, Sections::Known(sections));
         self.file = file.to_path_buf();
         // The lexer's diagnostics come in line order; an assignment is
         // applied before a later line is looked at, so a parser that
@@ -3161,7 +3231,7 @@ impl Loader<'_> {
         let working_directory = working_directory.strip_prefix(b"!").unwrap_or(working_directory);
         let refused = (self.scope != Scope::System && dynamic)
             || (dynamic && home)
-            || (below_api_vfs(working_directory) && self.needs_mount_namespace())
+            || (path::below_api_vfs(working_directory) && self.needs_mount_namespace())
             || (!self.unit.name.ends_with(b".service") && private_pids)
             || ((has(self, "User") || dynamic || has(self, "Group") || pam) && private_users == "managed")
             || (has(self, "UserNamespacePath") && private_users != "no")
@@ -3451,15 +3521,17 @@ fn contains_instance_specifier_superset(s: &[u8]) -> bool {
     false
 }
 
-/// `path_below_api_vfs()`
-// port: src/basic/mountpoint-util.c path_below_api_vfs tested=settings_differential
-fn below_api_vfs(p: &[u8]) -> bool {
-    [&b"/dev"[..], b"/proc", b"/sys"].iter().any(|d| path::startswith(p, d).is_some())
+/// The contents of the unit file the manager itself carries for `name`.
+// port: src/core/load-fragment.c builtin_unit_lookup tested=settings_differential
+pub fn builtin_unit_lookup(name: &[u8]) -> Option<&'static str> {
+    crate::builtin_units::UNITS.iter().find(|(n, _)| n.as_bytes() == name).map(|(_, data)| *data)
 }
 
 /// `manager_load_unit()` for a unit that is not loaded yet: the unit
 /// `name` as the manager of `scope` reads it from `files`.
 // port: src/core/manager.c manager_load_unit partial
+// port: src/core/load-fragment.c unit_load_fragment partial
+// port: src/core/load-dropin.c unit_load_dropin tested=settings_differential
 pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Result<Unit, LoadError> {
     let parts = resolve::parse(name).ok_or(LoadError::InvalidName)?;
     if parts.is_template() || (parts.is_instance() && !resolve::may_template(parts.ty)) {
@@ -3474,6 +3546,9 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
         masked: false,
         names: Vec::new(),
         dropins: Vec::new(),
+        wants: Vec::new(),
+        requires: Vec::new(),
+        upholds: Vec::new(),
     });
     let fragment_bytes = found.fragment.as_ref().map(|f| f.as_os_str().as_bytes().to_vec());
     let input = UnitInput { fragment_path: fragment_bytes.as_deref(), ..UnitInput::named(name) };
@@ -3495,6 +3570,7 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
             environment_files: Vec::new(),
             install: Install::default(),
             diagnostics: Vec::new(),
+            dependency_warnings: Vec::new(),
         },
         scope,
         facts,
@@ -3533,6 +3609,18 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
                 return Ok(l.unit);
             }
         }
+        // The system manager carries copies of a few essential unit files
+        // and falls back on them. Anything on disk comes first, a mask
+        // included. The unit has no fragment path then, and what the file
+        // gets wrong is reported under the unit's name.
+        None if scope == Scope::System && builtin_unit_lookup(name).is_some() => {
+            let data = builtin_unit_lookup(name).unwrap_or_default();
+            if let Err(errno) = l.read_data(Path::new(OsStr::from_bytes(name)), data.as_bytes(), sections) {
+                l.unit.load_state = if errno == ENOEXEC { LoadState::BadSetting } else { LoadState::Error };
+                l.unit.load_error = errno;
+                return Ok(l.unit);
+            }
+        }
         // Most types need a unit file; the others make do with drop-ins,
         // or with nothing at all.
         None if !matches!(suffix, "device" | "slice" | "scope") => {
@@ -3542,6 +3630,10 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
         }
         None => {}
     }
+    // unit_load_dropin(): the dependency directories first.
+    l.process_deps("Wants", &found.wants);
+    l.process_deps("Requires", &found.requires);
+    l.process_deps("Upholds", &found.upholds);
     for dropin in &found.dropins {
         // What goes wrong in a drop-in stays in the drop-in.
         let _ = l.read_file(dropin, sections);

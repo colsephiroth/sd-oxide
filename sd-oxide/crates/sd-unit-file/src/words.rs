@@ -458,6 +458,22 @@ pub open spec fn split_spec(s: Seq<u8>, seps: Seq<u8>, o: Opts) -> Result<Seq<Se
     }
 }
 
+/// The words of `s` up to its end or up to the first one that cannot be
+/// read: what a caller has got that keeps the words before an error.
+pub open spec fn words_spec(s: Seq<u8>, seps: Seq<u8>, o: Opts) -> Seq<Seq<u8>>
+    decreases s.len(),
+{
+    match extract_spec(s, seps, o) {
+        Step::Done { word: Some(w), next: Some(j) } => if 0 < j <= s.len() {
+            seq![w] + words_spec(s.skip(j), seps, o)
+        } else {
+            seq![w]
+        },
+        Step::Done { word: Some(w), next: None } => seq![w],
+        _ => Seq::empty(),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Theorems about the specification.
 // ---------------------------------------------------------------------------
@@ -1145,6 +1161,14 @@ pub open spec fn rest_spec(s: Seq<u8>, p: Option<int>, seps: Seq<u8>, o: Opts) -
     }
 }
 
+/// The words `words_spec()` gives from the cursor `p` of `s` on.
+pub open spec fn rest_words(s: Seq<u8>, p: Option<int>, seps: Seq<u8>, o: Opts) -> Seq<Seq<u8>> {
+    match p {
+        Some(i) => words_spec(s.skip(i), seps, o),
+        None => Seq::empty(),
+    }
+}
+
 pub open spec fn cursor(p: Option<usize>) -> Option<int> {
     match p {
         Some(i) => Some(i as int),
@@ -1199,6 +1223,10 @@ pub fn extract_at(s: &[u8], at: usize, seps: &[u8], o: &Opts) -> (r: Result<Opti
             Ok(None) => Ok(Seq::empty()),
             Ok(Some(w)) => prepend(seq![w.word@], rest_spec(s@, cursor(w.next), seps@, *o)),
         },
+        rest_words(s@, Some(at as int), seps@, *o) == match r {
+            Ok(Some(w)) => seq![w.word@] + rest_words(s@, cursor(w.next), seps@, *o),
+            _ => Seq::empty(),
+        },
 {
     let rest = slice_subrange(s, at, s.len());
     proof {
@@ -1214,6 +1242,7 @@ pub fn extract_at(s: &[u8], at: usize, seps: &[u8], o: &Opts) -> (r: Result<Opti
         Extracted::Done { word: Some(word), next } => {
             proof {
                 lemma_prepend(seq![word@], word@, Ok(Seq::empty()));
+                assert(seq![word@] + Seq::<Seq<u8>>::empty() =~= seq![word@]);
             }
             let next = match next {
                 Some(j) => Some(at + j),

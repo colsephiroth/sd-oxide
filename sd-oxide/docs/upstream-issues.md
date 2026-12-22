@@ -215,24 +215,47 @@ entries at the end.
 - **Status:** confirmed against 263.
   The code named above is unchanged on main `d478e6a6fd` (2026-12-20); not re-run there, no reproducer yet.
 
-## 8. `unit_file_build_name_map()` resolves the search directories outside the root
+## 8. With `--root=`, an absolute symlink in the unit search path is followed on the host
 
 - **Where:** `src/shared/unit-file.c`, `unit_file_build_name_map()`:
-  `chase(*dir, /* root= */ NULL, 0, &resolved_dir, NULL)`; v263.
-- **Input:** a root directory (`--root=`) in which a search directory, or a
-  directory above it, is an absolute symlink, such as
-  `ROOT/etc/systemd/system → /srv/units`.
-- **Upstream:** the search path already has the root in front, and it is
-  followed without a root, so the symlink leads to `/srv/units` on the host
-  and not to `ROOT/srv/units`. Symlinks of unit files are resolved with
-  `lp->root_dir` a few lines below.
-- **Expected:** symlinks stay below the root, as for the unit files.
-- **Status:** suspected. Read in the source; not run, since `systemctl cat`
-  refuses `--root=` and `systemd-analyze unit-files` has no such option.
-  The line is unchanged on main `d478e6a6fd` (2026-12-20). Still suspected: no reproducer was
-  attempted, and the second loop of the function opens the same
-  directories without a root as well, so what `--root=` is meant to promise
-  here needs reading first.
+  `chase(*dir, /* root= */ NULL, 0, &resolved_dir, NULL)` (`:431`) and
+  `opendir(*dir)` (`:448`); the unit file found is then read with
+  `fopen(fragment, "re")` in `src/core/load-fragment.c:6355`. v263.
+- **Input:** a root directory in which a search directory is an absolute
+  symlink, `ROOT/etc/systemd/system → /srv/units`, with a
+  `probe.service` in `ROOT/srv/units` and another in `/srv/units` of the
+  host; then `systemd-analyze --system --root=ROOT verify probe.service`.
+- **Upstream:** the search path already has the root in front and is used
+  as a plain path, so the symlink leads to `/srv/units` on the host and
+  not to `ROOT/srv/units`. `verify` reads the host's `probe.service` and
+  reports its lines under the name `ROOT/etc/systemd/system/probe.service`.
+  With a relative symlink to the same directory of the root it reads the
+  one below the root.
+- **Expected:** symlinks stay below the root. `systemd-analyze(1)` says of
+  `--root=`: "operate on files underneath the specified root path".
+- **Also seen, in the same transcript:** a unit file that is itself an
+  absolute symlink is read on the host by `verify` as well, and is not
+  found if its target exists only below the root. `systemctl --root=ROOT
+  is-enabled` (`src/shared/install.c`) follows that file symlink below the
+  root (`unit_file_load()` chases with `root_dir`) and says `linked`, but
+  for the directory symlink it reads the host's file too: its first open
+  is `xopenat(AT_FDCWD, path, O_RDONLY|O_NOCTTY|O_NOFOLLOW)` (`:2191`),
+  which stops only at a symlink in the last component.
+- **Impact:** an offline check of an image or a build root
+  (`systemd-analyze verify --root=`, `systemctl --root= is-enabled`) uses
+  unit files of the machine it runs on, without a word, when a unit
+  directory of the image is an absolute symlink. The comment above the
+  `chase()` call names such layouts: "distributions such as NixOS where
+  most paths in /etc/ are symlinks to some other location on the
+  filesystem".
+- **Status:** reproduced on v263:
+  [`upstream-repro/08-root-symlink-leaves-root.sh`](../upstream-repro/08-root-symlink-leaves-root.sh),
+  transcript in `results/08-root-symlink-leaves-root.v263.txt`. Not run
+  against main (this was written where no main build was at hand; the
+  `chase()` line was unchanged on main `d478e6a6fd`, 2026-12-20). Not
+  searched for in upstream's tracker. Possibly intended: `--root=` may be
+  meant as a prefix and no more, and what it promises needs settling
+  before this is more than an inconsistency between two tools.
 
 ## 9. `%f` fails for any unit whose name merely looks hashed
 
@@ -1038,7 +1061,7 @@ nothing either way. sd-oxide follows the code in all of them; the
   over seven seeds, 2026-12-22). No reproducer script, `systemctl status`
   not run, not run against main.
 
-## 45. systemd.exec(5) says repeated `SecureBits=` are ORed; the last one replaces the others
+## 46. systemd.exec(5) says repeated `SecureBits=` are ORed; the last one replaces the others
 
 - **Where:** `man/systemd.exec.xml`, `SecureBits=`: "This option may appear
   more than once, in which case the secure bits are ORed. If the empty

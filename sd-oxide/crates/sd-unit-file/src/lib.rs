@@ -8,6 +8,7 @@
 pub mod command;
 pub mod context;
 pub mod cpu_set;
+pub mod env;
 pub mod env_file;
 pub mod escape;
 pub mod facts;
@@ -16,6 +17,7 @@ pub mod lookup;
 pub mod resolve;
 pub mod settings;
 pub mod settings_table;
+pub mod builtin_units;
 pub mod specifier;
 pub mod name;
 pub mod parse;
