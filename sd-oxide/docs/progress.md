@@ -3,6 +3,43 @@
 `tools/progress.py` prints two numbers, and `tools/stats.sh` appends them to
 `stats/history.jsonl` on each run as the rows `converted` and `verified`.
 
+## Keeping the numbers current
+
+The figures and the graph in `README.md` come from `stats/history.jsonl`
+alone, through `tools/readme-status.py`, and only from rows measured on what
+`sd-oxide` holds (`"merged":true`). A branch measures its own work and not
+that of the branches next to it, so its rows would make the graph go up and
+down.
+
+- A pull request adds no rows. Its numbers go in its description.
+- After a merge, or a batch of them, whoever merged runs this on a new
+  branch from `sd-oxide` and opens a pull request with the result:
+
+      git fetch origin sd-oxide
+      sd-oxide/tools/stats.sh --counts
+
+  It takes seconds and brings the graph, the ported share, the symbols and
+  the findings up to date. The README then says that the figures of Verus
+  and of the comparisons are older.
+- Those come from a full run. The gate workflow does one on `sd-oxide` after
+  a merge (only the last of a batch finishes) and shows its figures in the
+  run's summary. Its rows go into the same or a later pull request:
+
+      gh run download RUN_ID -n stats -D /tmp/stats
+      sd-oxide/tools/stats.sh --add /tmp/stats/stats.jsonl
+
+  Without the workflow, `tools/gate.sh` and then `tools/stats.sh`, on a clean
+  checkout of `sd-oxide`, do the same.
+- A pull request that only changes `stats/` and `README.md` starts no new
+  measurement when it is merged.
+
+The graph shows the functions of the service manager that are ported and,
+of those, the ones a differential test compares with 263 (`ported_functions`
+and `tested_functions` below), one dot per measurement. The bar above it is
+the ported share of all functions in scope.
+
+## What is counted
+
     tools/progress.py             # both summaries, by directory
     tools/progress.py --check     # annotations, port map and property list agree with the code
     tools/progress.py --write     # regenerate port-map.tsv

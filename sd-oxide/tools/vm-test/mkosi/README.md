@@ -11,8 +11,11 @@ or about upstream. A test that differs is a finding about sd-oxide until it
 is explained.
 
 **This is a manual step.** It is not in CI, not in any workflow, and no
-runner is set up for it. Somebody runs it by hand when a change touches
-swapped code that a booted system uses.
+runner is set up for it. It is not part of the gate either: the `vm` step of
+`tools/gate.sh` reports `skip` unless `GATE_VM_TESTS` names a program, and
+these scripts are not such a program, they run inside the pod and need
+arguments. Somebody runs them by hand when a change touches swapped code
+that a booted system uses.
 
 ## Before you start
 

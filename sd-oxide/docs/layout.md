@@ -55,7 +55,9 @@ Paths are relative to `sd-oxide/`.
   `libsystemd.so.0`: sd-daemon, sd-id128 and the first four functions
   of sd-bus, under upstream's names, prototypes and symbol versions.
   `daemon.rs` has the decisions, in `verus!`; `sd_daemon.rs`,
-  `sd_id128.rs` and `sd_bus.rs` the exported functions;
+  `sd_id128.rs` and `sd_bus.rs` the exported functions; `bus_message.rs`
+  is the parser and reader of D-Bus messages, in `verus!`, not exported
+  to C yet;
   `cabi.rs` and `sys.rs` are the two modules with `unsafe`, towards the C
   caller and towards the C library; `variadic.c` has the three
   printf-style functions. See [`libsystemd.md`](libsystemd.md).
@@ -96,8 +98,14 @@ Paths are relative to `sd-oxide/`.
   each came from; `tools/corpus/` has the scripts that collected them.
 - `upstream-repro/`: a reproducer script per entry of that list, run
   against v263 and upstream main, with transcripts; see its README.
+- `tools/gate.sh`: runs the whole gate of
+  [`CONTRIBUTING.md`](../CONTRIBUTING.md) and prints one table.
+- `tools/dev/Dockerfile`: an image with every tool the gate needs at
+  pinned versions; see "The development container" in `CONTRIBUTING.md`.
 - `tools/verus.sh`: checks the Verus proofs.
 - `tools/stats.sh`: runs the differential tests, the lexer and the unit name
   comparison over each corpus, and appends the numbers to
   `stats/history.jsonl`, then refreshes the
-  "Status" figures above (`tools/readme-status.py`).
+  "Status" figures and graph of `README.md` (`tools/readme-status.py`,
+  `tools/progress_graph.py`). When to run it is in
+  [`progress.md`](progress.md).

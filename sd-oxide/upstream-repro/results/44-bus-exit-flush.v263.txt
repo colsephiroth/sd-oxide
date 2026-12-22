@@ -1,7 +1,7 @@
-# 35-bus-exit-flush.sh
+# 44-bus-exit-flush.sh
 # build under test: /home/claude/systemd/build-ref
 # systemd-analyze --version: systemd 263 (263-gaba5811)
-# scratch directory: /tmp/claude-1000/-home-claude-talos--claude-worktrees-bridge-cse-01SUD8CxfncDKW7w1EyJMPYo/2ae8fe83-3244-58fb-850b-657896147ef1/scratchpad/mkosi-ad96a/sd-repro.yXzNeU (printed as $S below)
+# scratch directory: /tmp/claude-1000/-home-claude-talos--claude-worktrees-bridge-cse-01SUD8CxfncDKW7w1EyJMPYo/2ae8fe83-3244-58fb-850b-657896147ef1/scratchpad/mkosi-ad96a/sd-repro.4WOP07 (printed as $S below)
 # building harness/bus-exit-flush.c against libsystemd.so.0
 # control: the same with sd_bus_set_close_on_exit(bus, false)
 $ $S/bus-exit-flush no-flush

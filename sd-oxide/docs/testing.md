@@ -1,5 +1,9 @@
 # Testing against upstream
 
+`tools/gate.sh` builds the 263 oracles into `build-gate/` and runs all the
+tests below with them, as part of the gate (see "The gate" in
+[`CONTRIBUTING.md`](../CONTRIBUTING.md)). To run them one by one:
+
     cargo test                                  # uses systemd-escape from $PATH
     SD_ORACLE_ESCAPE=/path/to/systemd-escape cargo test
     SD_ORACLE_SKIP=1 cargo test                 # no systemd on this machine

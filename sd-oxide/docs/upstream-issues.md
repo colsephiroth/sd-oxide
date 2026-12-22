@@ -916,7 +916,96 @@ entries at the end.
 - **Status:** reproduced; still present on main `d478e6a6fd` (2026-12-20).
   Awaits Cole's review.
 
-## 35. An event loop told to exit waits up to 90 s for a bus connection that is still authenticating
+## 30 to 36. sd-bus takes messages, signatures and names that the D-Bus specification calls invalid
+
+Seven places where the message layer of sd-bus
+(`src/libsystemd/sd-bus/bus-message.c`, `bus-signature.c`,
+`bus-internal.c`) is more lenient, and one where it is stricter, than the
+D-Bus Specification (0.43). They are kept as one group because they share
+the evidence and the judgement: each may well be intended ("be liberal in
+what you accept"), none is a memory safety problem, and the man pages say
+nothing either way. sd-oxide follows the code in all of them; the
+`contradicted` rows of `docs/properties/bus_signature.md`,
+`bus_names.md`, `bus_wire.md` and `bus_message.md` name them.
+
+- **30. Protocol version and header padding.** `message_from_header()`
+  takes `IN_SET(h->version, 1, 2)`; the specification has "Major protocol
+  version of the sending application ... is 1". And nothing checks the
+  bytes between the end of the header fields and the body, which "must be
+  zero" like all padding: `message_peek_fields()` checks padding inside
+  the fields only.
+- **31. Booleans.** `sd_bus_message_read_basic()`: `*(int*) ret =
+  !!*(uint32_t*) q`. The specification: "Only 0 and 1 are valid values."
+  A boolean of 2 is read as true.
+- **32. Unknown header fields.** `message_skip_fields()` walks the value
+  of a field it does not know by the signature in the field's variant,
+  which only has to pass `signature_is_valid()`: it may be empty or hold
+  several types, where a variant holds one single complete type. Arrays
+  in such a value are skipped by length without a look at the elements,
+  so their contents are not validated at all (on purpose, see the comment
+  in the function: to bound the CPU time).
+- **33. A body without a signature.** `message_parse_fields()` does not
+  compare the body size with the signature field. A message with a body
+  and no `SIGNATURE` field is taken, with the empty signature; nothing
+  can be read from it. The specification: "If omitted, it is assumed to
+  be the empty signature "" (i.e. the body must be 0-length)."
+- **34. Signatures and names.** `signature_is_valid(s, true)`, which is
+  what the `SIGNATURE` field and every value of type `g` are checked
+  with, takes a dict entry outside an array (`{ss}`, `i{sv}`); the
+  specification allows one "only as an array element type". `{` counts
+  towards the limit of 32 structs. `member_name_is_valid()` takes a name
+  that begins with a digit (`1a`); the specification: "must not begin
+  with a digit". `object_path_is_valid()` refuses a path of more than
+  65536 bytes (`BUS_PATH_SIZE_MAX`); the specification: "The path may be
+  of any length", up to the limits on a message.
+- **35. Array lengths.** `sd_bus_message_read_basic()` and
+  `sd_bus_message_enter_container()` stop at the end of an array only
+  between elements (`message_end_of_array()`); an element that begins
+  inside the array may end after it. The reader gets the value; only
+  `sd_bus_message_exit_container()` then fails, with `-EBUSY`. An array
+  of 2 bytes that holds one 32-bit integer is read as that integer.
+- **36. A signature of 255 bytes.** `signature_is_valid()` and
+  `sd_bus_message_seal()` (`message_append_field_signature()`: `l >
+  SD_BUS_MAXIMUM_SIGNATURE_LENGTH` is the error) take 255 bytes, the
+  maximum of the specification. The three readers of a signature
+  (`message_peek_field_signature()`, `sd_bus_message_read_basic()`,
+  `bus_message_enter_variant()`) refuse a length byte of 255 ("avoid
+  overflow right below", though `l` is a `size_t` or the sum an `int`).
+  So sd-bus can send a message it cannot receive.
+
+- **Where the same on main:** the functions named are the same text at
+  v263 and at main `d478e6a6fd` (compared with `diff`; only blank lines
+  differ). Not run there: the main build here has no test programs.
+- **Impact:** small. A peer can get such messages past sd-bus's own
+  validation, so a service that passes values on (a proxy, a logger)
+  cannot rely on sd-bus having enforced the specification. For 35 a
+  caller that reads elements and ignores the result of
+  `sd_bus_message_exit_container()` takes values the sender put outside
+  the array it declared; they are still inside the message body.
+- **Might be intended?** 30 (version 2 looks like a leftover of kdbus
+  and GVariant marshalling), 32 and 34 probably; 31, 33, 35 and 36 look
+  like oversights.
+- **Known upstream:** none found. Searched issues and pull requests of
+  systemd/systemd for `sd-bus boolean`, `member_name_is_valid`,
+  `signature_is_valid dict entry`, `bus message version 2`,
+  `message_skip_fields` (2026-12-20).
+- **Reproducer:** `upstream-repro/30-sd-bus-message-not-the-specification.sh`
+  for 30 to 35: nine messages, written out in hex, through the build's
+  `fuzz-bus-message`, which prints what it parsed. Transcript:
+  `results/30-sd-bus-message-not-the-specification.v263.txt`. For 36 and
+  the path length, `tests/bus_names_differential.rs` and
+  `tests/bus_message_differential.rs` compare with v263 at these
+  lengths.
+- **In sd-oxide:** `sd_verified::bus_signature`, `bus_names`, `bus_wire`
+  and `libsystemd::bus_message` follow the code. The differential tests
+  plant the specification's rule for the version, for booleans, for dict
+  entries, for the digit and for the path length as bugs and check that
+  the comparison with v263 notices each.
+- **Status:** 30 to 35 reproduced on v263, not run on main (same source
+  there); 36: the readers' refusal confirmed against 263, the writer's
+  limit read in the source. Awaits Cole's review.
+
+## 44. An event loop told to exit waits up to 90 s for a bus connection that is still authenticating
 
 - **Where:** `src/libsystemd/sd-bus/sd-bus.c:3776`, `quit_callback()`, the
   exit source that `sd_bus_attach_event()` adds (line 3912): it calls
@@ -940,8 +1029,8 @@ entries at the end.
 - **Known upstream:** not found in a short search of issues and pull
   requests of systemd/systemd (2026-12-22; `sd_bus_flush exit hang`,
   `close_on_exit flush`, `quit_callback sd_bus_flush`).
-- **Reproducer:** `upstream-repro/35-bus-exit-flush.sh`, transcript
-  `results/35-bus-exit-flush.v263.txt`. The same program gave the same 90 s
+- **Reproducer:** `upstream-repro/44-bus-exit-flush.sh`, transcript
+  `results/44-bus-exit-flush.v263.txt`. The same program gave the same 90 s
   with a 263 library built with `-Dsd-oxide=true`.
 - **In sd-oxide:** none of this code is ported. It was found looking for the
   reason why some smoke boots of `tools/vm-test/mkosi/` wait 90 s for

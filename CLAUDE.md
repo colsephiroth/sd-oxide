@@ -20,8 +20,8 @@ list every changed upstream file in `sd-oxide/docs/swapping.md`.
 - Replace the service manager only: `systemd` (PID 1 and `--user`),
   `systemctl`, `systemd-run`, `systemd-analyze`.
 - A second track: the public library `libsystemd.so.0`, API by API
-  (`crates/libsystemd`; sd-daemon, sd-id128 and the validators of sd-bus
-  so far). Same names,
+  (`crates/libsystemd`; sd-daemon, sd-id128, the validators of sd-bus and
+  a verified parser and reader of D-Bus messages that is not exported yet). Same names,
   prototypes, behaviour and symbol versions as 263. The library is partial
   until every API is there; say so wherever it is described.
 - Compatibility reference: systemd 263. Where the docs and the implementation
@@ -76,6 +76,10 @@ branch.
   every differential test at 0 differences, `tools/progress.py --check`,
   `tools/miri.sh`, and, where the change touches swapped code, upstream's
   tests with `-Dsd-oxide=true` against the option off.
+  `sd-oxide/tools/gate.sh` runs all of these and prints one table
+  (`--quick` leaves out the swapped tests; it builds its own 263 oracles
+  into `build-gate/`; `VERUS` and `MIRI_TOOLCHAIN` name the tools).
+  `sd-oxide/tools/dev/Dockerfile` is the same environment as an image.
 - The pull request's description lists what was tested, with the numbers,
   and what was not. Write both before merging.
 - Merge with a merge commit, so branches built on top stay valid. Never
@@ -161,7 +165,11 @@ Run from `sd-oxide/`:
   the 263 oracles. A function is swapped by a `shim!` in `sd-oxide-ffi` or
   `libsystemd` plus an `#ifndef SD_OXIDE` guard around its C definition; `tools/progress.py
   --check` fails unless the two sets agree.
-- `tools/stats.sh`: appends this run's numbers to `stats/history.jsonl`. Run it
-  when a change affects results, and commit the new lines with the change.
-  It also regenerates the "Status" block of `sd-oxide/README.md`
-  (`tools/readme-status.py --write`); commit that with them.
+- `tools/stats.sh`: appends this run's numbers to `stats/history.jsonl` and
+  regenerates the "Status" block and the graph of `sd-oxide/README.md`
+  (`tools/readme-status.py --write`). Only on what `sd-oxide` holds, never
+  in a pull request that changes code: after merging one or a batch, run
+  `tools/stats.sh --counts` (seconds, needs no tools) on a branch from
+  `sd-oxide` and open a pull request with the result. The full rows come
+  from the gate workflow's run on `sd-oxide`, with `tools/stats.sh --add`
+  (`sd-oxide/docs/progress.md`, "Keeping the numbers current").
