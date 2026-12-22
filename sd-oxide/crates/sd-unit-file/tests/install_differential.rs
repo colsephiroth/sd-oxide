@@ -1109,9 +1109,9 @@ fn matches_upstream_on_changes() {
     report("cases", total.operations, &total.failures, "systemd 263");
 }
 
-/// The verbs that remove symlinks in all directories below the
+/// The verbs that go through all directories below the
 /// administrator's.
-const REMOVING_VERBS: &[&str] = &["unmask", "disable"];
+const REMOVING_VERBS: &[&str] = &["unmask", "disable", "reenable", "enable"];
 
 /// Directories that the user may not read, search or write to: what is said
 /// and what is removed all the same. Root may do all of it, so this needs
