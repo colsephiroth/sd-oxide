@@ -200,7 +200,8 @@ pub struct Unit {
     pub install: Install,
     pub diagnostics: Vec<Diagnostic>,
     /// What upstream warns about in the unit's `.wants`, `.requires` and
-    /// `.upholds` directories.
+    /// `.upholds` directories: nothing where the unit file's
+    /// `LogLevelMax=` keeps warnings out of the log.
     pub dependency_warnings: Vec<DependencyWarning>,
 }
 
@@ -1188,9 +1189,15 @@ impl Loader<'_> {
     // port: src/core/load-dropin.c process_deps tested=settings_differential
     fn process_deps(&mut self, kind: &'static str, paths: &[PathBuf]) {
         let is_instance = resolve::parse(&self.unit.name).is_some_and(|p| p.is_instance());
+        // What the manager logs about a unit is held to the unit's own
+        // LogLevelMax= (unit_get_log_level_max()), and these are warnings,
+        // level 4. The unit file has been read by now, the drop-ins not.
+        let logged = !matches!(self.unit.values.get("LogLevelMax"), Some(Value::I32(0..=3)));
         for p in paths {
             let warn = |unit: &mut Unit, problem| {
-                unit.dependency_warnings.push(DependencyWarning { kind, path: p.clone(), problem });
+                if logged {
+                    unit.dependency_warnings.push(DependencyWarning { kind, path: p.clone(), problem });
+                }
             };
             let (entry_type, entry) = match lookup::classify_dependency_entry(p.as_os_str().as_bytes()) {
                 Ok(r) => r,
