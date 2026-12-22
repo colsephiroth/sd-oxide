@@ -86,6 +86,11 @@ impl DirFd {
         PathBuf::from(format!("/proc/self/fd/{}", self.0.as_raw_fd()))
     }
 
+    /// The file in which the kernel says more about the descriptor.
+    pub(crate) fn info_path(&self) -> PathBuf {
+        PathBuf::from(format!("/proc/self/fdinfo/{}", self.0.as_raw_fd()))
+    }
+
     /// What is called `name` in it.
     pub(crate) fn entry(&self, name: &OsStr) -> PathBuf {
         self.path().join(name)

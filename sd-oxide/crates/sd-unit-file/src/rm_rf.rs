@@ -15,14 +15,12 @@
 //! - The directory itself may be a mount point. It is then emptied, and
 //!   removing it fails with `EBUSY`.
 //!
-//! The standard library has no `openat()` and `unlinkat()`. A directory is
-//! held open here, and what is in it is named through that descriptor, as
-//! `/proc/self/fd/N/NAME`, which is the same for the kernel: a directory
-//! above that is renamed or replaced meanwhile leads nowhere else. The
-//! descriptor is also what tells which mount a directory is in, by the
-//! `mnt_id` of `/proc/self/fdinfo/N`: a directory in another mount than the
-//! one it was found in is a mount point, on the same device (a bind mount)
-//! or not.
+//! A directory is held open, and what is in it is named through its
+//! descriptor (`dir_fd.rs`), so a directory above that is renamed or
+//! replaced meanwhile leads nowhere else. The descriptor is also what tells
+//! which mount a directory is in, by the `mnt_id` of
+//! `/proc/self/fdinfo/N`: a directory in another mount than the one it was
+//! found in is a mount point, on the same device (a bind mount) or not.
 //!
 //! What differs from upstream:
 //!
@@ -43,27 +41,26 @@
 //!   two are compared and a directory that is not the same is left alone.
 //! - The names in a directory are read before the first is removed, so what
 //!   is added meanwhile is not removed with the rest.
+//! - Nothing is logged. Where the path is a symlink to `/`, or one that
+//!   cannot be followed, such as a loop, upstream logs a line about the root
+//!   file system before it returns the error, and `systemctl revert` prints
+//!   that above its own. The error is the same.
 //!
 //! Errors are `errno` values.
 
+use crate::dir_fd::{same_inode, DirFd};
 use crate::install::errno;
 use crate::lookup::to_path;
 use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, File, Metadata};
-use std::os::fd::AsRawFd;
+use std::fs::{self, Metadata};
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const EPERM: i32 = 1;
 const ENOENT: i32 = 2;
 const ENOTDIR: i32 = 20;
 const ENOSYS: i32 = 38;
-const ELOOP: i32 = 40;
-
-fn same_inode(a: &Metadata, b: &Metadata) -> bool {
-    a.dev() == b.dev() && a.ino() == b.ino()
-}
 
 /// The ID of the mount that `/proc/self/fdinfo/N` names.
 fn mount_id(fdinfo: &str) -> Option<u64> {
@@ -72,7 +69,7 @@ fn mount_id(fdinfo: &str) -> Option<u64> {
 
 /// A directory that is being emptied.
 struct OpenDir {
-    file: File,
+    fd: DirFd,
     /// The device it is on.
     device: u64,
     /// The mount it was opened in.
@@ -86,35 +83,19 @@ impl OpenDir {
     /// said. `ELOOP` when something else is there by now, a symlink for
     /// instance, and `ENOSYS` when there is no telling which mount it is in.
     fn open(path: &Path, meta: &Metadata) -> Result<OpenDir, i32> {
-        // With "." at the end nothing but a directory can be opened.
-        let file = File::open(path.join(".")).map_err(|e| errno(&e))?;
-        let opened = file.metadata().map_err(|e| errno(&e))?;
-        if !same_inode(&opened, meta) {
-            return Err(ELOOP);
-        }
-        let mount = fs::read_to_string(format!("/proc/self/fdinfo/{}", file.as_raw_fd()))
+        let fd = DirFd::open_seen(path, meta)?;
+        let mount = fs::read_to_string(fd.info_path())
             .ok()
             .and_then(|text| mount_id(&text))
             .ok_or(ENOSYS)?;
-        Ok(OpenDir { file, device: opened.dev(), mount, names: VecDeque::new() })
-    }
-
-    /// The directory itself, by its descriptor.
-    fn path(&self) -> PathBuf {
-        PathBuf::from(format!("/proc/self/fd/{}", self.file.as_raw_fd()))
-    }
-
-    /// What is called `name` in it.
-    fn entry(&self, name: &OsStr) -> PathBuf {
-        self.path().join(name)
+        Ok(OpenDir { fd, device: meta.dev(), mount, names: VecDeque::new() })
     }
 
     /// Read the names in it. Those read before an error are kept.
     fn read_names(&mut self) -> Result<(), i32> {
-        for entry in fs::read_dir(self.path()).map_err(|e| errno(&e))? {
-            self.names.push_back(entry.map_err(|e| errno(&e))?.file_name());
-        }
-        Ok(())
+        let (entries, end) = self.fd.list();
+        self.names.extend(entries.into_iter().map(|(name, _)| name));
+        end
     }
 
     /// `rm_rf_inner_child()` for `name`: remove it, or hand it back opened
@@ -122,7 +103,7 @@ impl OpenDir {
     // port: src/shared/rm-rf.c rm_rf_inner_child partial
     // port: src/basic/mountpoint-util.c is_mount_point_at partial
     fn remove_entry(&self, name: &OsStr, root: &Metadata) -> Result<Option<OpenDir>, i32> {
-        let path = self.entry(name);
+        let path = self.fd.entry(name);
         let meta = fs::symlink_metadata(&path).map_err(|e| errno(&e))?;
         if !meta.is_dir() {
             fs::remove_file(&path).map_err(|e| errno(&e))?;
@@ -172,7 +153,7 @@ fn remove_children(mut top: OpenDir, root: &Metadata) -> Result<(), i32> {
             break;
         };
         dir = parent;
-        note(fs::remove_dir(dir.entry(&name)).map_err(|e| errno(&e)));
+        note(fs::remove_dir(dir.fd.entry(&name)).map_err(|e| errno(&e)));
     }
     ret
 }
@@ -217,10 +198,15 @@ pub(crate) fn remove_tree(path: &[u8]) -> Result<(), i32> {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 mod tests {
     use super::*;
+    use crate::dir_fd::tests::in_a_mount_namespace;
+    use std::fs::File;
+    use std::os::fd::AsRawFd;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::{symlink, PermissionsExt};
+    use std::path::PathBuf;
     use std::process::Command;
 
+    const ELOOP: i32 = 40;
     const EBUSY: i32 = 16;
     const ENOTEMPTY: i32 = 39;
 
@@ -358,26 +344,6 @@ mod tests {
         assert_eq!(mount_id(""), None);
     }
 
-    /// Run the test `name` again in a mount namespace of its own. False
-    /// where that cannot be made.
-    fn in_a_mount_namespace(name: &str) -> bool {
-        for flags in [["--mount", "--propagation=private"].as_slice(), &["--user", "--map-root-user", "--mount"]] {
-            let works = |c: &mut Command| c.output().is_ok_and(|o| o.status.success());
-            if works(Command::new("unshare").args(flags).args(["mount", "-t", "tmpfs", "tmpfs", "/tmp"])) {
-                let status = Command::new("unshare")
-                    .args(flags)
-                    .arg(std::env::current_exe().unwrap())
-                    .args(["--exact", &format!("rm_rf::tests::{name}"), "--nocapture"])
-                    .env("SD_TEST_MOUNT_NAMESPACE", "1")
-                    .status()
-                    .unwrap();
-                assert!(status.success(), "{name} fails in a mount namespace");
-                return true;
-            }
-        }
-        false
-    }
-
     fn mount(args: &[&OsStr]) {
         let out = Command::new("mount").args(args).output().unwrap();
         assert!(out.status.success(), "mount {args:?}: {}", String::from_utf8_lossy(&out.stderr));
@@ -392,7 +358,7 @@ mod tests {
     #[test]
     fn mounts_are_left_alone() {
         if std::env::var_os("SD_TEST_MOUNT_NAMESPACE").is_none() {
-            if !in_a_mount_namespace("mounts_are_left_alone") {
+            if !in_a_mount_namespace("rm_rf::tests::mounts_are_left_alone") {
                 eprintln!("no mount namespace can be made here, not removing a tree with mounts in it");
             }
             return;
