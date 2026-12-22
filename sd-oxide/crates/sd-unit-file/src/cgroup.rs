@@ -21,7 +21,7 @@
 //! - nothing here panics: every index is in bounds, no arithmetic
 //!   overflows, every loop ends;
 //! - [`needs_escape`] says no only for a valid file name that does not
-//!   start with `_`, and [`escape`] returns its input or `_` and its input,
+//!   start with `_`, `.` or `cgroup.`, and [`escape`] returns its input or `_` and its input,
 //!   always a valid file name, of which [`unescape`] gives the input back;
 //! - [`path_get_unit_path`] and [`path_get_user_unit_path`] return a prefix
 //!   of the path, and [`shift_path`] an offset into it.
@@ -63,6 +63,9 @@ use crate::name::{self, NameKind};
 use crate::parse::{self, EINVAL, ENXIO};
 use crate::path::{self, Component};
 use crate::words::{self, Extracted};
+use sd_verified::ascii::starts_with;
+#[cfg(verus_keep_ghost)]
+use sd_verified::ascii::has_prefix;
 use sd_verified::bytes::{append, bytes_eq, push_range, range_eq};
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
@@ -536,7 +539,11 @@ fn unescape_at(p: &[u8], from: usize, end: usize) -> (r: usize)
 // port: src/basic/cgroup-util.c cg_needs_escape tested=cgroup_differential
 pub fn needs_escape(p: &[u8]) -> (r: bool)
     ensures
-        !r ==> filename_is_valid_spec(p@) && p@[0] != b'_',
+        !r ==> filename_is_valid_spec(p@) && p@[0] != b'_' && p@[0] != b'.' && !has_prefix(
+            p@,
+            0,
+            seq![b'c', b'g', b'r', b'o', b'u', b'p', b'.'],
+        ),
 {
     if !filename_is_valid(p) {
         return true;
@@ -554,7 +561,8 @@ pub fn needs_escape(p: &[u8]) -> (r: bool)
         return true;
     }
     let d: [u8; 7] = [b'c', b'g', b'r', b'o', b'u', b'p', b'.'];
-    if has_at(p, 0, n, &d) {
+    assert(d@ =~= seq![b'c', b'g', b'r', b'o', b'u', b'p', b'.']);
+    if starts_with(p, 0, &d) {
         return true;
     }
     let mut i = 0;

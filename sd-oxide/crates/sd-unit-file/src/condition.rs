@@ -80,7 +80,7 @@ use crate::facts::{self, Getenv};
 use crate::resolve::Scope;
 use crate::settings::Condition;
 use crate::words::{self, ExtractFlags, WHITESPACE};
-use crate::{env_file, parse};
+use crate::{env_file, parse, percent};
 use sd_verified::bytes::{bytes_eq, ends_with};
 use sd_verified::fnmatch::fnmatch;
 use sd_verified::hmac::hmac_sha256;
@@ -459,21 +459,6 @@ pub fn hidden_or_backup_file(name: &[u8]) -> bool {
         || ends_with(name, &s9) || ends_with(name, &s10) || ends_with(name, &s11) || ends_with(name, &s12)
         || ends_with(name, &s13) || ends_with(name, &s14) || ends_with(name, &s15) || ends_with(name, &s16)
         || ends_with(name, &s17) || ends_with(name, &s18)
-}
-
-/// `UINT32_SCALE_FROM_PERMYRIAD()`: parts of ten thousand as parts of
-/// `UINT32_MAX`.
-pub fn scale_from_permyriad(permyriad: u64) -> (r: u32)
-    requires
-        permyriad <= 10000,
-{
-    let scaled = (permyriad * 0xffff_ffffu64 + 5000) / 10000;
-    assert(scaled <= 0xffff_ffff) by (nonlinear_arith)
-        requires
-            scaled == (permyriad * 0xffff_ffffu64 + 5000) / 10000,
-            permyriad <= 10000,
-    ;
-    scaled as u32
 }
 
 /// `condition_fraction_value()`: where the machine `machine_id` falls for
@@ -984,7 +969,7 @@ fn test_fraction(parameter: &[u8]) -> Result<bool, TestError> {
         Some(second) if p.is_none_or(<[u8]>::is_empty) => (first, second),
         Some(_) => return Err(TestError::Errno(EINVAL)),
     };
-    let permyriad = crate::settings::parse_permyriad(&percent)?;
+    let permyriad = percent::parse_permyriad(&percent)?;
     if permyriad == 0 {
         return Ok(false);
     }
@@ -993,7 +978,7 @@ fn test_fraction(parameter: &[u8]) -> Result<bool, TestError> {
     }
     let text = [b"systemd-fraction-".as_slice(), &tag].concat();
     let mid = machine_id()?;
-    Ok(condition_fraction_value(&mid, &text) < scale_from_permyriad(permyriad))
+    Ok(condition_fraction_value(&mid, &text) < percent::scale_from_permyriad(permyriad))
 }
 
 /// `in_first_boot() > 0`
@@ -1250,13 +1235,6 @@ mod tests {
         assert!(!hidden_or_backup_file(b"dpkg-old"));
         assert!(!hidden_or_backup_file(b"a.dpkg-old.x"));
         assert!(!hidden_or_backup_file(b"file"));
-    }
-
-    #[test]
-    fn fraction_scale() {
-        assert_eq!(scale_from_permyriad(0), 0);
-        assert_eq!(scale_from_permyriad(10000), u32::MAX);
-        assert_eq!(scale_from_permyriad(5000), 0x8000_0000);
     }
 
     #[test]

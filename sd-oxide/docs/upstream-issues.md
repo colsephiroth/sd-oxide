@@ -4,6 +4,9 @@ Things in upstream systemd that look like bugs, inconsistencies or
 undocumented oddities, found while porting. Nothing here has been reported
 upstream; Cole verifies each one first.
 
+A bug that could be used to do harm does not go here: see "Bugs that stay
+private" in [`../CONTRIBUTING.md`](../CONTRIBUTING.md) before you add an entry.
+
 Each entry names the upstream file and function, the input that shows it,
 what upstream does against what its docs or the rest of its code lead one to
 expect, the version, and a status.
@@ -1245,3 +1248,26 @@ nothing either way. sd-oxide follows the code in all of them; the
   runs both.
 - **Status:** confirmed against 263, by hand and in that test. No
   reproducer script yet, and not checked on main.
+
+## 47. systemd.exec(5) says repeated `SecureBits=` are ORed; the last one replaces the others
+
+- **Where:** `man/systemd.exec.xml`, `SecureBits=`: "This option may appear
+  more than once, in which case the secure bits are ORed. If the empty
+  string is assigned to this option, the bits are reset to 0." Against
+  `src/core/load-fragment.c`, `config_parse_exec_secure_bits()`, which is
+  `DEFINE_CONFIG_PARSE(…, secure_bits_from_string)`: the macro
+  (`src/shared/conf-parser.h`) stores what the parser returns, `*i = r`, and
+  `secure_bits_from_string()` starts from 0. v263.
+- **Input:** a service with `SecureBits=noroot` and, on the next line,
+  `SecureBits=keep-caps`.
+- **Upstream:** `systemctl show -p SecureBits` gives 16, `keep-caps` alone.
+- **Expected:** 17 by the page. `CoredumpFilter=`, which the same page
+  describes in the same words, does add to what is there
+  (`config_parse_exec_coredump_filter()`: `c->coredump_filter |= f`).
+- **Impact:** a drop-in that adds a secure bit takes away the ones of the
+  unit file, such as `noroot-locked`, without a word.
+- **Might be intended?** Unlikely: the page is explicit.
+- **Known upstream:** not searched.
+- **In sd-oxide:** replaced, as upstream does.
+- **Status:** confirmed against 263 by the differential test (2026-12-22).
+  No reproducer script, not run against main.

@@ -9,3 +9,4 @@ The columns and the statuses are explained in [README.md](README.md).
 | The first occurrence found is one: the byte is there, no earlier position holds it, and "none" means it is nowhere in the part searched | code only | `bytes::lemma_index` | `bytes::find_first` | proved |
 | The last occurrence found is one: the byte is there, no later position holds it, and "none" means it is nowhere in the part searched | code only | `bytes::lemma_rindex` | `bytes::find_last` | proved |
 | Two ranges compare equal exactly when they hold the same bytes (today: no panic) | code only | | `bytes::range_eq` | wanted |
+| A lookup in a table of words finds the first entry that is the word, and says "none" only when no entry is | code only | `bytes::find_word` | `bytes::find_word` | proved |
