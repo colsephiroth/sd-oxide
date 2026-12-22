@@ -25,7 +25,7 @@
 //!
 //! Errors are `errno` values, as upstream returns them.
 
-use crate::dir_fd::DirFd;
+use crate::dir_fd::{self, DirFd};
 use crate::facts::{self, Getenv};
 use crate::install_rules::{self, DirFindings, InstallMode, UnitFileState};
 use crate::lexer::{lex, Sections};
@@ -1205,13 +1205,16 @@ fn mkdir_exact(dir: &Path) -> Result<(), i32> {
         Err(e) if errno(&e) == EEXIST => return Ok(()),
         Err(e) => return Err(errno(&e)),
     }
-    // chmod_and_chown_at(). Upstream does it through a file descriptor of
-    // the directory, ours by the path once more.
-    let mode = fs::symlink_metadata(dir).map_err(|e| errno(&e))?.permissions().mode();
-    if mode & 0o7777 != DIRECTORY_MODE {
-        fs::set_permissions(dir, fs::Permissions::from_mode(DIRECTORY_MODE)).map_err(|e| errno(&e))?;
+    // chmod_and_chown_at(), through a file descriptor as upstream, so that
+    // no symlink in its place is followed. Upstream's is an `O_PATH` one.
+    // Ours has to be readable, which a umask of 0400 keeps it from being
+    // for everyone but root: EACCES then.
+    let meta = fs::symlink_metadata(dir).map_err(|e| errno(&e))?;
+    if meta.is_symlink() || meta.permissions().mode() & 0o7777 == DIRECTORY_MODE {
+        return Ok(());
     }
-    Ok(())
+    let made = dir_fd::open_seen(dir, &meta)?;
+    made.set_permissions(fs::Permissions::from_mode(DIRECTORY_MODE)).map_err(|e| errno(&e))
 }
 
 /// `mkdir_parents_label()` with mode 0755: make the directories above
@@ -1273,9 +1276,12 @@ fn symlink_atomic(old_path: &[u8], new_path: &[u8]) -> Result<(), i32> {
 }
 
 /// `rmdir_parents()`: remove the directories above `path` that are empty,
-/// up to `stop`.
+/// up to `stop`. None when one of the two has ".." in it.
 // port: src/basic/fs-util.c rmdir_parents partial
 fn rmdir_parents(path: &[u8], stop: &[u8]) {
+    if !path::is_safe(path) || !path::is_safe(stop) {
+        return;
+    }
     let mut p = path.to_vec();
     while let Ok(parent) = path::extract_directory(&p) {
         if path::startswith(stop, &parent).is_some() {
@@ -1707,6 +1713,19 @@ mod tests {
         std::os::unix::fs::symlink("missing", to_path(&s.at("dangling"))).unwrap();
         assert_eq!(mkdir_parents(&s.at("dangling/file")), Ok(()));
         assert!(fs::symlink_metadata(to_path(&s.at("missing"))).is_err());
+    }
+
+    #[test]
+    fn empty_directories_go_up_to_a_given_one() {
+        let s = Scratch::new("rmdir");
+        fs::create_dir_all(to_path(&s.at("a/b/c"))).unwrap();
+        let is_there = |name: &str| to_path(&s.at(name)).exists();
+        for (path, stop) in [("a/../a/b/c/file", "a"), ("a/b/c/file", "a/../a")] {
+            rmdir_parents(&s.at(path), &s.at(stop));
+            assert!(is_there("a/b/c"), "{path} up to {stop}");
+        }
+        rmdir_parents(&s.at("a/b/c/file"), &s.at("a"));
+        assert!(is_there("a") && !is_there("a/b"));
     }
 
     /// The dependency directory is replaced by a symlink to a directory
