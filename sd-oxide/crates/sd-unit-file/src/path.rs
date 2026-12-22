@@ -285,7 +285,7 @@ pub(crate) fn startswith_at(path: &[u8], prefix: &[u8]) -> (r: Option<usize>)
 /// `hidden_or_backup_file()`: a file name that directory listings pass
 /// over: hidden, a backup, or left behind by a package manager.
 // port: src/basic/path-util.c hidden_or_backup_file tested=settings_differential
-pub(crate) fn hidden_or_backup_file(name: &[u8]) -> bool
+pub fn hidden_or_backup_file(name: &[u8]) -> bool
 {
     let n = name.len();
     if n == 0 {

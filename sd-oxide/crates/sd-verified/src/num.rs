@@ -288,4 +288,49 @@ pub proof fn lemma_digits_value_leading_zero(s: Seq<u8>, i: int, j: int, base: i
     }
 }
 
+/// The decimal digits of `n`, as `printf("%u")` writes them.
+pub fn decimal(n: u32) -> (v: Vec<u8>)
+    ensures
+        1 <= v.len() <= 10,
+        forall|k: int| 0 <= k < v.len() ==> b'0' <= #[trigger] v[k] <= b'9',
+{
+    // Ten digits hold every u32; filled from the last one.
+    let mut digits: [u8; 10] = [b'0';10];
+    let mut m = n;
+    let mut i: usize = 10;
+    while i > 0
+        invariant
+            i <= 10,
+            forall|k: int| 0 <= k < 10 ==> b'0' <= #[trigger] digits[k] <= b'9',
+        decreases i,
+    {
+        i -= 1;
+        digits[i] = b'0' + (m % 10) as u8;
+        m /= 10;
+    }
+    // Without the zeros in front, but for the last digit.
+    let mut start: usize = 0;
+    while start < 9 && digits[start] == b'0'
+        invariant
+            start <= 9,
+        decreases 9 - start,
+    {
+        start += 1;
+    }
+    let mut v: Vec<u8> = Vec::new();
+    let mut j = start;
+    while j < 10
+        invariant
+            start <= j <= 10,
+            v.len() == j - start,
+            forall|k: int| 0 <= k < 10 ==> b'0' <= #[trigger] digits[k] <= b'9',
+            forall|k: int| 0 <= k < v.len() ==> b'0' <= #[trigger] v[k] <= b'9',
+        decreases 10 - j,
+    {
+        v.push(digits[j]);
+        j += 1;
+    }
+    v
+}
+
 } // verus!

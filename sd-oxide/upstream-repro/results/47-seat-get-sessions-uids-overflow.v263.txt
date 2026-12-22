@@ -1,0 +1,25 @@
+# 47-seat-get-sessions-uids-overflow.sh
+# build under test: /home/user/ref263/build
+# systemd-analyze --version: systemd 263 (263-gcbc6375)
+# scratch directory: /tmp/sd-repro.68x0RN (printed as $S below)
+# building tools/oracle/login-oracle.c against libsystemd.so.0
+# controls: as many user ids as sessions, and fewer
+--- tree/seats/seat0: SESSIONS= has 2 words, UIDS= has 2
+$ sh -c \'$S/login-oracle\'\ \<\ \'$S/commands\'
+0
+2 l=6331,6332 U=1000,1001 n=2
+[exit status 0]
+--- tree/seats/seat0: SESSIONS= has 2 words, UIDS= has 1
+$ sh -c \'$S/login-oracle\'\ \<\ \'$S/commands\'
+0
+-117
+[exit status 0]
+# the case: one session and 200 user ids, 796 bytes more than the 4 allocated
+--- tree/seats/seat0: SESSIONS= has 1 words, UIDS= has 200
+$ sh -c \'$S/login-oracle\'\ \<\ \'$S/commands\'
+0
+free(): invalid size
+Aborted
+[exit status 134]
+# the process was killed by signal 6: the C library found its heap overwritten
+RESULT: present

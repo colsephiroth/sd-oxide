@@ -70,6 +70,9 @@ Paths are relative to `sd-oxide/`.
   `sd_id128.rs` and `sd_bus.rs` the exported functions; `bus_message.rs`
   is the parser and reader of D-Bus messages, in `verus!`, not exported
   to C yet;
+  `login.rs` (decisions, in `verus!`) and `sd_login.rs` are the sd-login
+  functions that read the files under `/run/systemd`, not exported to C
+  yet;
   `cabi.rs` and `sys.rs` are the two modules with `unsafe`, towards the C
   caller and towards the C library; `variadic.c` has the three
   printf-style functions. See [`libsystemd.md`](libsystemd.md).
@@ -94,6 +97,9 @@ Paths are relative to `sd-oxide/`.
   `libsystemd-driver.c` calls the functions of sd-daemon and sd-id128 as
   told on stdin, with whichever `libsystemd.so.0` the dynamic linker
   finds, for the differential tests of the library;
+  `login-oracle.c` calls the sd-login functions of v263's
+  `libsystemd.so.0` with `/run/systemd` redirected to a directory of the
+  test (`build-login-oracle.sh BUILD_DIR OUTPUT`);
   `libsystemd-example.c` is a small socket-activated service for
   `tools/libsystemd-programs.py`.
 - `tools/build-libsystemd.sh`, `tools/check-libsystemd-abi.sh`,

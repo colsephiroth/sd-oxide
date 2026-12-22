@@ -225,9 +225,12 @@ impl Drop for Oracle {
     }
 }
 
-/// `tools/oracle/bus-oracle.c`: v263's answers for the sd-bus message
-/// layer, from a program linked against the internal library of the build
-/// `SD_ORACLE_LIBSYSTEMD` names. The Rust is called in the test itself.
+/// An oracle program of `tools/oracle/`, built by its script against the
+/// build `SD_ORACLE_LIBSYSTEMD` names, that answers a line for each line
+/// of commands. The Rust is called in the test itself.
+///
+/// [`BusOracle::from_env`] is `bus-oracle.c`: v263's answers for the sd-bus
+/// message layer, from a program linked against the internal library.
 pub struct BusOracle {
     bin: PathBuf,
     pub cases: usize,
@@ -237,19 +240,37 @@ pub struct BusOracle {
 impl BusOracle {
     /// `None` when `SD_ORACLE_SKIP` is set or `SD_ORACLE_LIBSYSTEMD` is not.
     pub fn from_env(default_cases: usize) -> Option<BusOracle> {
+        static BUILT: OnceLock<PathBuf> = OnceLock::new();
+        Self::program(default_cases, &BUILT, "tools/oracle/build-bus-oracle.sh", "target/bus-oracle/bus-oracle", "sd-bus")
+    }
+
+    /// `tools/oracle/login-oracle.c`: v263's answers for the sd-login
+    /// functions that read files, from a program linked against the
+    /// `libsystemd.so.0` of the build `SD_ORACLE_LIBSYSTEMD` names.
+    pub fn login(default_cases: usize) -> Option<BusOracle> {
+        static BUILT: OnceLock<PathBuf> = OnceLock::new();
+        let script = "tools/oracle/build-login-oracle.sh";
+        Self::program(default_cases, &BUILT, script, "target/login-oracle/login-oracle", "sd-login")
+    }
+
+    fn program(
+        default_cases: usize,
+        built: &'static OnceLock<PathBuf>,
+        script: &str,
+        out: &str,
+        what: &str,
+    ) -> Option<BusOracle> {
         if std::env::var_os("SD_ORACLE_SKIP").is_some() {
-            eprintln!("SD_ORACLE_SKIP set, not comparing against v263's sd-bus");
+            eprintln!("SD_ORACLE_SKIP set, not comparing against v263's {what}");
             return None;
         }
         let Some(theirs) = std::env::var_os("SD_ORACLE_LIBSYSTEMD").map(PathBuf::from) else {
-            eprintln!("SD_ORACLE_LIBSYSTEMD not set, not comparing against v263's sd-bus");
+            eprintln!("SD_ORACLE_LIBSYSTEMD not set, not comparing against v263's {what}");
             return None;
         };
-        static BUILT: OnceLock<PathBuf> = OnceLock::new();
-        let bin = BUILT
+        let bin = built
             .get_or_init(|| {
-                let out = root().join("target/bus-oracle/bus-oracle");
-                let script = "tools/oracle/build-bus-oracle.sh";
+                let out = root().join(out);
                 let status = Command::new(root().join(script))
                     .arg(&theirs)
                     .arg(&out)
@@ -262,7 +283,7 @@ impl BusOracle {
             .clone();
         let cases = std::env::var("SD_ORACLE_CASES").ok().and_then(|s| s.parse().ok()).unwrap_or(default_cases);
         let seed = std::env::var("SD_ORACLE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0x5d0c_1de5);
-        eprintln!("oracle: {} on the sd-bus of {}", bin.display(), theirs.display());
+        eprintln!("oracle: {} on the {what} of {}", bin.display(), theirs.display());
         Some(BusOracle { bin, cases, seed })
     }
 

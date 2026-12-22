@@ -422,7 +422,7 @@ src/basic/devnum-util.c	parse_devnum	26	not-started
 src/basic/devnum-util.h	devnum_is_zero	3	not-started
 src/basic/devnum-util.h	devnum_set_and_equal	3	not-started
 src/basic/dirent-util.c	dirent_ensure_type	27	not-started
-src/basic/dirent-util.c	dirent_is_file	8	not-started
+src/basic/dirent-util.c	dirent_is_file	8	tested	libsystemd::sd_login::Login::files	login_differential
 src/basic/dirent-util.c	dirent_is_file_with_suffix	10	not-started
 src/basic/dirent-util.c	readdir_ensure_type	18	not-started
 src/basic/dirent-util.c	readdir_no_dot	9	not-started
@@ -455,7 +455,7 @@ src/basic/efivars.h	efi_set_variable_string	3	not-started
 src/basic/efivars.h	is_efi_boot	3	not-started
 src/basic/efivars.h	is_efi_secure_boot	3	not-started
 src/basic/efivars.h	set_efi_boot	3	not-started
-src/basic/env-file.c	check_utf8ness_and_warn	18	partial	sd_unit_file::env_file::last_value
+src/basic/env-file.c	check_utf8ness_and_warn	18	tested	libsystemd::login::lookup	login_differential
 src/basic/env-file.c	env_file_fputs_assignment	9	not-started
 src/basic/env-file.c	env_file_fputs_escaped	16	not-started
 src/basic/env-file.c	load_env_file	11	not-started
@@ -470,7 +470,7 @@ src/basic/env-file.c	parse_env_datav	13	not-started
 src/basic/env-file.c	parse_env_file_fd_sentinel	12	not-started
 src/basic/env-file.c	parse_env_file_fdv	13	not-started
 src/basic/env-file.c	parse_env_file_internal	200	tested	sd_unit_file::env_file::parse	specifier_differential
-src/basic/env-file.c	parse_env_file_push	22	partial	sd_unit_file::env_file::last_value
+src/basic/env-file.c	parse_env_file_push	22	tested	libsystemd::login::lookup	login_differential
 src/basic/env-file.c	parse_env_file_sentinel	12	not-started
 src/basic/env-file.c	parse_env_filev	12	not-started
 src/basic/env-file.c	write_env_file_label	39	not-started
@@ -683,8 +683,8 @@ src/basic/fileio.c	funlockfilep	1	not-started
 src/basic/fileio.c	get_proc_field	29	not-started
 src/basic/fileio.c	open_memstream_unlocked	7	not-started
 src/basic/fileio.c	read_boolean_file_at	10	not-started
-src/basic/fileio.c	read_full_file_full	21	not-started
-src/basic/fileio.c	read_full_stream_full	137	not-started
+src/basic/fileio.c	read_full_file_full	21	partial	libsystemd::sd_login::Login::read
+src/basic/fileio.c	read_full_stream_full	137	partial	libsystemd::sd_login::Login::read
 src/basic/fileio.c	read_line_full	63	partial	sd_unit_file::lexer::read_line
 src/basic/fileio.c	read_one_line_file_at	11	not-started
 src/basic/fileio.c	read_stripped_line	19	not-started
@@ -752,7 +752,7 @@ src/basic/fs-util.c	fchmod_and_chown_with_fallback	43	not-started
 src/basic/fs-util.c	fchmod_opath	15	not-started
 src/basic/fs-util.c	fchmod_umask	4	not-started
 src/basic/fs-util.c	futimens_opath	4	not-started
-src/basic/fs-util.c	get_files_in_directory	25	partial	sd_unit_file::install::revert
+src/basic/fs-util.c	get_files_in_directory	25	tested	libsystemd::sd_login::Login::files	login_differential
 src/basic/fs-util.c	getenv_tmp_dir	34	tested	sd_unit_file::facts::tmp_dir	specifier_differential
 src/basic/fs-util.c	link_fd	13	not-started
 src/basic/fs-util.c	linkat_replace	54	not-started
@@ -1020,11 +1020,11 @@ src/basic/hostname-util.c	etc_machine_info	6	not-started
 src/basic/hostname-util.c	get_default_hostname_raw	19	not-started
 src/basic/hostname-util.c	get_pretty_hostname	12	not-started
 src/basic/hostname-util.c	hostname_cleanup	27	not-started
-src/basic/hostname-util.c	hostname_is_valid	36	partial	sd_unit_file::settings::hostname_is_valid
+src/basic/hostname-util.c	hostname_is_valid	36	tested	libsystemd::login::hostname_is_valid	login_differential
 src/basic/hostname-util.c	is_localhost	13	not-started
 src/basic/hostname-util.c	machine_spec_valid	15	not-started
 src/basic/hostname-util.c	split_user_at_host	30	not-started
-src/basic/hostname-util.c	valid_ldh_char	5	not-started
+src/basic/hostname-util.c	valid_ldh_char	5	tested	libsystemd::login::hostname_is_valid	login_differential
 src/basic/hostname-util.h	is_dns_proxy_stub_hostname	3	not-started
 src/basic/hostname-util.h	is_dns_stub_hostname	3	not-started
 src/basic/hostname-util.h	is_gateway_hostname	3	not-started
@@ -1345,7 +1345,7 @@ src/basic/log.c	write_to_syslog	50	not-started
 src/basic/log.h	_log_unset_prefixp	5	not-started
 src/basic/log.h	clear_log_syntax_callback	3	not-started
 src/basic/login-util.c	logind_running	3	not-started
-src/basic/login-util.c	session_id_valid	5	not-started
+src/basic/login-util.c	session_id_valid	5	tested	libsystemd::login::session_id_valid	login_differential
 src/basic/macro.h	ALIGN_POWER2	9	not-started
 src/basic/macro.h	size_add	3	not-started
 src/basic/macro.h	u64_multiply_safe	5	not-started
@@ -1526,7 +1526,7 @@ src/basic/parse-util.c	parse_capability_set	27	not-started
 src/basic/parse-util.c	parse_errno	13	not-started
 src/basic/parse-util.c	parse_fd	10	not-started
 src/basic/parse-util.c	parse_fractional_part_u	24	not-started
-src/basic/parse-util.c	parse_ifindex	10	not-started
+src/basic/parse-util.c	parse_ifindex	10	tested	libsystemd::login::parse_ifindex	login_differential
 src/basic/parse-util.c	parse_ip_port	12	not-started
 src/basic/parse-util.c	parse_ip_port_range	18	not-started
 src/basic/parse-util.c	parse_loadavg_fixed_point	21	not-started
@@ -2210,7 +2210,7 @@ src/basic/string-util.c	strextendf_with_separator	56	not-started
 src/basic/string-util.c	strextendn	17	not-started
 src/basic/string-util.c	strextendv_with_separator	54	not-started
 src/basic/string-util.c	strgrowpad0	16	not-started
-src/basic/string-util.c	string_contains_word_strv	19	not-started
+src/basic/string-util.c	string_contains_word_strv	19	partial	libsystemd::login::contains_word
 src/basic/string-util.c	string_erase	6	not-started
 src/basic/string-util.c	string_extract_line	24	not-started
 src/basic/string-util.c	string_has_ansi_sequence	9	not-started
@@ -2310,14 +2310,14 @@ src/basic/strv.c	strv_skip	10	not-started
 src/basic/strv.c	strv_sort	4	not-started
 src/basic/strv.c	strv_sort_uniq	3	not-started
 src/basic/strv.c	strv_sort_uniq_full	14	not-started
-src/basic/strv.c	strv_split	6	not-started
+src/basic/strv.c	strv_split	6	tested	libsystemd::login::words	login_differential
 src/basic/strv.c	strv_split_and_extend	3	not-started
 src/basic/strv.c	strv_split_and_extend_full	13	not-started
 src/basic/strv.c	strv_split_colon_pairs	39	not-started
 src/basic/strv.c	strv_split_full	26	partial	libsystemd::daemon::split_names
 src/basic/strv.c	strv_split_newlines	6	not-started
 src/basic/strv.c	strv_split_newlines_full	17	not-started
-src/basic/strv.c	strv_uniq	5	tested	sd_unit_file::resolve::uniq	resolve_differential
+src/basic/strv.c	strv_uniq	5	tested	libsystemd::login::uniq,sd_unit_file::resolve::uniq	login_differential,resolve_differential
 src/basic/strv.h	STRV_IFNOTNULL	3	not-started
 src/basic/strv.h	strv_consume	3	not-started
 src/basic/strv.h	strv_copy	3	not-started
@@ -2738,7 +2738,7 @@ src/basic/user-util.c	lookup_pwent_in_files	30	not-started
 src/basic/user-util.c	mangle_gecos	20	not-started
 src/basic/user-util.c	maybe_setgroups	26	not-started
 src/basic/user-util.c	merge_gid_lists	19	not-started
-src/basic/user-util.c	parse_uid	17	tested	libsystemd::daemon::id_of,sd_unit_file::settings::parse_uid	settings_differential
+src/basic/user-util.c	parse_uid	17	tested	libsystemd::daemon::id_of,libsystemd::login::parse_uid,sd_unit_file::settings::parse_uid	login_differential,settings_differential
 src/basic/user-util.c	parse_uid_range	30	not-started
 src/basic/user-util.c	putgrent_sane	8	not-started
 src/basic/user-util.c	putpwent_sane	8	not-started
@@ -7949,21 +7949,21 @@ src/libsystemd/sd-json/sd-json.c	sd_json_variant_unsigned	34	not-started
 src/libsystemd/sd-json/sd-json.c	unhex_ucs2	26	not-started
 src/libsystemd/sd-login/sd-login.c	FD_TO_MONITOR	3	not-started
 src/libsystemd/sd-login/sd-login.c	MONITOR_TO_FD	3	not-started
-src/libsystemd/sd-login/sd-login.c	file_of_seat	20	not-started
-src/libsystemd/sd-login/sd-login.c	file_of_session	20	not-started
-src/libsystemd/sd-login/sd-login.c	file_of_uid	7	not-started
-src/libsystemd/sd-login/sd-login.c	sd_get_machine_names	29	not-started
-src/libsystemd/sd-login/sd-login.c	sd_get_seats	10	not-started
-src/libsystemd/sd-login/sd-login.c	sd_get_sessions	10	not-started
-src/libsystemd/sd-login/sd-login.c	sd_get_uids	32	not-started
+src/libsystemd/sd-login/sd-login.c	file_of_seat	20	partial	libsystemd::login::seat_file
+src/libsystemd/sd-login/sd-login.c	file_of_session	20	partial	libsystemd::login::session_file
+src/libsystemd/sd-login/sd-login.c	file_of_uid	7	tested	libsystemd::login::uid_file	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_get_machine_names	29	partial	libsystemd::sd_login::Login::get_machine_names
+src/libsystemd/sd-login/sd-login.c	sd_get_seats	10	partial	libsystemd::sd_login::Login::get_seats
+src/libsystemd/sd-login/sd-login.c	sd_get_sessions	10	partial	libsystemd::sd_login::Login::get_sessions
+src/libsystemd/sd-login/sd-login.c	sd_get_uids	32	partial	libsystemd::sd_login::Login::get_uids
 src/libsystemd/sd-login/sd-login.c	sd_login_monitor_flush	8	not-started
 src/libsystemd/sd-login/sd-login.c	sd_login_monitor_get_events	4	not-started
 src/libsystemd/sd-login/sd-login.c	sd_login_monitor_get_fd	4	not-started
 src/libsystemd/sd-login/sd-login.c	sd_login_monitor_get_timeout	6	not-started
 src/libsystemd/sd-login/sd-login.c	sd_login_monitor_new	28	not-started
 src/libsystemd/sd-login/sd-login.c	sd_login_monitor_unref	5	not-started
-src/libsystemd/sd-login/sd-login.c	sd_machine_get_class	25	not-started
-src/libsystemd/sd-login/sd-login.c	sd_machine_get_ifindices	40	not-started
+src/libsystemd/sd-login/sd-login.c	sd_machine_get_class	25	partial	libsystemd::sd_login::Login::machine_get_class
+src/libsystemd/sd-login/sd-login.c	sd_machine_get_ifindices	40	partial	libsystemd::sd_login::Login::machine_get_ifindices
 src/libsystemd/sd-login/sd-login.c	sd_peer_get_cgroup	21	not-started
 src/libsystemd/sd-login/sd-login.c	sd_peer_get_machine_name	9	not-started
 src/libsystemd/sd-login/sd-login.c	sd_peer_get_owner_uid	9	not-started
@@ -7994,38 +7994,38 @@ src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_unit_cgroup	18	not-started
 src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_user_slice	18	not-started
 src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_user_unit	18	not-started
 src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_user_unit_cgroup	18	not-started
-src/libsystemd/sd-login/sd-login.c	sd_seat_can_graphical	3	not-started
-src/libsystemd/sd-login/sd-login.c	sd_seat_can_multi_session	3	not-started
-src/libsystemd/sd-login/sd-login.c	sd_seat_can_tty	3	not-started
-src/libsystemd/sd-login/sd-login.c	sd_seat_get_active	26	not-started
-src/libsystemd/sd-login/sd-login.c	sd_seat_get_sessions	53	not-started
-src/libsystemd/sd-login/sd-login.c	sd_session_get_class	3	not-started
-src/libsystemd/sd-login/sd-login.c	sd_session_get_desktop	3	not-started
-src/libsystemd/sd-login/sd-login.c	sd_session_get_display	3	not-started
-src/libsystemd/sd-login/sd-login.c	sd_session_get_extra_device_access	23	not-started
-src/libsystemd/sd-login/sd-login.c	sd_session_get_leader	8	not-started
-src/libsystemd/sd-login/sd-login.c	sd_session_get_remote_host	3	not-started
-src/libsystemd/sd-login/sd-login.c	sd_session_get_remote_user	3	not-started
-src/libsystemd/sd-login/sd-login.c	sd_session_get_seat	3	not-started
-src/libsystemd/sd-login/sd-login.c	sd_session_get_service	3	not-started
-src/libsystemd/sd-login/sd-login.c	sd_session_get_start_time	15	not-started
-src/libsystemd/sd-login/sd-login.c	sd_session_get_state	17	not-started
-src/libsystemd/sd-login/sd-login.c	sd_session_get_tty	3	not-started
-src/libsystemd/sd-login/sd-login.c	sd_session_get_type	3	not-started
-src/libsystemd/sd-login/sd-login.c	sd_session_get_uid	15	not-started
-src/libsystemd/sd-login/sd-login.c	sd_session_get_username	3	not-started
-src/libsystemd/sd-login/sd-login.c	sd_session_get_vt	8	not-started
-src/libsystemd/sd-login/sd-login.c	sd_session_is_active	15	not-started
-src/libsystemd/sd-login/sd-login.c	sd_session_is_remote	15	not-started
-src/libsystemd/sd-login/sd-login.c	sd_uid_get_display	17	not-started
-src/libsystemd/sd-login/sd-login.c	sd_uid_get_login_time	17	not-started
-src/libsystemd/sd-login/sd-login.c	sd_uid_get_seats	8	not-started
-src/libsystemd/sd-login/sd-login.c	sd_uid_get_sessions	8	not-started
-src/libsystemd/sd-login/sd-login.c	sd_uid_get_state	17	not-started
-src/libsystemd/sd-login/sd-login.c	sd_uid_is_on_seat	18	not-started
-src/libsystemd/sd-login/sd-login.c	seat_get_can	17	not-started
-src/libsystemd/sd-login/sd-login.c	session_get_string	18	not-started
-src/libsystemd/sd-login/sd-login.c	uid_get_array	24	not-started
+src/libsystemd/sd-login/sd-login.c	sd_seat_can_graphical	3	partial	libsystemd::sd_login::Login::seat_can_graphical
+src/libsystemd/sd-login/sd-login.c	sd_seat_can_multi_session	3	partial	libsystemd::sd_login::Login::seat_can_multi_session
+src/libsystemd/sd-login/sd-login.c	sd_seat_can_tty	3	partial	libsystemd::sd_login::Login::seat_can_tty
+src/libsystemd/sd-login/sd-login.c	sd_seat_get_active	26	partial	libsystemd::sd_login::Login::seat_get_active
+src/libsystemd/sd-login/sd-login.c	sd_seat_get_sessions	53	partial	libsystemd::sd_login::Login::seat_get_sessions
+src/libsystemd/sd-login/sd-login.c	sd_session_get_class	3	partial	libsystemd::sd_login::Login::session_get_class
+src/libsystemd/sd-login/sd-login.c	sd_session_get_desktop	3	partial	libsystemd::sd_login::Login::session_get_desktop
+src/libsystemd/sd-login/sd-login.c	sd_session_get_display	3	partial	libsystemd::sd_login::Login::session_get_display
+src/libsystemd/sd-login/sd-login.c	sd_session_get_extra_device_access	23	partial	libsystemd::sd_login::Login::session_get_extra_device_access
+src/libsystemd/sd-login/sd-login.c	sd_session_get_leader	8	partial	libsystemd::sd_login::Login::session_get_leader
+src/libsystemd/sd-login/sd-login.c	sd_session_get_remote_host	3	partial	libsystemd::sd_login::Login::session_get_remote_host
+src/libsystemd/sd-login/sd-login.c	sd_session_get_remote_user	3	partial	libsystemd::sd_login::Login::session_get_remote_user
+src/libsystemd/sd-login/sd-login.c	sd_session_get_seat	3	partial	libsystemd::sd_login::Login::session_get_seat
+src/libsystemd/sd-login/sd-login.c	sd_session_get_service	3	partial	libsystemd::sd_login::Login::session_get_service
+src/libsystemd/sd-login/sd-login.c	sd_session_get_start_time	15	partial	libsystemd::sd_login::Login::session_get_start_time
+src/libsystemd/sd-login/sd-login.c	sd_session_get_state	17	partial	libsystemd::sd_login::Login::session_get_state
+src/libsystemd/sd-login/sd-login.c	sd_session_get_tty	3	partial	libsystemd::sd_login::Login::session_get_tty
+src/libsystemd/sd-login/sd-login.c	sd_session_get_type	3	partial	libsystemd::sd_login::Login::session_get_type
+src/libsystemd/sd-login/sd-login.c	sd_session_get_uid	15	partial	libsystemd::sd_login::Login::session_get_uid
+src/libsystemd/sd-login/sd-login.c	sd_session_get_username	3	partial	libsystemd::sd_login::Login::session_get_username
+src/libsystemd/sd-login/sd-login.c	sd_session_get_vt	8	partial	libsystemd::sd_login::Login::session_get_vt
+src/libsystemd/sd-login/sd-login.c	sd_session_is_active	15	partial	libsystemd::sd_login::Login::session_is_active
+src/libsystemd/sd-login/sd-login.c	sd_session_is_remote	15	partial	libsystemd::sd_login::Login::session_is_remote
+src/libsystemd/sd-login/sd-login.c	sd_uid_get_display	17	partial	libsystemd::sd_login::Login::uid_get_display
+src/libsystemd/sd-login/sd-login.c	sd_uid_get_login_time	17	partial	libsystemd::sd_login::Login::uid_get_login_time
+src/libsystemd/sd-login/sd-login.c	sd_uid_get_seats	8	partial	libsystemd::sd_login::Login::uid_get_seats
+src/libsystemd/sd-login/sd-login.c	sd_uid_get_sessions	8	partial	libsystemd::sd_login::Login::uid_get_sessions
+src/libsystemd/sd-login/sd-login.c	sd_uid_get_state	17	partial	libsystemd::sd_login::Login::uid_get_state
+src/libsystemd/sd-login/sd-login.c	sd_uid_is_on_seat	18	partial	libsystemd::sd_login::Login::uid_is_on_seat
+src/libsystemd/sd-login/sd-login.c	seat_get_can	17	tested	libsystemd::login::boolean	login_differential
+src/libsystemd/sd-login/sd-login.c	session_get_string	18	tested	libsystemd::login::string	login_differential
+src/libsystemd/sd-login/sd-login.c	uid_get_array	24	tested	libsystemd::login::uid_array	login_differential
 src/libsystemd/sd-netlink/netlink-genl.c	genl_clear_family	5	not-started
 src/libsystemd/sd-netlink/netlink-genl.c	genl_family_free	13	not-started
 src/libsystemd/sd-netlink/netlink-genl.c	genl_family_freep	1	not-started

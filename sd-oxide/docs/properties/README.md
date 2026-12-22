@@ -12,8 +12,8 @@ shared primitives (`ascii`, `bytes`, `hex`, `num`, `utf8`, and for the
 library `sha256`, `hmac`, `id128`, `bus_signature`, `bus_names`,
 `bus_wire`), those of `sd_oxide_ffi`, the C
 interface (`cmem`, `extract_word`, `unit_name`), and those of
-`libsystemd`, the public library (`daemon`, `bus_message`, `cabi`,
-`sys`). No two crates
+`libsystemd`, the public library (`daemon`, `login`, `bus_message`,
+`cabi`, `sys`). No two crates
 have a module of the same name. `tools/progress.py --check` reads the
 tables; names in them are paths in the crate that has the module, or start
 with a crate's name.
@@ -70,6 +70,7 @@ when it no longer matches the tables.
 | [id128](id128.md) | 6 | 0 | 1 | 1 | 0 |
 | [install_rules](install_rules.md) | 6 | 0 | 1 | 0 | 0 |
 | [lexer](lexer.md) | 3 | 0 | 2 | 1 | 0 |
+| [login](login.md) | 7 | 0 | 3 | 0 | 0 |
 | [name](name.md) | 8 | 0 | 4 | 0 | 0 |
 | [num](num.md) | 2 | 0 | 1 | 0 | 0 |
 | [parse](parse.md) | 11 | 0 | 6 | 3 | 1 |
@@ -82,5 +83,5 @@ when it no longer matches the tables.
 | [unit_name](unit_name.md) | 2 | 0 | 1 | 0 | 0 |
 | [utf8](utf8.md) | 2 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 3 | 0 | 5 | 1 | 0 |
-| all | 112 | 0 | 52 | 20 | 14 |
+| all | 119 | 0 | 55 | 20 | 14 |
 <!-- end of index -->

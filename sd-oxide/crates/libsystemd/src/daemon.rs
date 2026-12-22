@@ -113,7 +113,7 @@ pub open spec fn is_errno(e: i32) -> bool {
 }
 
 /// An errno value from a parser, kept inside upstream's range.
-fn errno_of(e: i32) -> (r: i32)
+pub(crate) fn errno_of(e: i32) -> (r: i32)
     ensures
         is_errno(r),
 {
