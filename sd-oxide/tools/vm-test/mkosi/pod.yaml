@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# The namespace, volume and pod upstream's mkosi integration tests were run
+# in (see README.md). The pod is privileged: mkosi needs mounts and
+# namespaces as root, QEMU needs /dev/kvm. Nothing of the node's file system
+# is mounted but that device node, no service account token, no host
+# network/PID/IPC.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sd-oxide-mkosi
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+    purpose: sd-oxide-mkosi-integration-tests
+    temporary: "true"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: work
+  namespace: sd-oxide-mkosi
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests: {storage: 40Gi}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: mkosi
+  namespace: sd-oxide-mkosi
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  terminationGracePeriodSeconds: 10
+  containers:
+  - name: arch
+    image: docker.io/library/archlinux:latest
+    command: ["sleep", "infinity"]
+    securityContext:
+      privileged: true
+    resources:
+      requests: {cpu: "2", memory: 4Gi}
+      limits: {cpu: "12", memory: 8Gi}
+    volumeMounts:
+    - {name: work, mountPath: /work}
+    - {name: kvm, mountPath: /dev/kvm}
+  volumes:
+  - name: work
+    persistentVolumeClaim: {claimName: work}
+  - name: kvm
+    hostPath: {path: /dev/kvm, type: CharDevice}
