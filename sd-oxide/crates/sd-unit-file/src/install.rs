@@ -11,13 +11,14 @@
 //! with Verus. It is compared with v263's `systemctl --root=DIR
 //! is-enabled` by `tests/install_differential.rs`.
 //!
-//! After that, what changes the file system: `mask`, `unmask`, `link` and
-//! `disable`, with the list of changes that `systemctl` prints.
+//! After that, what changes the file system: `mask`, `unmask`, `link`,
+//! `disable`, `enable` and `reenable`, with the list of changes that
+//! `systemctl` prints.
 //!
 //! Not here yet: the user manager's own directories (a root directory
 //! cannot be combined with them, and `is-enabled` asks the running
 //! manager otherwise), the security labels upstream gives what it makes,
-//! and enable, preset and revert.
+//! and preset and revert.
 //!
 //! Errors are `errno` values, as upstream returns them.
 

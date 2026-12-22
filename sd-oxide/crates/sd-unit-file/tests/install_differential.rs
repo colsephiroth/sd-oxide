@@ -538,7 +538,8 @@ fn gen_world(rng: &mut Rng, world: &World, absolute: bool) {
                     0 | 1 => world.symlink(&format!("{etc}/{target}{suffix}/{instance}"), "/dev/null"),
                     2 => {
                         world.symlink(&format!("/opt/deps/{instance}"), "/dev/null");
-                        world.symlink(&format!("{etc}/{target}{suffix}"), "/opt/deps");
+                        let absolute = absolute && rng.below(2) == 0;
+                        world.symlink_to_dir(&format!("{etc}/{target}{suffix}"), "/opt/deps", absolute);
                     }
                     3 => world.symlink(&format!("{dir}/t@def.service"), "/dev/null"),
                     4 => world.symlink(&format!("{etc}/other.target{suffix}/{instance}"), "/dev/null"),
