@@ -623,6 +623,26 @@ impl<'a> Arg<'a> for Id128 {
     }
 }
 
+/// A handle that C holds as a pointer and that points to nothing, like
+/// `sd_login_monitor *`, which is a descriptor number plus one. Only its
+/// bits are looked at; it is never dereferenced.
+#[repr(transparent)]
+pub struct Handle(*mut c_void);
+
+impl Handle {
+    /// The handle with these bits, 0 for NULL.
+    pub fn from_bits(bits: usize) -> Handle {
+        Handle(core::ptr::without_provenance_mut(bits))
+    }
+}
+
+impl<'a> Arg<'a> for Handle {
+    type Safe = usize;
+    fn take(self) -> usize {
+        self.0.addr()
+    }
+}
+
 /// An out-parameter `T *ret` that may be NULL.
 #[repr(transparent)]
 pub struct Out<'a, T> {

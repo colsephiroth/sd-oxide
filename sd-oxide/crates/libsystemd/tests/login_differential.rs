@@ -731,6 +731,32 @@ macro_rules! exported {
     ($($function:ident),* $(,)?) => { [$(stringify!($function)),*] };
 }
 
+/// The monitor's functions, which the oracle program calls in a row for
+/// the command `monitor` and with NULL for `monitor_null`.
+const MONITOR: [&str; 6] = exported![
+    sd_login_monitor_new,
+    sd_login_monitor_get_fd,
+    sd_login_monitor_get_events,
+    sd_login_monitor_get_timeout,
+    sd_login_monitor_flush,
+    sd_login_monitor_unref,
+];
+
+/// Commands that make a monitor of each category, of all, and of what is
+/// none, and have the program move a file into one of the tree's
+/// directories, watched or not, and delete it again.
+fn monitor_commands(rng: &mut Rng, out: &mut Vec<String>) {
+    assert!(MONITOR.iter().all(|f| f.starts_with("sd_login_monitor_")));
+    let categories = ["-", "-", "seat", "session", "uid", "machine", "seat", "session", "uid", "machine", "x", "", "Seat"];
+    let dirs = ["seats", "sessions", "users", "machines", "seats", "sessions", "users", "machines", "proc", "-"];
+    for _ in 0..3 {
+        out.push(format!("monitor {} {}", rng.pick(&categories), rng.pick(&dirs)));
+    }
+    if rng.chance(10) {
+        out.push("monitor_null".to_owned());
+    }
+}
+
 /// The functions that take a pidfd and those that take a socket.
 const BY_DESCRIPTOR: [&str; 20] = exported![
     sd_pidfd_get_session,
@@ -818,6 +844,7 @@ fn trees(oracle: &BusOracle, what: &str) -> Trees {
         }
         if what == "exported" {
             descriptor_commands(&mut rng, &mut commands);
+            monitor_commands(&mut rng, &mut commands);
         }
         n += commands.len();
         trees.push((tree, commands));
@@ -858,6 +885,8 @@ fn tally(commands: &[String], lines: &[String]) -> String {
             // By the kind of descriptor.
             "pidfd_get_string" | "peer_get_string" => format!("{} ({})", w[0], w[2]),
             "pidfd_get_owner_uid" | "peer_get_owner_uid" => format!("{} ({})", w[0], w[1]),
+            // By what happened to the monitor.
+            "monitor" => format!("monitor ({})", l.split(' ').filter(|p| p.starts_with("woken=")).collect::<String>()),
             _ if name > 0 && w[name] == "-" => format!("{} (own)", w[0]),
             _ => w[0].to_owned(),
         };

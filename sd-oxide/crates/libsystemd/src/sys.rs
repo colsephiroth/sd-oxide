@@ -42,7 +42,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use core::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CStr};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
 use vstd::prelude::*;
 
 const _: () = assert!(
@@ -59,6 +59,10 @@ unsafe extern "C" {
     safe fn shutdown(fd: c_int, how: c_int) -> c_int;
     fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
     fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
+    safe fn inotify_init1(flags: c_int) -> c_int;
+    fn inotify_add_watch(fd: c_int, path: *const c_char, mask: u32) -> c_int;
+    fn read(fd: c_int, buf: *mut c_void, count: usize) -> isize;
+    safe fn close(fd: c_int) -> c_int;
     fn pipe2(fds: *mut [c_int; 2], flags: c_int) -> c_int;
     fn syscall(number: c_long, ...) -> c_long;
     fn statx(dirfd: c_int, path: *const c_char, flags: c_int, mask: c_uint, buf: *mut [u64; 32]) -> c_int;
@@ -533,7 +537,12 @@ pub fn recv_one(fd: &OwnedFd) -> Result<usize, i32> {
 // port: src/basic/io-util.c fd_wait_for_event partial
 // port: src/basic/io-util.c ppoll_usec_full partial
 pub fn wait_for_event(fd: &OwnedFd, events: i16, timeout_usec: u64) -> Result<i16, i32> {
-    let mut p = PollFd { fd: fd.as_raw_fd(), events, revents: 0 };
+    wait_for_event_fd(&Fd::from(fd), events, timeout_usec)
+}
+
+/// The same for a descriptor that is the caller's.
+pub fn wait_for_event_fd(fd: &Fd, events: i16, timeout_usec: u64) -> Result<i16, i32> {
+    let mut p = PollFd { fd: fd.raw(), events, revents: 0 };
     let ts = TimeSpec { sec: (timeout_usec / 1_000_000) as i64, nsec: ((timeout_usec % 1_000_000) * 1000) as i64 };
     let tsp = if timeout_usec == u64::MAX { core::ptr::null() } else { &raw const ts };
     // SAFETY: `p` is writable storage for the one pollfd announced, `tsp`
@@ -547,6 +556,45 @@ pub fn wait_for_event(fd: &OwnedFd, events: i16, timeout_usec: u64) -> Result<i1
         return Err(EBADF);
     }
     Ok(p.revents)
+}
+
+/// `inotify_init1(IN_NONBLOCK|IN_CLOEXEC)`.
+pub fn inotify_new() -> Result<OwnedFd, i32> {
+    const IN_NONBLOCK: c_int = 0o4000;
+    const IN_CLOEXEC: c_int = 0o2000000;
+    let fd = check(inotify_init1(IN_NONBLOCK | IN_CLOEXEC))?;
+    // SAFETY: the kernel just returned this descriptor, open, to this call
+    // alone; nothing else owns it.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// `inotify_add_watch()`.
+pub fn inotify_watch(fd: &OwnedFd, path: &CStr, mask: u32) -> Result<(), i32> {
+    // SAFETY: `path` is a NUL-terminated string.
+    check(unsafe { inotify_add_watch(fd.as_raw_fd(), path.as_ptr(), mask) }).map(|_| ())
+}
+
+/// `read()` of up to `LINE_MAX` bytes that are thrown away: how many
+/// there were.
+pub fn read_discard(fd: &Fd) -> Result<usize, i32> {
+    let mut buf = [0u8; 2048];
+    // SAFETY: `buf` is writable storage of the length passed.
+    let n = unsafe { read(fd.raw(), (&raw mut buf).cast::<c_void>(), buf.len()) };
+    usize::try_from(n).map_err(|_| errno())
+}
+
+/// Gives a descriptor to the C caller, who closes it from now on: its
+/// number.
+pub fn fd_release(fd: OwnedFd) -> i32 {
+    fd.into_raw_fd()
+}
+
+/// `close()` of a descriptor number the C caller hands back as its own,
+/// whatever the result, as upstream's `(void) close()`. No memory is
+/// touched; that the number is the caller's to close is the caller's
+/// word, as it is in C.
+pub fn fd_close(fd: Fd) {
+    let _ = close(fd.raw());
 }
 
 pub fn uid() -> u32 {

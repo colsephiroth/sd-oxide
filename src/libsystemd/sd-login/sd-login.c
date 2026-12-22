@@ -1292,7 +1292,6 @@ _public_ int sd_machine_get_ifindices(const char *machine, int **ret_ifindices) 
 
         return n;
 }
-#endif /* SD_OXIDE */
 
 static int MONITOR_TO_FD(sd_login_monitor *m) {
         return (int) (unsigned long) m - 1;
@@ -1387,3 +1386,4 @@ _public_ int sd_login_monitor_get_timeout(sd_login_monitor *m, uint64_t *ret_tim
         *ret_timeout_usec = UINT64_MAX;
         return 0;
 }
+#endif /* SD_OXIDE */

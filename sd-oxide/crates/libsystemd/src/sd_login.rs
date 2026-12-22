@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! The functions of systemd v263's `src/libsystemd/sd-login/sd-login.c`
-//! that read the files logind and machined keep under `/run/systemd`, for
-//! a user, session, seat or machine that the caller names, and those that
-//! read the control group of a process from `/proc` (`sd_pid_get_*()`):
-//! and the same for the process of a pidfd or at the other end of a
-//! socket (`sd_pidfd_get_*()`, `sd_peer_get_*()`): sixty-five of the
-//! seventy-one sd-login functions `libsystemd.sym`
-//! lists.
+//! The functions of systemd v263's `src/libsystemd/sd-login/sd-login.c`:
+//! those that read the files logind and machined keep under
+//! `/run/systemd`, for a user, session, seat or machine that the caller
+//! names; those that read the control group of a process from `/proc`
+//! (`sd_pid_get_*()`), also of the process of a pidfd or at the other end
+//! of a socket (`sd_pidfd_get_*()`, `sd_peer_get_*()`); and the monitor
+//! (`sd_login_monitor_*()`). These are the seventy-one sd-login functions
+//! `libsystemd.sym` lists.
 //!
 //! They are methods of [`Login`], which knows the directories to read
 //! and returns the value or the list itself, with `None` where upstream
@@ -47,18 +47,18 @@
 //!   (`docs/upstream-issues.md`).
 
 use crate::cabi::{
-    array_out, cstr_out, names_out, out_put, ptr_put_null, ret_out, strv_put_null, OptStr, Out, OutArr, OutCStr,
-    OutNames, OutPtr, OutStr, OutStrv,
+    array_out, cstr_out, names_out, out_put, ptr_put_null, ret_out, strv_put_null, Handle, OptStr, Out, OutArr,
+    OutCStr, OutNames, OutPtr, OutStr, OutStrv,
 };
-use crate::login::{self, SeatActive, SeatSessions, EBADF, EIO, ENODATA, ENOENT};
+use crate::login::{self, SeatActive, SeatSessions, EBADF, EINVAL, EIO, ENODATA, ENOENT};
 use crate::sys::{self, Fd};
 use std::os::fd::OwnedFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 use crate::shim;
 use core::ffi::{c_int, c_uint, CStr};
-use std::ffi::OsStr;
+use std::ffi::{CString, OsStr};
 use std::io::Read;
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 
 /// `READ_FULL_BYTES_MAX`: the largest file upstream reads whole.
@@ -721,6 +721,71 @@ impl Login {
     pub fn peer_get_user_unit_cgroup(&self, fd: i32) -> Result<Vec<u8>, i32> {
         self.with_peer(fd, Self::pid_get_user_unit_cgroup)
     }
+
+    /// `sd_login_monitor_new()`: an inotify descriptor that becomes
+    /// readable when a file is moved into or deleted from the
+    /// directories of `category` (`seat`, `session`, `uid`, `machine`),
+    /// of all four for `None`. `EINVAL` for another category.
+    // port: src/libsystemd/sd-login/sd-login.c sd_login_monitor_new tested=login_differential
+    pub fn monitor_new(&self, category: Option<&[u8]>) -> Result<OwnedFd, i32> {
+        const IN_MOVED_TO: u32 = 0x80;
+        const IN_DELETE: u32 = 0x200;
+        let fd = sys::inotify_new()?;
+        let mut good = false;
+        for (name, dir) in [("seat", "seats/"), ("session", "sessions/"), ("uid", "users/"), ("machine", "machines/")] {
+            if category.is_some_and(|c| c != name.as_bytes()) {
+                continue;
+            }
+            let path = CString::new(self.run.join(dir).into_os_string().into_vec()).map_err(|_| EINVAL)?;
+            sys::inotify_watch(&fd, &path, IN_MOVED_TO | IN_DELETE)?;
+            good = true;
+        }
+        if good { Ok(fd) } else { Err(EINVAL) }
+    }
+}
+
+/// `MONITOR_TO_FD()`: the descriptor a monitor is, one less than the low
+/// 32 bits of the pointer C holds.
+// port: src/libsystemd/sd-login/sd-login.c MONITOR_TO_FD tested=login_differential
+pub fn monitor_to_fd(m: usize) -> i32 {
+    (m as u32 as i32).wrapping_sub(1)
+}
+
+/// `FD_TO_MONITOR()`.
+// port: src/libsystemd/sd-login/sd-login.c FD_TO_MONITOR tested=login_differential
+pub fn fd_to_monitor(fd: i32) -> usize {
+    // (sd_login_monitor*) (unsigned long) (fd + 1): the int is
+    // sign-extended.
+    i64::from(fd.wrapping_add(1)) as usize
+}
+
+/// `flush_fd()`: reads and throws away what a descriptor has until it has
+/// no more, and returns how many bytes that were, `INT_MAX` at most. It
+/// waits for nothing, so it ends on a descriptor that does not block.
+// port: src/basic/io-util.c flush_fd tested=login_differential
+pub fn flush_fd(fd: &Fd) -> Result<i32, i32> {
+    const POLLIN: i16 = 1;
+    const EAGAIN: i32 = 11;
+    let mut count: i32 = 0;
+    loop {
+        match sys::wait_for_event_fd(fd, POLLIN, 0) {
+            Err(sys::EINTR) => continue,
+            Err(e) => return Err(e),
+            Ok(0) => return Ok(count),
+            Ok(_) => {},
+        }
+        let n = match sys::read_discard(fd) {
+            Err(sys::EINTR) => continue,
+            Err(EAGAIN) => return Ok(count),
+            Err(e) => return Err(e),
+            Ok(0) => return Ok(count),
+            Ok(n) => n,
+        };
+        match i32::try_from(n).ok().and_then(|n| count.checked_add(n)) {
+            Some(sum) => count = sum,
+            None => return Ok(i32::MAX),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1303,5 +1368,89 @@ shim! {
     /// `int sd_peer_get_user_unit_cgroup(int fd, char **ret)`
     fn sd_peer_get_user_unit_cgroup<'a>(fd: c_int, ret: OutStr<'a>) -> c_int {
         ret_string(Login::system().peer_get_user_unit_cgroup(fd), ret)
+    }
+}
+
+shim! {
+    /// `int sd_login_monitor_new(const char *category, sd_login_monitor **ret)`
+    fn sd_login_monitor_new<'a>(category: OptStr<'a>, ret: Out<'a, usize>) -> c_int {
+        let Some(mut ret) = ret else {
+            return errno(EINVAL);
+        };
+        match Login::system().monitor_new(name(category)) {
+            Ok(fd) => {
+                out_put(&mut ret, fd_to_monitor(sys::fd_release(fd)));
+                0
+            },
+            Err(e) => errno(e),
+        }
+    }
+}
+
+shim! {
+    /// `sd_login_monitor* sd_login_monitor_unref(sd_login_monitor *m)`:
+    /// always NULL, returned as the pointer-sized zero it is.
+    // port: src/libsystemd/sd-login/sd-login.c sd_login_monitor_unref tested=login_differential
+    fn sd_login_monitor_unref<'a>(m: Handle) -> usize {
+        if m != 0 {
+            if let Some(fd) = Fd::new(monitor_to_fd(m)) {
+                sys::fd_close(fd);
+            }
+        }
+        0
+    }
+}
+
+shim! {
+    /// `int sd_login_monitor_flush(sd_login_monitor *m)`
+    // port: src/libsystemd/sd-login/sd-login.c sd_login_monitor_flush tested=login_differential
+    fn sd_login_monitor_flush<'a>(m: Handle) -> c_int {
+        if m == 0 {
+            return errno(EINVAL);
+        }
+        // poll() skips a negative descriptor, so there is nothing to read
+        // from one.
+        let Some(fd) = Fd::new(monitor_to_fd(m)) else {
+            return 0;
+        };
+        match flush_fd(&fd) {
+            Ok(_) => 0,
+            Err(e) => errno(e),
+        }
+    }
+}
+
+shim! {
+    /// `int sd_login_monitor_get_fd(sd_login_monitor *m)`
+    // port: src/libsystemd/sd-login/sd-login.c sd_login_monitor_get_fd tested=login_differential
+    fn sd_login_monitor_get_fd<'a>(m: Handle) -> c_int {
+        if m == 0 {
+            return errno(EINVAL);
+        }
+        monitor_to_fd(m)
+    }
+}
+
+shim! {
+    /// `int sd_login_monitor_get_events(sd_login_monitor *m)`: `POLLIN`.
+    // port: src/libsystemd/sd-login/sd-login.c sd_login_monitor_get_events tested=login_differential
+    fn sd_login_monitor_get_events<'a>(m: Handle) -> c_int {
+        if m == 0 {
+            return errno(EINVAL);
+        }
+        1
+    }
+}
+
+shim! {
+    /// `int sd_login_monitor_get_timeout(sd_login_monitor *m, uint64_t *ret_timeout_usec)`:
+    /// no timeout, `UINT64_MAX`.
+    // port: src/libsystemd/sd-login/sd-login.c sd_login_monitor_get_timeout tested=login_differential
+    fn sd_login_monitor_get_timeout<'a>(m: Handle, ret_timeout_usec: Out<'a, u64>) -> c_int {
+        let (true, Some(mut ret)) = (m != 0, ret_timeout_usec) else {
+            return errno(EINVAL);
+        };
+        out_put(&mut ret, u64::MAX);
+        0
     }
 }

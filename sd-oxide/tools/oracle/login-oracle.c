@@ -44,7 +44,23 @@
  *     pidfd_get_string FIELD KIND N OUT(s)   pidfd_get_owner_uid KIND N OUT(u)
  *     peer_get_string FIELD KIND N OUT(s)    peer_get_owner_uid KIND N OUT(u)
  *
- * The last four make the descriptor themselves. For a pidfd, KIND is
+ *     monitor CATEGORY DIR                CATEGORY "-" for NULL; DIR a
+ *                                         directory of the root to make
+ *                                         an event in, "-" for none
+ *     monitor_null
+ *
+ * "monitor" prints what sd_login_monitor_new() returns and then, if that
+ * is no error: "fd=" and whether the descriptor is open, close-on-exec,
+ * non-blocking and an inotify one (4 digits); "events=" and "timeout="
+ * (the return value and the timeout); "quiet=" whether poll() finds
+ * nothing to read; after a file was moved into DIR, "woken=" whether
+ * poll() finds something, "flush=" the return value and "flushed="
+ * whether nothing is left; the same after the file was deleted
+ * ("deleted=") and after a hundred more files came and went ("many=");
+ * "unref=" whether NULL came back and the descriptor is closed. "monitor_null" prints what each function
+ * returns for a NULL monitor or result pointer.
+ *
+ * The four before these make the descriptor themselves. For a pidfd, KIND is
  * "child" (a child that waits), "self", "zombie" (a child that has exited),
  * "dead" (one that was reaped as well), "pipe" and "sock" (no pidfd),
  * "closed" (no descriptor) or a negative number. For a socket it is
@@ -75,7 +91,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <poll.h>
 #include <signal.h>
+#include <sys/inotify.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
@@ -204,6 +222,16 @@ ssize_t readlink(const char *path, char *target, size_t size) {
                 real = dlsym(RTLD_NEXT, "readlink");
         path = redirect(path, buf);
         return path ? real(path, target, size) : -1;
+}
+
+int inotify_add_watch(int fd, const char *path, uint32_t mask) {
+        static int (*real)(int, const char*, uint32_t);
+        char buf[8192];
+
+        if (!real)
+                real = dlsym(RTLD_NEXT, "inotify_add_watch");
+        path = redirect(path, buf);
+        return path ? real(fd, path, mask) : -1;
 }
 
 static char* unhex(const char *s) {
@@ -467,6 +495,103 @@ static void drop_fd(const char *kind, int fd, pid_t pid) {
         alias_pid = 0;
 }
 
+static int readable(int fd) {
+        struct pollfd p = { .fd = fd, .events = POLLIN };
+        return poll(&p, 1, 0) > 0 && (p.revents & POLLIN);
+}
+
+static int make_file(const char *path) {
+        int f = (int) syscall(SYS_openat, AT_FDCWD, path, O_WRONLY|O_CREAT|O_CLOEXEC, 0600);
+        if (f < 0)
+                return 0;
+        close(f);
+        return 1;
+}
+
+static void monitor(const char *category, const char *dir) {
+        sd_login_monitor *m = (sd_login_monitor*) (unsigned long) 0xdeadbeef;
+        uint64_t timeout = 7;
+        int r, fd, e, t;
+
+        r = sd_login_monitor_new(strcmp(category, "-") == 0 ? NULL : category, &m);
+        printf("%d", r);
+        if (r < 0) {
+                /* Nothing was written. */
+                printf(" m=%d", m == (sd_login_monitor*) (unsigned long) 0xdeadbeef);
+                return;
+        }
+
+        fd = sd_login_monitor_get_fd(m);
+        int flags = fcntl(fd, F_GETFD), status = fcntl(fd, F_GETFL);
+        char link[64], target[64] = "";
+        snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+        ssize_t n = syscall(SYS_readlinkat, AT_FDCWD, link, target, sizeof(target) - 1);
+        printf(" fd=%d%d%d%d", flags >= 0, flags >= 0 && (flags & FD_CLOEXEC), status >= 0 && (status & O_NONBLOCK),
+               n > 0 && strncmp(target, "anon_inode:inotify", 18) == 0);
+
+        e = sd_login_monitor_get_events(m);
+        t = sd_login_monitor_get_timeout(m, &timeout);
+        printf(" events=%d timeout=%d,%llu quiet=%d", e, t, (unsigned long long) timeout, !readable(fd));
+
+        if (strcmp(dir, "-") != 0) {
+                char a[8192], b[8192];
+                snprintf(a, sizeof(a), "%s/.sd-oxide-monitor", root);
+                snprintf(b, sizeof(b), "%s/%s/sd-oxide-monitor~", root, dir);
+
+                /* A file moved in, then deleted, each looked at by itself. */
+                int moved = make_file(a) && rename(a, b) >= 0;
+                printf(" moved=%d woken=%d", moved, readable(fd));
+                r = sd_login_monitor_flush(m);
+                printf(" flush=%d flushed=%d", r, !readable(fd));
+                unlink(moved ? b : a);
+                printf(" deleted=%d", readable(fd));
+                r = sd_login_monitor_flush(m);
+                printf(" flush=%d flushed=%d", r, !readable(fd));
+
+                /* More events than one read() of the flush takes. */
+                for (int i = 0; i < 100 && moved; i++) {
+                        if (make_file(a) && rename(a, b) >= 0)
+                                unlink(b);
+                        else
+                                unlink(a);
+                }
+                printf(" many=%d", readable(fd));
+        }
+
+        r = sd_login_monitor_flush(m);
+        printf(" flush=%d flushed=%d", r, !readable(fd));
+        r = sd_login_monitor_flush(m);
+        printf(" again=%d", r);
+
+        m = sd_login_monitor_unref(m);
+        printf(" unref=%d%d", m == NULL, fcntl(fd, F_GETFD) < 0 && errno == EBADF);
+}
+
+static void monitor_null(void) {
+        sd_login_monitor *m = (sd_login_monitor*) (unsigned long) 0xdeadbeef;
+        uint64_t timeout = 7;
+
+        printf("%d", sd_login_monitor_new("seat", NULL));
+        printf(" %d", sd_login_monitor_new(NULL, NULL));
+        printf(" %d", sd_login_monitor_new("x", NULL));
+        printf(" %d", sd_login_monitor_flush(NULL));
+        printf(" %d", sd_login_monitor_get_fd(NULL));
+        printf(" %d", sd_login_monitor_get_events(NULL));
+        printf(" %d,%llu", sd_login_monitor_get_timeout(NULL, &timeout), (unsigned long long) timeout);
+        printf(" %d", sd_login_monitor_get_timeout(m, NULL));
+        printf(" %d", sd_login_monitor_get_timeout(NULL, NULL));
+        printf(" %d", sd_login_monitor_unref(NULL) == NULL);
+        /* A monitor that is no descriptor of this process: 1000000 is above any limit on them. */
+        m = (sd_login_monitor*) (unsigned long) 1000001;
+        printf(" %d %d %d", sd_login_monitor_get_fd(m), sd_login_monitor_flush(m), sd_login_monitor_get_events(m));
+        printf(" %d", sd_login_monitor_unref(m) == NULL);
+        /* The pointer's low 32 bits are the descriptor plus one. */
+        m = (sd_login_monitor*) 0x100000005UL;
+        printf(" %d", sd_login_monitor_get_fd(m));
+        m = (sd_login_monitor*) 0xffffffffUL;
+        printf(" %d %d", sd_login_monitor_get_fd(m), sd_login_monitor_flush(m));
+}
+
 int main(void) {
         char line[65536];
 
@@ -507,6 +632,12 @@ int main(void) {
                         printf("%d", r);
                         if (r >= 0 && want(w[2], 'u'))
                                 printf(" u=%u", (unsigned) u);
+
+                } else if (strcmp(cmd, "monitor") == 0) {
+                        monitor(w[1], w[2]);
+
+                } else if (strcmp(cmd, "monitor_null") == 0) {
+                        monitor_null();
 
                 } else if (strcmp(cmd, "pidfd_get_string") == 0 || strcmp(cmd, "peer_get_string") == 0) {
                         char *v = NULL;

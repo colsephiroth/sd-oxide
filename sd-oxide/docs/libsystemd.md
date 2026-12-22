@@ -8,10 +8,8 @@ name, prototype, behaviour and symbol version; and of the 308 functions
 of sd-bus the four that validate a name
 (`sd_bus_interface_name_is_valid()`, `sd_bus_service_name_is_valid()`,
 `sd_bus_member_name_is_valid()`, `sd_bus_object_path_is_valid()`); and
-of the 71 functions of sd-login the 65 that read the files of logind
-and machined or the control group of a process (all but the six of
-`sd_login_monitor`). The other 809 symbols
-(the rest of sd-bus and of sd-login, sd-event, sd-journal, sd-device,
+all 71 functions of sd-login. The other 803 symbols
+(the rest of sd-bus, sd-event, sd-journal, sd-device,
 sd-json, sd-varlink, sd-hwdb, sd-path) are not there.
 
 **The library is partial.** A program that needs any symbol outside
@@ -73,7 +71,7 @@ How it is built up:
   `sd_bus_message_read()` and `readv()` (variadic), `read_array()`,
   `read_strv()`, `copy()`, `verify_type()`, and all of building a
   message.
-- `login.rs` (in `verus!`) and `sd_login.rs` are 65 sd-login
+- `login.rs` (in `verus!`) and `sd_login.rs` are the 71 sd-login
   functions: the 35 that read the files of logind and machined under
   `/run/systemd` for a user, session, seat or machine the caller names
   (`sd_uid_get_state()`, `sd_session_get_*()`, `sd_seat_get_sessions()`,
@@ -90,11 +88,15 @@ How it is built up:
   that a process id given to another process meanwhile is `ESRCH`. As
   upstream, the socket functions return the errors of the internal
   `cg_pid_get_*()` as they are (`ENXIO` for a process without a
-  session) where the others return `ENODATA`.
+  session) where the others return `ENODATA`. The last six are the
+  monitor: an inotify descriptor on the four directories or on one of
+  them, which C holds as a pointer whose bits are the descriptor's
+  number plus one (the argument type `Handle` of `cabi.rs`, which is
+  never dereferenced), and `flush_fd()` to empty it.
   `login.rs` decides which file is read and what a value or a line
   amounts to; `sd_login.rs` reads the files and lists the directories,
   as methods of `Login`, which is told the directories, and at its end
-  exports the 65 functions: `shim!`s that call those methods on
+  exports the 71 functions: `shim!`s that call those methods on
   `/run/systemd` and `/proc` and hand the result to C, a string or an
   array as a block from `malloc()` the caller frees, a list as a
   NULL-terminated array of such strings, `NULL` where upstream returns
@@ -105,8 +107,7 @@ How it is built up:
   file joined to the directory as it is, not checked to be a file name.
   Verus proves that the file read is always
   directly in its directory, and the other properties in
-  `docs/properties/login.md`. The other six functions of sd-login, the
-  monitor, are not started.
+  `docs/properties/login.md`.
 - `sd_daemon.rs` and `sd_id128.rs` are the exported functions: `shim!`s
   with safe bodies, outside `verus!`, that read the environment and
   files, make the system calls and call the verified code. They are
@@ -226,7 +227,12 @@ another version answers differently):
   files of one of the tree's processes for that process. Not reached
   on the kernel the tests run on: the `SO_PEERCRED` path, the `fdinfo`
   path for a real pidfd (unit tests cover its parsing), and a process
-  id that changes hands during a call;
+  id that changes hands during a call. For the monitor the program
+  makes one for a category, looks at the descriptor (open,
+  close-on-exec, non-blocking, inotify), moves a file into one of the
+  tree's directories and deletes it, then a hundred more, and prints
+  after each step whether the descriptor is readable and what the flush
+  returns;
   the program's `open64()`, `opendir()` and `readlink()` redirect what
   Rust's standard library opens just as they do upstream's calls.
 - `tests/cabi.rs`: the argument types and the functions that make no

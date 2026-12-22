@@ -1131,7 +1131,7 @@ src/basic/io-uring-util.h	io_uring_prep_write	3	not-started
 src/basic/io-uring-util.h	io_uring_prep_writev	3	not-started
 src/basic/io-uring-util.h	io_uring_sqe_set_data	4	not-started
 src/basic/io-util.c	fd_wait_for_event	11	partial	libsystemd::sys::wait_for_event
-src/basic/io-util.c	flush_fd	27	not-started
+src/basic/io-util.c	flush_fd	27	tested	libsystemd::sd_login::flush_fd	login_differential
 src/basic/io-util.c	loop_read	40	not-started
 src/basic/io-util.c	loop_read_exact	9	not-started
 src/basic/io-util.c	loop_write_full	72	not-started
@@ -7947,8 +7947,8 @@ src/libsystemd/sd-json/sd-json.c	sd_json_variant_unref	13	not-started
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_unref_many	5	not-started
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_unsigned	34	not-started
 src/libsystemd/sd-json/sd-json.c	unhex_ucs2	26	not-started
-src/libsystemd/sd-login/sd-login.c	FD_TO_MONITOR	3	not-started
-src/libsystemd/sd-login/sd-login.c	MONITOR_TO_FD	3	not-started
+src/libsystemd/sd-login/sd-login.c	FD_TO_MONITOR	3	tested	libsystemd::sd_login::fd_to_monitor	login_differential
+src/libsystemd/sd-login/sd-login.c	MONITOR_TO_FD	3	tested	libsystemd::sd_login::monitor_to_fd	login_differential
 src/libsystemd/sd-login/sd-login.c	file_of_seat	20	tested	libsystemd::login::seat_file	login_differential
 src/libsystemd/sd-login/sd-login.c	file_of_session	20	tested	libsystemd::login::session_file	login_differential
 src/libsystemd/sd-login/sd-login.c	file_of_uid	7	tested	libsystemd::login::uid_file	login_differential
@@ -7956,12 +7956,12 @@ src/libsystemd/sd-login/sd-login.c	sd_get_machine_names	29	swapped	libsystemd::s
 src/libsystemd/sd-login/sd-login.c	sd_get_seats	10	swapped	libsystemd::sd_login::Login::get_seats	login_differential
 src/libsystemd/sd-login/sd-login.c	sd_get_sessions	10	swapped	libsystemd::sd_login::Login::get_sessions	login_differential
 src/libsystemd/sd-login/sd-login.c	sd_get_uids	32	swapped	libsystemd::sd_login::Login::get_uids	login_differential
-src/libsystemd/sd-login/sd-login.c	sd_login_monitor_flush	8	not-started
-src/libsystemd/sd-login/sd-login.c	sd_login_monitor_get_events	4	not-started
-src/libsystemd/sd-login/sd-login.c	sd_login_monitor_get_fd	4	not-started
-src/libsystemd/sd-login/sd-login.c	sd_login_monitor_get_timeout	6	not-started
-src/libsystemd/sd-login/sd-login.c	sd_login_monitor_new	28	not-started
-src/libsystemd/sd-login/sd-login.c	sd_login_monitor_unref	5	not-started
+src/libsystemd/sd-login/sd-login.c	sd_login_monitor_flush	8	swapped	libsystemd::sd_login::sd_login_monitor_flush	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_login_monitor_get_events	4	swapped	libsystemd::sd_login::sd_login_monitor_get_events	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_login_monitor_get_fd	4	swapped	libsystemd::sd_login::sd_login_monitor_get_fd	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_login_monitor_get_timeout	6	swapped	libsystemd::sd_login::sd_login_monitor_get_timeout	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_login_monitor_new	28	swapped	libsystemd::sd_login::Login::monitor_new	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_login_monitor_unref	5	swapped	libsystemd::sd_login::sd_login_monitor_unref	login_differential
 src/libsystemd/sd-login/sd-login.c	sd_machine_get_class	25	swapped	libsystemd::sd_login::Login::machine_get_class	login_differential
 src/libsystemd/sd-login/sd-login.c	sd_machine_get_ifindices	40	swapped	libsystemd::sd_login::Login::machine_get_ifindices	login_differential
 src/libsystemd/sd-login/sd-login.c	sd_peer_get_cgroup	21	swapped	libsystemd::sd_login::Login::peer_get_cgroup	login_differential

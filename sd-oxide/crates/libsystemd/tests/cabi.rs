@@ -9,9 +9,11 @@
 
 use sd_libsystemd::cabi::{
     array_out, cbuf_copy, cstr_null, cstr_out, names_out, ptr_put_null, ret_out, strv_put_null, AddrLen, Arg, ArrSlot,
-    FdsPtr, Id128, NamesSlot, OptStr, Out, OutBuf, PathPtr, SockAddrPtr, StrSlot, UnixPath,
+    FdsPtr, Handle, Id128, NamesSlot, OptStr, Out, OutBuf, PathPtr, SockAddrPtr, StrSlot, UnixPath,
 };
 use sd_libsystemd::sd_login::{
+    fd_to_monitor, monitor_to_fd, sd_login_monitor_flush, sd_login_monitor_get_events, sd_login_monitor_get_fd,
+    sd_login_monitor_get_timeout, sd_login_monitor_new, sd_login_monitor_unref,
     sd_machine_get_class, sd_machine_get_ifindices, sd_peer_get_cgroup, sd_peer_get_owner_uid, sd_pid_get_owner_uid,
     sd_pid_get_session, sd_pidfd_get_owner_uid, sd_pidfd_get_session, sd_seat_can_multi_session, sd_session_get_seat,
     sd_session_is_active, sd_uid_get_sessions, sd_uid_get_state,
@@ -345,4 +347,37 @@ fn sd_login_through_its_entry_points() {
     assert_eq!(sd_machine_get_ifindices(OptStr::from_cstr(Some(&c(".host"))), indices.arg()), -EINVAL);
     assert!(indices.is_null());
     assert_eq!(slot.take(), None);
+}
+
+/// A monitor is a descriptor number plus one in a pointer that is never
+/// followed. What needs no descriptor: the conversion and the checks.
+#[test]
+fn a_monitor_is_a_descriptor_number_plus_one() {
+    assert_eq!((monitor_to_fd(1), monitor_to_fd(5), monitor_to_fd(0)), (0, 4, -1));
+    // Only the low 32 bits count.
+    assert_eq!((monitor_to_fd(0x1_0000_0005), monitor_to_fd(0xffff_ffff)), (4, -2));
+    assert_eq!(monitor_to_fd(0x8000_0000), i32::MAX);
+    assert_eq!((fd_to_monitor(0), fd_to_monitor(4), fd_to_monitor(i32::MAX - 1)), (1, 5, 0x7fff_ffff));
+    for fd in [0, 1, 3, 1023, 1_000_000] {
+        assert_eq!(monitor_to_fd(fd_to_monitor(fd)), fd);
+    }
+
+    let null = || Handle::from_bits(0);
+    assert_eq!(sd_login_monitor_get_fd(null()), -EINVAL);
+    assert_eq!(sd_login_monitor_get_fd(Handle::from_bits(5)), 4);
+    assert_eq!(sd_login_monitor_get_events(null()), -EINVAL);
+    assert_eq!(sd_login_monitor_get_events(Handle::from_bits(9)), 1);
+    let mut timeout = 7u64;
+    assert_eq!(sd_login_monitor_get_timeout(null(), Out::from_mut(Some(&mut timeout))), -EINVAL);
+    assert_eq!(sd_login_monitor_get_timeout(Handle::from_bits(5), Out::from_mut(None)), -EINVAL);
+    assert_eq!(timeout, 7);
+    assert_eq!(sd_login_monitor_get_timeout(Handle::from_bits(5), Out::from_mut(Some(&mut timeout))), 0);
+    assert_eq!(timeout, u64::MAX);
+    assert_eq!(sd_login_monitor_flush(null()), -EINVAL);
+    // A negative descriptor has nothing to read, as poll() has it.
+    assert_eq!(sd_login_monitor_flush(Handle::from_bits(0xffff_ffff)), 0);
+    assert_eq!(sd_login_monitor_unref(null()), 0);
+    assert_eq!(sd_login_monitor_unref(Handle::from_bits(0xffff_ffff)), 0);
+    // Without a place for the monitor, none is made.
+    assert_eq!(sd_login_monitor_new(OptStr::from_cstr(None), Out::from_mut(None)), -EINVAL);
 }

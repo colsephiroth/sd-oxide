@@ -46,14 +46,14 @@ set):
   `sd_id128_get_machine()`. `sd_notifyf()`, `sd_pid_notifyf()` and
   `sd_pid_notifyf_with_fds()` are `variadic.c`: `vasprintf()` in C, the
   rest in Rust;
-- `src/libsystemd/sd-login/sd-login.c`: 65 of its 71 exported functions,
+- `src/libsystemd/sd-login/sd-login.c`: all 71 exported functions,
   those that take a process id, a pidfd or a socket
   (`sd_pid_get_session()`, `sd_pidfd_get_session()`,
   `sd_peer_get_session()` and the nine like each) and those that read
   the files of a user, session, seat or machine (`sd_uid_*()`,
   `sd_session_*()`, `sd_seat_*()`, `sd_machine_*()`, `sd_get_seats()`,
-  `sd_get_sessions()`, `sd_get_uids()`, `sd_get_machine_names()`), with
-  the static helpers only they use. The monitor stays C. So
+  `sd_get_sessions()`, `sd_get_uids()`, `sd_get_machine_names()`), the
+  six of `sd_login_monitor`, and the static helpers. So
   `loginctl`, `systemd-logind`'s clients and everything else in the
   tree that asks about sessions through the library calls the Rust;
 - of sd-bus, the functions that look at a string or a type code and
@@ -110,8 +110,8 @@ file of upstream's does (`.github/` has two new ones, see `CLAUDE.md`):
   functions;
 - `src/libsystemd/sd-id128/sd-id128.c`: three pairs around its public
   functions and the two static helpers of `sd_id128_get_invocation()`;
-- `src/libsystemd/sd-login/sd-login.c`: one pair, around everything
-  from `sd_pid_get_session()` to `sd_machine_get_ifindices()`;
+- `src/libsystemd/sd-login/sd-login.c`: one pair, around every function
+  of the file;
 - `src/libsystemd/sd-bus/bus-type.c` and
   `src/libsystemd/sd-bus/bus-signature.c`: one pair each around all of
   their functions;
