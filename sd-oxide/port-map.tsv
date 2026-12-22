@@ -1580,7 +1580,7 @@ src/basic/path-util.c	filename_part_is_valid	11	not-started
 src/basic/path-util.c	find_executable_full	55	not-started
 src/basic/path-util.c	fsck_exists	3	not-started
 src/basic/path-util.c	fsck_exists_for_fstype	12	not-started
-src/basic/path-util.c	hidden_or_backup_file	32	tested	sd_unit_file::condition::hidden_or_backup_file,sd_unit_file::path::hidden_or_backup_file	condition_differential,settings_differential
+src/basic/path-util.c	hidden_or_backup_file	32	tested	sd_unit_file::path::hidden_or_backup_file	settings_differential
 src/basic/path-util.c	is_device_path	4	tested	sd_unit_file::path::is_device_path	name_differential
 src/basic/path-util.c	is_path	5	not-started
 src/basic/path-util.c	last_path_component	15	not-started
@@ -2738,7 +2738,7 @@ src/basic/user-util.c	lookup_pwent_in_files	30	not-started
 src/basic/user-util.c	mangle_gecos	20	not-started
 src/basic/user-util.c	maybe_setgroups	26	not-started
 src/basic/user-util.c	merge_gid_lists	19	not-started
-src/basic/user-util.c	parse_uid	17	tested	libsystemd::daemon::id_of,sd_unit_file::condition::parse_uid,sd_unit_file::parse::parse_uid	condition_differential,settings_differential
+src/basic/user-util.c	parse_uid	17	tested	libsystemd::daemon::id_of,sd_unit_file::parse::parse_uid	settings_differential
 src/basic/user-util.c	parse_uid_range	30	not-started
 src/basic/user-util.c	putgrent_sane	8	not-started
 src/basic/user-util.c	putpwent_sane	8	not-started

@@ -659,6 +659,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hidden_and_backup_files() {
+        assert!(hidden_or_backup_file(b".hidden"));
+        assert!(hidden_or_backup_file(b"file~"));
+        assert!(hidden_or_backup_file(b"lost+found"));
+        assert!(hidden_or_backup_file(b"a.b.dpkg-old"));
+        assert!(!hidden_or_backup_file(b"dpkg-old"));
+        assert!(!hidden_or_backup_file(b"a.dpkg-old.x"));
+        assert!(!hidden_or_backup_file(b"file"));
+    }
+
+    #[test]
     fn device_paths() {
         // The examples from upstream's comment on is_device_path().
         for p in ["/dev/sda", "/dev/sda/foo", "/sys/class", "/dev/..", "/sys/..", "/./dev/foo"] {
