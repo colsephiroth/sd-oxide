@@ -2,8 +2,8 @@
 //! C entry points for the finished ports: `extern "C"` functions with the
 //! names, prototypes and behaviour of systemd v263's own, which systemd's
 //! build links in place of the C definitions when configured with
-//! `-Dsd-oxide=true` (see the README, "Building systemd with the Rust
-//! code").
+//! `-Dsd-oxide=true` (see
+//! `docs/swapping.md`).
 //!
 //! - [`cmem`] is the boundary: the only module with `unsafe`, with the
 //!   helpers every shim is built from, proved with Verus on top of a few

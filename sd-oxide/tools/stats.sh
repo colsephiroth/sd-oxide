@@ -173,7 +173,7 @@ fi
 if [ -n "${SD_ORACLE_SYSTEMCTL:-}" ]; then
     out=$(cargo test --release --quiet --test install_differential matches_upstream_on_generated_trees -- --nocapture 2>&1)
     printf '%s\n' "$out" >>"$log"
-    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) unit file states, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
     if [ -n "$counts" ]; then
         record install-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} systemctl" "$counts"
     else
@@ -182,7 +182,7 @@ if [ -n "${SD_ORACLE_SYSTEMCTL:-}" ]; then
     fi
     out=$(cargo test --release --quiet --test install_differential matches_upstream_on_changes -- --nocapture 2>&1)
     printf '%s\n' "$out" >>"$log"
-    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) operations, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
     if [ -n "$counts" ]; then
         record install-change-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} systemctl" "$counts"
     else
@@ -308,7 +308,7 @@ fi
 #     both (tools/oracle/libsystemd-driver.c), by its ELF interface, and by
 #     real programs run on both.
 if [ -n "${SD_ORACLE_LIBSYSTEMD:-}" ]; then
-    for api in id128 daemon bus_names; do
+    for api in id128 daemon bus_names bus_message; do
         out=$(cargo test --release --quiet -p libsystemd --test "${api}_differential" -- --nocapture 2>&1)
         counts=$(printf '%s\n' "$out" | awk '/compared [0-9]+ cases, [0-9]+ differences$/ { c += $(NF-3); d += $(NF-1); n++ } END { if (n) printf "\"cases\":%d,\"differences\":%d,\"tests\":%d", c, d, n }')
         if [ -n "$counts" ] && ! printf '%s\n' "$out" | grep -q 'test result: FAILED'; then
@@ -336,8 +336,8 @@ if [ -n "${SD_ORACLE_LIBSYSTEMD:-}" ]; then
 fi
 
 # 6. Progress: how much of upstream has a port, and how much of our Rust
-#    Verus checks. tools/progress.py counts both; the README section
-#    "Progress numbers" says how.
+#    Verus checks. tools/progress.py counts both; docs/progress.md says
+#    how.
 tools/progress.py --check ||
     echo "tools/progress.py --check failed: fix that, the converted row below is not to be trusted" >&2
 tools/progress.py --json | while read -r kind rest; do
@@ -351,3 +351,7 @@ tools/progress.py --json | while read -r kind rest; do
         api-libsystemd) record exported-api "upstream ${tag:-v263} libsystemd.sym" "port annotations" "$rest" ;;
     esac
 done
+
+# 7. The "Status" figures of README.md, from the rows above.
+tools/readme-status.py --write ||
+    echo "tools/readme-status.py --write failed: the README's figures are not updated" >&2

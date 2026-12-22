@@ -27,7 +27,7 @@ much of our Rust is verified.
   tools/progress.py --api       the exported symbols of libsystemd.so.0, one
                                 per line with its API and status
 
-The README section "Progress numbers" says what is counted and how.
+docs/progress.md says what is counted and how.
 
 Converted. Every function defined in the in-scope upstream C files (see
 scope_files()) is a row of port-map.tsv, and every function of the second
@@ -536,7 +536,7 @@ def derive_libsystemd_scope(build, extra):
             sys.exit("no such source: " + rel)
     with open(LIBSYSTEMD_SCOPE, "w") as f:
         f.write("# The src/libsystemd sources PID 1 needs at v263. Written by\n")
-        f.write("# tools/progress.py --libsystemd-scope BUILD; see the README.\n")
+        f.write("# tools/progress.py --libsystemd-scope BUILD; see docs/progress.md.\n")
         for rel in sorted(sources):
             f.write(rel + "\n")
     print("%d of %d libsystemd objects, %d of %d libsystemd-shared objects reached" % (
@@ -620,7 +620,7 @@ def derive_public_scope(build):
     with open(PUBLIC_SCOPE, "w") as f:
         f.write("# The sources of the public library libsystemd.so.0 at v263: the scope of\n")
         f.write("# the libsystemd track. Written by tools/progress.py\n")
-        f.write("# --public-libsystemd-scope BUILD; see the README.\n")
+        f.write("# --public-libsystemd-scope BUILD; see docs/progress.md.\n")
         f.write("#\n")
         f.write("# Method: the library is linked from all of libsystemd_static.a and what\n")
         f.write("# that needs of libbasic.a (which holds the objects of src/basic and\n")
