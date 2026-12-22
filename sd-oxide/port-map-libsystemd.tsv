@@ -1010,7 +1010,7 @@ src/basic/in-addr-util.h	in_addr_is_set	3	not-started
 src/basic/in-addr-util.h	in_addr_port_to_string	3	not-started
 src/basic/in-addr-util.h	in_addr_prefix_covers	3	not-started
 src/basic/in-addr-util.h	in_addr_prefix_from_string_auto	3	not-started
-src/basic/initrd-util.c	in_first_boot	17	not-started
+src/basic/initrd-util.c	in_first_boot	17	tested	sd_unit_file::condition::in_first_boot	condition_differential
 src/basic/initrd-util.c	in_initrd	17	not-started
 src/basic/initrd-util.c	in_initrd_force	3	not-started
 src/basic/inotify-util.c	inotify_add_watch_and_warn	10	not-started
@@ -1450,7 +1450,7 @@ src/basic/path-util.c	filename_part_is_valid	11	not-started
 src/basic/path-util.c	find_executable_full	55	not-started
 src/basic/path-util.c	fsck_exists	3	not-started
 src/basic/path-util.c	fsck_exists_for_fstype	12	not-started
-src/basic/path-util.c	hidden_or_backup_file	32	tested	sd_unit_file::path::hidden_or_backup_file	settings_differential
+src/basic/path-util.c	hidden_or_backup_file	32	tested	sd_unit_file::condition::hidden_or_backup_file,sd_unit_file::path::hidden_or_backup_file	condition_differential,settings_differential
 src/basic/path-util.c	is_device_path	4	tested	sd_unit_file::path::is_device_path	name_differential
 src/basic/path-util.c	is_path	5	not-started
 src/basic/path-util.c	last_path_component	15	not-started
@@ -1581,8 +1581,8 @@ src/basic/proc-cmdline.c	proc_cmdline_key_startswith	8	not-started
 src/basic/proc-cmdline.c	proc_cmdline_key_streq	8	not-started
 src/basic/proc-cmdline.c	proc_cmdline_parse	10	not-started
 src/basic/proc-cmdline.c	proc_cmdline_parse_strv	17	not-started
-src/basic/proc-cmdline.c	proc_cmdline_strv	3	not-started
-src/basic/proc-cmdline.c	proc_cmdline_strv_internal	23	not-started
+src/basic/proc-cmdline.c	proc_cmdline_strv	3	tested	sd_unit_file::condition::proc_cmdline_strv	condition_differential
+src/basic/proc-cmdline.c	proc_cmdline_strv_internal	23	partial	sd_unit_file::condition::proc_cmdline_strv
 src/basic/proc-cmdline.c	proc_cmdline_value_missing	8	not-started
 src/basic/proc-cmdline.c	relaxed_equal_char	5	not-started
 src/basic/process-util.c	clone_with_nested_stack	19	not-started
@@ -2531,7 +2531,7 @@ src/basic/user-util.c	lookup_pwent_in_files	30	not-started
 src/basic/user-util.c	mangle_gecos	20	not-started
 src/basic/user-util.c	maybe_setgroups	26	not-started
 src/basic/user-util.c	merge_gid_lists	19	not-started
-src/basic/user-util.c	parse_uid	17	tested	libsystemd::daemon::id_of,sd_unit_file::parse::parse_uid	settings_differential
+src/basic/user-util.c	parse_uid	17	tested	libsystemd::daemon::id_of,sd_unit_file::condition::parse_uid,sd_unit_file::parse::parse_uid	condition_differential,settings_differential
 src/basic/user-util.c	parse_uid_range	30	not-started
 src/basic/user-util.c	putgrent_sane	8	not-started
 src/basic/user-util.c	putpwent_sane	8	not-started
@@ -2589,7 +2589,7 @@ src/basic/utf8.h	utf8_escape_non_printable	3	not-started
 src/basic/utf8.h	utf8_is_valid	3	ported	sd_verified::utf8::utf8_valid
 src/basic/virt.c	container_from_string	1	not-started
 src/basic/virt.c	cpu_known_features	40	not-started
-src/basic/virt.c	detect_container	105	not-started
+src/basic/virt.c	detect_container	105	partial	sd_unit_file::condition::in_container
 src/basic/virt.c	detect_container_files	18	not-started
 src/basic/virt.c	detect_virtualization	7	not-started
 src/basic/virt.c	detect_vm	84	not-started
@@ -2670,7 +2670,7 @@ src/fundamental/string-util.c	endswith_no_case_internal	14	not-started
 src/fundamental/string-util.c	is_valid_version_char	3	not-started
 src/fundamental/string-util.c	startswith_internal	9	not-started
 src/fundamental/string-util.c	startswith_no_case_internal	9	not-started
-src/fundamental/string-util.c	strverscmp_improved	74	not-started
+src/fundamental/string-util.c	strverscmp_improved	74	tested	sd_verified::vercmp::strverscmp_improved	condition_differential
 src/fundamental/string-util.h	ascii_isalpha	3	not-started
 src/fundamental/string-util.h	ascii_isdigit	3	not-started
 src/fundamental/string-util.h	ascii_ishex	3	not-started

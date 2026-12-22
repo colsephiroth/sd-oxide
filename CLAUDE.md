@@ -129,8 +129,8 @@ Run from `sd-oxide/`:
   and numbers go there, not into `sd-unit-file`), then `sd-unit-file`
   (`escape.rs`, `path.rs`, `resolve.rs`, `specifier.rs`, `env_file.rs`,
   `name.rs`, `words.rs`, `lexer.rs`, `siphash.rs`, `parse.rs`,
-  `command.rs`, `cgroup.rs`, `install_rules.rs`, `dropin.rs`). Must pass when
-  that code changes.
+  `command.rs`, `cgroup.rs`, `condition.rs`, `install_rules.rs`,
+  `dropin.rs`). Must pass when that code changes.
   Then `sd-oxide-ffi` (`cmem.rs` and the verified ends of the shims).
   `VERUS` names the `verus` binary; see `docs/verified-code.md` for the version.
   Then `libsystemd` (`daemon.rs`, the verified ends of `cabi.rs`).
