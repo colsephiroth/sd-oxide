@@ -1070,3 +1070,30 @@ nothing either way. sd-oxide follows the code in all of them; the
   runs both for `..`, `../..`, `missing/..` and, as the control, `../x`.
 - **Status:** confirmed against 263, by hand and in that test. No
   reproducer script yet, and not checked on main.
+
+## 46. With `--root=` named by a symlink, a unit that has a drop-in cannot be enabled, disabled or asked about
+
+- **Where:** `src/shared/install.c:2391`, `unit_file_search()` (v263). It
+  lists the drop-ins with `conf_files_list_strv(…, /* root= */ NULL, …)`,
+  which gives their paths with every symlink and `..` resolved, those in the
+  root directory's own path too. `unit_file_load()` then opens each with
+  `chase_and_open(path, root_dir, …)`, and `chase()` refuses a path that
+  does not start with the root directory as it was given: `ECHRNG`.
+- **Input:** a root directory `DIR` with `/usr/lib/systemd/system/a.service`
+  and any file `/etc/systemd/system/a.service.d/10.conf`, and a symlink
+  `LINK` to `DIR`; then `systemctl --root=LINK enable a.service`. A path
+  with `..` in it, such as `DIR/../DIR`, does the same.
+- **Upstream:** `Failed to enable unit a.service: Channel number out of
+  range`, exit status 1, and the same for `disable` and `is-enabled`. With
+  `--root=DIR` all three work, and with `LINK` they do for a unit without a
+  drop-in.
+- **Expected:** the same as with `--root=DIR`.
+- **Impact:** `systemctl --root=` fails for some units, with a message that
+  names no path, where the image is reached through a symlink.
+- **Might be intended?** No.
+- **Known upstream:** not searched yet.
+- **In sd-oxide:** `install.rs` does the same.
+  `dropins_below_a_root_that_is_named_otherwise` in `install_differential`
+  runs both.
+- **Status:** confirmed against 263, by hand and in that test. No
+  reproducer script yet, and not checked on main.

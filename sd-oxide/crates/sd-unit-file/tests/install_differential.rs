@@ -8,7 +8,8 @@
 //! Half of the trees are asked about as the system manager's, half as the
 //! units of all users (`--global`). A third test asks about the unit
 //! files this machine has, without a root directory, where no systemd
-//! runs.
+//! runs. In every other pair of trees `--root=` names the root directory
+//! by a symlink or by a path with ".." in it.
 //!
 //! Environment:
 //! - `SD_ORACLE_SYSTEMCTL`: v263's `systemctl`. Skipped when unset.
@@ -30,6 +31,8 @@
 //! compared as a set: the order of removals is the order in which the
 //! file system lists a directory. `changes_under_other_umasks` runs that
 //! test again with umasks other than the one it was started with.
+//! `directories_without_permission` does something only when it is not run
+//! as root.
 //!
 //! Everything a tree holds is made below its root directory by
 //! `World::place()`, which makes no file through a symlink: the kernel
@@ -51,7 +54,7 @@ use sd_unit_file::resolve::Scope;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt::Write as _;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
@@ -91,6 +94,8 @@ impl Scratch {
 /// A root directory.
 struct World {
     root: PathBuf,
+    /// What `--root=` and our port are given for it.
+    given: PathBuf,
     scope: Scope,
     /// Lines of `systemctl` that were not compared.
     other_lines: std::sync::atomic::AtomicUsize,
@@ -125,7 +130,23 @@ const GLOBAL_DIRS: &[&str] = &[
 impl World {
     fn new(root: PathBuf, scope: Scope) -> World {
         std::fs::create_dir_all(&root).unwrap();
-        World { root, scope, other_lines: Default::default() }
+        World { given: root.clone(), root, scope, other_lines: Default::default() }
+    }
+
+    /// The same tree, and `--root=` names it by another path in every
+    /// other of the trees `n`: by a symlink, or with ".." in it.
+    fn named_otherwise(mut self, n: usize) -> World {
+        let name = self.root.file_name().unwrap().to_str().unwrap().to_owned();
+        match n % 8 {
+            2 | 3 => {
+                self.given = self.root.with_file_name(format!("{name}-link"));
+                let _ = std::fs::remove_file(&self.given);
+                std::os::unix::fs::symlink(&name, &self.given).unwrap();
+            }
+            6 | 7 => self.given = self.root.join("..").join(&name),
+            _ => {}
+        }
+        self
     }
 
     /// The names in the unit directories, files and symlinks alike.
@@ -144,7 +165,7 @@ impl World {
 
     /// This machine as it is.
     fn host(scope: Scope) -> World {
-        World { root: PathBuf::new(), scope, other_lines: Default::default() }
+        World { root: PathBuf::new(), given: PathBuf::new(), scope, other_lines: Default::default() }
     }
 
     fn dirs(&self) -> &'static [&'static str] {
@@ -250,7 +271,7 @@ impl World {
         let mut cmd = Command::new(systemctl);
         cmd.env_clear();
         if !self.root.as_os_str().is_empty() {
-            cmd.arg("--root").arg(&self.root);
+            cmd.arg("--root").arg(&self.given);
         }
         if self.scope == Scope::Global {
             cmd.arg("--global");
@@ -272,7 +293,7 @@ impl World {
     /// What we say of `name`.
     fn ours(&self, name: &str) -> String {
         let getenv = |_: &str| None;
-        let input = LookupPaths::input_with(self.scope, Some(&self.root), getenv).unwrap();
+        let input = LookupPaths::input_with(self.scope, Some(&self.given), getenv).unwrap();
         let paths = InstallPaths::new(&input).unwrap();
         match unit_file_state(&paths, name.as_bytes(), &getenv) {
             Ok(state) => state.as_str().to_owned(),
@@ -610,7 +631,7 @@ fn compare(systemctl: &OsString, world: &World, mutation: Option<&str>) -> Tally
         if theirs != ours {
             tally.failures.push(format!(
                 "{} {}{name}: upstream {theirs:?}, ours {ours:?}",
-                world.root.display(),
+                world.given.display(),
                 if world.scope == Scope::Global { "--global " } else { "" }
             ));
         }
@@ -624,7 +645,7 @@ fn run(systemctl: &OsString, dir: &Path, seed: u64, worlds: usize, mutation: Opt
     common::parallel(&work, |&w| {
         let mut rng = Rng(seed ^ (w as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let scope = if w % 2 == 0 { Scope::System } else { Scope::Global };
-        let world = World::new(dir.join(format!("w{w}")), scope);
+        let world = World::new(dir.join(format!("w{w}")), scope).named_otherwise(w);
         gen_world(&mut rng, &world, true);
         let tally = compare(systemctl, &world, mutation);
         if tally.failures.is_empty() && std::env::var_os("SD_INSTALL_KEEP").is_none() {
@@ -685,6 +706,29 @@ fn a_link_to_a_link_is_not_another_unit() {
     world.write("/usr/lib/systemd/system/c.socket", "[Install]\nWantedBy=d.target\n");
     let expected = "error: Invalid cross-device link";
     assert_eq!((world.upstream(&systemctl, "l.service"), world.ours("l.service")), (expected.to_owned(), expected.to_owned()));
+}
+
+/// The path of a drop-in is resolved with the root directory's in it. Where
+/// `--root=` is a symlink or has ".." in it, a unit with a drop-in has
+/// therefore no state, only an error, and one without has one.
+#[test]
+fn dropins_below_a_root_that_is_named_otherwise() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    let scratch = Scratch::new("named");
+    let expected = "error: Channel number out of range";
+    for (n, state) in [(0, "disabled"), (2, expected), (6, expected)] {
+        let world = World::new(scratch.dir.join(format!("w{n}")), Scope::System).named_otherwise(n);
+        for name in ["a.service", "b.service"] {
+            world.write(&format!("/usr/lib/systemd/system/{name}"), "[Install]\nWantedBy=d.target\n");
+        }
+        world.write("/etc/systemd/system/a.service.d/10-x.conf", "[Unit]\n");
+        for (name, state) in [("a.service", state), ("b.service", "disabled")] {
+            let answers = (world.upstream(&systemctl, name), world.ours(name));
+            assert_eq!(answers, (state.to_owned(), state.to_owned()), "{name} below {}", world.given.display());
+        }
+    }
 }
 
 /// The names of this machine's own unit files, for both scopes.
@@ -912,12 +956,13 @@ fn gen_fixtures(world: &World) {
 impl World {
     /// The root directory in a line, replaced by a word.
     fn neutral(&self, line: &str) -> String {
-        line.replace(self.root.to_str().unwrap(), "ROOT")
+        // What it is given as starts with its own path, or is the same.
+        line.replace(self.given.to_str().unwrap(), "ROOT").replace(self.root.to_str().unwrap(), "ROOT")
     }
 
     fn upstream_change(&self, systemctl: &OsString, op: &Operation) -> (Vec<String>, bool) {
         let mut cmd = Command::new(systemctl);
-        cmd.env_clear().arg("--root").arg(&self.root);
+        cmd.env_clear().arg("--root").arg(&self.given);
         if self.scope == Scope::Global {
             cmd.arg("--global");
         }
@@ -958,7 +1003,7 @@ impl World {
 
     fn our_change(&self, op: &Operation, mutation: Option<&str>) -> (Vec<String>, bool) {
         let getenv = |_: &str| None;
-        let input = LookupPaths::input_with(self.scope, Some(&self.root), getenv).unwrap();
+        let input = LookupPaths::input_with(self.scope, Some(&self.given), getenv).unwrap();
         let paths = InstallPaths::new(&input).unwrap();
         let flags = Flags {
             runtime: op.runtime && mutation != Some("flag-runtime"),
@@ -1039,7 +1084,7 @@ fn compare_changes(systemctl: &OsString, dir: &Path, seed: u64, w: usize, mutati
     let scope = if w % 2 == 0 { Scope::System } else { Scope::Global };
     let make = |which: &str| {
         let mut rng = Rng(seed ^ (w as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-        let world = World::new(dir.join(format!("w{w}{which}")), scope);
+        let world = World::new(dir.join(format!("w{w}{which}")), scope).named_otherwise(w);
         gen_world(&mut rng, &world, false);
         gen_fixtures(&world);
         (world, rng)
@@ -1125,6 +1170,95 @@ fn matches_upstream_on_changes() {
         }
     }
     report("cases", total.operations, &total.failures, "systemd 263");
+}
+
+/// The verbs that go through all directories below the
+/// administrator's.
+const REMOVING_VERBS: &[&str] = &["unmask", "disable", "reenable", "enable"];
+
+/// Directories that the user may not read, search or write to: what is said
+/// and what is removed all the same. Root may do all of it, so this needs
+/// another user.
+#[test]
+fn directories_without_permission() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    let scratch = Scratch::new("perm");
+    if std::fs::metadata(&scratch.dir).unwrap().uid() == 0 {
+        eprintln!("root may read every directory, not comparing directories without permission");
+        return;
+    }
+    let etc = "/etc/systemd/system";
+    let (mut cases, mut failed, mut differences) = (0, 0, Vec::new());
+    for (n, dir) in [etc.to_owned(), format!("{etc}/d.target.wants"), format!("{etc}/d.target.wants/sub")].iter().enumerate() {
+        for mode in [0o000, 0o100, 0o200, 0o300, 0o400, 0o500, 0o600] {
+            for verb in REMOVING_VERBS {
+                let mut said = Vec::new();
+                for which in ["u", "o"] {
+                    let world = World::new(scratch.dir.join(format!("{which}{n}-{mode:o}-{verb}")), Scope::System);
+                    world.write("/usr/lib/systemd/system/a.service", "[Install]\nWantedBy=d.target\nAlias=al.service\n");
+                    world.symlink(&format!("{etc}/m.service"), "/dev/null");
+                    // Before, in and after the directory, whatever the order.
+                    for holder in ["c.target.wants", "d.target.wants", "d.target.wants/sub", "e.target.requires", "z.target.wants"] {
+                        for (name, target) in [("a.service", "/usr/lib/systemd/system/a.service"), ("m.service", "/etc/systemd/system/m.service"), ("m2.service", "/etc/systemd/system/m.service")] {
+                            world.symlink(&format!("{etc}/{holder}/{name}"), target);
+                        }
+                    }
+                    world.assert_contained();
+                    let name = if *verb == "unmask" { "m.service" } else { "a.service" };
+                    let op = Operation { verb, runtime: false, force: false, names: vec![name.to_owned()] };
+                    let locked = world.root.join(dir.trim_start_matches('/'));
+                    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(mode)).unwrap();
+                    let state = if which == "u" { world.upstream(&systemctl, name) } else { world.ours(name) };
+                    let result = if which == "u" { world.upstream_change(&systemctl, &op) } else { world.our_change(&op, None) };
+                    if let Ok(meta) = locked.symlink_metadata() {
+                        assert_eq!(meta.permissions().mode() & 0o777, mode, "{which} {op:?}");
+                        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+                    }
+                    let mut tree = Vec::new();
+                    snapshot(&world.root, "", &mut tree);
+                    said.push((state, result, tree));
+                }
+                cases += 1;
+                failed += usize::from(!said[0].1.1);
+                if said[0] != said[1] {
+                    differences.push(format!("{verb} with {dir} at mode {mode:03o}: upstream {:?}, ours {:?}", said[0], said[1]));
+                }
+            }
+        }
+    }
+    eprintln!("directories without permission: {failed} of {cases} operations fail");
+    assert!(failed > 0 && failed < cases);
+    report("cases", cases, &differences, "systemd 263");
+}
+
+/// Removing the last symlink in a directory below a root directory that
+/// `--root=` names by a symlink or with "..": with the latter the empty
+/// directory stays.
+#[test]
+fn empty_directories_below_a_root_that_is_named_otherwise() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    let scratch = Scratch::new("empty");
+    for (n, stays) in [(0, false), (2, false), (6, true)] {
+        let mut said = Vec::new();
+        for which in ["u", "o"] {
+            let world = World::new(scratch.dir.join(format!("{which}{n}")), Scope::System).named_otherwise(n);
+            world.write("/usr/lib/systemd/system/a.service", "[Install]\nWantedBy=d.target\n");
+            world.symlink("/etc/systemd/system/d.target.wants/a.service", "/usr/lib/systemd/system/a.service");
+            world.assert_contained();
+            let op = Operation { verb: "disable", runtime: false, force: false, names: vec!["a.service".to_owned()] };
+            let result = if which == "u" { world.upstream_change(&systemctl, &op) } else { world.our_change(&op, None) };
+            assert!(result.1 && result.0.len() == 1, "{which} {result:?}");
+            let mut tree = Vec::new();
+            snapshot(&world.root, "", &mut tree);
+            assert_eq!(tree.iter().any(|l| l.contains("d.target.wants")), stays, "{which} below {}", world.given.display());
+            said.push((result, tree));
+        }
+        assert_eq!(said[0], said[1]);
+    }
 }
 
 /// `foo.service -> ..`: masking it does nothing and says nothing, and
