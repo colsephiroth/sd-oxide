@@ -418,7 +418,7 @@ src/basic/devnum-util.c	device_path_make_inaccessible	11	not-started
 src/basic/devnum-util.c	device_path_make_major_minor	12	not-started
 src/basic/devnum-util.c	device_path_parse_major_minor	31	not-started
 src/basic/devnum-util.c	format_devnum	3	not-started
-src/basic/devnum-util.c	parse_devnum	26	not-started
+src/basic/devnum-util.c	parse_devnum	26	tested	libsystemd::device::parse_devnum_pair	device_differential
 src/basic/devnum-util.h	devnum_is_zero	3	not-started
 src/basic/devnum-util.h	devnum_set_and_equal	3	not-started
 src/basic/dirent-util.c	dirent_ensure_type	27	not-started
@@ -6955,7 +6955,7 @@ src/libsystemd/sd-device/device-util.c	add_string_field	18	not-started
 src/libsystemd/sd-device/device-util.c	append_timestamp	39	not-started
 src/libsystemd/sd-device/device-util.c	device_build_default_trigger_args	46	not-started
 src/libsystemd/sd-device/device-util.c	device_get_seat	11	not-started
-src/libsystemd/sd-device/device-util.c	device_in_subsystem_strv	11	partial	libsystemd::sd_device::Device::in_subsystem
+src/libsystemd/sd-device/device-util.c	device_in_subsystem_strv	11	partial	libsystemd::sd_device::Device::in_subsystem_or_none
 src/libsystemd/sd-device/device-util.c	device_is_devtype	11	tested	libsystemd::sd_device::Device::is_devtype	device_differential
 src/libsystemd/sd-device/device-util.c	device_is_subsystem_devtype	10	tested	libsystemd::sd_device::Device::is_subsystem_devtype	device_differential
 src/libsystemd/sd-device/device-util.c	device_make_log_fields	43	not-started
@@ -6992,8 +6992,8 @@ src/libsystemd/sd-device/sd-device.c	device_new_aux	17	tested	libsystemd::sd_dev
 src/libsystemd/sd-device/sd-device.c	device_new_from_child	22	tested	libsystemd::sd_device::Device::new_from_child	device_differential
 src/libsystemd/sd-device/sd-device.c	device_new_from_devname	21	not-started
 src/libsystemd/sd-device/sd-device.c	device_new_from_main_ifname	7	not-started
-src/libsystemd/sd-device/sd-device.c	device_new_from_mode_and_devnum	35	not-started
-src/libsystemd/sd-device/sd-device.c	device_new_from_path_join	52	not-started
+src/libsystemd/sd-device/sd-device.c	device_new_from_mode_and_devnum	35	partial	libsystemd::sd_device::Device::new_from_mode_and_devnum
+src/libsystemd/sd-device/sd-device.c	device_new_from_path_join	52	tested	libsystemd::sd_device::Device::new_from_path_join	device_differential
 src/libsystemd/sd-device/sd-device.c	device_new_from_syspath	16	partial	libsystemd::sd_device::Device::new_from_syspath
 src/libsystemd/sd-device/sd-device.c	device_open	59	not-started
 src/libsystemd/sd-device/sd-device.c	device_opendir	23	not-started
@@ -7061,15 +7061,15 @@ src/libsystemd/sd-device/sd-device.c	sd_device_get_usec_since_initialized	14	not
 src/libsystemd/sd-device/sd-device.c	sd_device_has_current_tag	6	tested	libsystemd::sd_device::Device::has_current_tag	device_differential
 src/libsystemd/sd-device/sd-device.c	sd_device_has_tag	6	tested	libsystemd::sd_device::Device::has_tag	device_differential
 src/libsystemd/sd-device/sd-device.c	sd_device_new_child	23	not-started
-src/libsystemd/sd-device/sd-device.c	sd_device_new_from_device_id	39	not-started
+src/libsystemd/sd-device/sd-device.c	sd_device_new_from_device_id	39	partial	libsystemd::sd_device::Device::new_from_device_id
 src/libsystemd/sd-device/sd-device.c	sd_device_new_from_device_node_fd	8	not-started
 src/libsystemd/sd-device/sd-device.c	sd_device_new_from_devname	3	not-started
-src/libsystemd/sd-device/sd-device.c	sd_device_new_from_devnum	5	not-started
+src/libsystemd/sd-device/sd-device.c	sd_device_new_from_devnum	5	tested	libsystemd::sd_device::Device::new_from_devnum	device_differential
 src/libsystemd/sd-device/sd-device.c	sd_device_new_from_ifindex	22	not-started
 src/libsystemd/sd-device/sd-device.c	sd_device_new_from_ifname	15	not-started
 src/libsystemd/sd-device/sd-device.c	sd_device_new_from_path	7	not-started
 src/libsystemd/sd-device/sd-device.c	sd_device_new_from_stat_rdev	5	not-started
-src/libsystemd/sd-device/sd-device.c	sd_device_new_from_subsystem_sysname	54	not-started
+src/libsystemd/sd-device/sd-device.c	sd_device_new_from_subsystem_sysname	54	tested	libsystemd::sd_device::Device::new_from_subsystem_sysname	device_differential
 src/libsystemd/sd-device/sd-device.c	sd_device_new_from_syspath	3	tested	libsystemd::sd_device::Device::new_from_syspath	device_differential
 src/libsystemd/sd-device/sd-device.c	sd_device_open	15	not-started
 src/libsystemd/sd-device/sd-device.c	sd_device_ref	1	not-started

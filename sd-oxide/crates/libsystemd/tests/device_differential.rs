@@ -2,7 +2,9 @@
 //! Differential test of sd-device, as far as it is ported: a device made
 //! from its path under `/sys`, what its uevent file, its links and its
 //! attributes say, its parent and its id, and what udev's database says:
-//! properties, tags, device links and whether the device is set up.
+//! properties, tags, device links and whether the device is set up. A
+//! device is also made from its device number, from subsystem and name,
+//! and from its id.
 //!
 //! Each round builds a directory that stands for `/`, with a generated
 //! `sys` in it: devices and plain directories, uevent files with good and
@@ -160,9 +162,21 @@ fn at(top: &mut Device, depth: usize) -> &mut Device {
 
 fn ours(tree: &Tree, command: &str) -> String {
     let mut words = command.split(' ');
-    assert_eq!(words.next(), Some("dev"));
-    let path = unhex(words.next().unwrap());
-    let mut top = match Device::new_from_syspath(tree, &path) {
+    let new = match words.next().unwrap() {
+        "dev" => Device::new_from_syspath(tree, &unhex(words.next().unwrap())),
+        "id" => Device::new_from_device_id(tree, &unhex(words.next().unwrap())),
+        "ss" => {
+            let subsystem = unhex(words.next().unwrap());
+            Device::new_from_subsystem_sysname(tree, &subsystem, &unhex(words.next().unwrap()))
+        },
+        "num" => {
+            let kind = words.next().unwrap().as_bytes()[0];
+            let major = words.next().unwrap().parse().unwrap();
+            Device::new_from_devnum(tree, kind, (major, words.next().unwrap().parse().unwrap()))
+        },
+        other => panic!("{other}"),
+    };
+    let mut top = match new {
         Err(e) => return format!("new=-{e}"),
         Ok(d) => d,
     };
@@ -464,6 +478,105 @@ fn gen_uevent(rng: &mut Rng) -> Vec<u8> {
     out
 }
 
+/// Device numbers that get a link under `/sys/dev`.
+const DEVNUMS: &[&[u8]] = &[b"8:1", b"259:131072", b"4:64", b"180:7", b"13:0", b"4095:1048575", b"1:0", b"7:1048576", b"0:5", b"8:2", b"4:65"];
+
+/// A device named in one of the other ways: the command up to the calls.
+fn gen_other(rng: &mut Rng, world: &World) -> String {
+    const SUBS: &[&[u8]] = &[b"subsystem", b"module", b"drivers", b"nope", b"", b"a/b", b"..", b"/abs", b"net/", b"."];
+    const SYSNAMES: &[&[u8]] = &[
+        b"pci:ahci", b"pci:drivers", b"net:", b":x", b"loop", b"cciss/c0d0", b"usb:ahci", b"nope:ahci", b"pci:nope",
+        b"", b"..", b"a//b", b"/abs", b"x/", b"pci:ahci:x", b"block:cciss!c0d0",
+    ];
+    const PAIRS: &[&[u8]] = &[
+        b"8:1", b"259:131072", b"4:64", b"180:7", b"13:0", b"4095:1048575", b"1:0", b"7:1048576", b"0:5", b"4096:1",
+        b"8", b"8:", b":1", b"x", b"", b"010:1", b"8: 1", b"8:0x1", b"8:+1", b"8:-1", b"08:1", b"8:1x",
+        b"9999999999999999999999:1", b"4294967296:1", b"8:4294967296", b"00000000000000000001:0",
+        b"000000000000000000001:0", b"0000000000000000000001:0", b"8:2", b"4:65", b"0:5",
+    ];
+    // Subsystem and name of what the tree has links or directories for.
+    let mut pairs: Vec<(Vec<u8>, Vec<u8>)> = vec![(b"module".to_vec(), b"loop".to_vec())];
+    for s in SUBSYSTEMS {
+        pairs.push((b"subsystem".to_vec(), s.to_vec()));
+        pairs.push((b"drivers".to_vec(), [*s, b":ahci"].concat()));
+        pairs.push((b"drivers".to_vec(), [*s, b":drivers"].concat()));
+    }
+    for path in world.nodes.keys() {
+        let parts: Vec<&[u8]> = path.split(|&c| c == b'/').collect();
+        match parts[..] {
+            [b"sys", b"class" | b"firmware", s, name] => pairs.push((s.to_vec(), name.to_vec())),
+            [b"sys", b"bus", s, b"devices", name] => pairs.push((s.to_vec(), name.to_vec())),
+            _ => {},
+        }
+    }
+    let pair = |rng: &mut Rng| {
+        let (s, name) = &pairs[rng.below(pairs.len())];
+        (s.clone(), name.iter().map(|&c| if c == b'!' { b'/' } else { c }).collect::<Vec<u8>>())
+    };
+    let subsystem = |rng: &mut Rng| match rng.below(4) {
+        0 => SUBS[rng.below(SUBS.len())],
+        _ => SUBSYSTEMS[rng.below(SUBSYSTEMS.len())],
+    };
+    let sysname = |rng: &mut Rng| -> Vec<u8> {
+        match rng.below(8) {
+            0 | 1 => SYSNAMES[rng.below(SYSNAMES.len())].to_vec(),
+            2 => SUBSYSTEMS[rng.below(SUBSYSTEMS.len())].to_vec(),
+            3 => NAMES[rng.below(NAMES.len())].to_vec(),
+            _ => {
+                // The name of a device that is there.
+                let d = &world.devices[rng.below(world.devices.len())];
+                d[d.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1)..].to_vec()
+            },
+        }
+    };
+    match rng.below(8) {
+        0 | 1 => {
+            let pair = DEVNUMS[rng.below(DEVNUMS.len())];
+            let colon = pair.iter().position(|&c| c == b':').unwrap();
+            let kind = ["b", "c", "b", "c", "x"][rng.below(5)];
+            let (major, minor) = (String::from_utf8_lossy(&pair[..colon]), String::from_utf8_lossy(&pair[colon + 1..]));
+            if rng.chance(12) {
+                format!("num {kind} 0 {minor}")
+            } else {
+                format!("num {kind} {major} {minor}")
+            }
+        },
+        2 | 3 => {
+            let pair = PAIRS[rng.below(PAIRS.len())];
+            let kind = [&b"b"[..], b"c", b"b", b"c", b"x", b"B"][rng.below(6)];
+            format!("id {}", hex(&[kind, pair].concat()))
+        },
+        4 if rng.chance(2) => {
+            let (s, name) = pair(rng);
+            let name: Vec<u8> = name.iter().map(|&c| if c == b'/' { b'!' } else { c }).collect();
+            format!("id {}", hex(&[b"+", &s[..], b":", &name[..]].concat()))
+        },
+        5 | 6 => {
+            let (s, name) = pair(rng);
+            format!("ss {} {}", hex(&s), hex(&name))
+        },
+        4 => {
+            let name = sysname(rng).iter().map(|&c| if c == b'/' { b'!' } else { c }).collect::<Vec<u8>>();
+            let id: Vec<u8> = match rng.below(12) {
+                0 => [b"+", subsystem(rng)].concat(),
+                1 => Vec::new(),
+                2 => b"+".to_vec(),
+                3 => [b"+drivers:", subsystem(rng), b":", &name[..]].concat(),
+                _ => [b"+", subsystem(rng), b":", &name[..]].concat(),
+            };
+            format!("id {}", hex(&id))
+        },
+        _ => {
+            let s = subsystem(rng);
+            let mut name = sysname(rng);
+            if rng.chance(6) {
+                name = [SUBSYSTEMS[rng.below(SUBSYSTEMS.len())], b":", &name[..]].concat();
+            }
+            format!("ss {} {}", hex(s), hex(&name))
+        },
+    }
+}
+
 /// Entries of a database file.
 const DB_LINES: &[&[u8]] = &[
     b"E:ID_MODEL=Disk", b"E:ID_SERIAL=abc 123", b"E:ID_MODEL=", b"E:ID_MODEL=Other", b"E:.HIDDEN=1", b"E:NOVALUE",
@@ -662,6 +775,97 @@ fn gen_world(rng: &mut Rng, root: PathBuf) -> World {
         }
     }
 
+    // What the other ways to name a device look at: the device numbers
+    // under /sys/dev, the devices of a bus, and /sys/firmware.
+    world.add(b"sys/dev/block", Node::Dir);
+    world.add(b"sys/dev/char", Node::Dir);
+    let known = world.devices.clone();
+    for number in DEVNUMS {
+        let major = [b"MAJOR=", &number[..number.iter().position(|&c| c == b':').unwrap()], b"\n"].concat();
+        // The devices whose uevent file has this major number.
+        let with: Vec<&Vec<u8>> = known
+            .iter()
+            .filter(|d| match world.nodes.get(&[&d[..], b"/uevent"].concat()) {
+                Some(Node::File(content)) => content.windows(major.len()).any(|w| w == major),
+                _ => false,
+            })
+            .collect();
+        for kind in [&b"block"[..], b"char"] {
+            let dir = [b"sys/dev/", kind].concat();
+            let link = [&dir[..], b"/", number].concat();
+            let device = match rng.below(8) {
+                0 | 1 => continue,
+                2 => &known[rng.below(known.len())],
+                _ if with.is_empty() => continue,
+                _ => with[rng.below(with.len())],
+            };
+            if device.starts_with(b"sys/devices/") {
+                world.add(&link, Node::Link(relative(&dir, device)));
+            }
+        }
+    }
+    // A driver, listed where devices are.
+    if rng.chance(2) {
+        world.add(b"sys/class/drivers", Node::Dir);
+        world.add(b"sys/class/drivers/ahci", Node::Link(b"../../bus/pci/drivers/ahci".to_vec()));
+    }
+    // A disk and a terminal as they should be, most of the time.
+    for (name, kind, subsystem, number) in
+        [(&b"disk0"[..], &b"block"[..], &b"block"[..], &b"8:1"[..]), (b"term0", b"char", b"tty", b"4:64"), (b"odd0", b"char", b"block", b"13:0")]
+    {
+        if rng.chance(3) {
+            continue;
+        }
+        let device = [b"sys/devices/", name].concat();
+        let colon = number.iter().position(|&c| c == b':').unwrap();
+        let uevent = [b"MAJOR=", &number[..colon], b"\nMINOR=", &number[colon + 1..], b"\n"].concat();
+        world.add(&device, Node::Dir);
+        world.add(&[&device[..], b"/uevent"].concat(), Node::File(uevent));
+        world.add(&[&device[..], b"/subsystem"].concat(), Node::Link([b"../../class/", subsystem].concat()));
+        world.add(&[b"sys/dev/", kind, b"/", number].concat(), Node::Link([b"../../devices/", name].concat()));
+        if rng.chance(2) {
+            // And under a number next to its own.
+            let next: &[u8] = if number == b"8:1" { b"8:2" } else { b"4:65" };
+            world.add(&[b"sys/dev/", kind, b"/", next].concat(), Node::Link([b"../../devices/", name].concat()));
+        }
+        world.add(&[b"sys/class/", subsystem, b"/", name].concat(), Node::Link([b"../../devices/", name].concat()));
+        world.devices.push(device);
+    }
+    for device in &known {
+        if !device.starts_with(b"sys/devices/") {
+            continue;
+        }
+        let name = &device[device.iter().rposition(|&c| c == b'/').unwrap() + 1..];
+        let s = SUBSYSTEMS[rng.below(SUBSYSTEMS.len())];
+        if s != b"net" && rng.chance(3) {
+            let dir = [b"sys/bus/", s, b"/devices"].concat();
+            world.add(&[&dir[..], b"/", name].concat(), Node::Link(relative(&dir, device)));
+            // And the same name in the class, for this device or another.
+            if rng.chance(2) {
+                let dir = [b"sys/class/", s].concat();
+                let other = if rng.chance(2) { device } else { &known[rng.below(known.len())] };
+                if other.starts_with(b"sys/devices/") {
+                    world.add(&[&dir[..], b"/", name].concat(), Node::Link(relative(&dir, other)));
+                }
+            }
+        }
+        if rng.chance(4) {
+            let dir = [b"sys/firmware/", s].concat();
+            world.add(&[&dir[..], b"/", name].concat(), Node::Dir);
+            match rng.below(4) {
+                0 => world.add(&[&dir[..], b"/", name, b"/uevent"].concat(), Node::File(gen_uevent(rng))),
+                // With the subsystem it is asked for by, which it must not have.
+                1 => world.add(&[&dir[..], b"/", name, b"/uevent"].concat(), Node::File([b"SUBSYSTEM=", s, b"\n"].concat())),
+                _ => {},
+            }
+        }
+        // Under another name in a class.
+        if rng.chance(6) {
+            let dir = [b"sys/class/", s].concat();
+            world.add(&[&dir[..], b"/alias"].concat(), Node::Link(relative(&dir, device)));
+        }
+    }
+
     // udev's database: a file for some of the ids a device here can
     // have.
     world.add(b"run/udev/data", Node::Dir);
@@ -847,7 +1051,15 @@ fn matches_upstream_on_generated_trees() {
         let tree = Tree::at(root.clone());
 
         let commands: Vec<String> =
-            (0..per_world).map(|_| format!("dev {}{}", hex(&gen_path(&mut rng, &world)), gen_calls(&mut rng))).collect();
+            (0..per_world)
+                .map(|_| {
+                    if rng.chance(4) {
+                        format!("{}{}", gen_other(&mut rng, &world), gen_calls(&mut rng))
+                    } else {
+                        format!("dev {}{}", hex(&gen_path(&mut rng, &world)), gen_calls(&mut rng))
+                    }
+                })
+                .collect();
         let mut script = vec![format!("root {}", hex(root.as_os_str().as_encoded_bytes()))];
         script.extend(commands.iter().cloned());
         let theirs = oracle.run(&script);
@@ -856,7 +1068,7 @@ fn matches_upstream_on_generated_trees() {
         for (command, their) in commands.iter().zip(&theirs[1..]) {
             let our = ours(&tree, command);
             cases += 1;
-            *tally.entry(outcome(their)).or_default() += 1;
+            *tally.entry(format!("{} {}", command.split(' ').next().unwrap(), outcome(their))).or_default() += 1;
             for word in their.split(' ').skip(1) {
                 let (call, result) = word.split_once('=').unwrap_or((word, ""));
                 for (what, found) in [
@@ -882,9 +1094,15 @@ fn matches_upstream_on_generated_trees() {
                 if differences <= 10 {
                     let words: Vec<&str> = command.split(' ').collect();
                     eprintln!(
-                        "tree:     {}\npath:     {:?}\ncommand:  {command}\nupstream: {their}\nours:     {our}",
+                        "tree:     {}\nnamed:    {}\ncommand:  {command}\nupstream: {their}\nours:     {our}",
                         root.display(),
-                        String::from_utf8_lossy(&unhex(words[1]))
+                        words
+                            .iter()
+                            .take(4)
+                            .take_while(|w| !w.contains(':') && !w.chars().all(|c| c.is_ascii_lowercase()) || **w == words[0])
+                            .map(|w| if w.starts_with('x') { format!("{:?}", String::from_utf8_lossy(&unhex(w))) } else { (*w).to_owned() })
+                            .collect::<Vec<_>>()
+                            .join(" ")
                     );
                 }
             }

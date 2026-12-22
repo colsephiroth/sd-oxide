@@ -83,6 +83,10 @@ pub const EFBIG: i32 = 27;
 pub const ELOOP: i32 = 40;
 
 pub const ENOANO: i32 = 55;
+/// `ERANGE`
+pub const ERANGE: i32 = 34;
+/// `ETOOMANYREFS`
+pub const ETOOMANYREFS: i32 = 109;
 /// `EBUSY`
 pub const EBUSY: i32 = 16;
 /// `ENODATA`
@@ -1001,6 +1005,85 @@ pub fn join(items: &[Vec<u8>], separator: u8, wrap: bool) -> (r: Vec<u8>)
         out.push(separator);
     }
     out
+}
+
+// ---------------------------------------------------------------------------
+// Other names of a device.
+// ---------------------------------------------------------------------------
+/// `parse_devnum()` of `src/basic/devnum-util.c`: `MAJOR:MINOR` as a
+/// device id has it. Major 0 is a number here; no device has it.
+// port: src/basic/devnum-util.c parse_devnum tested=device_differential
+pub fn parse_devnum_pair(s: &[u8]) -> (r: Result<(u32, u32), i32>)
+    ensures
+        r matches Ok((maj, min)) ==> maj <= MAJOR_MAX && min <= MINOR_MAX,
+{
+    let mut n: usize = 0;
+    while n < s.len() && b'0' <= s[n] && s[n] <= b'9'
+        invariant
+            n <= s.len(),
+        decreases s.len() - n,
+    {
+        n += 1;
+    }
+    // DECIMAL_STR_MAX(dev_t)
+    if n == 0 || n > 21 || n >= s.len() || s[n] != b':' {
+        return Err(EINVAL);
+    }
+    let maj = match safe_atou(slice_subrange(s, 0, n), 0, &plain(), 0xFFFF_FFFF) {
+        Err(e) => return Err(e),
+        Ok(v) => v,
+    };
+    let min = match safe_atou(slice_subrange(s, n + 1, s.len()), 0, &plain(), 0xFFFF_FFFF) {
+        Err(e) => return Err(e),
+        Ok(v) => v,
+    };
+    if maj > MAJOR_MAX as u64 || min > MINOR_MAX as u64 {
+        return Err(ERANGE);
+    }
+    Ok((maj as u32, min as u32))
+}
+
+/// `string_replace_char()`
+pub fn replace_char(s: &[u8], from: u8, to: u8) -> (r: Vec<u8>)
+    ensures
+        r.len() == s.len(),
+        forall|i: int| 0 <= i < s.len() ==> r[i] == (if s[i] == from { to } else { s[i] }),
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < s.len()
+        invariant
+            i <= s.len(),
+            out.len() == i,
+            forall|k: int| 0 <= k < i ==> out[k] == (if s[k] == from { to } else { s[k] }),
+        decreases s.len() - i,
+    {
+        out.push(if s[i] == from { to } else { s[i] });
+        i += 1;
+    }
+    out
+}
+
+/// The two parts of `A:B` at the first colon, where `B` is not empty.
+pub fn split_colon(s: &[u8]) -> (r: Option<(usize, usize)>)
+    ensures
+        r matches Some((a, b)) ==> a < b && b < s.len() && s[a as int] == b':' && b == a + 1,
+{
+    let mut i: usize = 0;
+    while i < s.len()
+        invariant
+            i <= s.len(),
+        decreases s.len() - i,
+    {
+        if s[i] == b':' {
+            if i + 1 < s.len() {
+                return Some((i, i + 1));
+            }
+            return None;
+        }
+        i += 1;
+    }
+    None
 }
 
 } // verus!
