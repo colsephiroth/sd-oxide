@@ -128,16 +128,45 @@ static sd_id128_t id_arg(int i) {
  * where sd_journal_get_catalog_for_message_id() reads it, CATALOG_DATABASE
  * = /var/lib/systemd/catalog/database, without touching the real file
  * system: a private mount namespace with a fresh tmpfs over /var. Run once,
- * before the "catalog" commands. Needs the driver to be root (it is, under
- * the test harness). */
+ * before the "catalog" commands. Works unprivileged (see enter_mount_ns). */
+static void write_proc(const char *path, const char *s) {
+        int fd = open(path, O_WRONLY);
+        if (fd < 0)
+                die(path);
+        if (write(fd, s, strlen(s)) < 0)
+                die(path);
+        close(fd);
+}
+
+/* Enter a mount namespace. A plain one needs CAP_SYS_ADMIN; where there is
+ * none (the gate runs unprivileged), take a user namespace first, which
+ * grants CAP_SYS_ADMIN over the new mount namespace without any real
+ * privilege. */
+static void enter_mount_ns(void) {
+        if (unshare(CLONE_NEWNS) == 0)
+                return;
+        if (errno != EPERM)
+                die("unshare(CLONE_NEWNS)");
+
+        uid_t uid = getuid();
+        gid_t gid = getgid();
+        if (unshare(CLONE_NEWUSER | CLONE_NEWNS) < 0)
+                die("unshare(CLONE_NEWUSER|CLONE_NEWNS)");
+        char buf[64];
+        write_proc("/proc/self/setgroups", "deny");
+        snprintf(buf, sizeof buf, "0 %u 1", (unsigned) uid);
+        write_proc("/proc/self/uid_map", buf);
+        snprintf(buf, sizeof buf, "0 %u 1", (unsigned) gid);
+        write_proc("/proc/self/gid_map", buf);
+}
+
 static void cmd_catalog_db(void) {
         size_t n;
         char *db = str(1, &n);
         if (!db)
                 die("catalog_db needs the database bytes");
 
-        if (unshare(CLONE_NEWNS) < 0)
-                die("unshare(CLONE_NEWNS)");
+        enter_mount_ns();
         if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) < 0)
                 die("mount / private");
         if (mount("tmpfs", "/var", "tmpfs", 0, NULL) < 0)
