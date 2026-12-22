@@ -36,6 +36,7 @@
  *    requested metadata on object is missing → -ENODATA
  */
 
+#ifndef SD_OXIDE /* sd-oxide: with -Dsd-oxide=true these come from sd-oxide/crates/libsystemd */
 _public_ int sd_pid_get_session(pid_t pid, char **ret_session) {
         int r;
 
@@ -155,6 +156,7 @@ _public_ int sd_pid_get_user_unit_cgroup(pid_t pid, char **ret_cgroup) {
 
         return 0;
 }
+#endif /* SD_OXIDE */
 
 _public_ int sd_pidfd_get_session(int pidfd, char **ret_session) {
         _cleanup_free_ char *session = NULL;
@@ -557,6 +559,7 @@ _public_ int sd_peer_get_user_unit_cgroup(int fd, char **ret_cgroup) {
         return 0;
 }
 
+#ifndef SD_OXIDE /* sd-oxide: with -Dsd-oxide=true these come from sd-oxide/crates/libsystemd */
 static int file_of_uid(uid_t uid, char **ret) {
 
         assert_return(uid_is_valid(uid), -EINVAL);
@@ -1291,6 +1294,7 @@ _public_ int sd_machine_get_ifindices(const char *machine, int **ret_ifindices) 
 
         return n;
 }
+#endif /* SD_OXIDE */
 
 static int MONITOR_TO_FD(sd_login_monitor *m) {
         return (int) (unsigned long) m - 1;

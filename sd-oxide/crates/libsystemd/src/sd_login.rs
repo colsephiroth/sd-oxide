@@ -6,12 +6,12 @@
 //! forty-five of the seventy-one sd-login functions `libsystemd.sym`
 //! lists.
 //!
-//! They are methods of [`Login`], which knows the directories to read,
-//! and are not exported from the library yet, so each is `partial` in the
-//! port map. What is missing for that is the C functions' result
-//! pointers and the counts they return as `int`: here a function returns
-//! the value or the list itself, with `None` where upstream returns a
-//! `NULL` list.
+//! They are methods of [`Login`], which knows the directories to read
+//! and returns the value or the list itself, with `None` where upstream
+//! returns a `NULL` list. The exported functions at the end of the file
+//! call them on `/run/systemd` and `/proc` and hand the results to C: a
+//! string or an array as a block from `malloc()`, which the caller
+//! frees, and the count upstream returns.
 //!
 //! A session or a seat is `Some(name)` or `None`, upstream's `NULL`: the
 //! caller's own session, found through the caller's control group
@@ -30,12 +30,23 @@
 //!   `docs/properties/login.md` limits its first property to names that
 //!   are passed in;
 //! - nothing is logged (upstream warns about a file that is not UTF-8);
+//! - upstream writes its results after everything has succeeded.
+//!   `sd_seat_get_sessions()` here writes the user ids and then the
+//!   sessions, so if `malloc()` fails for the second, the first is
+//!   already written and the function returns `-ENOMEM`; the caller owns
+//!   that array then. Nothing else differs when memory runs out;
 //! - `sd_seat_get_sessions()` with more words in `UIDS` than in `SESSIONS`
 //!   fails with `EUCLEAN` or the error of a word that is no user id, where
 //!   upstream first writes past its allocation
 //!   (`docs/upstream-issues.md`).
 
+use crate::cabi::{
+    array_out, cstr_out, names_out, out_put, ptr_put_null, ret_out, strv_put_null, OptStr, Out, OutArr, OutCStr,
+    OutNames, OutPtr, OutStr, OutStrv,
+};
 use crate::login::{self, SeatActive, SeatSessions, EIO, ENODATA, ENOENT};
+use crate::shim;
+use core::ffi::{c_int, c_uint, CStr};
 use std::ffi::OsStr;
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
@@ -44,6 +55,7 @@ use std::path::PathBuf;
 /// `READ_FULL_BYTES_MAX`: the largest file upstream reads whole.
 const READ_FULL_BYTES_MAX: u64 = 64 * 1024 * 1024 - 1;
 const E2BIG: i32 = 7;
+const EOVERFLOW: i32 = 75;
 
 /// A file, whole, or the errno value of reading it.
 type File = Result<Vec<u8>, i32>;
@@ -156,19 +168,19 @@ impl Login {
         login::lookup(&self.read("seats", &name), key)
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_uid_get_state partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_uid_get_state tested=login_differential
     pub fn uid_get_state(&self, uid: u32) -> Result<Vec<u8>, i32> {
         let name = login::uid_file(uid)?;
         login::uid_state(login::lookup(&self.read("users", &name), b"STATE"))
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_uid_get_display partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_uid_get_display tested=login_differential
     pub fn uid_get_display(&self, uid: u32) -> Result<Vec<u8>, i32> {
         let name = login::uid_file(uid)?;
         login::uid_display(login::lookup(&self.read("users", &name), b"DISPLAY"))
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_uid_get_login_time partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_uid_get_login_time tested=login_differential
     pub fn uid_get_login_time(&self, uid: u32) -> Result<u64, i32> {
         let name = login::uid_file(uid)?;
         let file = self.read("users", &name);
@@ -177,7 +189,7 @@ impl Login {
 
     /// Whether the user has a session on the seat; with `require_active`,
     /// whether the user's session is the active one there.
-    // port: src/libsystemd/sd-login/sd-login.c sd_uid_is_on_seat partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_uid_is_on_seat tested=login_differential
     pub fn uid_is_on_seat(&self, uid: u32, require_active: bool, seat: Option<&[u8]>) -> Result<bool, i32> {
         login::uid_file(uid)?;
         let name = self.seat_name(seat)?;
@@ -187,7 +199,7 @@ impl Login {
 
     /// `require_active` as upstream: 0 for the sessions that are online,
     /// above 0 for the active ones, below 0 for all.
-    // port: src/libsystemd/sd-login/sd-login.c sd_uid_get_sessions partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_uid_get_sessions tested=login_differential
     pub fn uid_get_sessions(&self, uid: u32, require_active: i32) -> Result<Option<Vec<Vec<u8>>>, i32> {
         let key: &[u8] = match require_active {
             0 => b"ONLINE_SESSIONS",
@@ -197,7 +209,7 @@ impl Login {
         login::uid_array(self.user(uid, key))
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_uid_get_seats partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_uid_get_seats tested=login_differential
     pub fn uid_get_seats(&self, uid: u32, require_active: i32) -> Result<Option<Vec<Vec<u8>>>, i32> {
         let key: &[u8] = match require_active {
             0 => b"ONLINE_SEATS",
@@ -207,98 +219,98 @@ impl Login {
         login::uid_array(self.user(uid, key))
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_session_is_active partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_session_is_active tested=login_differential
     pub fn session_is_active(&self, session: Option<&[u8]>) -> Result<bool, i32> {
         login::boolean(self.session(session, b"ACTIVE"), EIO)
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_session_is_remote partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_session_is_remote tested=login_differential
     pub fn session_is_remote(&self, session: Option<&[u8]>) -> Result<bool, i32> {
         login::boolean(self.session(session, b"REMOTE"), ENODATA)
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_state partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_state tested=login_differential
     pub fn session_get_state(&self, session: Option<&[u8]>) -> Result<Vec<u8>, i32> {
         login::string(self.session(session, b"STATE"), EIO)
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_uid partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_uid tested=login_differential
     pub fn session_get_uid(&self, session: Option<&[u8]>) -> Result<u32, i32> {
         login::session_uid(self.session(session, b"UID"))
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_start_time partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_start_time tested=login_differential
     pub fn session_get_start_time(&self, session: Option<&[u8]>) -> Result<u64, i32> {
         login::session_start_time(self.session(session, b"REALTIME"))
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_vt partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_vt tested=login_differential
     pub fn session_get_vt(&self, session: Option<&[u8]>) -> Result<u32, i32> {
         login::session_vt(self.session(session, b"VTNR"))
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_leader partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_leader tested=login_differential
     pub fn session_get_leader(&self, session: Option<&[u8]>) -> Result<i32, i32> {
         login::session_leader(self.session(session, b"LEADER"))
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_extra_device_access partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_extra_device_access tested=login_differential
     pub fn session_get_extra_device_access(&self, session: Option<&[u8]>) -> Result<Option<Vec<Vec<u8>>>, i32> {
         login::session_extra_device_access(self.session(session, b"EXTRA_DEVICE_ACCESS"))
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_username partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_username tested=login_differential
     pub fn session_get_username(&self, session: Option<&[u8]>) -> Result<Vec<u8>, i32> {
         login::string(self.session(session, b"USER"), ENODATA)
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_seat partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_seat tested=login_differential
     pub fn session_get_seat(&self, session: Option<&[u8]>) -> Result<Vec<u8>, i32> {
         login::string(self.session(session, b"SEAT"), ENODATA)
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_tty partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_tty tested=login_differential
     pub fn session_get_tty(&self, session: Option<&[u8]>) -> Result<Vec<u8>, i32> {
         login::string(self.session(session, b"TTY"), ENODATA)
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_service partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_service tested=login_differential
     pub fn session_get_service(&self, session: Option<&[u8]>) -> Result<Vec<u8>, i32> {
         login::string(self.session(session, b"SERVICE"), ENODATA)
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_type partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_type tested=login_differential
     pub fn session_get_type(&self, session: Option<&[u8]>) -> Result<Vec<u8>, i32> {
         login::string(self.session(session, b"TYPE"), ENODATA)
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_class partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_class tested=login_differential
     pub fn session_get_class(&self, session: Option<&[u8]>) -> Result<Vec<u8>, i32> {
         login::string(self.session(session, b"CLASS"), ENODATA)
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_desktop partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_desktop tested=login_differential
     pub fn session_get_desktop(&self, session: Option<&[u8]>) -> Result<Vec<u8>, i32> {
         login::string(self.session(session, b"DESKTOP"), ENODATA)
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_display partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_display tested=login_differential
     pub fn session_get_display(&self, session: Option<&[u8]>) -> Result<Vec<u8>, i32> {
         login::string(self.session(session, b"DISPLAY"), ENODATA)
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_remote_user partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_remote_user tested=login_differential
     pub fn session_get_remote_user(&self, session: Option<&[u8]>) -> Result<Vec<u8>, i32> {
         login::string(self.session(session, b"REMOTE_USER"), ENODATA)
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_remote_host partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_session_get_remote_host tested=login_differential
     pub fn session_get_remote_host(&self, session: Option<&[u8]>) -> Result<Vec<u8>, i32> {
         login::string(self.session(session, b"REMOTE_HOST"), ENODATA)
     }
 
     /// The seat's active session and its user, each only if asked for.
-    // port: src/libsystemd/sd-login/sd-login.c sd_seat_get_active partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_seat_get_active tested=login_differential
     pub fn seat_get_active(&self, seat: Option<&[u8]>, want_session: bool, want_uid: bool) -> Result<SeatActive, i32> {
         let name = self.seat_name(seat)?;
         let file = self.read("seats", &name);
@@ -306,25 +318,25 @@ impl Login {
     }
 
     /// The seat's sessions and, if asked for, their users.
-    // port: src/libsystemd/sd-login/sd-login.c sd_seat_get_sessions partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_seat_get_sessions tested=login_differential
     pub fn seat_get_sessions(&self, seat: Option<&[u8]>, want_uids: bool) -> Result<SeatSessions, i32> {
         let name = self.seat_name(seat)?;
         let file = self.read("seats", &name);
         login::seat_sessions(login::lookup(&file, b"SESSIONS"), login::lookup(&file, b"UIDS"), want_uids)
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_seat_can_tty partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_seat_can_tty tested=login_differential
     pub fn seat_can_tty(&self, seat: Option<&[u8]>) -> Result<bool, i32> {
         login::boolean(self.seat(seat, b"CAN_TTY"), ENODATA)
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_seat_can_graphical partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_seat_can_graphical tested=login_differential
     pub fn seat_can_graphical(&self, seat: Option<&[u8]>) -> Result<bool, i32> {
         login::boolean(self.seat(seat, b"CAN_GRAPHICAL"), ENODATA)
     }
 
     /// Always true, and the seat is not looked at.
-    // port: src/libsystemd/sd-login/sd-login.c sd_seat_can_multi_session partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_seat_can_multi_session tested=login_differential
     pub fn seat_can_multi_session(&self, _seat: Option<&[u8]>) -> bool {
         true
     }
@@ -337,18 +349,18 @@ impl Login {
         }
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_get_seats partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_get_seats tested=login_differential
     pub fn get_seats(&self) -> Result<Option<Vec<Vec<u8>>>, i32> {
         self.list("seats")
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_get_sessions partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_get_sessions tested=login_differential
     pub fn get_sessions(&self) -> Result<Option<Vec<Vec<u8>>>, i32> {
         self.list("sessions")
     }
 
     /// The users that have a file: the names in `users` that are user ids.
-    // port: src/libsystemd/sd-login/sd-login.c sd_get_uids partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_get_uids tested=login_differential
     pub fn get_uids(&self) -> Result<Option<Vec<u32>>, i32> {
         let uids: Vec<u32> =
             self.list("users")?.unwrap_or_default().iter().filter_map(|name| login::parse_uid(name).ok()).collect();
@@ -357,18 +369,18 @@ impl Login {
 
     /// The machines that have a file. `None` when the directory has no
     /// files at all; an empty list when it has none of a machine.
-    // port: src/libsystemd/sd-login/sd-login.c sd_get_machine_names partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_get_machine_names tested=login_differential
     pub fn get_machine_names(&self) -> Result<Option<Vec<Vec<u8>>>, i32> {
         Ok(self.list("machines")?.map(|l| l.into_iter().filter(|name| login::machine_listed(name)).collect()))
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_machine_get_class partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_machine_get_class tested=login_differential
     pub fn machine_get_class(&self, machine: &[u8]) -> Result<Vec<u8>, i32> {
         let value = login::machine_class_file(machine)?.map(|name| login::lookup(&self.read("machines", &name), b"CLASS"));
         login::machine_class(value)
     }
 
-    // port: src/libsystemd/sd-login/sd-login.c sd_machine_get_ifindices partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_machine_get_ifindices tested=login_differential
     pub fn machine_get_ifindices(&self, machine: &[u8]) -> Result<Option<Vec<i32>>, i32> {
         let name = login::machine_file(machine)?;
         login::machine_ifindices(login::lookup(&self.read("machines", &name), b"NETIF"))
@@ -398,26 +410,26 @@ impl Login {
     }
 
     /// The session of a process, 0 for the caller.
-    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_session partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_session tested=login_differential
     pub fn pid_get_session(&self, pid: i32) -> Result<Vec<u8>, i32> {
         self.pid_string(login::Of::Session, pid)
     }
 
     /// The unit of the system manager a process is in.
-    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_unit partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_unit tested=login_differential
     pub fn pid_get_unit(&self, pid: i32) -> Result<Vec<u8>, i32> {
         self.pid_string(login::Of::Unit, pid)
     }
 
     /// The unit of a user manager a process is in.
-    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_user_unit partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_user_unit tested=login_differential
     pub fn pid_get_user_unit(&self, pid: i32) -> Result<Vec<u8>, i32> {
         self.pid_string(login::Of::UserUnit, pid)
     }
 
     /// The machine a process is in: what the link
     /// `machines/unit:UNIT` of its unit names.
-    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_machine_name partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_machine_name tested=login_differential
     // port: src/basic/cgroup-util.c cg_pid_get_machine_name tested=login_differential
     // port: src/basic/cgroup-util.c cg_path_get_machine_name tested=login_differential
     pub fn pid_get_machine_name(&self, pid: i32) -> Result<Vec<u8>, i32> {
@@ -431,42 +443,485 @@ impl Login {
     }
 
     /// The slice of the system manager a process is in.
-    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_slice partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_slice tested=login_differential
     pub fn pid_get_slice(&self, pid: i32) -> Result<Vec<u8>, i32> {
         self.pid_string(login::Of::Slice, pid)
     }
 
     /// The slice of a user manager a process is in.
-    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_user_slice partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_user_slice tested=login_differential
     pub fn pid_get_user_slice(&self, pid: i32) -> Result<Vec<u8>, i32> {
         self.pid_string(login::Of::UserSlice, pid)
     }
 
     /// The user whose slice a process is in.
-    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_owner_uid partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_owner_uid tested=login_differential
     pub fn pid_get_owner_uid(&self, pid: i32) -> Result<u32, i32> {
         let (own, init) = self.cgroup_files(pid)?;
         login::pid_owner_uid(&own, &init)
     }
 
     /// The control group of a process, `/` for the root.
-    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_cgroup partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_cgroup tested=login_differential
     pub fn pid_get_cgroup(&self, pid: i32) -> Result<Vec<u8>, i32> {
         login::pid_dir(pid)?;
         login::pid_cgroup(&self.cgroup_file(pid))
     }
 
     /// The control group of the unit of the system manager a process is in.
-    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_unit_cgroup partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_unit_cgroup tested=login_differential
     pub fn pid_get_unit_cgroup(&self, pid: i32) -> Result<Vec<u8>, i32> {
         let (own, init) = self.cgroup_files(pid)?;
         login::pid_unit_cgroup(false, &own, &init)
     }
 
     /// The control group of the unit of a user manager a process is in.
-    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_user_unit_cgroup partial
+    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_user_unit_cgroup tested=login_differential
     pub fn pid_get_user_unit_cgroup(&self, pid: i32) -> Result<Vec<u8>, i32> {
         let (own, init) = self.cgroup_files(pid)?;
         login::pid_unit_cgroup(true, &own, &init)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The exported functions: upstream's names and prototypes, on the files of
+// this system.
+// ---------------------------------------------------------------------------
+
+/// A negative errno value. An error outside upstream's range of errno
+/// values, which no port returns, is `EIO`.
+fn errno(e: i32) -> c_int {
+    if 0 < e && e < 4096 { -e } else { -EIO }
+}
+
+/// A session, seat or machine as C names it: NULL is `None`.
+fn name(s: Option<&CStr>) -> Option<&[u8]> {
+    s.map(CStr::to_bytes)
+}
+
+fn ret_bool(r: Result<bool, i32>) -> c_int {
+    match r {
+        Ok(b) => c_int::from(b),
+        Err(e) => errno(e),
+    }
+}
+
+/// The end of a function that returns 0 and a string from `malloc()`:
+/// the string is worked out whether or not it is asked for, as upstream
+/// does.
+fn ret_string(r: Result<Vec<u8>, i32>, out: Option<OutCStr<'_>>) -> c_int {
+    match (r, out) {
+        (Err(e), _) => errno(e),
+        (Ok(_), None) => 0,
+        (Ok(s), Some(mut out)) => match cstr_out(&s, &mut out) {
+            Ok(()) => 0,
+            Err(e) => errno(e),
+        },
+    }
+}
+
+/// The end of a function that returns the number of strings of a list
+/// and the list: `None` is upstream's `NULL` list, which counts 0.
+fn ret_list(r: Result<Option<Vec<Vec<u8>>>, i32>, out: Option<OutStrv<'_>>) -> c_int {
+    let list = match r {
+        Ok(list) => list,
+        Err(e) => return errno(e),
+    };
+    let Ok(n) = c_int::try_from(list.as_ref().map_or(0, Vec::len)) else {
+        return errno(EOVERFLOW);
+    };
+    match (list, out) {
+        (_, None) => n,
+        (None, Some(mut out)) => {
+            strv_put_null(&mut out);
+            n
+        },
+        (Some(list), Some(mut out)) => match names_out(&list, &mut out) {
+            Ok(()) => n,
+            Err(e) => errno(e),
+        },
+    }
+}
+
+/// The same for an array of numbers.
+fn ret_array<T: Copy>(r: Result<Option<Vec<T>>, i32>, out: Option<OutPtr<'_, T>>) -> c_int {
+    let array = match r {
+        Ok(array) => array,
+        Err(e) => return errno(e),
+    };
+    let Ok(n) = c_int::try_from(array.as_ref().map_or(0, Vec::len)) else {
+        return errno(EOVERFLOW);
+    };
+    match (array, out) {
+        (_, None) => n,
+        (None, Some(mut out)) => {
+            ptr_put_null(&mut out);
+            n
+        },
+        (Some(array), Some(mut out)) => match array_out(&array, &mut out) {
+            Ok(()) => n,
+            Err(e) => errno(e),
+        },
+    }
+}
+
+shim! {
+    /// `int sd_pid_get_session(pid_t pid, char **ret_session)`
+    fn sd_pid_get_session<'a>(pid: c_int, ret_session: OutStr<'a>) -> c_int {
+        ret_string(Login::system().pid_get_session(pid), ret_session)
+    }
+}
+
+shim! {
+    /// `int sd_pid_get_unit(pid_t pid, char **ret_unit)`
+    fn sd_pid_get_unit<'a>(pid: c_int, ret_unit: OutStr<'a>) -> c_int {
+        ret_string(Login::system().pid_get_unit(pid), ret_unit)
+    }
+}
+
+shim! {
+    /// `int sd_pid_get_user_unit(pid_t pid, char **ret_unit)`
+    fn sd_pid_get_user_unit<'a>(pid: c_int, ret_unit: OutStr<'a>) -> c_int {
+        ret_string(Login::system().pid_get_user_unit(pid), ret_unit)
+    }
+}
+
+shim! {
+    /// `int sd_pid_get_machine_name(pid_t pid, char **ret_machine)`
+    fn sd_pid_get_machine_name<'a>(pid: c_int, ret_machine: OutStr<'a>) -> c_int {
+        ret_string(Login::system().pid_get_machine_name(pid), ret_machine)
+    }
+}
+
+shim! {
+    /// `int sd_pid_get_slice(pid_t pid, char **ret_slice)`
+    fn sd_pid_get_slice<'a>(pid: c_int, ret_slice: OutStr<'a>) -> c_int {
+        ret_string(Login::system().pid_get_slice(pid), ret_slice)
+    }
+}
+
+shim! {
+    /// `int sd_pid_get_user_slice(pid_t pid, char **ret_slice)`
+    fn sd_pid_get_user_slice<'a>(pid: c_int, ret_slice: OutStr<'a>) -> c_int {
+        ret_string(Login::system().pid_get_user_slice(pid), ret_slice)
+    }
+}
+
+shim! {
+    /// `int sd_pid_get_cgroup(pid_t pid, char **ret_cgroup)`
+    fn sd_pid_get_cgroup<'a>(pid: c_int, ret_cgroup: OutStr<'a>) -> c_int {
+        ret_string(Login::system().pid_get_cgroup(pid), ret_cgroup)
+    }
+}
+
+shim! {
+    /// `int sd_pid_get_unit_cgroup(pid_t pid, char **ret_cgroup)`
+    fn sd_pid_get_unit_cgroup<'a>(pid: c_int, ret_cgroup: OutStr<'a>) -> c_int {
+        ret_string(Login::system().pid_get_unit_cgroup(pid), ret_cgroup)
+    }
+}
+
+shim! {
+    /// `int sd_pid_get_user_unit_cgroup(pid_t pid, char **ret_cgroup)`
+    fn sd_pid_get_user_unit_cgroup<'a>(pid: c_int, ret_cgroup: OutStr<'a>) -> c_int {
+        ret_string(Login::system().pid_get_user_unit_cgroup(pid), ret_cgroup)
+    }
+}
+
+shim! {
+    /// `int sd_pid_get_owner_uid(pid_t pid, uid_t *ret_uid)`
+    fn sd_pid_get_owner_uid<'a>(pid: c_int, ret_uid: Out<'a, c_uint>) -> c_int {
+        ret_out(0, Login::system().pid_get_owner_uid(pid), ret_uid)
+    }
+}
+
+shim! {
+    /// `int sd_uid_get_state(uid_t uid, char **ret_state)`
+    fn sd_uid_get_state<'a>(uid: c_uint, ret_state: OutStr<'a>) -> c_int {
+        ret_string(Login::system().uid_get_state(uid), ret_state)
+    }
+}
+
+shim! {
+    /// `int sd_uid_get_display(uid_t uid, char **ret_display)`
+    fn sd_uid_get_display<'a>(uid: c_uint, ret_display: OutStr<'a>) -> c_int {
+        ret_string(Login::system().uid_get_display(uid), ret_display)
+    }
+}
+
+shim! {
+    /// `int sd_uid_get_login_time(uid_t uid, uint64_t *ret_usec)`
+    fn sd_uid_get_login_time<'a>(uid: c_uint, ret_usec: Out<'a, u64>) -> c_int {
+        ret_out(0, Login::system().uid_get_login_time(uid), ret_usec)
+    }
+}
+
+shim! {
+    /// `int sd_uid_is_on_seat(uid_t uid, int require_active, const char *seat)`
+    fn sd_uid_is_on_seat<'a>(uid: c_uint, require_active: c_int, seat: OptStr<'a>) -> c_int {
+        ret_bool(Login::system().uid_is_on_seat(uid, require_active != 0, name(seat)))
+    }
+}
+
+shim! {
+    /// `int sd_uid_get_sessions(uid_t uid, int require_active, char ***ret_sessions)`
+    fn sd_uid_get_sessions<'a>(uid: c_uint, require_active: c_int, ret_sessions: OutNames<'a>) -> c_int {
+        ret_list(Login::system().uid_get_sessions(uid, require_active), ret_sessions)
+    }
+}
+
+shim! {
+    /// `int sd_uid_get_seats(uid_t uid, int require_active, char ***ret_seats)`
+    fn sd_uid_get_seats<'a>(uid: c_uint, require_active: c_int, ret_seats: OutNames<'a>) -> c_int {
+        ret_list(Login::system().uid_get_seats(uid, require_active), ret_seats)
+    }
+}
+
+shim! {
+    /// `int sd_session_is_active(const char *session)`
+    fn sd_session_is_active<'a>(session: OptStr<'a>) -> c_int {
+        ret_bool(Login::system().session_is_active(name(session)))
+    }
+}
+
+shim! {
+    /// `int sd_session_is_remote(const char *session)`
+    fn sd_session_is_remote<'a>(session: OptStr<'a>) -> c_int {
+        ret_bool(Login::system().session_is_remote(name(session)))
+    }
+}
+
+shim! {
+    /// `int sd_session_get_extra_device_access(const char *session, char ***ret_ids)`
+    fn sd_session_get_extra_device_access<'a>(session: OptStr<'a>, ret_ids: OutNames<'a>) -> c_int {
+        ret_list(Login::system().session_get_extra_device_access(name(session)), ret_ids)
+    }
+}
+
+shim! {
+    /// `int sd_session_get_state(const char *session, char **ret_state)`
+    fn sd_session_get_state<'a>(session: OptStr<'a>, ret_state: OutStr<'a>) -> c_int {
+        ret_string(Login::system().session_get_state(name(session)), ret_state)
+    }
+}
+
+shim! {
+    /// `int sd_session_get_username(const char *session, char **ret_username)`
+    fn sd_session_get_username<'a>(session: OptStr<'a>, ret_username: OutStr<'a>) -> c_int {
+        ret_string(Login::system().session_get_username(name(session)), ret_username)
+    }
+}
+
+shim! {
+    /// `int sd_session_get_seat(const char *session, char **ret_seat)`
+    fn sd_session_get_seat<'a>(session: OptStr<'a>, ret_seat: OutStr<'a>) -> c_int {
+        ret_string(Login::system().session_get_seat(name(session)), ret_seat)
+    }
+}
+
+shim! {
+    /// `int sd_session_get_tty(const char *session, char **ret_tty)`
+    fn sd_session_get_tty<'a>(session: OptStr<'a>, ret_tty: OutStr<'a>) -> c_int {
+        ret_string(Login::system().session_get_tty(name(session)), ret_tty)
+    }
+}
+
+shim! {
+    /// `int sd_session_get_service(const char *session, char **ret_service)`
+    fn sd_session_get_service<'a>(session: OptStr<'a>, ret_service: OutStr<'a>) -> c_int {
+        ret_string(Login::system().session_get_service(name(session)), ret_service)
+    }
+}
+
+shim! {
+    /// `int sd_session_get_type(const char *session, char **ret_type)`
+    fn sd_session_get_type<'a>(session: OptStr<'a>, ret_type: OutStr<'a>) -> c_int {
+        ret_string(Login::system().session_get_type(name(session)), ret_type)
+    }
+}
+
+shim! {
+    /// `int sd_session_get_class(const char *session, char **ret_clazz)`
+    fn sd_session_get_class<'a>(session: OptStr<'a>, ret_clazz: OutStr<'a>) -> c_int {
+        ret_string(Login::system().session_get_class(name(session)), ret_clazz)
+    }
+}
+
+shim! {
+    /// `int sd_session_get_desktop(const char *session, char **ret_desktop)`
+    fn sd_session_get_desktop<'a>(session: OptStr<'a>, ret_desktop: OutStr<'a>) -> c_int {
+        ret_string(Login::system().session_get_desktop(name(session)), ret_desktop)
+    }
+}
+
+shim! {
+    /// `int sd_session_get_display(const char *session, char **ret_display)`
+    fn sd_session_get_display<'a>(session: OptStr<'a>, ret_display: OutStr<'a>) -> c_int {
+        ret_string(Login::system().session_get_display(name(session)), ret_display)
+    }
+}
+
+shim! {
+    /// `int sd_session_get_remote_user(const char *session, char **ret_remote_user)`
+    fn sd_session_get_remote_user<'a>(session: OptStr<'a>, ret_remote_user: OutStr<'a>) -> c_int {
+        ret_string(Login::system().session_get_remote_user(name(session)), ret_remote_user)
+    }
+}
+
+shim! {
+    /// `int sd_session_get_remote_host(const char *session, char **ret_remote_host)`
+    fn sd_session_get_remote_host<'a>(session: OptStr<'a>, ret_remote_host: OutStr<'a>) -> c_int {
+        ret_string(Login::system().session_get_remote_host(name(session)), ret_remote_host)
+    }
+}
+
+shim! {
+    /// `int sd_session_get_uid(const char *session, uid_t *ret_uid)`
+    fn sd_session_get_uid<'a>(session: OptStr<'a>, ret_uid: Out<'a, c_uint>) -> c_int {
+        ret_out(0, Login::system().session_get_uid(name(session)), ret_uid)
+    }
+}
+
+shim! {
+    /// `int sd_session_get_start_time(const char *session, uint64_t *ret_usec)`
+    fn sd_session_get_start_time<'a>(session: OptStr<'a>, ret_usec: Out<'a, u64>) -> c_int {
+        ret_out(0, Login::system().session_get_start_time(name(session)), ret_usec)
+    }
+}
+
+shim! {
+    /// `int sd_session_get_leader(const char *session, pid_t *ret_leader)`
+    fn sd_session_get_leader<'a>(session: OptStr<'a>, ret_leader: Out<'a, c_int>) -> c_int {
+        ret_out(0, Login::system().session_get_leader(name(session)), ret_leader)
+    }
+}
+
+shim! {
+    /// `int sd_session_get_vt(const char *session, unsigned *ret_vtnr)`
+    fn sd_session_get_vt<'a>(session: OptStr<'a>, ret_vtnr: Out<'a, c_uint>) -> c_int {
+        ret_out(0, Login::system().session_get_vt(name(session)), ret_vtnr)
+    }
+}
+
+shim! {
+    /// `int sd_seat_get_active(const char *seat, char **ret_session, uid_t *ret_uid)`
+    fn sd_seat_get_active<'a>(seat: OptStr<'a>, ret_session: OutStr<'a>, ret_uid: Out<'a, c_uint>) -> c_int {
+        let active = match Login::system().seat_get_active(name(seat), ret_session.is_some(), ret_uid.is_some()) {
+            Ok(active) => active,
+            Err(e) => return errno(e),
+        };
+        // What was asked for is there (login::seat_active()). The string
+        // first: it is the one of the two that can fail.
+        if let (Some(mut out), Some(session)) = (ret_session, active.session) {
+            if let Err(e) = cstr_out(&session, &mut out) {
+                return errno(e);
+            }
+        }
+        if let (Some(mut out), Some(uid)) = (ret_uid, active.uid) {
+            out_put(&mut out, uid);
+        }
+        0
+    }
+}
+
+shim! {
+    /// `int sd_seat_get_sessions(const char *seat, char ***ret_sessions, uid_t **ret_uids, unsigned *ret_n_uids)`
+    fn sd_seat_get_sessions<'a>(
+        seat: OptStr<'a>,
+        ret_sessions: OutNames<'a>,
+        ret_uids: OutArr<'a, c_uint>,
+        ret_n_uids: Out<'a, c_uint>,
+    ) -> c_int {
+        let found = match Login::system().seat_get_sessions(name(seat), ret_uids.is_some()) {
+            Ok(found) => found,
+            Err(e) => return errno(e),
+        };
+        let n = match c_uint::try_from(found.sessions.as_ref().map_or(0, Vec::len)) {
+            Ok(n) if c_int::try_from(n).is_ok() => n,
+            _ => return errno(EOVERFLOW),
+        };
+        // The user ids first: if there is no memory for the list after
+        // them, an array has been written that upstream would not have.
+        if let Some(mut out) = ret_uids {
+            match &found.uids {
+                Some(uids) => {
+                    if let Err(e) = array_out(uids, &mut out) {
+                        return errno(e);
+                    }
+                },
+                None => ptr_put_null(&mut out),
+            }
+        }
+        let r = ret_list(Ok(found.sessions), ret_sessions);
+        if r < 0 {
+            return r;
+        }
+        if let Some(mut out) = ret_n_uids {
+            out_put(&mut out, n);
+        }
+        r
+    }
+}
+
+shim! {
+    /// `int sd_seat_can_multi_session(const char *seat)`
+    fn sd_seat_can_multi_session<'a>(seat: OptStr<'a>) -> c_int {
+        c_int::from(Login::system().seat_can_multi_session(name(seat)))
+    }
+}
+
+shim! {
+    /// `int sd_seat_can_tty(const char *seat)`
+    fn sd_seat_can_tty<'a>(seat: OptStr<'a>) -> c_int {
+        ret_bool(Login::system().seat_can_tty(name(seat)))
+    }
+}
+
+shim! {
+    /// `int sd_seat_can_graphical(const char *seat)`
+    fn sd_seat_can_graphical<'a>(seat: OptStr<'a>) -> c_int {
+        ret_bool(Login::system().seat_can_graphical(name(seat)))
+    }
+}
+
+shim! {
+    /// `int sd_machine_get_class(const char *machine, char **ret_clazz)`
+    fn sd_machine_get_class<'a>(machine: OptStr<'a>, ret_clazz: OutStr<'a>) -> c_int {
+        ret_string(Login::system().machine_get_class(name(machine).unwrap_or_default()), ret_clazz)
+    }
+}
+
+shim! {
+    /// `int sd_machine_get_ifindices(const char *machine, int **ret_ifindices)`
+    fn sd_machine_get_ifindices<'a>(machine: OptStr<'a>, ret_ifindices: OutArr<'a, c_int>) -> c_int {
+        ret_array(Login::system().machine_get_ifindices(name(machine).unwrap_or_default()), ret_ifindices)
+    }
+}
+
+shim! {
+    /// `int sd_get_seats(char ***ret_seats)`
+    fn sd_get_seats<'a>(ret_seats: OutNames<'a>) -> c_int {
+        ret_list(Login::system().get_seats(), ret_seats)
+    }
+}
+
+shim! {
+    /// `int sd_get_sessions(char ***ret_sessions)`
+    fn sd_get_sessions<'a>(ret_sessions: OutNames<'a>) -> c_int {
+        ret_list(Login::system().get_sessions(), ret_sessions)
+    }
+}
+
+shim! {
+    /// `int sd_get_machine_names(char ***ret_machines)`
+    fn sd_get_machine_names<'a>(ret_machines: OutNames<'a>) -> c_int {
+        ret_list(Login::system().get_machine_names(), ret_machines)
+    }
+}
+
+shim! {
+    /// `int sd_get_uids(uid_t **ret_users)`
+    fn sd_get_uids<'a>(ret_users: OutArr<'a, c_uint>) -> c_int {
+        ret_array(Login::system().get_uids(), ret_users)
     }
 }

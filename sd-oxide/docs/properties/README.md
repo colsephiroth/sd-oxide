@@ -58,7 +58,7 @@ when it no longer matches the tables.
 | [bus_signature](bus_signature.md) | 6 | 0 | 0 | 2 | 0 |
 | [bus_wire](bus_wire.md) | 5 | 0 | 0 | 1 | 0 |
 | [bytes](bytes.md) | 4 | 0 | 1 | 0 | 0 |
-| [cabi](cabi.md) | 2 | 0 | 1 | 0 | 4 |
+| [cabi](cabi.md) | 4 | 0 | 1 | 0 | 7 |
 | [cgroup](cgroup.md) | 5 | 0 | 4 | 0 | 0 |
 | [cmem](cmem.md) | 3 | 0 | 1 | 0 | 7 |
 | [command](command.md) | 1 | 0 | 3 | 0 | 0 |
@@ -87,5 +87,5 @@ when it no longer matches the tables.
 | [utf8](utf8.md) | 2 | 0 | 1 | 0 | 0 |
 | [vercmp](vercmp.md) | 1 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 3 | 0 | 5 | 1 | 0 |
-| all | 132 | 0 | 64 | 20 | 14 |
+| all | 134 | 0 | 64 | 20 | 17 |
 <!-- end of index -->

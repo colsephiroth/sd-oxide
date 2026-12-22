@@ -160,6 +160,16 @@ ssize_t readlinkat(int fd, const char *path, char *target, size_t size) {
         return real(fd, path, target, size);
 }
 
+ssize_t readlink(const char *path, char *target, size_t size) {
+        static ssize_t (*real)(const char*, char*, size_t);
+        char buf[8192];
+
+        if (!real)
+                real = dlsym(RTLD_NEXT, "readlink");
+        path = redirect(path, buf);
+        return path ? real(path, target, size) : -1;
+}
+
 static char* unhex(const char *s) {
         size_t n;
         char *r;

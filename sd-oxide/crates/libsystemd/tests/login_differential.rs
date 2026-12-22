@@ -102,12 +102,30 @@ fn counted(r: Result<Option<Vec<Vec<u8>>>, i32>, sort: bool) -> String {
     line(r, |l| l.as_ref().map_or(0, Vec::len), |l| list(l, sort))
 }
 
+/// Whether the last word of this command says which results to pass
+/// pointers for.
+fn has_out(command: &str) -> bool {
+    !(command == "root" || command == "uid_is_on_seat" || command.starts_with("session_is_") || command.starts_with("seat_can_"))
+}
+
 /// The line `login-oracle` prints for this command. `planted` is a bug
 /// to answer with, for the test of the test; 0 for none.
 fn ours(l: &Login, w: &[&str], planted: usize) -> String {
+    let line = answer(l, w, planted);
+    // No result is printed for a NULL pointer; the functions here are
+    // told nothing about the pointers, except those of a seat's active
+    // session and sessions.
+    if has_out(w[0]) && w.last() == Some(&"-") {
+        return line.split(' ').next().unwrap().to_owned();
+    }
+    line
+}
+
+/// The same with every result. `planted` is a bug
+/// to answer with, for the test of the test; 0 for none.
+fn answer(l: &Login, w: &[&str], planted: usize) -> String {
     let uid = |i: usize| w[i].parse::<u32>().unwrap();
     let int = |i: usize| w[i].parse::<i32>().unwrap();
-    let name = |i: usize| unarg(w[i]);
     // A session or a seat: "-" is upstream's NULL, the caller's own.
     let own = |i: usize| if w[i] == "-" { None } else { Some(unarg(w[i])) };
     match w[0] {
@@ -192,9 +210,10 @@ fn ours(l: &Login, w: &[&str], planted: usize) -> String {
             }
             numbers("U", &u)
         }),
-        "machine_get_class" => string(l.machine_get_class(&name(1))),
+        // A NULL machine is no host name, like the empty string.
+        "machine_get_class" => string(l.machine_get_class(&own(1).unwrap_or_default())),
         "machine_get_ifindices" => {
-            let r = l.machine_get_ifindices(&name(1));
+            let r = l.machine_get_ifindices(&own(1).unwrap_or_default());
             let r = if planted == 4 && r == Err(login::EUCLEAN) { Err(login::EINVAL) } else { r };
             line(r, |i| i.as_ref().map_or(0, Vec::len), |i| numbers("i", i))
         },
@@ -504,6 +523,10 @@ fn commands(rng: &mut Rng, tree: &Path) -> Vec<String> {
         out.push(format!("machine_get_class {m} s"));
         out.push(format!("machine_get_ifindices {m} i"));
     }
+    if rng.chance(3) {
+        out.push("machine_get_class - s".to_owned());
+        out.push("machine_get_ifindices - i".to_owned());
+    }
     out.push("get_seats l".to_owned());
     out.push("get_sessions l".to_owned());
     out.push("get_uids u".to_owned());
@@ -723,6 +746,14 @@ fn trees(oracle: &BusOracle, what: &str) -> Trees {
         processes(&mut rng, &tree);
         let mut commands = commands(&mut rng, &tree);
         process_commands(&mut rng, &mut commands);
+        // Now and then without the pointers for the results.
+        for c in &mut commands {
+            let (function, out) = (c.split(' ').next().unwrap(), c.rsplit(' ').next().unwrap());
+            if has_out(function) && out.len() == 1 && out != "-" && out != "=" && rng.chance(8) {
+                let cut = c.len() - 1;
+                c.replace_range(cut.., "-");
+            }
+        }
         n += commands.len();
         trees.push((tree, commands));
     }
@@ -777,6 +808,18 @@ fn matches_upstream_on_generated_trees() {
     let (commands, lines) = both(&trees, 0);
     eprintln!("{} trees; results by function:\n  {}", trees.trees.len(), tally(&commands, &lines));
     oracle.compare("sd-login, files", &commands, &lines);
+}
+
+/// The exported functions: the oracle program again, with the Rust
+/// `libsystemd.so.0` in the place of v263's, so that the same C calls go
+/// through the `shim!`s, their result pointers included.
+#[test]
+fn the_exported_functions_match_upstream() {
+    let Some(oracle) = BusOracle::login(30000) else { return };
+    let trees = trees(&oracle, "exported");
+    let (commands, _) = both(&trees, 0);
+    let ours = oracle.run_on_ours(&commands.iter().map(|c| format!("{c}\n")).collect::<String>());
+    oracle.compare("sd-login, the exported functions", &commands, &ours);
 }
 
 /// The test of the test: each of these bugs in an answer is noticed.

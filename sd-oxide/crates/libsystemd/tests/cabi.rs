@@ -8,7 +8,12 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
 use sd_libsystemd::cabi::{
-    names_out, ret_out, AddrLen, Arg, FdsPtr, Id128, NamesSlot, OptStr, Out, OutBuf, PathPtr, SockAddrPtr, UnixPath,
+    array_out, cbuf_copy, cstr_null, cstr_out, names_out, ptr_put_null, ret_out, strv_put_null, AddrLen, Arg, ArrSlot,
+    FdsPtr, Id128, NamesSlot, OptStr, Out, OutBuf, PathPtr, SockAddrPtr, StrSlot, UnixPath,
+};
+use sd_libsystemd::sd_login::{
+    sd_machine_get_class, sd_machine_get_ifindices, sd_pid_get_owner_uid, sd_pid_get_session, sd_seat_can_multi_session,
+    sd_session_get_seat, sd_session_is_active, sd_uid_get_sessions, sd_uid_get_state,
 };
 use sd_libsystemd::sd_id128::{
     sd_id128_from_string, sd_id128_get_app_specific, sd_id128_string_equal, sd_id128_to_string, sd_id128_to_uuid_string,
@@ -204,4 +209,132 @@ fn bus_signatures_and_names_through_their_entry_points() {
     assert_eq!(sd_bus_object_path_is_valid(OptStr::from_cstr(Some(&c("/org/freedesktop")))), 1);
     assert_eq!(sd_bus_object_path_is_valid(OptStr::from_cstr(Some(&c("/org/")))), 0);
     assert_eq!(sd_bus_member_name_is_valid(OptStr::from_cstr(None)), -EINVAL);
+}
+
+#[test]
+fn a_string_goes_out_as_a_c_string_or_not_at_all() {
+    let mut slot = StrSlot::new();
+    {
+        let mut out = slot.arg().take().unwrap();
+        assert_eq!(cstr_out(b"seat0", &mut out), Ok(()));
+    }
+    assert_eq!(slot.take(), Some(b"seat0".to_vec()));
+    assert_eq!(slot.take(), None);
+
+    // The empty string is a string, not NULL.
+    {
+        let mut out = slot.arg().take().unwrap();
+        assert_eq!(cstr_out(b"", &mut out), Ok(()));
+    }
+    assert_eq!(slot.take(), Some(Vec::new()));
+
+    // Bytes that are not UTF-8 go out as they are.
+    {
+        let mut out = slot.arg().take().unwrap();
+        assert_eq!(cstr_out(&[0xff, b'/', 0x80], &mut out), Ok(()));
+    }
+    assert_eq!(slot.take(), Some(vec![0xff, b'/', 0x80]));
+
+    // A string with a NUL cannot be a C string: nothing is handed out.
+    {
+        let mut out = slot.arg().take().unwrap();
+        assert_eq!(cstr_out(b"a\0b", &mut out), Err(EINVAL));
+    }
+    assert_eq!(slot.take(), None);
+    {
+        let mut out = slot.arg().take().unwrap();
+        cstr_null(&mut out);
+    }
+    assert_eq!(slot.take(), None);
+    assert!(StrSlot::null().take().is_none());
+
+    // A slot that is dropped with a string in it frees it.
+    let mut slot = StrSlot::new();
+    let mut out = slot.arg().take().unwrap();
+    assert_eq!(cstr_out(b"x", &mut out), Ok(()));
+}
+
+#[test]
+fn an_array_goes_out_as_a_block_of_its_own() {
+    // What a block holds, where its length is known.
+    assert_eq!(cbuf_copy(&[1i32, -2, 3]).unwrap().to_vec(), vec![1, -2, 3]);
+    assert_eq!(cbuf_copy(&[1000u32, 0, 4_294_967_294]).unwrap().to_vec(), vec![1000, 0, 4_294_967_294]);
+    assert_eq!(cbuf_copy::<i32>(&[]).unwrap().to_vec(), Vec::<i32>::new());
+    assert_eq!(cbuf_copy(&[u64::MAX, 1]).unwrap().to_vec(), vec![u64::MAX, 1]);
+
+    let mut slot = ArrSlot::<u32>::new();
+    assert!(slot.is_null());
+    {
+        let mut out = slot.arg().take().unwrap();
+        assert_eq!(array_out(&[1000u32, 0, 4_294_967_294], &mut out), Ok(()));
+    }
+    assert!(!slot.is_null());
+
+    // An array of nothing is a pointer too, as upstream's is.
+    let mut empty = ArrSlot::<i32>::new();
+    {
+        let mut out = empty.arg().take().unwrap();
+        assert_eq!(array_out(&[], &mut out), Ok(()));
+    }
+    assert!(!empty.is_null());
+
+    // NULL where upstream returns no array.
+    let mut none = ArrSlot::<i32>::new();
+    {
+        let mut out = none.arg().take().unwrap();
+        ptr_put_null(&mut out);
+    }
+    assert!(none.is_null());
+    assert!(ArrSlot::<u32>::null().take().is_none());
+    // The slots are dropped here, and Miri sees the two arrays freed.
+}
+
+#[test]
+fn no_list_is_null() {
+    let mut slot = NamesSlot::new();
+    {
+        let mut out = slot.arg().take().unwrap();
+        strv_put_null(&mut out);
+    }
+    assert_eq!(slot.take(), None);
+}
+
+/// The entry points of sd-login as far as they answer without reading a
+/// file, which Miri cannot do: the argument checks, and the machine
+/// `.host`. The rest is `login_differential`.
+#[test]
+fn sd_login_through_its_entry_points() {
+    let c = |s: &str| CString::new(s).unwrap();
+    assert_eq!(sd_seat_can_multi_session(OptStr::from_cstr(None)), 1);
+    assert_eq!(sd_seat_can_multi_session(OptStr::from_cstr(Some(&c("a/b")))), 1);
+
+    let mut slot = StrSlot::new();
+    assert_eq!(sd_pid_get_session(-1, slot.arg()), -EINVAL);
+    assert_eq!(sd_pid_get_session(-1, StrSlot::null()), -EINVAL);
+    assert_eq!(sd_uid_get_state(u32::MAX, slot.arg()), -EINVAL);
+    assert_eq!(sd_uid_get_state(65535, StrSlot::null()), -EINVAL);
+    assert_eq!(sd_session_get_seat(OptStr::from_cstr(Some(&c("a/b"))), slot.arg()), -EINVAL);
+    assert_eq!(sd_session_is_active(OptStr::from_cstr(Some(&c("")))), -EINVAL);
+    assert_eq!(slot.take(), None);
+
+    let mut uid = 7u32;
+    assert_eq!(sd_pid_get_owner_uid(-5, Out::from_mut(Some(&mut uid))), -EINVAL);
+    assert_eq!(uid, 7);
+
+    let mut names = NamesSlot::new();
+    assert_eq!(sd_uid_get_sessions(u32::MAX, 0, names.arg()), -EINVAL);
+    assert_eq!(names.take(), None);
+
+    // The host is a machine of class "host" without a file.
+    assert_eq!(sd_machine_get_class(OptStr::from_cstr(Some(&c(".host"))), slot.arg()), 0);
+    assert_eq!(slot.take(), Some(b"host".to_vec()));
+    assert_eq!(sd_machine_get_class(OptStr::from_cstr(Some(&c(".host"))), StrSlot::null()), 0);
+    // NULL and what is no host name.
+    assert_eq!(sd_machine_get_class(OptStr::from_cstr(None), slot.arg()), -EINVAL);
+    assert_eq!(sd_machine_get_class(OptStr::from_cstr(Some(&c("a..b"))), slot.arg()), -EINVAL);
+    let mut indices = ArrSlot::<i32>::new();
+    assert_eq!(sd_machine_get_ifindices(OptStr::from_cstr(None), indices.arg()), -EINVAL);
+    assert_eq!(sd_machine_get_ifindices(OptStr::from_cstr(Some(&c(".host"))), indices.arg()), -EINVAL);
+    assert!(indices.is_null());
+    assert_eq!(slot.take(), None);
 }

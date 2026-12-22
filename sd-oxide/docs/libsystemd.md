@@ -7,9 +7,11 @@ It has sd-daemon and sd-id128: the 20 and the 12 functions that
 name, prototype, behaviour and symbol version; and of the 308 functions
 of sd-bus the four that validate a name
 (`sd_bus_interface_name_is_valid()`, `sd_bus_service_name_is_valid()`,
-`sd_bus_member_name_is_valid()`, `sd_bus_object_path_is_valid()`). The
-other 874 symbols (the rest of sd-bus, sd-event, sd-journal, sd-device,
-sd-login, sd-json, sd-varlink, sd-hwdb, sd-path) are not there.
+`sd_bus_member_name_is_valid()`, `sd_bus_object_path_is_valid()`); and
+of the 71 functions of sd-login the 45 that read the files of logind
+and machined or the control group of a process. The other 829 symbols
+(the rest of sd-bus and of sd-login, sd-event, sd-journal, sd-device,
+sd-json, sd-varlink, sd-hwdb, sd-path) are not there.
 
 **The library is partial.** A program that needs any symbol outside
 these does not start with it, and it must not be
@@ -80,13 +82,17 @@ How it is built up:
   and so on), on the path functions of `sd_unit_file::cgroup`.
   `login.rs` decides which file is read and what a value or a line
   amounts to; `sd_login.rs` reads the files and lists the directories,
-  as methods of `Login`, which is told the directories. Nothing of it
-  is exported to C yet, so the functions are `partial` in the port map:
-  the result pointers are not there. A session or a seat is a name or
+  as methods of `Login`, which is told the directories, and at its end
+  exports the 45 functions: `shim!`s that call those methods on
+  `/run/systemd` and `/proc` and hand the result to C, a string or an
+  array as a block from `malloc()` the caller frees, a list as a
+  NULL-terminated array of such strings, `NULL` where upstream returns
+  no list. A session or a seat is a name or
   `None`, upstream's `NULL`: the caller's own session
   (`sd_pid_get_session(0)`) and that session's seat. As upstream, the
   seat of the caller's session is the value of `SEAT` in the session's
-  file joined to the directory as it is, not checked to be a file name. Verus proves that the file read is always
+  file joined to the directory as it is, not checked to be a file name.
+  Verus proves that the file read is always
   directly in its directory, and the other properties in
   `docs/properties/login.md`. The other 26 functions of sd-login (those
   that take a pidfd or a peer socket, and the monitor) are not started.
@@ -198,8 +204,13 @@ another version answers differently):
   and reads nothing of the host. It uses the public interface only
   (`tools/oracle/build-login-oracle.sh`). Not asked: the user ids of a
   seat whose `UIDS=` has more words than its `SESSIONS=`, where upstream
-  writes past an allocation (`upstream-issues.md`, 47). Six planted bugs
-  have to be noticed.
+  writes past an allocation (`upstream-issues.md`, 47). Seven planted
+  bugs have to be noticed. A second test runs the same oracle program
+  with the Rust `libsystemd.so.0` in the place of v263's
+  (`LD_LIBRARY_PATH`) and compares what the two print, so the exported
+  functions are called from C with and without each result pointer;
+  the program's `open64()`, `opendir()` and `readlink()` redirect what
+  Rust's standard library opens just as they do upstream's calls.
 - `tests/cabi.rs`: the argument types and the functions that make no
   system call, from Rust. `tools/miri.sh` runs it under Miri. Miri cannot
   run `sys.rs` (calls into the C library), so the system call wrappers

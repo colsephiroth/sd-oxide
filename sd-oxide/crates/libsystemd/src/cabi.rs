@@ -33,12 +33,16 @@
 //! `docs/properties/cabi.md`): [`out_put`], one value written through an
 //! out-parameter; [`strv_alloc`], [`strv_push`], [`strv_put`], a
 //! NULL-terminated array of strings from `malloc()` built entry by entry
-//! and handed over only when full.
+//! and handed over only when full, and [`strv_put_null`] for no list; [`cbuf_copy`], [`ptr_put`],
+//! [`ptr_put_null`], a copy of a slice in a block from `malloc()` and the
+//! pointer to it, or NULL, written through an out-parameter.
 //!
 //! Proved by [Verus] on top of them: [`ret_put`] writes the result only on
 //! success and returns a negative errno value otherwise; [`names_out`]
-//! hands over exactly the names given, in order, or nothing; neither can
-//! panic.
+//! hands over exactly the names given, in order, or nothing;
+//! [`array_out`] hands over exactly the items given; [`cstr_out`] hands
+//! over the string given with one NUL at its end, and refuses a string
+//! with a NUL in it; none of them can panic.
 //!
 //! The conversions of arguments (a string as `&CStr`, an array as a
 //! slice) are outside `verus!`; each is a few lines and tested, under
@@ -245,6 +249,17 @@ pub fn strv_put(o: &mut OutStrv<'_>, v: Strv)
     unsafe { o.slot.as_ptr().write(p) };
 }
 
+/// `*ret = NULL`: no list, which the C functions that take a list read as
+/// one without strings.
+#[verifier::external_body]
+pub fn strv_put_null(o: &mut OutStrv<'_>)
+    ensures
+        final(o)@ == Some(Seq::<Seq<u8>>::empty()),
+{
+    // SAFETY: as in strv_put().
+    unsafe { o.slot.as_ptr().write(core::ptr::null_mut()) };
+}
+
 /// The views of the strings of a list.
 pub open spec fn views(l: Seq<Vec<u8>>) -> Seq<Seq<u8>> {
     l.map_values(|v: Vec<u8>| v@)
@@ -307,7 +322,186 @@ pub fn names_out(names: &Vec<Vec<u8>>, out: &mut OutStrv<'_>) -> (r: Result<(), 
     Ok(())
 }
 
+/// A block from `malloc()` that holds a copy of a slice. Dropping it
+/// frees it.
+#[verifier::external_body]
+#[verifier::reject_recursive_types(T)]
+pub struct CBuf<T> {
+    ptr: NonNull<T>,
+    len: usize,
+}
+
+impl<T> CBuf<T> {
+    /// What is in the block.
+    pub uninterp spec fn view(&self) -> Seq<T>;
+}
+
+/// A copy of `items` in a block from `malloc()`, which is never a NULL
+/// pointer, also for no items. `None` when `malloc()` fails.
+#[verifier::external_body]
+pub fn cbuf_copy<T: Copy>(items: &[T]) -> (r: Option<CBuf<T>>)
+    ensures
+        r matches Some(b) ==> b@ == items@,
+{
+    // malloc() aligns a block for every type of C that fits into it;
+    // nothing stricter is copied.
+    if core::mem::align_of::<T>() > core::mem::align_of::<u128>() {
+        return None;
+    }
+    let size = core::mem::size_of::<T>().checked_mul(items.len())?;
+    // An empty array is a pointer too, as upstream's `new(T, 0)` is. A
+    // block smaller than T's alignment need not be aligned for T, so one
+    // T's alignment at least is asked for; any larger size here is a
+    // multiple of T's size and so no smaller than its alignment.
+    let size = size.max(core::mem::align_of::<T>());
+    // SAFETY: malloc() may be called with any size; the result is checked
+    // for NULL before it is used.
+    let ptr = NonNull::new(unsafe { malloc(size) }.cast::<T>())?;
+    // SAFETY: `ptr` is a fresh block of at least `items.len()` values of
+    // T, aligned for T (checked above), that nothing else points into, so
+    // it cannot overlap `items`; T is Copy, so the copy duplicates nothing
+    // that is owned.
+    unsafe { core::ptr::copy_nonoverlapping(items.as_ptr(), ptr.as_ptr(), items.len()) };
+    Some(CBuf { ptr, len: items.len() })
+}
+
+/// A `T **ret` out-parameter that is not NULL, and what this call has
+/// written through it: nothing yet, NULL, or an array.
+#[verifier::external_body]
+#[verifier::reject_recursive_types(T)]
+pub struct OutPtr<'a, T> {
+    slot: NonNull<*mut T>,
+    life: PhantomData<&'a mut *mut T>,
+}
+
+impl<'a, T> OutPtr<'a, T> {
+    pub uninterp spec fn view(&self) -> Option<Option<Seq<T>>>;
+}
+
+/// `*ret = b`, and C owns the block from here on.
+#[verifier::external_body]
+pub fn ptr_put<T>(o: &mut OutPtr<'_, T>, b: CBuf<T>)
+    ensures
+        final(o)@ == Some(Some(b@)),
+{
+    let p = b.ptr.as_ptr();
+    core::mem::forget(b);
+    // SAFETY: the one assumption of this module, as in out_put(): `slot`
+    // is writable storage for one pointer, borrowed for the call.
+    unsafe { o.slot.as_ptr().write(p) };
+}
+
+/// `*ret = NULL`.
+#[verifier::external_body]
+pub fn ptr_put_null<T>(o: &mut OutPtr<'_, T>)
+    ensures
+        final(o)@ == Some(None::<Seq<T>>),
+{
+    // SAFETY: as in ptr_put().
+    unsafe { o.slot.as_ptr().write(core::ptr::null_mut()) };
+}
+
+/// Hands `items` to C as an array from `malloc()`: all of them, in
+/// order, or nothing.
+pub fn array_out<T: Copy>(items: &[T], out: &mut OutPtr<'_, T>) -> (r: Result<(), i32>)
+    ensures
+        match r {
+            Ok(()) => final(out)@ == Some(Some(items@)),
+            Err(e) => e == ENOMEM && final(out)@ == old(out)@,
+        },
+{
+    match cbuf_copy(items) {
+        Some(b) => {
+            ptr_put(out, b);
+            Ok(())
+        },
+        None => Err(ENOMEM),
+    }
+}
+
+/// A `char **ret` out-parameter that is not NULL. Only [`cstr_out`] and
+/// [`cstr_null`] write through it, so what it points to afterwards is
+/// NULL or a NUL-terminated string.
+pub struct OutCStr<'a> {
+    inner: OutPtr<'a, u8>,
+}
+
+impl<'a> OutCStr<'a> {
+    /// What this call has written: nothing yet, NULL, or a string (given
+    /// without its NUL).
+    pub closed spec fn view(&self) -> Option<Option<Seq<u8>>> {
+        match self.inner@ {
+            None => None,
+            Some(None) => Some(None),
+            Some(Some(bytes)) => Some(Some(bytes.drop_last())),
+        }
+    }
+
+    /// The block written ends in the string's only NUL.
+    pub closed spec fn terminated(&self) -> bool {
+        self.inner@ matches Some(Some(bytes)) ==> bytes.len() > 0 && bytes.last() == 0 && !has_nul(bytes.drop_last())
+    }
+}
+
+/// Hands `s` to C as a string from `malloc()`, or nothing. A string with
+/// a NUL byte in it cannot be a C string and is `EINVAL`.
+pub fn cstr_out(s: &[u8], out: &mut OutCStr<'_>) -> (r: Result<(), i32>)
+    ensures
+        match r {
+            Ok(()) => final(out)@ == Some(Some(s@)) && final(out).terminated(),
+            Err(e) => (e == ENOMEM || e == EINVAL) && final(out)@ == old(out)@,
+        },
+{
+    if contains_nul(s) {
+        return Err(EINVAL);
+    }
+    let mut v: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < s.len()
+        invariant
+            i <= s.len(),
+            v@ == s@.subrange(0, i as int),
+        decreases s.len() - i,
+    {
+        v.push(s[i]);
+        i += 1;
+    }
+    assert(v@ == s@);
+    v.push(0);
+    assert(v@.drop_last() == s@);
+    match array_out(v.as_slice(), &mut out.inner) {
+        Ok(()) => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// `*ret = NULL` for a string.
+pub fn cstr_null(out: &mut OutCStr<'_>)
+    ensures
+        final(out)@ == Some(None::<Seq<u8>>),
+        final(out).terminated(),
+{
+    ptr_put_null(&mut out.inner);
+}
+
 } // verus!
+
+impl<T> Drop for CBuf<T> {
+    fn drop(&mut self) {
+        // SAFETY: `ptr` came from malloc() in cbuf_copy() and this value
+        // is its only owner; ptr_put() forgets the CBuf it gives away.
+        unsafe { free(self.ptr.as_ptr().cast::<c_void>()) };
+    }
+}
+
+impl<T: Copy> CBuf<T> {
+    /// What is in the block: for the tests.
+    pub fn to_vec(&self) -> Vec<T> {
+        // SAFETY: cbuf_copy() filled `len` values of T in the block, and
+        // nothing has changed them since.
+        unsafe { core::slice::from_raw_parts(self.ptr.as_ptr(), self.len) }.to_vec()
+    }
+}
 
 impl Drop for Strv {
     fn drop(&mut self) {
@@ -545,6 +739,113 @@ impl NamesSlot {
 impl Drop for NamesSlot {
     fn drop(&mut self) {
         self.take();
+    }
+}
+
+/// A `char **ret` argument that may be NULL: where a string from
+/// `malloc()` goes.
+#[repr(transparent)]
+pub struct OutStr<'a> {
+    slot: Option<NonNull<*mut u8>>,
+    life: PhantomData<&'a mut *mut u8>,
+}
+
+impl<'a> Arg<'a> for OutStr<'a> {
+    type Safe = Option<OutCStr<'a>>;
+    fn take(self) -> Option<OutCStr<'a>> {
+        self.slot.map(|slot| OutCStr { inner: OutPtr { slot, life: PhantomData } })
+    }
+}
+
+/// A `char *` variable for an [`OutStr`] to point to, for Rust callers
+/// (the tests). It starts out NULL and only [`cstr_out`] and [`cstr_null`]
+/// write it.
+pub struct StrSlot {
+    ptr: *mut u8,
+}
+
+impl StrSlot {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> StrSlot {
+        StrSlot { ptr: core::ptr::null_mut() }
+    }
+
+    pub fn arg(&mut self) -> OutStr<'_> {
+        OutStr { slot: Some(NonNull::from(&mut self.ptr)), life: PhantomData }
+    }
+
+    pub fn null<'a>() -> OutStr<'a> {
+        OutStr { slot: None, life: PhantomData }
+    }
+
+    /// The string in the slot, which is freed and the slot set to NULL
+    /// again; `None` if the slot holds NULL.
+    pub fn take(&mut self) -> Option<Vec<u8>> {
+        let ptr = NonNull::new(core::mem::replace(&mut self.ptr, core::ptr::null_mut()))?;
+        // SAFETY: the slot only ever holds a block cstr_out() handed
+        // over, which ends in a NUL byte.
+        let bytes = unsafe { CStr::from_ptr(ptr.as_ptr().cast::<c_char>()) }.to_bytes().to_vec();
+        // What ptr_put() gave away comes back into Rust's ownership.
+        drop(CBuf { ptr, len: bytes.len() + 1 });
+        Some(bytes)
+    }
+}
+
+impl Drop for StrSlot {
+    fn drop(&mut self) {
+        self.take();
+    }
+}
+
+/// A `T **ret` argument that may be NULL: where an array from `malloc()`
+/// goes (`uid_t **`, `int **`). Its length is the function's to tell.
+#[repr(transparent)]
+pub struct OutArr<'a, T> {
+    slot: Option<NonNull<*mut T>>,
+    life: PhantomData<&'a mut *mut T>,
+}
+
+impl<'a, T> Arg<'a> for OutArr<'a, T> {
+    type Safe = Option<OutPtr<'a, T>>;
+    fn take(self) -> Option<OutPtr<'a, T>> {
+        self.slot.map(|slot| OutPtr { slot, life: PhantomData })
+    }
+}
+
+/// A `T *` variable for an [`OutArr`] to point to, for Rust callers (the
+/// tests). It starts out NULL and only [`ptr_put`] and [`ptr_put_null`]
+/// write it. The array cannot be read back from here, since its length is
+/// not known to the slot; it is freed when the slot is dropped.
+pub struct ArrSlot<T> {
+    ptr: *mut T,
+}
+
+impl<T> ArrSlot<T> {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> ArrSlot<T> {
+        ArrSlot { ptr: core::ptr::null_mut() }
+    }
+
+    pub fn arg(&mut self) -> OutArr<'_, T> {
+        OutArr { slot: Some(NonNull::from(&mut self.ptr)), life: PhantomData }
+    }
+
+    pub fn null<'a>() -> OutArr<'a, T> {
+        OutArr { slot: None, life: PhantomData }
+    }
+
+    pub fn is_null(&self) -> bool {
+        self.ptr.is_null()
+    }
+}
+
+impl<T> Drop for ArrSlot<T> {
+    fn drop(&mut self) {
+        if let Some(ptr) = NonNull::new(self.ptr) {
+            // What ptr_put() gave away comes back into Rust's ownership;
+            // freeing does not look at the length.
+            drop(CBuf { ptr, len: 0 });
+        }
     }
 }
 
