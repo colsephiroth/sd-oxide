@@ -20,7 +20,8 @@
 //! - `SD_INSTALL_KEEP=1`: keep the trees.
 //!
 //! `matches_upstream_on_changes` makes each tree twice and runs a few
-//! random `mask`, `unmask`, `link` and `disable` operations, v263's
+//! random `mask`, `unmask`, `link`, `disable`, `enable` and `reenable`
+//! operations, v263's
 //! `systemctl` on one copy and `install::mask()` and the others on the
 //! other. After each
 //! one the lines with which `systemctl` reports a change or a failure,
@@ -350,6 +351,9 @@ const ALIASES: &[&str] = &[
     "multi-user.target.wants/%n",
     "u@.target.wants/t@.service",
     "al.socket",
+    "tt@.service",
+    "/d.target.wants/%n",
+    "/etc/systemd/system/d.target.wants/%n",
     "not a name",
     "%q.service",
     "",
@@ -441,7 +445,7 @@ fn gen_world(rng: &mut Rng, world: &World, absolute: bool) {
     for _ in 0..4 + rng.below(36) {
         let dir = rng.pick(dirs);
         let name = rng.pick(NAMES);
-        match rng.below(30) {
+        match rng.below(33) {
             // A unit file, most often where the vendor puts it.
             0..=6 => {
                 let dir = if rng.below(2) == 0 { vendor } else { dir };
@@ -537,6 +541,30 @@ fn gen_world(rng: &mut Rng, world: &World, absolute: bool) {
                     3 => world.write(&format!("{etc}/{target}{suffix}/{name}"), "x"),
                     4 => world.write(&format!("{etc}/{target}{suffix}/{name}/file"), "x"),
                     5 => world.symlink(&format!("{etc}/{target}{suffix}/{name}"), "/dev/null"),
+                    _ => {}
+                }
+            }
+            // A template the vendor enabled as an instance, and what
+            // disabling leaves: a mask of that instance, here or behind a
+            // symlink to a directory. Or a mask of its default instance.
+            29..=31 => {
+                let (template, instance) = [("t@.service", "t@i.service"), ("t@.service", "t@def.service"), ("u@.target", "u@i.target")][rng.below(3)];
+                let (suffix, key) = [(".wants", "WantedBy"), (".requires", "RequiredBy"), (".upholds", "UpheldBy")][rng.below(3)];
+                let target = rng.pick(&["d.target", "multi-user.target"]);
+                let default = if rng.below(2) == 0 { "DefaultInstance=def\n" } else { "" };
+                let alias = if rng.below(3) == 0 { "Alias=tt@.service\n" } else { "" };
+                world.write(&format!("{vendor}/{template}"), &format!("[Install]\n{key}={target}\n{default}{alias}"));
+                world.symlink(&format!("{vendor}/{target}{suffix}/{instance}"), &format!("../{template}"));
+                let etc = dirs[0];
+                match rng.below(6) {
+                    0 | 1 => world.symlink(&format!("{etc}/{target}{suffix}/{instance}"), "/dev/null"),
+                    2 => {
+                        world.symlink(&format!("/opt/deps/{instance}"), "/dev/null");
+                        let absolute = absolute && rng.below(2) == 0;
+                        world.symlink_to_dir(&format!("{etc}/{target}{suffix}"), "/opt/deps", absolute);
+                    }
+                    3 => world.symlink(&format!("{dir}/t@def.service"), "/dev/null"),
+                    4 => world.symlink(&format!("{etc}/other.target{suffix}/{instance}"), "/dev/null"),
                     _ => {}
                 }
             }
@@ -880,7 +908,11 @@ fn long_name() -> String {
 }
 
 fn gen_operation(rng: &mut Rng, world: &World) -> Operation {
-    let verb = rng.pick(&["mask", "unmask", "unmask", "link", "disable", "disable", "disable"]);
+    let verb = rng.pick(&[
+        "mask", "unmask", "unmask", "link", "disable", "disable", "disable", "enable", "enable", "enable", "enable", "enable",
+        "reenable", "reenable",
+    ]);
+    let enabling = verb == "enable" || verb == "reenable";
     let mut names = Vec::new();
     for _ in 0..1 + rng.below(3) {
         names.push(if verb == "link" {
@@ -893,7 +925,14 @@ fn gen_operation(rng: &mut Rng, world: &World) -> Operation {
                 3 => format!("{}{}/y.service", world.root.display(), world.dirs()[0]),
                 _ => rng.pick(LINKABLE).to_string(),
             }
-        } else if verb == "disable" && rng.below(4) != 0 {
+        } else if enabling && rng.below(8) == 0 {
+            // A unit file by its path below the root directory, outside
+            // of the search path or in it.
+            match rng.below(4) {
+                0 => format!("{}/{}", world.dirs()[rng.below(world.dirs().len())], rng.pick(NAMES)),
+                _ => rng.pick(LINKABLE).to_string(),
+            }
+        } else if (verb == "disable" || enabling) && rng.below(4) != 0 {
             // Mostly units that are there.
             let present = world.present();
             if present.is_empty() {
@@ -913,7 +952,7 @@ fn gen_operation(rng: &mut Rng, world: &World) -> Operation {
 /// What both copies of a tree get besides the random part.
 fn gen_fixtures(world: &World) {
     world.write("/opt/l.service", "[Service]\nExecStart=/bin/true\n");
-    world.write("/opt/a.service", "[Install]\nWantedBy=d.target\n");
+    world.write("/opt/a.service", "[Install]\nWantedBy=d.target\nAlias=l2.service\nAlso=b.service\n");
     world.write("/opt/t@.service", "[Unit]\n");
     world.write("/srv/a.service", "[Unit]\n");
     world.write("/opt/dir.service/file", "x");
@@ -952,7 +991,16 @@ impl World {
         // files themselves, which `systemctl` logs in between, are not.
         let failed = format!("Failed to {} unit", op.verb);
         let ours = |l: &&str| {
-            ["Created symlink '", "Removed '", "Masked dependency '", "Unmasked dependency '", "Unit ", failed.as_str(), NOTICE]
+            [
+                "Created symlink '",
+                "Removed '",
+                "Masked dependency '",
+                "Unmasked dependency '",
+                "Unit ",
+                "Failed to enable auxiliary unit ",
+                failed.as_str(),
+                NOTICE,
+            ]
                 .iter()
                 .any(|p| l.starts_with(p))
         };
@@ -979,6 +1027,8 @@ impl World {
             "unmask" => install::unmask(&paths, flags, &names, &mut changes),
             "link" => install::link(&paths, flags, &names, &mut changes),
             "disable" => install::disable(&paths, flags, &names, &getenv, &mut changes).map(|info| notice = !info),
+            "enable" => install::enable(&paths, flags, &names, &getenv, &mut changes).map(|info| notice = !info),
+            "reenable" => install::reenable(&paths, flags, &names, &getenv, &mut changes).map(|info| notice = !info),
             other => panic!("unknown verb {other}"),
         };
         if mutation == Some("silent") {
@@ -1090,16 +1140,16 @@ fn matches_upstream_on_changes() {
     let total = run_changes(&systemctl, &scratch.dir, seed, cases.div_ceil(5).max(1), None);
     eprintln!("changes: {:?}, {} lines compared, {} other lines of systemctl not compared", total.outcomes, total.lines, total.other_lines);
     if std::env::var_os("SD_ORACLE_CASES").is_none() {
-        for outcome in ["mask ok", "mask failed", "unmask ok", "link ok", "link failed", "disable ok", "disable failed"] {
+        for outcome in ["mask ok", "mask failed", "unmask ok", "link ok", "link failed", "disable ok", "disable failed", "enable ok", "enable failed", "reenable ok", "reenable failed"] {
             assert!(total.outcomes.get(outcome).copied().unwrap_or(0) > 0, "no operation with the outcome {outcome:?}");
         }
     }
     report("cases", total.operations, &total.failures, "systemd 263");
 }
 
-/// The verbs that remove symlinks in all directories below the
+/// The verbs that go through all directories below the
 /// administrator's.
-const REMOVING_VERBS: &[&str] = &["unmask", "disable"];
+const REMOVING_VERBS: &[&str] = &["unmask", "disable", "reenable", "enable"];
 
 /// Directories that the user may not read, search or write to: what is said
 /// and what is removed all the same. Root may do all of it, so this needs
@@ -1278,7 +1328,7 @@ fn planted_bugs_in_changes_are_noticed() {
     let scratch = Scratch::new("chm");
     let mut noticed = BTreeMap::new();
     for m in CHANGE_MUTATIONS {
-        let tally = run_changes(&systemctl, &scratch.dir.join(m), 0x00C0_FFEE, 80, Some(m));
+        let tally = run_changes(&systemctl, &scratch.dir.join(m), 0x00C0_FFEE, 400, Some(m));
         noticed.insert(*m, tally.failures.len());
     }
     eprintln!("planted bugs in changes: differences per mutation: {noticed:?}");
