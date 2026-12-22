@@ -1580,7 +1580,7 @@ src/basic/path-util.c	filename_part_is_valid	11	not-started
 src/basic/path-util.c	find_executable_full	55	not-started
 src/basic/path-util.c	fsck_exists	3	not-started
 src/basic/path-util.c	fsck_exists_for_fstype	12	not-started
-src/basic/path-util.c	hidden_or_backup_file	32	not-started
+src/basic/path-util.c	hidden_or_backup_file	32	tested	sd_unit_file::path::hidden_or_backup_file	settings_differential
 src/basic/path-util.c	is_device_path	4	tested	sd_unit_file::path::is_device_path	name_differential
 src/basic/path-util.c	is_path	5	not-started
 src/basic/path-util.c	last_path_component	15	not-started
@@ -1590,7 +1590,7 @@ src/basic/path-util.c	path_compare_filename	18	not-started
 src/basic/path-util.c	path_equal_or_inode_same_full	7	not-started
 src/basic/path-util.c	path_extend_internal	45	partial	sd_unit_file::cgroup::path_extend,sd_unit_file::resolve::join
 src/basic/path-util.c	path_find_first_component	30	tested	sd_unit_file::path::find_first_component	escape_differential
-src/basic/path-util.c	path_find_last_component	50	not-started
+src/basic/path-util.c	path_find_last_component	50	partial	sd_unit_file::path::find_last_component
 src/basic/path-util.c	path_glob_can_match	45	not-started
 src/basic/path-util.c	path_implies_directory	7	tested	sd_unit_file::command::implies_directory	settings_differential
 src/basic/path-util.c	path_is_normalized	9	tested	sd_unit_file::path::is_normalized	escape_differential
@@ -1602,7 +1602,7 @@ src/basic/path-util.c	path_make_relative_parent	11	not-started
 src/basic/path-util.c	path_simplify_alloc	12	not-started
 src/basic/path-util.c	path_simplify_full	34	partial	sd_unit_file::path::simplify
 src/basic/path-util.c	path_split_and_make_absolute	14	not-started
-src/basic/path-util.c	path_split_prefix_filename	42	not-started
+src/basic/path-util.c	path_split_prefix_filename	42	partial	sd_unit_file::path::extract_filename
 src/basic/path-util.c	path_startswith_full	33	tested	sd_unit_file::path::startswith_full_at	cgroup_differential
 src/basic/path-util.c	path_startswith_strv	10	not-started
 src/basic/path-util.c	path_strv_contains	7	not-started
@@ -1613,7 +1613,7 @@ src/basic/path-util.c	prefixed_path_strv_contains	13	not-started
 src/basic/path-util.c	safe_getcwd	11	not-started
 src/basic/path-util.c	skip_leading_slash	3	not-started
 src/basic/path-util.c	skip_slash_or_dot	13	tested	sd_unit_file::path::skip_slash_or_dot	escape_differential
-src/basic/path-util.c	skip_slash_or_dot_backward	14	not-started
+src/basic/path-util.c	skip_slash_or_dot_backward	14	tested	sd_unit_file::path::skip_slash_or_dot_backward	settings_differential
 src/basic/path-util.c	valid_device_allow_pattern	6	not-started
 src/basic/path-util.c	valid_device_node_path	7	not-started
 src/basic/path-util.h	default_user_PATH	7	not-started
@@ -1623,7 +1623,7 @@ src/basic/path-util.h	path_equal	3	not-started
 src/basic/path-util.h	path_equal_filename	3	not-started
 src/basic/path-util.h	path_equal_or_inode_same	3	not-started
 src/basic/path-util.h	path_extract_directory	4	not-started
-src/basic/path-util.h	path_extract_filename	3	not-started
+src/basic/path-util.h	path_extract_filename	3	tested	sd_unit_file::path::extract_filename	settings_differential
 src/basic/path-util.h	path_is_absolute	5	not-started
 src/basic/path-util.h	path_is_safe	3	tested	sd_unit_file::path::is_safe	cgroup_differential
 src/basic/path-util.h	path_is_valid	3	ported	sd_unit_file::path::is_valid
@@ -4245,10 +4245,10 @@ src/core/kmod-setup.c	match_ccw_modalias_recurse_dir_cb	26	not-started
 src/core/kmod-setup.c	match_pci_modalias_recurse_dir_cb	26	not-started
 src/core/kmod-setup.c	may_have_virtio	3	not-started
 src/core/kmod-setup.c	may_have_vsock_loopback	3	not-started
-src/core/load-dropin.c	process_deps	65	not-started
-src/core/load-dropin.c	unit_find_dropin_paths	9	not-started
-src/core/load-dropin.c	unit_load_dropin	31	not-started
-src/core/load-fragment.c	builtin_unit_lookup	7	not-started
+src/core/load-dropin.c	process_deps	65	tested	sd_unit_file::settings::Loader::process_deps	settings_differential
+src/core/load-dropin.c	unit_find_dropin_paths	9	tested	sd_unit_file::lookup::UnitFiles::dropin_paths	settings_differential
+src/core/load-dropin.c	unit_load_dropin	31	tested	sd_unit_file::settings::load	settings_differential
+src/core/load-fragment.c	builtin_unit_lookup	7	tested	sd_unit_file::settings::builtin_unit_lookup	settings_differential
 src/core/load-fragment.c	config_parse_address_families	23	not-started
 src/core/load-fragment.c	config_parse_bind_network_interface	33	not-started
 src/core/load-fragment.c	config_parse_bind_paths	97	not-started
@@ -4416,7 +4416,7 @@ src/core/load-fragment.c	parse_socket_protocol	11	not-started
 src/core/load-fragment.c	patch_var_run	21	not-started
 src/core/load-fragment.c	unit_dump_config_items	131	not-started
 src/core/load-fragment.c	unit_is_likely_recursive_template_dependency	20	tested	sd_unit_file::settings::Loader::likely_recursive_template_dependency	settings_differential
-src/core/load-fragment.c	unit_load_fragment	106	not-started
+src/core/load-fragment.c	unit_load_fragment	106	partial	sd_unit_file::settings::load
 src/core/luo.c	luo_read_mapping	20	not-started
 src/core/luo.c	luo_session_finishp	6	not-started
 src/core/luo.c	manager_luo_restore_fd_stores	140	not-started
@@ -10185,7 +10185,7 @@ src/shared/dns-type.c	tlsa_selector_to_string	13	not-started
 src/shared/dropin.c	drop_in_file	34	not-started
 src/shared/dropin.c	unit_file_add_dir	22	not-started
 src/shared/dropin.c	unit_file_add_dir_if_exists	19	not-started
-src/shared/dropin.c	unit_file_classify_dependency_entry	31	not-started
+src/shared/dropin.c	unit_file_classify_dependency_entry	31	partial	sd_unit_file::lookup::classify_dependency_entry
 src/shared/dropin.c	unit_file_expand_dropin_names	59	tested	sd_unit_file::resolve::dropin_names	resolve_differential
 src/shared/dropin.c	unit_file_find_dirs	21	not-started
 src/shared/dropin.c	unit_file_find_dropin_dirs	34	tested	sd_unit_file::resolve::dropin_dirs	resolve_differential
@@ -12911,7 +12911,7 @@ src/shared/unit-file.c	unit_file_find_fragment	46	tested	sd_unit_file::resolve::
 src/shared/unit-file.c	unit_file_remove_from_name_map	26	not-started
 src/shared/unit-file.c	unit_file_resolve_symlink	66	tested	sd_unit_file::resolve::symlink_target	resolve_differential
 src/shared/unit-file.c	unit_ids_map_get	30	tested	sd_unit_file::resolve::ids_get	resolve_differential
-src/shared/unit-file.c	unit_symlink_name_compatible	24	not-started
+src/shared/unit-file.c	unit_symlink_name_compatible	24	tested	sd_unit_file::resolve::symlink_name_compatible	settings_differential
 src/shared/unit-file.c	unit_validate_alias_symlink_or_warn	56	tested	sd_unit_file::resolve::validate_alias	resolve_differential
 src/shared/unit-file.h	unit_type_may_alias	9	tested	sd_unit_file::resolve::may_alias	resolve_differential
 src/shared/unit-file.h	unit_type_may_template	8	tested	sd_unit_file::resolve::may_template	resolve_differential

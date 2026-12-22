@@ -73,7 +73,7 @@ when it no longer matches the tables.
 | [name](name.md) | 8 | 0 | 4 | 0 | 0 |
 | [num](num.md) | 2 | 0 | 1 | 0 | 0 |
 | [parse](parse.md) | 11 | 0 | 6 | 3 | 1 |
-| [path](path.md) | 1 | 0 | 3 | 0 | 0 |
+| [path](path.md) | 3 | 0 | 3 | 0 | 0 |
 | [resolve](resolve.md) | 6 | 0 | 3 | 0 | 0 |
 | [sha256](sha256.md) | 0 | 0 | 2 | 0 | 0 |
 | [siphash](siphash.md) | 0 | 0 | 1 | 0 | 0 |
@@ -82,5 +82,5 @@ when it no longer matches the tables.
 | [unit_name](unit_name.md) | 2 | 0 | 1 | 0 | 0 |
 | [utf8](utf8.md) | 2 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 3 | 0 | 5 | 1 | 0 |
-| all | 108 | 0 | 55 | 20 | 14 |
+| all | 110 | 0 | 55 | 20 | 14 |
 <!-- end of index -->
