@@ -19,8 +19,13 @@
 //! manager otherwise), the security labels upstream gives what it makes,
 //! and enable, disable, preset and revert.
 //!
+//! What differs from upstream: symlinks are removed through the descriptor
+//! of the directory they are in, and without `/proc` that fails with
+//! `ENOSYS`, for the reason `dir_fd.rs` gives. Upstream needs no `/proc`.
+//!
 //! Errors are `errno` values, as upstream returns them.
 
+use crate::dir_fd::DirFd;
 use crate::facts::{self, Getenv};
 use crate::install_rules::{self, DirFindings, InstallMode, UnitFileState};
 use crate::lexer::{lex, Sections};
@@ -59,7 +64,7 @@ const FOLLOW_SYMLINK_MAX: usize = 64;
 /// `UNIT_NAME_MAX`, the longest result of `install_name_printf()`.
 const UNIT_NAME_MAX: usize = 255;
 
-fn errno(e: &io::Error) -> i32 {
+pub(crate) fn errno(e: &io::Error) -> i32 {
     e.raw_os_error().unwrap_or(match e.kind() {
         // What `lookup::chase()` reports without a system call.
         io::ErrorKind::InvalidInput => ELOOP,
@@ -1407,27 +1412,41 @@ impl InstallPaths {
         }
     }
 
-    /// One pass of `remove_marked_symlinks()` over the directory `dir`
-    /// below `config_path`: the symlinks that are named like something in
-    /// `marked` or lead to it go, and are marked themselves.
+    /// One pass of `remove_marked_symlinks()` over an open directory, whose
+    /// path `dir` is `config_path` or below it: the symlinks that are named
+    /// like something in `marked` or lead to it go, and are marked
+    /// themselves. An error does not keep the rest from going. The first is
+    /// returned, or the one that ended the list of the directory.
     // port: src/shared/install.c remove_marked_symlinks_fd partial
     fn remove_marked_in(
         &self,
         marked: &mut PathSet,
-        dir: &[u8],
+        (fd, dir): (&DirFd, &[u8]),
         config_path: &[u8],
         dry_run: bool,
         restart: &mut bool,
         changes: &mut Vec<Change>,
     ) -> Result<(), i32> {
         let mut ret = Ok(());
-        for (entry, file_type) in list(dir) {
+        let (entries, end) = fd.list();
+        for (entry, file_type) in entries {
+            // By the descriptor and not by `dir`, in whose place there may
+            // be a symlink to another directory by now.
+            let by_fd = fd.entry(&entry);
+            let entry = entry.into_vec();
             if path::hidden_or_backup_file(&entry) {
                 continue;
             }
             if file_type.is_dir() {
-                let r = self.remove_marked_in(marked, &join(dir, &entry), config_path, dry_run, restart, changes);
-                gather(&mut ret, r);
+                match DirFd::open_nofollow(&by_fd) {
+                    Ok(sub) => {
+                        let r = self.remove_marked_in(marked, (&sub, &join(dir, &entry)), config_path, dry_run, restart, changes);
+                        gather(&mut ret, r);
+                    }
+                    // Gone, or something else by now.
+                    Err(ENOENT | ENOTDIR | ELOOP) => {}
+                    Err(e) => gather(&mut ret, Err(e)),
+                }
                 continue;
             }
             if !file_type.is_symlink() || resolve::parse(&entry).is_none() {
@@ -1458,7 +1477,7 @@ impl InstallPaths {
                 continue;
             }
             if !dry_run {
-                match fs::remove_file(to_path(&p)) {
+                match fs::remove_file(&by_fd) {
                     Ok(()) => {}
                     Err(e) if errno(&e) == ENOENT => {}
                     Err(e) => {
@@ -1476,7 +1495,7 @@ impl InstallPaths {
                 *restart = true;
             }
         }
-        ret
+        end.and(ret)
     }
 
     /// `remove_marked_symlinks()` for the administrator's directories.
@@ -1485,15 +1504,15 @@ impl InstallPaths {
         if marked.0.is_empty() {
             return Ok(());
         }
-        match fs::read_dir(to_path(config_path)) {
-            Ok(_) => {}
-            Err(e) if errno(&e) == ENOENT => return Ok(()),
-            Err(e) => return Err(errno(&e)),
-        }
+        let fd = match DirFd::open(to_path(config_path)) {
+            Ok(fd) => fd,
+            Err(ENOENT) => return Ok(()),
+            Err(e) => return Err(e),
+        };
         let mut ret = Ok(());
         loop {
             let mut restart = false;
-            let r = self.remove_marked_in(marked, config_path, config_path, dry_run, &mut restart, changes);
+            let r = self.remove_marked_in(marked, (&fd, config_path), config_path, dry_run, &mut restart, changes);
             gather(&mut ret, r);
             if !restart {
                 return ret;
@@ -1688,6 +1707,39 @@ mod tests {
         std::os::unix::fs::symlink("missing", to_path(&s.at("dangling"))).unwrap();
         assert_eq!(mkdir_parents(&s.at("dangling/file")), Ok(()));
         assert!(fs::symlink_metadata(to_path(&s.at("missing"))).is_err());
+    }
+
+    /// The dependency directory is replaced by a symlink to a directory
+    /// outside of the root directory after it was opened: what is removed
+    /// is in the directory that was there before.
+    #[test]
+    fn removes_from_the_directory_it_opened() {
+        let s = Scratch::new("swap");
+        let etc = s.at("root/etc/systemd/system");
+        let wants = join(&etc, b"d.target.wants");
+        for dir in [&wants, &s.at("outside")] {
+            fs::create_dir_all(to_path(dir)).unwrap();
+            std::os::unix::fs::symlink("../a.service", to_path(&join(dir, b"a.service"))).unwrap();
+        }
+        let root = s.0.join("root");
+        let input = LookupPaths::input_with(Scope::System, Some(&root), |_| None).unwrap();
+        let paths = InstallPaths::new(&input).unwrap();
+        let mut marked = PathSet::default();
+        marked.mark(b"a.service");
+
+        let fd = DirFd::open_nofollow(to_path(&wants)).unwrap();
+        fs::rename(to_path(&wants), to_path(&join(&etc, b"moved"))).unwrap();
+        std::os::unix::fs::symlink(s.0.join("outside"), to_path(&wants)).unwrap();
+        let (mut restart, mut changes) = (false, Vec::new());
+        let r = paths.remove_marked_in(&mut marked, (&fd, &wants), &etc, false, &mut restart, &mut changes);
+        assert_eq!((r, changes.len()), (Ok(()), 1));
+        let is_there = |path: &[u8]| fs::symlink_metadata(to_path(path)).is_ok();
+        assert!(is_there(&s.at("outside/a.service")));
+        assert!(!is_there(&join(&etc, b"moved/a.service")));
+        // And from the start a symlink there is not gone through.
+        let mut changes = Vec::new();
+        assert_eq!(paths.remove_marked(&mut marked, &etc, false, &mut changes), Ok(()));
+        assert!(changes.is_empty() && is_there(&s.at("outside/a.service")));
     }
 
     #[test]

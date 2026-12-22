@@ -27,6 +27,8 @@
 //! compared as a set: the order of removals is the order in which the
 //! file system lists a directory. `changes_under_other_umasks` runs that
 //! test again with umasks other than the one it was started with.
+//! `directories_without_permission` does something only when it is not run
+//! as root.
 //!
 //! Everything a tree holds is made below its root directory by
 //! `World::place()`, which makes no file through a symlink: the kernel
@@ -48,7 +50,7 @@ use sd_unit_file::resolve::Scope;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt::Write as _;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
@@ -818,12 +820,13 @@ fn gen_fixtures(world: &World) {
 impl World {
     /// The root directory in a line, replaced by a word.
     fn neutral(&self, line: &str) -> String {
-        line.replace(self.root.to_str().unwrap(), "ROOT")
+        // What it is given as starts with its own path, or is the same.
+        line.replace(self.given.to_str().unwrap(), "ROOT").replace(self.root.to_str().unwrap(), "ROOT")
     }
 
     fn upstream_change(&self, systemctl: &OsString, op: &Operation) -> (Vec<String>, bool) {
         let mut cmd = Command::new(systemctl);
-        cmd.env_clear().arg("--root").arg(&self.root);
+        cmd.env_clear().arg("--root").arg(&self.given);
         if self.scope == Scope::Global {
             cmd.arg("--global");
         }
@@ -841,7 +844,7 @@ impl World {
 
     fn our_change(&self, op: &Operation, mutation: Option<&str>) -> (Vec<String>, bool) {
         let getenv = |_: &str| None;
-        let input = LookupPaths::input_with(self.scope, Some(&self.root), getenv).unwrap();
+        let input = LookupPaths::input_with(self.scope, Some(&self.given), getenv).unwrap();
         let paths = InstallPaths::new(&input).unwrap();
         let flags = Flags {
             runtime: op.runtime && mutation != Some("flag-runtime"),
@@ -879,7 +882,7 @@ fn compare_changes(systemctl: &OsString, dir: &Path, seed: u64, w: usize, mutati
     let scope = if w % 2 == 0 { Scope::System } else { Scope::Global };
     let make = |which: &str| {
         let mut rng = Rng(seed ^ (w as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-        let world = World::new(dir.join(format!("w{w}{which}")), scope);
+        let world = World::new(dir.join(format!("w{w}{which}")), scope).named_otherwise(w);
         gen_world(&mut rng, &world, false);
         gen_fixtures(&world);
         (world, rng)
@@ -960,6 +963,67 @@ fn matches_upstream_on_changes() {
         }
     }
     report("cases", total.operations, &total.failures, "systemd 263");
+}
+
+/// The verbs that remove symlinks in all directories below the
+/// administrator's.
+const REMOVING_VERBS: &[&str] = &["unmask"];
+
+/// Directories that the user may not read, search or write to: what is said
+/// and what is removed all the same. Root may do all of it, so this needs
+/// another user.
+#[test]
+fn directories_without_permission() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    let scratch = Scratch::new("perm");
+    if std::fs::metadata(&scratch.dir).unwrap().uid() == 0 {
+        eprintln!("root may read every directory, not comparing directories without permission");
+        return;
+    }
+    let etc = "/etc/systemd/system";
+    let (mut cases, mut failed, mut differences) = (0, 0, Vec::new());
+    for (n, dir) in [etc.to_owned(), format!("{etc}/d.target.wants"), format!("{etc}/d.target.wants/sub")].iter().enumerate() {
+        for mode in [0o000, 0o100, 0o200, 0o300, 0o400, 0o500, 0o600] {
+            for verb in REMOVING_VERBS {
+                let mut said = Vec::new();
+                for which in ["u", "o"] {
+                    let world = World::new(scratch.dir.join(format!("{which}{n}-{mode:o}-{verb}")), Scope::System);
+                    world.write("/usr/lib/systemd/system/a.service", "[Install]\nWantedBy=d.target\nAlias=al.service\n");
+                    world.symlink(&format!("{etc}/m.service"), "/dev/null");
+                    // Before, in and after the directory, whatever the order.
+                    for holder in ["c.target.wants", "d.target.wants", "d.target.wants/sub", "e.target.requires", "z.target.wants"] {
+                        for (name, target) in [("a.service", "/usr/lib/systemd/system/a.service"), ("m.service", "/etc/systemd/system/m.service"), ("m2.service", "/etc/systemd/system/m.service")] {
+                            world.symlink(&format!("{etc}/{holder}/{name}"), target);
+                        }
+                    }
+                    world.assert_contained();
+                    let name = if *verb == "unmask" { "m.service" } else { "a.service" };
+                    let op = Operation { verb, runtime: false, force: false, names: vec![name.to_owned()] };
+                    let locked = world.root.join(dir.trim_start_matches('/'));
+                    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(mode)).unwrap();
+                    let state = if which == "u" { world.upstream(&systemctl, name) } else { world.ours(name) };
+                    let result = if which == "u" { world.upstream_change(&systemctl, &op) } else { world.our_change(&op, None) };
+                    if let Ok(meta) = locked.symlink_metadata() {
+                        assert_eq!(meta.permissions().mode() & 0o777, mode, "{which} {op:?}");
+                        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+                    }
+                    let mut tree = Vec::new();
+                    snapshot(&world.root, "", &mut tree);
+                    said.push((state, result, tree));
+                }
+                cases += 1;
+                failed += usize::from(!said[0].1.1);
+                if said[0] != said[1] {
+                    differences.push(format!("{verb} with {dir} at mode {mode:03o}: upstream {:?}, ours {:?}", said[0], said[1]));
+                }
+            }
+        }
+    }
+    eprintln!("directories without permission: {failed} of {cases} operations fail");
+    assert!(failed > 0 && failed < cases);
+    report("cases", cases, &differences, "systemd 263");
 }
 
 /// `foo.service -> ..`: masking it does nothing and says nothing, and
