@@ -48,8 +48,11 @@ kept so that it is not found again.
 Entries that are probably intentional are kept too, marked as such, so they
 can be checked once and then dropped.
 
-Several threads append to this file. Re-read it before each edit and add new
-entries at the end.
+Several people and their sessions append to this file. Re-read it before each
+edit and add new entries at the end. A new entry takes the number after the
+highest one used here or in an open pull request. If two pull requests still
+use the same number, the one that merges second takes a new one, in the entry,
+the names of its files in `upstream-repro/` and every place that cites it.
 
 ---
 
@@ -1133,6 +1136,39 @@ nothing either way. sd-oxide follows the code in all of them; the
   script yet, and not checked on main. Our port prints the same lines, to
   match.
 
+## 42. `systemctl show` fails for a unit with `CPUAffinity=numa` and a NUMA node the host does not have
+
+- **Where:** `src/core/dbus-execute.c`, `property_get_cpu_affinity()`:
+  with `cpu_affinity_from_numa` it calls `numa_to_cpu_set()` and returns
+  its error. `numa_to_cpu_set()` (`src/shared/numa-util.c`) reads
+  `/sys/devices/system/node/nodeN/cpulist` for every node of the mask
+  (`numa_node_get_cpus()`) and fails with the first one that is not
+  there. v263.
+- **Input:** a service with `CPUAffinity=numa` and `NUMAMask=5`, loaded
+  on a machine that has only node 0.
+- **Upstream:** `systemctl show x.service` prints only `Failed to get
+  properties: No such file or directory`: one property that cannot be
+  read fails `GetAll` for the unit, as in entry 16. With `NUMAMask=0` the
+  same unit shows `CPUAffinity=0-3` (the CPUs of node 0 here).
+- **Expected:** the unit can be inspected whatever its mask says; the
+  affinity of a node that is not there is empty, or the property reports
+  the mask it cannot resolve. A unit file is often written for another
+  machine than the one it is looked at on.
+- **Impact:** a unit whose `NUMAMask=` names a node the machine lacks
+  cannot be shown, and no reader of `GetAll` gets a single property of
+  it, which is when one would want to look at it. `systemctl status`
+  failed the same way in entry 16; it was not run here. Rare:
+  `CPUAffinity=numa` is unusual.
+- **Might be intended?** Unlikely, for the reasons given under entry 16:
+  the sibling getters report "unset" when a value is not available.
+- **Known upstream:** not searched.
+- **In sd-oxide:** `Unit::show_error()` gives the error for this case,
+  and `settings_differential.rs` checks that upstream fails exactly where
+  it says so, with the same error text.
+- **Status:** confirmed against 263 by the differential test (164 units
+  over seven seeds, 2026-12-22). No reproducer script, `systemctl status`
+  not run, not run against main.
+
 ## 43. A version with a byte above 0x7f after `~` is ordered by whether `char` is signed
 
 - **Where:** `src/fundamental/string-util.c`, `strverscmp_improved()`:
@@ -1271,3 +1307,36 @@ nothing either way. sd-oxide follows the code in all of them; the
 - **In sd-oxide:** replaced, as upstream does.
 - **Status:** confirmed against 263 by the differential test (2026-12-22).
   No reproducer script, not run against main.
+
+## 48. An event loop told to exit waits up to 90 s for a bus connection that is still authenticating
+
+- **Where:** `src/libsystemd/sd-bus/sd-bus.c:3776`, `quit_callback()`, the
+  exit source that `sd_bus_attach_event()` adds (line 3912): it calls
+  `sd_bus_flush()`, whose first step is `bus_ensure_running()`, a loop of
+  `sd_bus_process()` and `sd_bus_wait(bus, UINT64_MAX)` until the
+  connection is authenticated. Only `BUS_AUTH_TIMEOUT` (90 s,
+  `bus-internal.h:331`) ends it.
+- **Input:** a program with a bus connection attached to its event loop and
+  a SIGTERM source, told to stop while the peer of the connection listens
+  but does not accept.
+- **Upstream:** `sd_event_loop()` returns after 90 s. With
+  `sd_bus_set_close_on_exit(bus, false)` it returns at once.
+- **Why it is a bug:** `sd_bus_flush()` has a comment on the neighbouring
+  case, "We never were connected? Don't hang in inotify for good", and
+  returns early for it. The default stop timeout of a service is also 90 s,
+  so such a service is killed.
+- **Impact:** a service that is stopped while it connects to a bus that is
+  going away as well hangs until it is killed.
+- **Might be intended?** Possibly: sd_bus_set_close_on_exit(3) documents the
+  flush, and sd_bus_flush(3) is a call that blocks.
+- **Known upstream:** not found in a short search of issues and pull
+  requests of systemd/systemd (2026-12-22; `sd_bus_flush exit hang`,
+  `close_on_exit flush`, `quit_callback sd_bus_flush`).
+- **Reproducer:** `upstream-repro/48-bus-exit-flush.sh`, transcript
+  `results/48-bus-exit-flush.v263.txt`. The same program gave the same 90 s
+  with a 263 library built with `-Dsd-oxide=true`.
+- **In sd-oxide:** none of this code is ported. It was found looking for the
+  reason why some smoke boots of `tools/vm-test/mkosi/` wait 90 s for
+  `dbus-broker.service` to stop in the initrd. That dbus-broker hangs at
+  this point is likely from its source, and not shown.
+- **Status:** reproduced on 263; not run against main.
