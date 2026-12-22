@@ -87,13 +87,17 @@ branch.
 
 - `sd-oxide/CONTRIBUTING.md` is the standard every change is held to,
   for people and sessions alike. Keep it and this file in agreement.
-- `sd-oxide/docs/tasks.md` lists the larger pieces of remaining work and
-  who has each. Before starting one, mark it as taken there (the "Claimed
-  by" cell, or the "In progress" table) in the first commit of the
-  branch, and check that nobody else has it.
-- When the work merges, update the list in the same pull request or the
-  next one: remove or narrow the finished task, correct its size, and add
-  follow-up tasks the work uncovered.
+- The remaining work and who has each piece is in the GitHub project
+  <https://github.com/users/colsephiroth/projects/2> and in the issues of
+  `colsephiroth/systemd`, one for each task; `sd-oxide/docs/tasks.md` says
+  how they are used. Before starting a task, check that its issue has no
+  assignee, assign it, set it to In progress, and name the issue in the
+  pull request (`Task: #NUMBER`). Do not keep a list of tasks in a file.
+- When the work merges, update the issue, since the merge does not close
+  it: close it (the project then sets it to Done), or narrow it to what is
+  left and correct its size. Open issues for follow-up tasks the work
+  uncovered; the project adds them as Ready, so set one that waits for
+  another task to Blocked.
 
 ## Commands
 
