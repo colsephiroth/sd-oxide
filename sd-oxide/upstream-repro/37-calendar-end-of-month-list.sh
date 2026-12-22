@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: LGPL-2.1-or-later
 #
-# upstream-issues.md #30: in a calendar expression whose days count from the
+# upstream-issues.md #37: in a calendar expression whose days count from the
 # end of the month (`~`), chain_valid() takes 3 off the upper bound of the
 # day again for every further value of a list. `*-*~28` and `*-*~27..28`
 # are accepted, `*-*~27,28` is refused, and so is `*-*~1,26`, although each
 # value alone is fine.
 #
-#   30-calendar-end-of-month-list.sh BUILD_DIR_OR_PREFIX
+#   37-calendar-end-of-month-list.sh BUILD_DIR_OR_PREFIX
 #
 # Route: stock binaries only (`systemd-analyze calendar`).
 set -eu

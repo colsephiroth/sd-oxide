@@ -4,7 +4,7 @@
 //! prototypes (`src/systemd/sd-daemon.h`): seventeen of the twenty that
 //! `libsystemd.sym` lists. The other three, `sd_notifyf()`,
 //! `sd_pid_notifyf()` and `sd_pid_notifyf_with_fds()`, take a format and
-//! variable arguments; they are C, for the reason the README gives,
+//! variable arguments; they are C, for the reason docs/libsystemd.md gives,
 //! (`variadic.c`) and call [`sd_oxide_pid_notify`] with the formatted
 //! string.
 //!
