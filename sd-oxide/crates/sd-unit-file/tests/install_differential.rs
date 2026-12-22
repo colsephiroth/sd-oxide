@@ -1225,7 +1225,7 @@ fn matches_upstream_on_changes() {
 
 /// The verbs that go through all directories below the
 /// administrator's.
-const REMOVING_VERBS: &[&str] = &["unmask", "disable", "reenable", "enable"];
+const REMOVING_VERBS: &[&str] = &["unmask", "disable", "reenable", "enable", "revert"];
 
 /// Directories that the user may not read, search or write to: what is said
 /// and what is removed all the same. Root may do all of it, so this needs
@@ -1242,14 +1242,23 @@ fn directories_without_permission() {
     }
     let etc = "/etc/systemd/system";
     let (mut cases, mut failed, mut differences) = (0, 0, Vec::new());
-    for (n, dir) in [etc.to_owned(), format!("{etc}/d.target.wants"), format!("{etc}/d.target.wants/sub")].iter().enumerate() {
+    for (n, dir) in [etc.to_owned(), format!("{etc}/d.target.wants"), format!("{etc}/d.target.wants/sub"), format!("{etc}/a.service.d"), format!("{etc}/a.service.d/sub")].iter().enumerate() {
         for mode in [0o000, 0o100, 0o200, 0o300, 0o400, 0o500, 0o600] {
             for verb in REMOVING_VERBS {
+                // Only reverting removes these.
+                if dir.contains("a.service.d") && *verb != "revert" {
+                    continue;
+                }
                 let mut said = Vec::new();
                 for which in ["u", "o"] {
                     let world = World::new(scratch.dir.join(format!("{which}{n}-{mode:o}-{verb}")), Scope::System);
                     world.write("/usr/lib/systemd/system/a.service", "[Install]\nWantedBy=d.target\nAlias=al.service\n");
                     world.symlink(&format!("{etc}/m.service"), "/dev/null");
+                    if *verb == "revert" {
+                        for name in ["1.conf", "sub/2.conf", "zz/3.conf"] {
+                            world.write(&format!("{etc}/a.service.d/{name}"), "[Unit]\n");
+                        }
+                    }
                     // Before, in and after the directory, whatever the order.
                     for holder in ["c.target.wants", "d.target.wants", "d.target.wants/sub", "e.target.requires", "z.target.wants"] {
                         for (name, target) in [("a.service", "/usr/lib/systemd/system/a.service"), ("m.service", "/etc/systemd/system/m.service"), ("m2.service", "/etc/systemd/system/m.service")] {
