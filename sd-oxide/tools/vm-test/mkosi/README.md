@@ -77,8 +77,8 @@ a log on the volume:
 
 How long it takes, on a 32-CPU node with the limits above (2026-12-22):
 setup and both builds from nothing 9 minutes, a smoke boot about 15 seconds,
-the tests from 6 seconds to several minutes each on each variant. The whole
-suite is a matter of hours; see `results/` for the durations measured.
+the whole suite on both variants 3 and a half hours. Single tests take from
+a few seconds to 13 minutes; `results/` has the durations.
 
 To test a newer commit, run `setup.sh` and both `build.sh` again. They reuse
 the trees. Remove `/work/off` and `/work/on` first for a build from nothing.

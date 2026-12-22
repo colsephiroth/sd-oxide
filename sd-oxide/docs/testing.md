@@ -49,4 +49,4 @@ Two manual tests boot a whole system. Neither is part of CI or of the gate.
 - [`tools/vm-test/mkosi/`](../tools/vm-test/mkosi/README.md): upstream's own
   integration tests (`test/integration-tests`), each in a KVM guest, on an
   image built with the option and on one without, and a comparison of the
-  two. It needs a privileged pod and many hours for the whole suite.
+  two. It needs a privileged pod and about four hours for the whole suite.
