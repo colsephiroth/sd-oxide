@@ -22,9 +22,9 @@ device id, and the entries of a file of udev's database. Reading `/sys` is in `l
 | A property has a valid name, and a value that is empty or valid UTF-8 without control characters; every such pair is accepted | code only | `device::property_is_valid`, `device::string_is_safe` | `device::property_is_valid`, `device::string_is_safe` | proved | not recorded |
 | The subsystem of a driver, taken from its path, is not empty | code only | `device::drivers_subsystem` | `device::drivers_subsystem` | proved | not recorded |
 | Two names of an attribute have the same key in the cache exactly when `path_compare()` takes them for the same path (today: a key is absolute exactly when the name is; the rest is compared with 263) | code only | | `device::cache_key` | wanted | - |
-| An entry of a database file has a value of at least one character, inside the file | code only | `device::db_lines` | `device::db_lines` | proved | not recorded |
+| The byte range an entry gives for its value is not empty and lies inside the file: its start is before its end, and its end is at most the length of the file (the value as a string can still be empty, as `G:\0` shows) | code only | `device::db_lines` | `device::db_lines` | proved | not recorded |
 | A tag is not empty | code only | `device::is_valid_tag` | `device::is_valid_tag` | proved | not recorded |
-| A device without tags or device links gets no `TAGS`, `CURRENT_TAGS` or `DEVLINKS` property: the joined list of nothing is empty | code only | `device::join` | `device::join` | proved | not recorded |
+| The join of no items is empty (so a device with no tags and no device links builds no `TAGS`, `CURRENT_TAGS` or `DEVLINKS` value; a device with an empty-valued `TAGS` entry still gets the property) | code only | `device::join` | `device::join` | proved | not recorded |
 | A tag has only letters, digits, `-` and `_` | code only | | `device::is_valid_tag` | wanted | - |
 | A property name has only letters, digits, `_` and `.`; a value is empty or a string without control characters that is valid UTF-8 | code only | | `device::property_name_is_valid`, `device::string_is_safe` | wanted | - |
 | A device id names its device: `sd_device_new_from_device_id()` of it is the same device | sd_device_get_syspath(3), Description | | `device::id_of_devnum`, `device::id_of_ifindex`, `device::id_of_name` | wanted | - |
