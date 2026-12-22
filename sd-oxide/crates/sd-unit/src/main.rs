@@ -41,6 +41,12 @@ Usage:
                                 test.service and print what the manager would log, then
                                 \"Asserts succeeded.\" and \"Conditions failed.\" as they turn out.
                                 Exits with 2 if a condition is of a type that is not ported
+  sd-unit calendar [--base-time USEC] [--iterations N] SPEC...
+                                Like systemd-analyze calendar, in the time zone of $TZ: print
+                                SPEC<TAB>normalized<TAB>TEXT, then SPEC<TAB>next<TAB>USEC for each
+                                elapse after the base time (or never, or unsupported where glibc's
+                                own time zone code has no defined answer), or
+                                SPEC<TAB>error<TAB>ERRNO
 ";
 
 fn main() -> ExitCode {
@@ -56,6 +62,7 @@ fn main() -> ExitCode {
         Some("printf") => printf(args.collect()),
         Some("settings") => settings(args.collect()),
         Some("condition") => return condition(args.collect()),
+        Some("calendar") => calendar(args.collect()),
         _ => {
             eprint!("{USAGE}");
             return ExitCode::from(2);
@@ -416,6 +423,102 @@ fn settings(args: Vec<OsString>) -> io::Result<bool> {
     }
     io::stdout().lock().write_all(&out)?;
     Ok(all_loaded)
+}
+
+fn errno_name(e: i32) -> String {
+    match e {
+        2 => "ENOENT".into(),
+        22 => "EINVAL".into(),
+        34 => "ERANGE".into(),
+        35 => "EDEADLK".into(),
+        105 => "ENOBUFS".into(),
+        _ => e.to_string(),
+    }
+}
+
+fn calendar(args: Vec<OsString>) -> io::Result<bool> {
+    use sd_unit_file::calendar;
+
+    // The time zone of $TZ, as the C library reads it.
+    let mut clock = sd_unit_file::localtime::Clock::from_env();
+    let mut base = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_micros()).unwrap_or(u64::MAX));
+    let mut iterations = 1u32;
+    let mut specs = Vec::new();
+    let mut args = args.into_iter();
+    let mut options_done = false;
+    while let Some(a) = args.next() {
+        match a.to_str() {
+            Some("--") if !options_done => options_done = true,
+            Some(o @ ("--base-time" | "--iterations")) if !options_done => {
+                let Some(v) = args.next().and_then(|v| v.to_str().and_then(|v| v.parse::<u64>().ok())) else {
+                    eprint!("{USAGE}");
+                    return Ok(false);
+                };
+                if o == "--base-time" {
+                    base = v;
+                } else {
+                    iterations = u32::try_from(v).unwrap_or(u32::MAX);
+                }
+            }
+            _ => specs.push(a.into_vec()),
+        }
+    }
+
+    let mut out = io::stdout().lock();
+    let mut ok = true;
+    for input in &specs {
+        let zone = clock.local_zone();
+        let spec = match calendar::from_string(input, &zone) {
+            Ok(s) => s,
+            Err(e) => {
+                out.write_all(input)?;
+                writeln!(out, "\terror\t{}", errno_name(e))?;
+                ok = false;
+                continue;
+            }
+        };
+        if let Some(wday) = calendar::calendar_spec_weekday_conflicts(&spec) {
+            eprintln!(
+                "Weekday constraint does not match the fixed date (which is a {}), so this timer will never elapse.",
+                ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].get(wday as usize).copied().unwrap_or("?")
+            );
+        }
+        out.write_all(input)?;
+        out.write_all(b"\tnormalized\t")?;
+        out.write_all(&calendar::calendar_spec_to_string(&spec, &zone))?;
+        out.write_all(b"\n")?;
+        let mut n = base;
+        for i in 0..iterations {
+            match calendar::calendar_spec_next_usec(&spec, n, &mut clock) {
+                calendar::Next::Unsupported => {
+                    out.write_all(input)?;
+                    out.write_all(b"\tnext\tunsupported\n")?;
+                    break;
+                }
+                calendar::Next::At(next) => {
+                    out.write_all(input)?;
+                    writeln!(out, "\tnext\t{next}")?;
+                    n = next;
+                }
+                calendar::Next::Err(calendar::ENOENT) => {
+                    if i == 0 {
+                        out.write_all(input)?;
+                        out.write_all(b"\tnext\tnever\n")?;
+                    }
+                    break;
+                }
+                calendar::Next::Err(e) => {
+                    out.write_all(input)?;
+                    writeln!(out, "\tnext\terror\t{}", errno_name(e))?;
+                    ok = false;
+                    break;
+                }
+            }
+        }
+    }
+    Ok(ok)
 }
 
 /// `verify_conditions()` of `systemd-analyze condition`, for conditions

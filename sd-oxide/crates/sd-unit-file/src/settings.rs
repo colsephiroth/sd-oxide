@@ -753,49 +753,8 @@ fn bus_service_name_is_valid(p: &[u8]) -> bool {
 
 /// `format_timespan()` with an accuracy of 0, into a buffer of
 /// `FORMAT_TIMESPAN_MAX` bytes.
-// port: src/basic/time-util.c format_timespan partial
-pub fn format_timespan(mut t: u64) -> String {
-    const TABLE: [(&str, u64); 9] = [
-        ("y", parse::USEC_PER_YEAR),
-        ("month", parse::USEC_PER_MONTH),
-        ("w", parse::USEC_PER_WEEK),
-        ("d", parse::USEC_PER_DAY),
-        ("h", parse::USEC_PER_HOUR),
-        ("min", parse::USEC_PER_MINUTE),
-        ("s", USEC_PER_SEC),
-        ("ms", USEC_PER_MSEC),
-        ("us", 1),
-    ];
-    if t == USEC_INFINITY {
-        return "infinity".to_owned();
-    }
-    if t == 0 {
-        return "0".to_owned();
-    }
-    let mut out = String::new();
-    for (suffix, usec) in TABLE {
-        if t == 0 {
-            break;
-        }
-        if t < usec {
-            continue;
-        }
-        let (a, b) = (t / usec, t % usec);
-        let space = if out.is_empty() { "" } else { " " };
-        // The digits of the unit: 6 for a second, 3 for a millisecond.
-        let digits = usec.ilog10() as usize;
-        let piece = if t < parse::USEC_PER_MINUTE && b > 0 && digits > 0 {
-            t = 0;
-            format!("{space}{a}.{b:0digits$}{suffix}")
-        } else {
-            t = b;
-            format!("{space}{a}{suffix}")
-        };
-        // snprintf() into what is left of 64 bytes.
-        let room = 63usize.saturating_sub(out.len());
-        out.push_str(piece.get(..piece.len().min(room)).unwrap_or(&piece));
-    }
-    out
+pub fn format_timespan(t: u64) -> String {
+    String::from_utf8_lossy(&crate::timestamp::format_timespan(t, 0)).into_owned()
 }
 
 /// `cescape_char()`
