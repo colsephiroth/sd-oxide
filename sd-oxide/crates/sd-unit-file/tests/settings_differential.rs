@@ -489,10 +489,13 @@ fn mutate(unit: &mut Unit, what: &str) {
                 }
             }
         }
-        // A boolean read the wrong way round.
+        // Booleans read the wrong way round. All of them: a few units set
+        // any given one, and in some runs none that is compared does.
         "bool" => {
-            if let Some(settings::Value::Bool(b)) = unit.values.get_mut("RemainAfterExit") {
-                *b = !*b;
+            for v in unit.values.values_mut() {
+                if let settings::Value::Bool(b) = v {
+                    *b = !*b;
+                }
             }
         }
         // The last dependency forgotten.
