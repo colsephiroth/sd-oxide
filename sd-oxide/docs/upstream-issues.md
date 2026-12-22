@@ -1028,6 +1028,108 @@ nothing either way. sd-oxide follows the code in all of them; the
   there); 36: the readers' refusal confirmed against 263, the writer's
   limit read in the source. Awaits Cole's review.
 
+## 37. Days counted from the end of the month: every further value of a list may be 3 less
+
+- **Where:** `src/shared/calendarspec.c:169-210`, `chain_valid()` (v263;
+  the same lines at main `0f21734f61`): `if (end_of_month) to -= 3;` at
+  `:176-177` changes the parameter, and `:207` passes it on, `return
+  chain_valid(c->next, from, to, end_of_month);`, so the bound of the day
+  falls by 3 for each component of the chain: 28 for the first, 25 for the
+  second, 22 for the third. The chain is sorted by then
+  (`normalize_chain()`), so the first is the smallest value.
+- **Input:** `*-*~27,28`, `*-*~1,26`, `*-*~1,2,23` as `OnCalendar=` or
+  with `systemd-analyze calendar`.
+- **Upstream:** `Failed to parse calendar specification '*-*~27,28':
+  Invalid argument`. `*-*~27`, `*-*~28` and the range `*-*~27..28` are
+  accepted, and so is the list counted from the start, `*-*-27,28`.
+  `*-*~1,25` and `*-*~1,2,22` are the largest lists of their length that
+  are accepted.
+- **Why it is a bug:** the comment on the line says what is meant,
+  "Forbid dates more than 28 days from the end of the month", one bound
+  for all values. systemd.time(7), "Calendar Events", describes `~` and
+  lists (",") without any tie between them. The function's other
+  parameters are the same at every step; only this one is changed in
+  place before the recursion.
+- **Impact:** a timer for, say, the last and the second-last day of the
+  month written as a list up to 25 works, and from 26 on the unit fails to
+  load with "Failed to parse calendar specification"; the limit depends on
+  how many values the list has, which nothing explains. Rare: `~` is
+  seldom used with lists.
+- **Might be intended?** No reason for it is visible in the code or the
+  page.
+- **Known upstream:** not checked: the session that found this cannot
+  search systemd/systemd. To do before anything else.
+- **Reproducer:** `upstream-repro/37-calendar-end-of-month-list.sh`
+  (`systemd-analyze calendar` of the build, with `TZ=UTC`). Transcript:
+  `results/37-calendar-end-of-month-list.v263.txt` (this tree's build
+  without `-Dsd-oxide=true`). Not run against a build of main; main's
+  source has the same lines.
+- **Candidate fix:** take the 3 off in `calendar_spec_valid()`, or in a
+  local variable; not written or tested as a patch here.
+- **In sd-oxide:** `calendar::chain_valid()` follows the code
+  (`valid_to_spec()`); `docs/properties/calendar.md` has the row as
+  contradicted. Found by `tests/calendar_differential.rs`.
+- **Status:** reproduced on v263; main read, not run. Awaits Cole's
+  review.
+
+## 38. With `--root=`, which symlinks `disable` removes depends on the order of the directory listing
+
+- **Where:** `src/shared/install.c`, `remove_marked_symlinks_fd()` (v263).
+  A removed symlink is remembered by its path without the root
+  (`skip_root(lp->root_dir, p)`, then `mark_symlink_for_removal()`), "to
+  remove any symlinks to it, too". The test for those is
+  `chase(p, lp->root_dir, CHASE_NONEXISTENT, &dest, …)` followed by
+  `set_contains_symlink(remove_symlinks_to, …, dest, dest_name)`, and
+  `chase()` returns `dest` with the root in front.
+- **Input:** a root directory with `/etc/systemd/system/b.service`, a
+  symlink to a unit file named `a.service` elsewhere in the search path,
+  and `/etc/systemd/system/c.service`, a symlink to `b.service`; then
+  `systemctl --root=DIR disable a.service`.
+- **Upstream:** `b.service` goes, because it leads to a file called
+  `a.service`. Whether `c.service` goes depends on which of the two
+  `readdir()` returns first: met before `b.service` is removed it still
+  resolves to `a.service` and is removed; met after, it resolves to
+  `DIR/etc/systemd/system/b.service`, which is not equal to the remembered
+  `/etc/systemd/system/b.service`, and stays. The pass that the removal
+  triggers (`restart`) cannot find it either. Without `--root=` the two
+  paths are equal and `c.service` always goes. (`unmask` calls the same
+  function but remembers no names, only paths, so with a root it removes
+  no further symlinks in either order.)
+- **Expected:** the same result in both orders and with or without a root:
+  compare the path below the root on both sides.
+- **Status:** seen in `install_differential` (one tree in 4,000 operations
+  of the default seed, when our port listed the directory sorted and
+  upstream did not; our port now uses the listing's own order, which is
+  what makes the two agree). No stand-alone reproducer yet, the input above
+  is reconstructed from that tree, and nothing was checked on main.
+  Possibly known and accepted: the function's use of `rp ?: p` suggests
+  the root was thought of. Low impact: a leftover dangling symlink in an
+  image being prepared offline.
+
+## 39. `systemctl revert` reports files as removed that it did not remove
+
+- **Where:** `src/shared/install.c`, `unit_file_revert()` (v263). For each
+  path it is about to remove it first calls `get_files_in_directory()`,
+  which opens the path with `opendir()` and so follows a symlink; it then
+  removes the path with `rm_rf(…, REMOVE_ROOT|REMOVE_PHYSICAL)`, which does
+  not follow it, and adds an `INSTALL_CHANGE_UNLINK` for every name the
+  listing gave.
+- **Input:** a root directory with `/usr/lib/systemd/system/a.service`, a
+  directory `/opt/dir` holding `important.txt`, and
+  `/etc/systemd/system/a.service`, a relative symlink to that directory
+  (`../../../opt/dir`); then `systemctl --root=DIR revert a.service`.
+- **Upstream:** prints `Removed 'DIR/etc/systemd/system/a.service/important.txt'.`
+  and `Removed 'DIR/etc/systemd/system/a.service'.`; only the symlink is
+  gone, `important.txt` is still in `/opt/dir`. Run here against the 263
+  reference build, exit status 0.
+- **Expected:** one line, for the symlink.
+- **Why it is only a wrong message:** nothing behind the symlink is
+  deleted, and a symlink that leads to the root directory is refused
+  outright by `rm_rf()`.
+- **Status:** confirmed against 263, by hand as above. No reproducer
+  script yet, and not checked on main. Our port prints the same lines, to
+  match.
+
 ## 42. `systemctl show` fails for a unit with `CPUAffinity=numa` and a NUMA node the host does not have
 
 - **Where:** `src/core/dbus-execute.c`, `property_get_cpu_affinity()`:
@@ -1060,6 +1162,122 @@ nothing either way. sd-oxide follows the code in all of them; the
 - **Status:** confirmed against 263 by the differential test (164 units
   over seven seeds, 2026-12-22). No reproducer script, `systemctl status`
   not run, not run against main.
+
+## 43. A version with a byte above 0x7f after `~` is ordered by whether `char` is signed
+
+- **Where:** `src/fundamental/string-util.c`, `strverscmp_improved()`:
+  where one of the strings has ended it returns `CMP(*a, *b)`, on plain
+  `char`. v263.
+- **Input:** `systemd-analyze compare-versions '~é' '~'`.
+- **Upstream:** on x86-64, `~é < ~`. The comment above the line says "If
+  at least one string reaches the end, then longer is newer", which is the
+  other way round. The byte 0xc3 is negative as a signed `char` and so
+  less than the NUL. Where `char` is unsigned (Arm, PowerPC, RISC-V,
+  s390x) the same code gives `~é > ~` (read, not run).
+- **Expected:** one answer on every machine. Such a byte is dropped as an
+  invalid character everywhere else in the function; only directly after
+  `~` is it looked at.
+- **Impact:** small. Such a version is not a valid one, and
+  `compare-versions` warns about it. `ConditionVersion=`,
+  `ConditionOSRelease=` and the version sorting of `.v/` directories use
+  the function without the warning.
+- **In sd-oxide:** `sd_verified::vercmp` follows the code, for the machine
+  it is built for.
+- **Status:** confirmed against 263 (x86-64, 2026-12-22). No reproducer
+  script, not run against main, upstream's tracker not searched. Awaits
+  Cole's review.
+
+## 44. `systemctl mask` succeeds without masking where the unit is a symlink that ends in `..`
+
+- **Where:** `src/shared/install.c:741-783`,
+  `chroot_unit_symlinks_equivalent()`, and `:843`, its caller
+  `create_symlink()` (v263). The function returns an `int`: 1, 0, or a
+  negative `errno` where `path_extract_directory()` or
+  `path_extract_filename()` fails, and `-EINVAL` is what the latter gives
+  for a path that ends in `..`. The caller tests it with
+  `if (chroot_unit_symlinks_equivalent(…))`, so an error counts as "the
+  symlink exists already and leads to the right place".
+- **Input:** a root directory with `/etc/systemd/system/foo.service`, a
+  symlink to `..`; then `systemctl --root=DIR mask foo.service`, with or
+  without `--force`.
+- **Upstream:** exit status 0, no output, and the symlink still leads to
+  `..`: the unit is not masked.
+- **Expected:** what a symlink to any other place that is not the target
+  gets, such as `../x`: `File '…/foo.service' already exists and is a
+  symlink to ../x` and exit status 1, and with `--force` a mask in its
+  place. `systemctl(1)` says of `mask` that it links the unit files to
+  `/dev/null`.
+- **Impact:** small: nobody has such a symlink on purpose. But a command
+  that is used to keep something from starting reports success and has done
+  nothing. `enable`, `link` and the others that make symlinks go through
+  the same function. Testing for `> 0`, or handing the error on, is the fix.
+- **Might be intended?** No.
+- **Known upstream:** not searched yet.
+- **In sd-oxide:** `install.rs` does the same.
+  `masking_a_symlink_to_the_directory_above` in `install_differential`
+  runs both for `..`, `../..`, `missing/..` and, as the control, `../x`.
+- **Status:** confirmed against 263, by hand and in that test. No
+  reproducer script yet, and not checked on main.
+
+## 45. `systemctl revert` reports the second path it fails to remove as removed
+
+- **Where:** `src/shared/install.c:3908-3928`, `unit_file_revert()` (v263).
+  After `q = rm_rf(…)` the path is passed over, without a line that says it
+  was removed, `if (q < 0 && q != -ENOENT && r >= 0)`. `r` is the first
+  error so far, so the test holds for the first path that fails and for no
+  later one: that one goes on to `install_changes_add(…,
+  INSTALL_CHANGE_UNLINK, …)`, for the files that were in it and for itself,
+  and its error is lost.
+- **Input:** two units with a drop-in directory each, neither of which can
+  be removed whole, for instance because something is mounted in it: a bind
+  mount on `DIR/etc/systemd/system/a.service.d/bind` and one on the file
+  `DIR/etc/systemd/system/b.service.d/20.conf`; then
+  `systemctl --root=DIR revert a.service b.service`.
+- **Upstream:** `Removed 'DIR/etc/systemd/system/b.service.d/20.conf'.`,
+  `Removed 'DIR/etc/systemd/system/b.service.d'.` and `Failed to revert
+  units: Directory not empty.`, exit status 1. Both directories are still
+  there, and so is `20.conf`. Reverting `b.service` alone says `Failed to
+  revert units: Device or resource busy.` and nothing else.
+- **Expected:** no such lines for `b.service.d`. The loop over the
+  dependencies in `install_info_mask_dependencies()` passes over every
+  failure and keeps the first error with `RET_GATHER()`.
+- **Impact:** small: the command does fail, but names as removed what it
+  could not remove, and symlinks that lead to it are removed as if it were
+  gone.
+- **Might be intended?** No.
+- **Known upstream:** not searched yet.
+- **In sd-oxide:** `install::revert()` does the same.
+  `reverting_leaves_mounts_alone` in `install_differential` runs this case
+  with both.
+- **Status:** confirmed against 263, in that test. No reproducer script yet,
+  and not checked on main.
+
+## 46. With `--root=` named by a symlink, a unit that has a drop-in cannot be enabled, disabled or asked about
+
+- **Where:** `src/shared/install.c:2391`, `unit_file_search()` (v263). It
+  lists the drop-ins with `conf_files_list_strv(…, /* root= */ NULL, …)`,
+  which gives their paths with every symlink and `..` resolved, those in the
+  root directory's own path too. `unit_file_load()` then opens each with
+  `chase_and_open(path, root_dir, …)`, and `chase()` refuses a path that
+  does not start with the root directory as it was given: `ECHRNG`.
+- **Input:** a root directory `DIR` with `/usr/lib/systemd/system/a.service`
+  and any file `/etc/systemd/system/a.service.d/10.conf`, and a symlink
+  `LINK` to `DIR`; then `systemctl --root=LINK enable a.service`. A path
+  with `..` in it, such as `DIR/../DIR`, does the same.
+- **Upstream:** `Failed to enable unit a.service: Channel number out of
+  range`, exit status 1, and the same for `disable` and `is-enabled`. With
+  `--root=DIR` all three work, and with `LINK` they do for a unit without a
+  drop-in.
+- **Expected:** the same as with `--root=DIR`.
+- **Impact:** `systemctl --root=` fails for some units, with a message that
+  names no path, where the image is reached through a symlink.
+- **Might be intended?** No.
+- **Known upstream:** not searched yet.
+- **In sd-oxide:** `install.rs` does the same.
+  `dropins_below_a_root_that_is_named_otherwise` in `install_differential`
+  runs both.
+- **Status:** confirmed against 263, by hand and in that test. No
+  reproducer script yet, and not checked on main.
 
 ## 47. systemd.exec(5) says repeated `SecureBits=` are ORed; the last one replaces the others
 

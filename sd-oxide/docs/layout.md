@@ -5,7 +5,17 @@ Paths are relative to `sd-oxide/`.
 - `crates/sd-verified`: verified primitives that the other crates share,
   and nothing about unit files: byte strings (`bytes.rs`: compare, copy,
   append, search), ASCII classes, case and stripping (`ascii.rs`), hex
-  digits (`hex.rs`), `strtoull()` (`num.rs`) and UTF-8 (`utf8.rs`); and
+  digits (`hex.rs`), `strtoull()` (`num.rs`), UTF-8 (`utf8.rs`), UTC
+  broken-down time, `timegm()` and `gmtime()` with the days-from-civil
+  arithmetic proved to round-trip (`civil.rs`), local time: the
+  reader of TZif files, the `TZ` string and its rules, `localtime_r()`
+  and `mktime()` with the state it keeps between calls, ported from
+  glibc 2.39, the C library of the oracle (`tz.rs`, follows glibc's
+  `time/tzfile.c`, `tzset.c`, `offtime.c` and `mktime.c`),
+  glibc's `fnmatch()` for the "C" locale (`fnmatch.rs`, follows glibc
+  2.39 `posix/fnmatch_loop.c`) and the order of version strings
+  (`vercmp.rs`, follows `strverscmp_improved()` of
+  `src/fundamental/string-util.c`); and
   for the public library SHA-256 (`sha256.rs`, follows
   `src/fundamental/sha256.c`), HMAC-SHA256 (`hmac.rs`, follows
   `src/basic/hmac.c`) and the pure part of sd-id128 (`id128.rs`); and of
@@ -50,6 +60,40 @@ Paths are relative to `sd-oxide/`.
   command lines, all verified with Verus; follows `src/core/load-fragment.c`,
   `src/shared/conf-parser.c`, `src/core/unit.c` and `src/core/service.c`).
   The header of `settings.rs` says which keys are read and which are not.
+  Control group paths: escaping of names, the path of a slice, and the
+  unit, slice, session and owner a path belongs to (`cgroup.rs`, verified
+  with Verus; follows the string functions of `src/basic/cgroup-util.c`;
+  nothing in it reads the cgroup tree).
+  The state of a unit file, what `systemctl is-enabled` prints
+  (`install.rs` for finding the unit file, reading `[Install]` and looking
+  for the symlinks that enable it, `install_rules.rs`, verified with
+  Verus, for what they add up to; follows `src/shared/install.c`; system
+  and `--global` scope). Of what changes the file system, `mask`, `unmask`,
+  `link`, `disable`, `enable`, `reenable`, `add-wants`, `add-requires`,
+  `set-default` and `revert` are there, with the list of changes
+  `systemctl` reports, and `get-default`. `rm_rf.rs` is the removal of a
+  directory that `revert` needs (`src/shared/rm-rf.c`).
+  Conditions and asserts: testing `Condition…=` and `Assert…=` (`condition.rs`,
+  follows `src/shared/condition.c`; the operators, the comparisons and
+  what a list of results comes to are verified with Verus). 19 of the 37
+  types are tested, the ones that read only files, the environment and
+  the user database; the header says which, and where the reading
+  differs from upstream's. The others report that they are not ported.
+  Calendar expressions, the values of `OnCalendar=`: parsing,
+  normalisation, printing and the next elapse, in UTC, in local time or
+  in the zone the expression names (`calendar.rs`, verified with Verus;
+  follows `src/shared/calendarspec.c`). Time spans
+  and timestamps as text: `format_timespan()`, `format_timestamp_style()`,
+  the relative form and `parse_timestamp()`, with the conversions of
+  glibc's `strptime()` that upstream relies on written out
+  (`timestamp.rs`, in `verus!`; follows `src/basic/time-util.c`), in
+  local time as well. `localtime.rs` is what stands in for the C
+  library's time zone state: `Clock`, which reads `TZ`, `TZDIR` and the
+  zone's file the way glibc's `tzset()` does, and hands the state to
+  `sd_verified::tz`. The verified code calls it wherever upstream calls
+  the C library, so a changed `/etc/localtime` is seen at the same call.
+  Where glibc's own behaviour is undefined (a year after 5 879 000, some
+  damaged zone files) the functions answer `Unsupported`.
   Dependencies: `sd-verified`, and `vstd`, which erases the Verus
   annotations in a plain build.
 - `crates/sd-oxide-ffi`: the C interface: finished ports exported under
@@ -73,11 +117,20 @@ Paths are relative to `sd-oxide/`.
   `sd-unit unit-paths`, `sd-unit unit-files`, `sd-unit resolve NAME...`
   `sd-unit printf UNIT STRING...` and `sd-unit settings UNIT...` (the
   loaded unit as `Key=value` lines, the way `systemctl show` prints them),
-  each with `[--user|--global] [--root DIR]`.
+  each with `[--user|--global] [--root DIR]`; `sd-unit condition LINE...`,
+  the stand-in for `systemd-analyze condition`; and `sd-unit calendar
+  [--base-time USEC] [--iterations N] SPEC...` (normalized form and next
+  elapses, in the time zone of `TZ`).
 - `tools/oracle/`: small C programs linked against a v263 build.
   `extract-word-oracle.c` runs upstream's `extract_first_word()` for the
   word splitting differential test; `build-extract-word-oracle.sh BUILD_DIR`
-  builds it. `unit-oracle.c` is a v263 manager in test mode, as the system
+  builds it. `cgroup-oracle.c` does the same for the string functions of
+  `src/basic/cgroup-util.c`, built by `build-cgroup-oracle.sh BUILD_DIR`.
+  `time-oracle.c` runs upstream's functions for time spans and
+  timestamps, and the C library's `localtime_r()`, `gmtime_r()`,
+  `mktime()` and `timegm()`, all in the time zone of its `TZ`, which a
+  line of input can change (`build-time-oracle.sh BUILD_DIR`).
+  `unit-oracle.c` is a v263 manager in test mode, as the system
   or the user manager, that takes commands on stdin: make or load a unit,
   expand a string for it (`unit_full_printf()`, `unit_name_printf()`,
   `install_name_printf()`, `specifier_printf()`), dump it (`unit_dump()`),

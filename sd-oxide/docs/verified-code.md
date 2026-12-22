@@ -48,6 +48,53 @@ commands, is proved not to panic; what it returns is compared with 263.
 `settings.rs`, which applies them key by key, is plain Rust and only
 compared.
 
+`cgroup.rs` holds the cgroup path helpers. Proved: `cg_escape()` gives the
+name or `_` and the name, always a valid file name, and `cg_unescape()`
+gives the name back; the path up to a unit is a prefix of the path it was
+read from. Which unit, slice or session a path gives is compared with 263
+(`cgroup_differential`).
+
+`install_rules.rs` holds the decisions behind the state of a unit file:
+each turn of upstream's loop over the search path and its order of
+precedence match written specifications, and so does the reading of a
+symlink in a unit directory. `install.rs`, the file system access around
+them, is plain Rust and compared with 263's `systemctl --root=DIR
+is-enabled` on generated trees; for `mask`, `unmask`, `link`, `disable`,
+`enable`, `reenable`, `add-wants`, `add-requires`, `set-default` and
+`revert` the trees after each operation and the lines that report a
+change are compared (not the warnings `systemctl` logs while it reads a
+unit file). `rm_rf.rs`, which removes the directories for `revert`, is
+plain Rust too, with unit tests and a comparison of its own for what is
+mounted in them.
+
+`calendar.rs` is in `verus!` except for the look at the time zone database.
+Proved: no panics and no overflow anywhere, the search for the next elapse
+included; a normalized chain is sorted and holds the values that were
+given; the validity check is equivalent to a written specification, which
+includes upstream's way of counting a list of days from the end of the
+month (entry 37 of `docs/upstream-issues.md`). That the printed form
+parses back to the same expression, and that the next elapse is the
+earliest matching time, are compared with 263 and not proved;
+`docs/properties/calendar.md` lists both kinds. `civil.rs` proves that
+the day count and the civil date are inverses of each other and that
+`timegm()` of a normal time is the count of its seconds. `tz.rs`, the
+port of glibc's time zone code, is proved not to panic and to end, for
+any bytes of a zone file and any `TZ` string; that it answers as glibc
+does is compared (`tz_differential`), call sequence by call sequence,
+since `mktime()` remembers the offset it found last. Where glibc itself
+computes with an overflow or reads over its own arrays, the port stops
+and says so (`Tz::unsupported`), and the test ends that sequence. `mktime()` looks at
+`TZ` and at `/etc/localtime` again each time, which verified code cannot
+do; `calendar.rs` and `timestamp.rs` therefore take the C library as the
+trait `tz::CTime`, which promises nothing about its answers, and are
+proved not to panic whatever they are. `localtime.rs`, outside `verus!`,
+implements it.
+
+`timestamp.rs` is in `verus!` and proved not to panic: no index out of
+bounds, no overflow, every loop ends. What it returns is compared with 263
+(`time_differential`), not proved; `docs/properties/timestamp.md` lists
+what is wanted.
+
 `cargo build` does not need Verus: the `vstd` crate's macro drops
 specifications and proofs.
 
@@ -57,7 +104,7 @@ to install with rustup), then:
 
     VERUS=/path/to/verus tools/verus.sh
 
-It takes about six seconds. A change to the code inside `verus!` must keep this
+It takes under half a minute. A change to the code inside `verus!` must keep this
 passing as well as `cargo test`.
 
 The script checks the crates one after the other, in the order of their
