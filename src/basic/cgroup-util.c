@@ -444,6 +444,7 @@ int cg_kill_kernel_sigkill(const char *path, uint64_t *ret_n_pids_killed) {
         return 0;
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/cgroup_util.rs */
 int cg_get_path(const char *path, const char *suffix, char **ret) {
         char *t;
 
@@ -459,6 +460,7 @@ int cg_get_path(const char *path, const char *suffix, char **ret) {
         *ret = path_simplify(t);
         return 0;
 }
+#endif /* SD_OXIDE */
 
 int cg_set_xattr(const char *path, const char *name, const void *value, size_t size, int flags) {
         _cleanup_free_ char *fs = NULL;
@@ -631,6 +633,7 @@ int cg_is_empty(const char *path) {
         return streq(t, "0");
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/cgroup_util.rs */
 int cg_split_spec(const char *spec, char **ret_controller, char **ret_path) {
         _cleanup_free_ char *controller = NULL;
         const char *path;
@@ -692,6 +695,7 @@ finalize:
 
         return 0;
 }
+#endif /* SD_OXIDE */
 
 int cg_get_root_path(char **ret_path) {
         char *p, *e;
@@ -796,6 +800,7 @@ static const char* skip_unit(const char *cgroup) {
         return cgroup + n;
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/cgroup_util.rs */
 int cg_path_decode_unit(const char *cgroup, char **ret_unit) {
         assert(cgroup);
 
@@ -814,6 +819,7 @@ int cg_path_decode_unit(const char *cgroup, char **ret_unit) {
 
         return 0;
 }
+#endif /* SD_OXIDE */
 
 static bool valid_slice_name(const char *p, size_t n) {
         assert(p || n == 0);
@@ -846,6 +852,7 @@ static const char* skip_slices(const char *p) {
         }
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/cgroup_util.rs */
 int cg_path_get_unit_full(const char *path, char **ret_unit, char **ret_subgroup) {
         int r;
 
@@ -885,12 +892,14 @@ int cg_path_get_unit_full(const char *path, char **ret_unit, char **ret_subgroup
 
         return 0;
 }
+#endif /* SD_OXIDE */
 
 static const char* skip_unit_path(const char *cgroup) {
         const char *end = skip_slices(cgroup);
         return skip_unit(end);
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/cgroup_util.rs */
 int cg_path_get_unit_path(const char *path, char **ret_path) {
         assert(path);
         assert(ret_path);
@@ -906,6 +915,7 @@ int cg_path_get_unit_path(const char *path, char **ret_path) {
         *ret_path = TAKE_PTR(unit_path);
         return 0;
 }
+#endif /* SD_OXIDE */
 
 int cg_pid_get_unit_full(pid_t pid, char **ret_unit, char **ret_subgroup) {
         int r;
@@ -1077,10 +1087,13 @@ static const char* skip_user_prefix(const char *path) {
         return skip_session(e);
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/cgroup_util.rs */
 RuntimeScope cg_path_runtime_scope(const char *path) {
         return skip_user_prefix(path) ? RUNTIME_SCOPE_USER : RUNTIME_SCOPE_SYSTEM;
 }
+#endif /* SD_OXIDE */
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/cgroup_util.rs */
 int cg_path_get_user_unit_full(const char *path, char **ret_unit, char **ret_subgroup) {
         const char *t;
 
@@ -1094,6 +1107,7 @@ int cg_path_get_user_unit_full(const char *path, char **ret_unit, char **ret_sub
          * parser. */
         return cg_path_get_unit_full(t, ret_unit, ret_subgroup);
 }
+#endif /* SD_OXIDE */
 
 static const char* skip_user_unit_path(const char *cgroup) {
         const char *end = skip_user_prefix(cgroup);
@@ -1103,6 +1117,7 @@ static const char* skip_user_unit_path(const char *cgroup) {
         return skip_unit_path(end);
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/cgroup_util.rs */
 int cg_path_get_user_unit_path(const char *path, char **ret_path) {
         assert(path);
         assert(ret_path);
@@ -1118,6 +1133,7 @@ int cg_path_get_user_unit_path(const char *path, char **ret_path) {
         *ret_path = TAKE_PTR(unit_path);
         return 0;
 }
+#endif /* SD_OXIDE */
 
 int cg_pid_get_user_unit_full(pid_t pid, char **ret_unit, char **ret_subgroup) {
         int r;
@@ -1250,6 +1266,7 @@ int cg_pidref_get_machine_name(const PidRef *pidref, char **ret_machine) {
         return 0;
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/cgroup_util.rs */
 int cg_path_get_session(const char *path, char **ret_session) {
         _cleanup_free_ char *unit = NULL;
         char *start, *end;
@@ -1277,6 +1294,7 @@ int cg_path_get_session(const char *path, char **ret_session) {
 
         return strdup_to(ret_session, start);
 }
+#endif /* SD_OXIDE */
 
 int cg_pid_get_session(pid_t pid, char **ret_session) {
         _cleanup_free_ char *cgroup = NULL;
@@ -1311,6 +1329,7 @@ int cg_pidref_get_session(const PidRef *pidref, char **ret) {
         return 0;
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/cgroup_util.rs */
 int cg_path_get_owner_uid(const char *path, uid_t *ret_uid) {
         _cleanup_free_ char *slice = NULL;
         char *start, *end;
@@ -1336,6 +1355,7 @@ int cg_path_get_owner_uid(const char *path, uid_t *ret_uid) {
 
         return 0;
 }
+#endif /* SD_OXIDE */
 
 int cg_pid_get_owner_uid(pid_t pid, uid_t *ret_uid) {
         _cleanup_free_ char *cgroup = NULL;
@@ -1371,6 +1391,7 @@ int cg_pidref_get_owner_uid(const PidRef *pidref, uid_t *ret) {
         return 0;
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/cgroup_util.rs */
 int cg_path_get_slice(const char *p, char **ret_slice) {
         const char *e = NULL;
 
@@ -1400,6 +1421,7 @@ int cg_path_get_slice(const char *p, char **ret_slice) {
 
         return 0;
 }
+#endif /* SD_OXIDE */
 
 int cg_pid_get_slice(pid_t pid, char **ret_slice) {
         _cleanup_free_ char *cgroup = NULL;
@@ -1434,6 +1456,7 @@ int cg_pidref_get_slice(const PidRef *pidref, char **ret_slice) {
         return 0;
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/cgroup_util.rs */
 int cg_path_get_user_slice(const char *p, char **ret_slice) {
         const char *t;
         assert(p);
@@ -1446,6 +1469,7 @@ int cg_path_get_user_slice(const char *p, char **ret_slice) {
          * from here on. */
         return cg_path_get_slice(t, ret_slice);
 }
+#endif /* SD_OXIDE */
 
 int cg_pid_get_user_slice(pid_t pid, char **ret_slice) {
         _cleanup_free_ char *cgroup = NULL;
@@ -1480,6 +1504,7 @@ int cg_pidref_get_user_slice(const PidRef *pidref, char **ret_slice) {
         return 0;
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/cgroup_util.rs */
 bool cg_needs_escape(const char *p) {
 
         /* Checks if the specified path is a valid cgroup name by our rules, or if it must be escaped. Note
@@ -1512,7 +1537,9 @@ bool cg_needs_escape(const char *p) {
 
         return false;
 }
+#endif /* SD_OXIDE */
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/cgroup_util.rs */
 int cg_escape(const char *p, char **ret) {
         _cleanup_free_ char *n = NULL;
 
@@ -1541,6 +1568,7 @@ int cg_escape(const char *p, char **ret) {
         *ret = TAKE_PTR(n);
         return 0;
 }
+#endif /* SD_OXIDE */
 
 char* cg_unescape(const char *p) {
         assert(p);
@@ -1554,6 +1582,7 @@ char* cg_unescape(const char *p) {
         return (char*) p;
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/cgroup_util.rs */
 int cg_slice_to_path(const char *unit, char **ret) {
         _cleanup_free_ char *p = NULL, *s = NULL, *e = NULL;
         const char *dash;
@@ -1621,6 +1650,7 @@ int cg_slice_to_path(const char *unit, char **ret) {
         *ret = TAKE_PTR(s);
         return 0;
 }
+#endif /* SD_OXIDE */
 
 int cg_is_threaded(const char *path) {
         _cleanup_free_ char *fs = NULL, *contents = NULL;
@@ -1840,6 +1870,7 @@ int cg_get_keyed_attribute_uint64(const char *path, const char *attribute, const
         return 0;
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/cgroup_util.rs */
 int cg_mask_to_string(CGroupMask mask, char **ret) {
         _cleanup_free_ char *s = NULL;
         bool space = false;
@@ -1881,7 +1912,9 @@ int cg_mask_to_string(CGroupMask mask, char **ret) {
 
         return 0;
 }
+#endif /* SD_OXIDE */
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/cgroup_util.rs */
 int cg_mask_from_string(const char *s, CGroupMask *ret) {
         CGroupMask m = 0;
 
@@ -1909,6 +1942,7 @@ int cg_mask_from_string(const char *s, CGroupMask *ret) {
         *ret = m;
         return 0;
 }
+#endif /* SD_OXIDE */
 
 int cg_mask_supported_subtree(const char *root, CGroupMask *ret) {
         CGroupMask mask;

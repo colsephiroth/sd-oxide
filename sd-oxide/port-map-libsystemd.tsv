@@ -145,14 +145,14 @@ src/basic/capsule-util.c	capsule_name_is_valid	8	tested	sd_unit_file::cgroup::ca
 src/basic/cgroup-util.c	cg_cgroupid_open	18	not-started
 src/basic/cgroup-util.c	cg_enumerate_processes	14	not-started
 src/basic/cgroup-util.c	cg_enumerate_subgroups	14	not-started
-src/basic/cgroup-util.c	cg_escape	17	tested	sd_unit_file::cgroup::escape	cgroup_differential
+src/basic/cgroup-util.c	cg_escape	17	swapped	sd_unit_file::cgroup::escape	cgroup_differential
 src/basic/cgroup-util.c	cg_get_attribute	9	not-started
 src/basic/cgroup-util.c	cg_get_attribute_as_bool	10	not-started
 src/basic/cgroup-util.c	cg_get_attribute_as_uint64	20	not-started
 src/basic/cgroup-util.c	cg_get_keyed_attribute	59	not-started
 src/basic/cgroup-util.c	cg_get_keyed_attribute_uint64	13	not-started
 src/basic/cgroup-util.c	cg_get_owner	16	not-started
-src/basic/cgroup-util.c	cg_get_path	11	tested	sd_unit_file::cgroup::get_path	cgroup_differential
+src/basic/cgroup-util.c	cg_get_path	11	swapped	sd_unit_file::cgroup::get_path	cgroup_differential
 src/basic/cgroup-util.c	cg_get_root_path	13	tested	libsystemd::login::root_path	login_differential
 src/basic/cgroup-util.c	cg_get_xattr	10	not-started
 src/basic/cgroup-util.c	cg_get_xattr_bool	10	not-started
@@ -166,24 +166,24 @@ src/basic/cgroup-util.c	cg_kill	70	not-started
 src/basic/cgroup-util.c	cg_kill_kernel_sigkill	22	not-started
 src/basic/cgroup-util.c	cg_kill_recursive	44	not-started
 src/basic/cgroup-util.c	cg_kill_supported	12	not-started
-src/basic/cgroup-util.c	cg_mask_from_string	21	tested	sd_unit_file::cgroup::mask_from_string	cgroup_differential
+src/basic/cgroup-util.c	cg_mask_from_string	21	swapped	sd_unit_file::cgroup::mask_from_string	cgroup_differential
 src/basic/cgroup-util.c	cg_mask_supported	8	partial	sd_unit_file::settings::memory_controller
 src/basic/cgroup-util.c	cg_mask_supported_subtree	18	partial	sd_unit_file::settings::memory_controller
-src/basic/cgroup-util.c	cg_mask_to_string	30	tested	sd_unit_file::cgroup::mask_to_string	cgroup_differential
-src/basic/cgroup-util.c	cg_needs_escape	19	tested	sd_unit_file::cgroup::needs_escape	cgroup_differential
-src/basic/cgroup-util.c	cg_path_decode_unit	14	tested	sd_unit_file::cgroup::path_decode_unit	cgroup_differential
+src/basic/cgroup-util.c	cg_mask_to_string	30	swapped	sd_unit_file::cgroup::mask_to_string	cgroup_differential
+src/basic/cgroup-util.c	cg_needs_escape	19	swapped	sd_unit_file::cgroup::needs_escape	cgroup_differential
+src/basic/cgroup-util.c	cg_path_decode_unit	14	swapped	sd_unit_file::cgroup::path_decode_unit	cgroup_differential
 src/basic/cgroup-util.c	cg_path_from_cgroupid	16	not-started
 src/basic/cgroup-util.c	cg_path_get_machine_name	10	tested	libsystemd::sd_login::Login::pid_get_machine_name	login_differential
-src/basic/cgroup-util.c	cg_path_get_owner_uid	19	tested	sd_unit_file::cgroup::path_get_owner_uid	cgroup_differential
-src/basic/cgroup-util.c	cg_path_get_session	21	tested	sd_unit_file::cgroup::path_get_session	cgroup_differential
-src/basic/cgroup-util.c	cg_path_get_slice	19	tested	sd_unit_file::cgroup::path_get_slice	cgroup_differential
-src/basic/cgroup-util.c	cg_path_get_unit_full	28	tested	sd_unit_file::cgroup::path_get_unit_full	cgroup_differential
-src/basic/cgroup-util.c	cg_path_get_unit_path	12	tested	sd_unit_file::cgroup::path_get_unit_path	cgroup_differential
-src/basic/cgroup-util.c	cg_path_get_user_slice	8	tested	sd_unit_file::cgroup::path_get_user_slice	cgroup_differential
-src/basic/cgroup-util.c	cg_path_get_user_unit_full	8	tested	sd_unit_file::cgroup::path_get_user_unit_full	cgroup_differential
-src/basic/cgroup-util.c	cg_path_get_user_unit_path	12	tested	sd_unit_file::cgroup::path_get_user_unit_path	cgroup_differential
+src/basic/cgroup-util.c	cg_path_get_owner_uid	19	swapped	sd_unit_file::cgroup::path_get_owner_uid	cgroup_differential
+src/basic/cgroup-util.c	cg_path_get_session	21	swapped	sd_unit_file::cgroup::path_get_session	cgroup_differential
+src/basic/cgroup-util.c	cg_path_get_slice	19	swapped	sd_unit_file::cgroup::path_get_slice	cgroup_differential
+src/basic/cgroup-util.c	cg_path_get_unit_full	28	swapped	sd_unit_file::cgroup::path_get_unit_full	cgroup_differential
+src/basic/cgroup-util.c	cg_path_get_unit_path	12	swapped	sd_unit_file::cgroup::path_get_unit_path	cgroup_differential
+src/basic/cgroup-util.c	cg_path_get_user_slice	8	swapped	sd_unit_file::cgroup::path_get_user_slice	cgroup_differential
+src/basic/cgroup-util.c	cg_path_get_user_unit_full	8	swapped	sd_unit_file::cgroup::path_get_user_unit_full	cgroup_differential
+src/basic/cgroup-util.c	cg_path_get_user_unit_path	12	swapped	sd_unit_file::cgroup::path_get_user_unit_path	cgroup_differential
 src/basic/cgroup-util.c	cg_path_open	8	not-started
-src/basic/cgroup-util.c	cg_path_runtime_scope	3	tested	sd_unit_file::cgroup::path_is_user_scope	cgroup_differential
+src/basic/cgroup-util.c	cg_path_runtime_scope	3	swapped	sd_unit_file::cgroup::path_is_user_scope	cgroup_differential
 src/basic/cgroup-util.c	cg_pid_get_machine_name	8	tested	libsystemd::sd_login::Login::pid_get_machine_name	login_differential
 src/basic/cgroup-util.c	cg_pid_get_owner_uid	8	tested	libsystemd::login::pid_owner_uid	login_differential
 src/basic/cgroup-util.c	cg_pid_get_path	38	partial	libsystemd::login::pid_path,sd_unit_file::context::cgroup_root
@@ -214,8 +214,8 @@ src/basic/cgroup-util.c	cg_remove_xattr	10	not-started
 src/basic/cgroup-util.c	cg_set_attribute	9	not-started
 src/basic/cgroup-util.c	cg_set_xattr	11	not-started
 src/basic/cgroup-util.c	cg_shift_path	14	partial	sd_unit_file::cgroup::shift_path
-src/basic/cgroup-util.c	cg_slice_to_path	44	tested	sd_unit_file::cgroup::slice_to_path	cgroup_differential
-src/basic/cgroup-util.c	cg_split_spec	42	tested	sd_unit_file::cgroup::split_spec	cgroup_differential
+src/basic/cgroup-util.c	cg_slice_to_path	44	swapped	sd_unit_file::cgroup::slice_to_path	cgroup_differential
+src/basic/cgroup-util.c	cg_split_spec	42	swapped	sd_unit_file::cgroup::split_spec	cgroup_differential
 src/basic/cgroup-util.c	cg_unescape	6	tested	sd_unit_file::cgroup::unescape	cgroup_differential
 src/basic/cgroup-util.c	cgroup_controller_from_string	1	tested	sd_unit_file::cgroup::controller_from_string	cgroup_differential
 src/basic/cgroup-util.c	cgroup_controller_to_string	1	tested	sd_unit_file::cgroup::controller_to_string	cgroup_differential
@@ -1445,13 +1445,13 @@ src/basic/path-util.c	empty_or_root_harder_to_null	14	not-started
 src/basic/path-util.c	empty_to_root	3	not-started
 src/basic/path-util.c	executable_is_good	18	not-started
 src/basic/path-util.c	file_in_same_dir	23	not-started
-src/basic/path-util.c	filename_is_valid	7	tested	sd_unit_file::command::filename_is_valid	settings_differential
+src/basic/path-util.c	filename_is_valid	7	swapped	sd_unit_file::command::filename_is_valid	settings_differential
 src/basic/path-util.c	filename_part_is_valid	11	not-started
 src/basic/path-util.c	find_executable_full	55	not-started
 src/basic/path-util.c	fsck_exists	3	not-started
 src/basic/path-util.c	fsck_exists_for_fstype	12	not-started
-src/basic/path-util.c	hidden_or_backup_file	32	tested	sd_unit_file::path::hidden_or_backup_file	settings_differential
-src/basic/path-util.c	is_device_path	4	tested	sd_unit_file::path::is_device_path	name_differential
+src/basic/path-util.c	hidden_or_backup_file	32	swapped	sd_unit_file::path::hidden_or_backup_file	settings_differential
+src/basic/path-util.c	is_device_path	4	swapped	sd_unit_file::path::is_device_path	name_differential
 src/basic/path-util.c	is_path	5	not-started
 src/basic/path-util.c	last_path_component	15	not-started
 src/basic/path-util.c	open_and_check_executable	37	not-started
@@ -1462,9 +1462,9 @@ src/basic/path-util.c	path_extend_internal	45	partial	libsystemd::device::path_j
 src/basic/path-util.c	path_find_first_component	30	tested	sd_unit_file::path::find_first_component	escape_differential
 src/basic/path-util.c	path_find_last_component	50	partial	sd_unit_file::path::find_last_component
 src/basic/path-util.c	path_glob_can_match	45	not-started
-src/basic/path-util.c	path_implies_directory	7	tested	sd_unit_file::command::implies_directory	settings_differential
-src/basic/path-util.c	path_is_normalized	9	tested	sd_unit_file::path::is_normalized	escape_differential
-src/basic/path-util.c	path_is_valid_full	14	tested	sd_unit_file::path::is_valid_full	escape_differential
+src/basic/path-util.c	path_implies_directory	7	swapped	sd_unit_file::command::implies_directory	settings_differential
+src/basic/path-util.c	path_is_normalized	9	swapped	sd_unit_file::path::is_normalized	escape_differential
+src/basic/path-util.c	path_is_valid_full	14	swapped	sd_unit_file::path::is_valid_full	escape_differential
 src/basic/path-util.c	path_make_absolute	6	not-started
 src/basic/path-util.c	path_make_absolute_cwd	19	not-started
 src/basic/path-util.c	path_make_relative	62	tested	libsystemd::device::make_relative	device_differential

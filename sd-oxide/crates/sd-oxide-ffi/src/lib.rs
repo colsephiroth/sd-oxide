@@ -24,9 +24,11 @@
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod cgroup_util;
 pub mod cmem;
 pub mod extract_word;
 pub mod parse_util;
+pub mod path_util;
 pub mod percent_util;
 pub mod time_util;
 pub mod unit_name;

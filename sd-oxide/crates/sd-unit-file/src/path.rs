@@ -242,7 +242,7 @@ pub(crate) fn join(a: &[u8], b: &[u8]) -> (r: Vec<u8>)
 
 /// `path_is_valid_full()`.
 // port: src/basic/path-util.c path_is_valid_full tested=escape_differential
-fn is_valid_full(p: &[u8], accept_dot_dot: bool) -> (r: bool)
+pub fn is_valid_full(p: &[u8], accept_dot_dot: bool) -> (r: bool)
     ensures
         r ==> 0 < p.len() < PATH_MAX,
         r && !accept_dot_dot ==> no_dot_dot_from(p@, 0, p.len() as int),
@@ -596,7 +596,7 @@ pub fn extract_filename(p: &[u8]) -> (r: Result<(usize, usize), i32>)
 /// `is_device_path()`: the path is below `/dev/` or `/sys/`, with something
 /// after the prefix. Nothing is resolved.
 // port: src/basic/path-util.c is_device_path tested=name_differential
-pub(crate) fn is_device_path(path: &[u8]) -> bool {
+pub fn is_device_path(path: &[u8]) -> bool {
     let dev: [u8; 5] = [b'/', b'd', b'e', b'v', b'/'];
     let sys: [u8; 5] = [b'/', b's', b'y', b's', b'/'];
     // A path is below at most one of the two, so the order does not matter.
