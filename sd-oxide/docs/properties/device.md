@@ -4,8 +4,8 @@ The columns and the statuses are explained in [README.md](README.md).
 
 `device` (in `libsystemd`) is the pure part of sd-device, as far as it is
 ported: what a line of a uevent file means, which values a device takes
-from it, the names and numbers derived from a path under `/sys`, and the
-device id. Reading `/sys` is in `libsystemd::sd_device`, outside Verus.
+from it, the names and numbers derived from a path under `/sys`, the
+device id, and the entries of a file of udev's database. Reading `/sys` is in `libsystemd::sd_device`, outside Verus.
 
 | Property | Source | Proved by | Covers | Status | Inspected |
 |---|---|---|---|---|---|
@@ -22,4 +22,7 @@ device id. Reading `/sys` is in `libsystemd::sd_device`, outside Verus.
 | A property has a valid name, and a value that is empty or valid UTF-8 without control characters; every such pair is accepted | code only | `device::property_is_valid`, `device::string_is_safe` | `device::property_is_valid`, `device::string_is_safe` | proved | not recorded |
 | The subsystem of a driver, taken from its path, is not empty | code only | `device::drivers_subsystem` | `device::drivers_subsystem` | proved | not recorded |
 | Two names of an attribute have the same key in the cache exactly when `path_compare()` takes them for the same path (today: a key is absolute exactly when the name is; the rest is compared with 263) | code only | | `device::cache_key` | wanted | - |
+| The byte range an entry gives for its value is not empty and lies inside the file, a line end (newline, carriage return or NUL) comes right after it, and none is in it but perhaps its first byte (so the value as a string can be empty, as in `G:\0\n`) | code only | `device::db_lines` | `device::db_lines` | proved | not recorded |
+| A tag is not empty and has only letters, digits, `-` and `_` | code only | `device::is_valid_tag` | `device::is_valid_tag` | proved | not recorded |
+| The join of no items is empty (so a device with no tags and no device links builds no `TAGS`, `CURRENT_TAGS` or `DEVLINKS` value of its own; one that an `E:` entry sets stays) | code only | `device::join` | `device::join` | proved | not recorded |
 | A device id names its device: `sd_device_new_from_device_id()` of it is the same device | sd_device_get_syspath(3), Description | | `device::id_of_devnum`, `device::id_of_ifindex`, `device::id_of_name` | wanted | - |
