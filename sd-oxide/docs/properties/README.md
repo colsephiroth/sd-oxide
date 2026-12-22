@@ -57,10 +57,11 @@ when it no longer matches the tables.
 | [bus_names](bus_names.md) | 5 | 0 | 0 | 2 | 0 |
 | [bus_signature](bus_signature.md) | 6 | 0 | 0 | 2 | 0 |
 | [bus_wire](bus_wire.md) | 5 | 0 | 0 | 1 | 0 |
-| [bytes](bytes.md) | 4 | 0 | 1 | 0 | 0 |
+| [bytes](bytes.md) | 5 | 0 | 1 | 0 | 0 |
 | [cabi](cabi.md) | 2 | 0 | 1 | 0 | 4 |
 | [cmem](cmem.md) | 3 | 0 | 1 | 0 | 7 |
 | [command](command.md) | 1 | 0 | 3 | 0 | 0 |
+| [context](context.md) | 10 | 0 | 3 | 1 | 0 |
 | [daemon](daemon.md) | 7 | 0 | 2 | 1 | 0 |
 | [env_file](env_file.md) | 0 | 0 | 2 | 0 | 0 |
 | [escape](escape.md) | 7 | 0 | 1 | 2 | 0 |
@@ -70,9 +71,10 @@ when it no longer matches the tables.
 | [id128](id128.md) | 6 | 0 | 1 | 1 | 0 |
 | [lexer](lexer.md) | 3 | 0 | 2 | 1 | 0 |
 | [name](name.md) | 8 | 0 | 4 | 0 | 0 |
-| [num](num.md) | 2 | 0 | 1 | 0 | 0 |
-| [parse](parse.md) | 11 | 0 | 6 | 3 | 1 |
+| [num](num.md) | 3 | 0 | 1 | 0 | 0 |
+| [parse](parse.md) | 12 | 0 | 6 | 3 | 1 |
 | [path](path.md) | 1 | 0 | 3 | 0 | 0 |
+| [percent](percent.md) | 3 | 0 | 1 | 1 | 0 |
 | [resolve](resolve.md) | 6 | 0 | 3 | 0 | 0 |
 | [sha256](sha256.md) | 0 | 0 | 2 | 0 | 0 |
 | [siphash](siphash.md) | 0 | 0 | 1 | 0 | 0 |
@@ -80,6 +82,6 @@ when it no longer matches the tables.
 | [sys](sys.md) | 1 | 0 | 1 | 0 | 2 |
 | [unit_name](unit_name.md) | 2 | 0 | 1 | 0 | 0 |
 | [utf8](utf8.md) | 2 | 0 | 1 | 0 | 0 |
-| [words](words.md) | 3 | 0 | 5 | 1 | 0 |
-| all | 103 | 0 | 51 | 20 | 14 |
+| [words](words.md) | 4 | 0 | 5 | 1 | 0 |
+| all | 120 | 0 | 55 | 22 | 14 |
 <!-- end of index -->

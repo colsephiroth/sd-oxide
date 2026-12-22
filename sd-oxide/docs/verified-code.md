@@ -37,7 +37,10 @@ to panic and no more.
 `strtoull()`, `parse_time()` and `parse_size()` match written
 specifications (a size's fraction, which upstream computes in floating
 point, is left open), and so do the prefixes of command lines and
-conditions. `command.rs`, the loop that splits an `ExecStart=` line into
+conditions. `percent.rs` and `context.rs` hold the parsers and printers for
+percentages and for the values of the execution and control group context;
+they have no step by step specifications, only the properties listed for
+them. `command.rs`, the loop that splits an `ExecStart=` line into
 commands, is proved not to panic; what it returns is compared with 263.
 `settings.rs`, which applies them key by key, is plain Rust and only
 compared.
