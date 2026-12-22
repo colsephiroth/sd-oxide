@@ -1049,8 +1049,8 @@ nothing either way. sd-oxide follows the code in all of them; the
   listing gave.
 - **Input:** a root directory with `/usr/lib/systemd/system/a.service`, a
   directory `/opt/dir` holding `important.txt`, and
-  `/etc/systemd/system/a.service`, a symlink to that directory; then
-  `systemctl --root=DIR revert a.service`.
+  `/etc/systemd/system/a.service`, a relative symlink to that directory
+  (`../../../opt/dir`); then `systemctl --root=DIR revert a.service`.
 - **Upstream:** prints `Removed 'DIR/etc/systemd/system/a.service/important.txt'.`
   and `Removed 'DIR/etc/systemd/system/a.service'.`; only the symlink is
   gone, `important.txt` is still in `/opt/dir`. Run here against the 263
@@ -1059,8 +1059,9 @@ nothing either way. sd-oxide follows the code in all of them; the
 - **Why it is only a wrong message:** nothing behind the symlink is
   deleted, and a symlink that leads to the root directory is refused
   outright by `rm_rf()`.
-- **Status:** reproduced on v263 as above; not checked on main. Our port
-  prints the same lines, to match.
+- **Status:** confirmed against 263, by hand as above. No reproducer
+  script yet, and not checked on main. Our port prints the same lines, to
+  match.
 
 ## 44. `systemctl mask` succeeds without masking where the unit is a symlink that ends in `..`
 
@@ -1093,3 +1094,36 @@ nothing either way. sd-oxide follows the code in all of them; the
   runs both for `..`, `../..`, `missing/..` and, as the control, `../x`.
 - **Status:** confirmed against 263, by hand and in that test. No
   reproducer script yet, and not checked on main.
+
+## 45. `systemctl revert` reports the second path it fails to remove as removed
+
+- **Where:** `src/shared/install.c:3908-3928`, `unit_file_revert()` (v263).
+  After `q = rm_rf(…)` the path is passed over, without a line that says it
+  was removed, `if (q < 0 && q != -ENOENT && r >= 0)`. `r` is the first
+  error so far, so the test holds for the first path that fails and for no
+  later one: that one goes on to `install_changes_add(…,
+  INSTALL_CHANGE_UNLINK, …)`, for the files that were in it and for itself,
+  and its error is lost.
+- **Input:** two units with a drop-in directory each, neither of which can
+  be removed whole, for instance because something is mounted in it: a bind
+  mount on `DIR/etc/systemd/system/a.service.d/bind` and one on the file
+  `DIR/etc/systemd/system/b.service.d/20.conf`; then
+  `systemctl --root=DIR revert a.service b.service`.
+- **Upstream:** `Removed 'DIR/etc/systemd/system/b.service.d/20.conf'.`,
+  `Removed 'DIR/etc/systemd/system/b.service.d'.` and `Failed to revert
+  units: Directory not empty.`, exit status 1. Both directories are still
+  there, and so is `20.conf`. Reverting `b.service` alone says `Failed to
+  revert units: Device or resource busy.` and nothing else.
+- **Expected:** no such lines for `b.service.d`. The loop over the
+  dependencies in `install_info_mask_dependencies()` passes over every
+  failure and keeps the first error with `RET_GATHER()`.
+- **Impact:** small: the command does fail, but names as removed what it
+  could not remove, and symlinks that lead to it are removed as if it were
+  gone.
+- **Might be intended?** No.
+- **Known upstream:** not searched yet.
+- **In sd-oxide:** `install::revert()` does the same.
+  `reverting_leaves_mounts_alone` in `install_differential` runs this case
+  with both.
+- **Status:** confirmed against 263, in that test. No reproducer script yet,
+  and not checked on main.
