@@ -659,10 +659,10 @@ src/basic/format-util.c	format_bytes_full	52	not-started
 src/basic/format-util.h	format_bytes	4	not-started
 src/basic/fs-util.c	access_fd	8	not-started
 src/basic/fs-util.c	access_nofollow	3	not-started
-src/basic/fs-util.c	chmod_and_chown_at	16	not-started
+src/basic/fs-util.c	chmod_and_chown_at	16	partial	sd_unit_file::install::mkdir_exact
 src/basic/fs-util.c	conservative_renameat	54	not-started
 src/basic/fs-util.c	fchmod_and_chown_with_fallback	43	not-started
-src/basic/fs-util.c	fchmod_opath	15	not-started
+src/basic/fs-util.c	fchmod_opath	15	partial	sd_unit_file::dir_fd::DirFd::chmod_seen
 src/basic/fs-util.c	fchmod_umask	4	not-started
 src/basic/fs-util.c	futimens_opath	4	not-started
 src/basic/fs-util.c	get_files_in_directory	25	partial	sd_unit_file::install::revert

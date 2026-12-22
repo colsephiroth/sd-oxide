@@ -23,11 +23,14 @@
 //!
 //! What differs from upstream: symlinks are removed through the descriptor
 //! of the directory they are in, and without `/proc` that fails with
-//! `ENOSYS`, for the reason `dir_fd.rs` gives. Upstream needs no `/proc`.
+//! `ENOSYS`, for the reason `dir_fd.rs` gives. So does giving a new
+//! directory its mode where the umask kept it from having it at once.
+//! Upstream needs no `/proc` for the first, and for the second only on
+//! kernels before 6.6.
 //!
 //! Errors are `errno` values, as upstream returns them.
 
-use crate::dir_fd::{self, DirFd};
+use crate::dir_fd::DirFd;
 use crate::facts::{self, Getenv};
 use crate::install_rules::{self, DirFindings, InstallMode, UnitFileState};
 use crate::lexer::{lex, Sections};
@@ -1217,6 +1220,7 @@ const DIRECTORY_MODE: u32 = 0o755;
 /// that and not what the umask leaves of it. What is there already is left
 /// as it is, whatever it is.
 // port: src/basic/mkdir.c mkdirat_safe_internal partial
+// port: src/basic/fs-util.c chmod_and_chown_at partial
 fn mkdir_exact(dir: &Path) -> Result<(), i32> {
     match fs::DirBuilder::new().mode(DIRECTORY_MODE).create(dir) {
         Ok(()) => {}
@@ -1224,15 +1228,12 @@ fn mkdir_exact(dir: &Path) -> Result<(), i32> {
         Err(e) => return Err(errno(&e)),
     }
     // chmod_and_chown_at(), through a file descriptor as upstream, so that
-    // no symlink in its place is followed. Upstream's is an `O_PATH` one.
-    // Ours has to be readable, which a umask of 0400 keeps it from being
-    // for everyone but root: EACCES then.
+    // no symlink in its place is followed.
     let meta = fs::symlink_metadata(dir).map_err(|e| errno(&e))?;
     if meta.is_symlink() || meta.permissions().mode() & 0o7777 == DIRECTORY_MODE {
         return Ok(());
     }
-    let made = dir_fd::open_seen(dir, &meta)?;
-    made.set_permissions(fs::Permissions::from_mode(DIRECTORY_MODE)).map_err(|e| errno(&e))
+    DirFd::chmod_seen(dir, &meta, DIRECTORY_MODE)
 }
 
 /// `mkdir_parents_label()` with mode 0755: make the directories above
