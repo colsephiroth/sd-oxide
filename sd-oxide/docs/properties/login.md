@@ -5,9 +5,10 @@ The columns and the statuses are explained in [README.md](README.md).
 `login` (in `libsystemd`) is the pure part of the sd-login functions that
 read the files of logind and machined under `/run/systemd`: which file a
 user, session, seat or machine has, and what the value of a key in it
-amounts to; and of the functions that take a process: what its `cgroup`
-file in `/proc` says. Reading the files and listing the directories is in
-`libsystemd::sd_login`, outside Verus.
+amounts to; and of the functions that take a process, a pidfd or a
+socket: what the process's `cgroup` file in `/proc` says, and which process
+a pidfd names. Reading the files, listing the directories and asking the
+kernel is in `libsystemd::sd_login`, outside Verus.
 
 | Property | Source | Proved by | Covers | Status |
 |---|---|---|---|---|
@@ -23,5 +24,7 @@ file in `/proc` says. Reading the files and listing the directories is in
 | The part of a process's control group that its unit and slices are read from is the group read for that process, whole or from one of its slashes on | code only | `login::pid_path_shifted` | `login::pid_path_shifted` | proved |
 | The control group returned for the unit of a process is the start of the control group read for that process | code only | `login::pid_unit_cgroup` | `login::pid_unit_cgroup` | proved |
 | The control group returned for a process is the one its `cgroup` file has, and `/` where that is empty ("return the "/" in the public APIs instead") | sd-login.c, sd_pid_get_cgroup | `login::pid_cgroup` | `login::pid_cgroup` | proved |
+| Where the process of a pidfd is read from its `fdinfo` file, it is the number in the first line that starts with `Pid:`; a file without such a line is no pidfd's (`ENOTTY`), `0` is a process of another pid namespace (`EREMOTE`) and `-1` one that is gone (`ESRCH`) | code only | `login::fdinfo_pid` | `login::fdinfo_pid` | proved |
+| What was read about the process of a pidfd is accepted if and only if the pidfd names the same process afterwards; where it names another, the answer is `ESRCH` | code only | `login::pidfd_verify` | `login::pidfd_verify` | proved |
 | A value is the last one assigned to its key in the file, as `parse_env_file()` reads it | code only | | `login::lookup` | wanted |
 | The words of a list are the words of the value between white space, in order, with nothing lost | code only | | `login::uid_array`, `login::session_extra_device_access`, `login::seat_sessions`, `login::machine_ifindices` | wanted |

@@ -2,11 +2,10 @@
 //! The functions of systemd v263's `src/libsystemd/sd-login/sd-login.c`
 //! that read the files logind and machined keep under `/run/systemd`, for
 //! a user, session, seat or machine that the caller names, and those that
-//! read the control group of a process from `/proc` (`sd_pid_get_*()`):
-//! and the same for the process of a pidfd or at the other end of a
-//! socket (`sd_pidfd_get_*()`, `sd_peer_get_*()`): sixty-five of the
-//! seventy-one sd-login functions `libsystemd.sym`
-//! lists.
+//! read the control group of a process from `/proc` (`sd_pid_get_*()`),
+//! also of the process of a pidfd or at the other end of a socket
+//! (`sd_pidfd_get_*()`, `sd_peer_get_*()`): sixty-five of the seventy-one
+//! sd-login functions `libsystemd.sym` lists.
 //!
 //! They are methods of [`Login`], which knows the directories to read
 //! and returns the value or the list itself, with `None` where upstream

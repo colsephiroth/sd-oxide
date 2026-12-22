@@ -33,7 +33,9 @@
 //!   and else the decimal of the pid that was passed, one name;
 //! - [`pid_path`]: the control group of a process is the one its file has
 //!   ([`group_of`]); [`pid_cgroup`] returns that and `/` for the empty one,
-//!   and [`pid_unit_cgroup`] the start of it.
+//!   and [`pid_unit_cgroup`] the start of it;
+//! - [`fdinfo_pid`]: the process of a pidfd is the one in the `Pid` field
+//!   of its `fdinfo` file; [`pidfd_verify`] accepts only the same process.
 //!
 //! Not proved: that the values, the choice between the errno values, and
 //! the words a value is split into are upstream's. That is what
@@ -70,19 +72,24 @@ use sd_unit_file::command::filename_is_valid;
 #[cfg(verus_keep_ghost)]
 use sd_unit_file::command::filename_is_valid_spec;
 use sd_unit_file::env_file::parse;
+use sd_unit_file::lexer::read_line;
+#[cfg(verus_keep_ghost)]
+use sd_unit_file::lexer::{content_end, eol_end};
+#[cfg(verus_keep_ghost)]
+use sd_unit_file::parse::plain_decimal;
 use sd_unit_file::parse::{hostname_is_valid, parse_boolean, parse_uid, safe_atoi};
 use sd_unit_file::words::{extract, opts, split, Extracted};
 #[cfg(verus_keep_ghost)]
 use sd_unit_file::words::{extract_spec, lemma_extract, opts_spec, split_spec, words_view, ExtractError, Step};
 #[cfg(verus_keep_ghost)]
-use sd_verified::ascii::has_prefix;
-use sd_verified::ascii::starts_with;
+use sd_verified::ascii::{has_prefix, skip_blank, ws_spec};
+use sd_verified::ascii::{is_ws, skip_blanks, starts_with};
 use sd_verified::bytes::{bytes_eq, ends_with, find_first, to_vec, uniq};
 #[cfg(verus_keep_ghost)]
 use sd_verified::bytes::{index, lemma_index, no_dups, uniq_spec, views};
 use sd_verified::num::number;
 #[cfg(verus_keep_ghost)]
-use sd_verified::num::{digit_spec, digits_spec, lemma_digits_round_trip};
+use sd_verified::num::{digit_spec, digits_spec, digits_value, lemma_digits_round_trip};
 use sd_verified::utf8::utf8_valid;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
@@ -1483,24 +1490,39 @@ pub fn resource(e: i32) -> (r: bool)
     e == 24 || e == 23 || e == ENOMEM
 }
 
-/// `parse_pid()`: a process id above zero.
-// port: src/basic/parse-util.c parse_pid
-pub fn parse_pid(s: &[u8]) -> (r: Result<i32, i32>)
-    ensures
-        match r {
-            Ok(pid) => pid > 0,
-            Err(e) => is_errno(e),
-        },
+/// Where the word that starts at `i` ends: at white space or at the end.
+pub open spec fn word_end(s: Seq<u8>, i: int) -> int
+    decreases s.len() - i,
 {
-    let flags = AtoFlags { refuse_plus_minus: false, refuse_leading_zero: false, refuse_leading_whitespace: false };
-    match safe_atou(s, 0, &flags, 0xffff_ffff_ffff_ffff) {
-        // A number that is not the same as a pid_t, or not above zero.
-        Ok(v) => if v == 0 || v > 0x7fff_ffff {
-            Err(ERANGE)
-        } else {
-            Ok(v as i32)
-        },
-        Err(e) => Err(errno_of(e)),
+    if 0 <= i < s.len() && !ws_spec(s[i]) {
+        word_end(s, i + 1)
+    } else {
+        i
+    }
+}
+
+/// The first word of `s`, empty if there is none.
+pub open spec fn first_word(s: Seq<u8>) -> Seq<u8> {
+    s.subrange(skip_blank(s, 0), word_end(s, skip_blank(s, 0)))
+}
+
+/// The first word after `key` and a colon, of the first line from `pos`
+/// on that starts with these. `None` without such a line, or if a line
+/// before it is too long.
+pub open spec fn field_of(s: Seq<u8>, pos: int, key: Seq<u8>) -> Option<Seq<u8>>
+    decreases s.len() - pos,
+{
+    let end = content_end(s, pos);
+    let next = eol_end(s, end, false, false);
+    let line = s.subrange(pos, end);
+    if pos >= s.len() || end - pos >= LONG_LINE_MAX {
+        None
+    } else if has_prefix(line, 0, key) && key.len() < line.len() && line[key.len() as int] == b':' {
+        Some(first_word(line.skip(key.len() as int + 1)))
+    } else if pos < next <= s.len() {
+        field_of(s, next, key)
+    } else {
+        None
     }
 }
 
@@ -1512,49 +1534,38 @@ pub fn parse_pid(s: &[u8]) -> (r: Result<i32, i32>)
 pub fn proc_field(contents: &[u8], key: &[u8]) -> (r: Result<Vec<u8>, i32>)
     ensures
         match r {
-            Ok(v) => forall|i: int| 0 <= i < v@.len() ==> v@[i] != b' ' && v@[i] != b'\t' && v@[i] != b'\n' && v@[i] != b'\r',
-            Err(e) => is_errno(e),
+            Ok(v) => field_of(contents@, 0, key@) == Some(v@),
+            Err(e) => (e == ENODATA || e == ENOBUFS) && field_of(contents@, 0, key@) is None,
         },
 {
     let mut pos: usize = 0;
     loop
         invariant
             pos <= contents.len(),
+            field_of(contents@, 0, key@) == field_of(contents@, pos as int, key@),
         decreases contents.len() - pos,
     {
-        let (line, n) = match read_line(contents, pos) {
-            Ok(l) => l,
-            Err(e) => return Err(e),
+        let (line, next) = match read_line(contents, pos, LONG_LINE_MAX) {
+            Ok(Some(l)) => l,
+            Ok(None) => return Err(ENODATA),
+            Err(_) => return Err(ENOBUFS),
         };
-        if n == 0 {
-            return Err(ENODATA);
+        if starts_with(line.as_slice(), 0, key) && key.len() < line.len() && line[key.len()] == b':' {
+            let rest = slice_subrange(line.as_slice(), key.len() + 1, line.len());
+            assert(rest@ =~= line@.skip(key.len() + 1));
+            let start = skip_blanks(rest, 0);
+            let mut end = start;
+            while end < rest.len() && !is_ws(rest[end])
+                invariant
+                    start <= end <= rest.len(),
+                    word_end(rest@, start as int) == word_end(rest@, end as int),
+                decreases rest.len() - end,
+            {
+                end += 1;
+            }
+            return Ok(to_vec(slice_subrange(rest, start, end)));
         }
-        pos += n;
-        if !(key.len() < line.len() && sd_verified::ascii::starts_with(line.as_slice(), 0, key) && line[key.len()]
-            == b':') {
-            continue ;
-        }
-        let mut k: usize = key.len() + 1;
-        while k < line.len() && (line[k] == b' ' || line[k] == b'\t')
-            invariant
-                k <= line.len(),
-            decreases line.len() - k,
-        {
-            k += 1;
-        }
-        let mut value: Vec<u8> = Vec::new();
-        while k < line.len() && !(line[k] == b' ' || line[k] == b'\t' || line[k] == b'\n' || line[k] == b'\r')
-            invariant
-                k <= line.len(),
-                forall|i: int|
-                    0 <= i < value@.len() ==> value@[i] != b' ' && value@[i] != b'\t' && value@[i] != b'\n'
-                        && value@[i] != b'\r',
-            decreases line.len() - k,
-        {
-            value.push(line[k]);
-            k += 1;
-        }
-        return Ok(value);
+        pos = next;
     }
 }
 
@@ -1564,12 +1575,24 @@ pub fn proc_field(contents: &[u8], key: &[u8]) -> (r: Result<Vec<u8>, i32>)
 /// `/proc` is not mounted; a file without the field is not a pidfd's,
 /// `ENOTTY`; `0` is a process in another pid namespace, `EREMOTE`; `-1`
 /// one that was reaped, `ESRCH`.
-// port: src/basic/pidfd-util.c pidfd_get_pid_fdinfo
+// port: src/basic/pidfd-util.c pidfd_get_pid_fdinfo tested=login_differential
 pub fn fdinfo_pid(file: &Result<Vec<u8>, i32>, proc_mounted: bool) -> (r: Result<i32, i32>)
     ensures
         match r {
             Ok(pid) => pid > 0,
             Err(e) => is_errno(e),
+        },
+        match file {
+            Ok(contents) => match field_of(contents@, 0, seq![b'P', b'i', b'd']) {
+                Some(field) => {
+                    &&& field == seq![b'0'] ==> r == Err::<i32, i32>(EREMOTE)
+                    &&& field == seq![b'-', b'1'] ==> r == Err::<i32, i32>(ESRCH)
+                    &&& plain_decimal(field) && 0 < digits_value(field, 0, field.len() as int, 10) <= i32::MAX ==> r
+                        == Ok::<i32, i32>(digits_value(field, 0, field.len() as int, 10) as i32)
+                },
+                None => r == Err::<i32, i32>(ENOTTY) || r == Err::<i32, i32>(ENOBUFS),
+            },
+            Err(_) => r is Err,
         },
 {
     let contents = match file {
@@ -1585,6 +1608,7 @@ pub fn fdinfo_pid(file: &Result<Vec<u8>, i32>, proc_mounted: bool) -> (r: Result
         }),
     };
     let key = [b'P', b'i', b'd'];
+    assert(key@ =~= seq![b'P', b'i', b'd']);
     let field = match proc_field(contents, &key) {
         Ok(f) => f,
         Err(e) => return Err(if e == ENODATA {
@@ -1594,23 +1618,25 @@ pub fn fdinfo_pid(file: &Result<Vec<u8>, i32>, proc_mounted: bool) -> (r: Result
         }),
     };
     if field.len() == 1 && field[0] == b'0' {
+        assert(digits_value(field@, 0, 0, 10) == 0);
+        assert(digits_value(field@, 0, 1, 10) == 0);
         return Err(EREMOTE);
     }
     if field.len() == 2 && field[0] == b'-' && field[1] == b'1' {
         return Err(ESRCH);
     }
-    parse_pid(field.as_slice())
+    pid_of(env_u64(field.as_slice()))
 }
 
 /// `pidfd_verify_pid()`: whether a pidfd still names the process `pid`,
 /// `now` being what `pidfd_get_pid()` says at this moment. Another
 /// process is `ESRCH`.
-// port: src/basic/pidfd-util.c pidfd_verify_pid
+// port: src/basic/pidfd-util.c pidfd_verify_pid tested=login_differential
 pub fn pidfd_verify(pid: i32, now: &Result<i32, i32>) -> (r: Result<(), i32>)
     ensures
         match r {
             Ok(()) => *now == Ok::<i32, i32>(pid),
-            Err(e) => is_errno(e),
+            Err(e) => is_errno(e) && *now != Ok::<i32, i32>(pid) && (now is Ok ==> e == ESRCH),
         },
 {
     match now {
@@ -1737,9 +1763,8 @@ mod tests {
         assert_eq!(pid_dir(-1), Err(EINVAL));
     }
 
-    /// The fallback of `pidfd_get_pid()` for kernels before 6.13, which
-    /// the differential test reaches only for descriptors that are no
-    /// pidfd.
+    /// The fallback of `pidfd_get_pid()` for kernels before 6.13, with more
+    /// forms of the file than the kernel and the differential test make.
     #[test]
     fn fdinfo() {
         let file = |s: &str| Ok::<Vec<u8>, i32>(s.as_bytes().to_vec());

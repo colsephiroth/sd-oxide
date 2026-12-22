@@ -1404,7 +1404,7 @@ src/basic/parse-util.c	parse_mode	15	tested	sd_unit_file::parse::parse_mode	sett
 src/basic/parse-util.c	parse_mtu	24	not-started
 src/basic/parse-util.c	parse_nice	11	not-started
 src/basic/parse-util.c	parse_oom_score_adjust	12	not-started
-src/basic/parse-util.c	parse_pid	17	tested	libsystemd::daemon::pid_of,libsystemd::login::parse_pid	daemon_differential
+src/basic/parse-util.c	parse_pid	17	tested	libsystemd::daemon::pid_of	daemon_differential
 src/basic/parse-util.c	parse_range	27	tested	sd_unit_file::cpu_set::parse_range	settings_differential
 src/basic/parse-util.c	parse_sector_size	15	not-started
 src/basic/parse-util.c	parse_size	87	tested	sd_unit_file::parse::parse_size	settings_differential
@@ -1508,12 +1508,12 @@ src/basic/pidfd-util.c	pidfd_get_inode_id_impl	23	partial	libsystemd::sd_daemon:
 src/basic/pidfd-util.c	pidfd_get_inode_id_self_cached	21	partial	libsystemd::sd_daemon::own_pidfd_id
 src/basic/pidfd-util.c	pidfd_get_namespace	17	not-started
 src/basic/pidfd-util.c	pidfd_get_pid	8	tested	libsystemd::sd_login::Login::pidfd_pid	login_differential
-src/basic/pidfd-util.c	pidfd_get_pid_fdinfo	19	ported	libsystemd::login::fdinfo_pid
+src/basic/pidfd-util.c	pidfd_get_pid_fdinfo	19	tested	libsystemd::login::fdinfo_pid	login_differential
 src/basic/pidfd-util.c	pidfd_get_pid_ioctl	12	tested	libsystemd::sys::pidfd_info_pid	login_differential
 src/basic/pidfd-util.c	pidfd_get_ppid	14	not-started
 src/basic/pidfd-util.c	pidfd_get_uid	12	not-started
 src/basic/pidfd-util.c	pidfd_info_mask_is_supported	27	not-started
-src/basic/pidfd-util.c	pidfd_verify_pid	10	ported	libsystemd::login::pidfd_verify
+src/basic/pidfd-util.c	pidfd_verify_pid	10	tested	libsystemd::login::pidfd_verify	login_differential
 src/basic/pidfd-util.c	reset_cached_pidfd_id	4	not-started
 src/basic/pidref.c	pidref_acquire_pidfd_id	20	not-started
 src/basic/pidref.c	pidref_array_free	1	not-started
