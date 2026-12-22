@@ -1334,7 +1334,7 @@ pub proof fn lemma_uniq(s: Seq<Seq<u8>>)
     }
 }
 
-fn contains(l: &Vec<Vec<u8>>, x: &[u8]) -> (r: bool)
+pub(crate) fn contains(l: &Vec<Vec<u8>>, x: &[u8]) -> (r: bool)
     ensures
         r == views(l@).contains(x@),
 {
@@ -1443,24 +1443,10 @@ fn is_absolute(p: &[u8]) -> bool {
     p.len() > 0 && p[0] == b'/'
 }
 
-/// `path_join()` of two strings: a slash goes in between unless one is
-/// there already, and an empty string is skipped.
-// port: src/basic/path-util.c path_extend_internal partial
-fn join(a: &[u8], b: &[u8]) -> Vec<u8> {
-    let mut out = to_vec(a);
-    if b.len() > 0 {
-        if a.len() > 0 && a[a.len() - 1] != b'/' && b[0] != b'/' {
-            out.push(b'/');
-        }
-        append(&mut out, b);
-    }
-    out
-}
-
 /// `sd_path_lookup()` with a suffix: joined, then simplified.
 // port: src/libsystemd/sd-path/sd-path.c sd_path_lookup partial
 fn lookup(dir: &[u8], suffix: &[u8]) -> Vec<u8> {
-    path::simplify(join(dir, suffix).as_slice())
+    path::simplify(path::join(dir, suffix).as_slice())
 }
 
 /// `strv_split(s, ":")`: the entries between colons, empty ones dropped.
@@ -1548,9 +1534,9 @@ fn search_dirs(
 ) -> Vec<Vec<u8>> {
     let mut out: Vec<Vec<u8>> = Vec::new();
     match absolute(env_home) {
-        Some(e) => out.push(join(e, suffix)),
+        Some(e) => out.push(path::join(e, suffix)),
         None => match absolute(home) {
-            Some(h) => out.push(join(join(h, home_suffix).as_slice(), suffix)),
+            Some(h) => out.push(path::join(path::join(h, home_suffix).as_slice(), suffix)),
             None => {},
         },
     }
@@ -1563,14 +1549,14 @@ fn search_dirs(
                     i <= l.len(),
                 decreases l.len() - i,
             {
-                out.push(join(l[i].as_slice(), suffix));
+                out.push(path::join(l[i].as_slice(), suffix));
                 i += 1;
             }
         },
         None => {
-            out.push(join(first, suffix));
+            out.push(path::join(first, suffix));
             match second {
-                Some(s) => out.push(join(s, suffix)),
+                Some(s) => out.push(path::join(s, suffix)),
                 None => {},
             }
         },
@@ -1596,7 +1582,7 @@ fn user_dirs(input: &PathInput) -> Result<UserDirs, PathError> {
     let config: Vec<u8> = match absolute(&input.xdg_config_home) {
         Some(e) => to_vec(e),
         None => match &input.home_dir {
-            Some(h) => join(h.as_slice(), b".config"),
+            Some(h) => path::join(h.as_slice(), b".config"),
             None => return Err(PathError::NoHome),
         },
     };
@@ -1621,9 +1607,9 @@ fn user_dirs(input: &PathInput) -> Result<UserDirs, PathError> {
             d.transient = Some(lookup(rt, b"/systemd/transient"));
             if input.generated {
                 let prefix = lookup(rt, b"/systemd");
-                d.generator = Some(join(prefix.as_slice(), b"generator"));
-                d.generator_early = Some(join(prefix.as_slice(), b"generator.early"));
-                d.generator_late = Some(join(prefix.as_slice(), b"generator.late"));
+                d.generator = Some(path::join(prefix.as_slice(), b"generator"));
+                d.generator_early = Some(path::join(prefix.as_slice(), b"generator.early"));
+                d.generator_late = Some(path::join(prefix.as_slice(), b"generator.late"));
             }
         },
         None => {},
@@ -1657,7 +1643,7 @@ fn make_absolute(l: &Vec<Vec<u8>>, cwd: &[u8]) -> Vec<Vec<u8>> {
         if is_absolute(p) {
             out.push(path::simplify(p));
         } else {
-            out.push(path::simplify(join(cwd, p).as_slice()));
+            out.push(path::simplify(path::join(cwd, p).as_slice()));
         }
         i += 1;
     }
@@ -1795,7 +1781,7 @@ pub fn search_path(input: &PathInput) -> (r: Result<Vec<Vec<u8>>, PathError>)
                     i <= paths.len(),
                 decreases paths.len() - i,
             {
-                prefixed.push(join(root.as_slice(), paths[i].as_slice()));
+                prefixed.push(path::join(root.as_slice(), paths[i].as_slice()));
                 i += 1;
             }
             paths = prefixed;

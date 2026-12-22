@@ -28,7 +28,7 @@ and checked is in [`CONTRIBUTING.md`](/sd-oxide/CONTRIBUTING.md) and
 - Compared with systemd 263: 0 differences in 245,891 cases.
 - Ported: 2.54% of the service manager's C (337 of 13,302 functions).
 - `libsystemd.so.0`: 36 of 910 exported symbols (partial).
-- Upstream findings: 43.
+- Upstream findings: 47.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="/sd-oxide/stats/progress-dark.svg">

@@ -37,8 +37,18 @@ to panic and no more.
 `strtoull()`, `parse_time()` and `parse_size()` match written
 specifications (a size's fraction, which upstream computes in floating
 point, is left open), and so do the prefixes of command lines and
-conditions. `command.rs`, the loop that splits an `ExecStart=` line into
+conditions. `percent.rs`, `context.rs` and `cpu_set.rs` hold the parsers and
+printers for percentages, for the values of the execution and control group
+context and for sets of CPUs; they have no step by step specifications, only
+the properties listed for them. `env.rs` has written specifications for the
+names and assignments of environment variables and for the lists
+`PassEnvironment=`, `UnsetEnvironment=` and `ExecSearchPath=` make.
+`command.rs`, the loop that splits an `ExecStart=` line into
 commands, is proved not to panic; what it returns is compared with 263.
+`dropin.rs`, the path of a drop-in and the escapes of a setting written
+into one, is proved not to panic, and that no name of a drop-in leads out
+of the unit's drop-in directory; the escapes are compared with 263, and so
+is what writing a drop-in leaves in the file system, which is plain Rust.
 `settings.rs`, which applies them key by key, is plain Rust and only
 compared.
 
@@ -88,6 +98,13 @@ implements it.
 bounds, no overflow, every loop ends. What it returns is compared with 263
 (`time_differential`), not proved; `docs/properties/timestamp.md` lists
 what is wanted.
+
+`json.rs` in `sd-verified` is the parser and the formatter of JSON text,
+all of it in `verus!`: the parser's loop with its own stack, the uniqueness
+of keys (`byte_order.rs`, which sorts them) and the arithmetic of a real.
+An accepted value is proved to be well formed; what a real's value is, is
+not, since Verus lets floating point be computed but knows nothing of the
+result except how it compares.
 
 `cargo build` does not need Verus: the `vstd` crate's macro drops
 specifications and proofs.
