@@ -25,6 +25,10 @@ GitHub reads relative links from `.github/`, so every link in the two files star
 at the repository root (`/sd-oxide/docs/testing.md`). `tools/readme-status.py
 --links` checks all of this.
 
+One upstream file in `.github/` has an addition of ours: the last line of
+`.github/CODEOWNERS` makes Cole the owner of every file, so that GitHub asks for
+Cole's approval on each pull request. Keep it last, since the last match wins.
+
 ## Scope
 
 - Replace the service manager only: `systemd` (PID 1 and `--user`),
