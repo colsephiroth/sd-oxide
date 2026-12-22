@@ -37,7 +37,8 @@ Cole's approval on each pull request. Keep it last, since the last match wins.
 - Replace the service manager only: `systemd` (PID 1 and `--user`),
   `systemctl`, `systemd-run`, `systemd-analyze`.
 - A second track: the public library `libsystemd.so.0`, API by API
-  (`crates/libsystemd`; sd-daemon, sd-id128, sd-login, the validators of
+  (`crates/libsystemd`; sd-daemon, sd-id128, sd-login, the sending
+  functions of sd-journal, the validators of
   sd-bus, and not exported yet: a verified parser and reader of D-Bus
   messages). Same names,
   prototypes, behaviour and symbol versions as 263. The library is partial

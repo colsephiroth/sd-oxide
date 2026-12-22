@@ -141,20 +141,22 @@ fn names_go_out_all_or_none() {
 }
 
 #[test]
-fn iovecs_are_read_back_as_byte_slices() {
-    let a = b"MESSAGE=hello".as_slice();
-    let b = b"A=b".as_slice();
-    let c = b"".as_slice();
-    let v = [IoVecC::of(a), IoVecC::of(b), IoVecC::of(c)];
-    let p = IoVecsPtr::from_slice(&v);
-    assert!(!p.is_null());
-    assert_eq!(p.slices(3), Some(vec![a, b, c]));
-    // Fewer than the array holds, and the empty case.
-    assert_eq!(p.slices(1), Some(vec![a]));
-    assert_eq!(p.slices(0), Some(vec![]));
-    // Any NULL base rejects the whole set.
-    let w = [IoVecC::of(a), IoVecC::null(), IoVecC::of(b)];
-    assert_eq!(IoVecsPtr::from_slice(&w).slices(3), None);
+fn iovec_arguments() {
+    let list = [IoVecC::of(b"MESSAGE=hello"), IoVecC::null(), IoVecC::of(b""), IoVecC::of(b"x"), IoVecC::of(b"A=")];
+    let (p, n) = IoVecsPtr::from_slice(&list);
+    let v = p.with(n).unwrap();
+    assert_eq!(v.len(), 5);
+    // An entry too short to be a field reads as an empty one.
+    let got: Vec<&[u8]> = (0..6).map(|i| v.get(i)).collect();
+    assert_eq!(got, [&b"MESSAGE=hello"[..], b"", b"", b"", b"A=", b""]);
+    // No list: NULL, or a count that is not positive.
+    let (p, n) = IoVecsPtr::null(1);
+    assert!(p.with(n).is_none());
+    for count in [0, -1] {
+        let (p, _) = IoVecsPtr::from_slice(&list);
+        let (_, n) = IoVecsPtr::null(count);
+        assert!(p.with(n).is_none());
+    }
 }
 
 #[test]

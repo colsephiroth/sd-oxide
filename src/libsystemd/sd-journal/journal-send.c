@@ -35,6 +35,7 @@
                 memcpy(*_f + 10, _func, _fl);     \
         } while (false)
 
+#ifndef SD_OXIDE /* sd-oxide: with -Dsd-oxide=true these come from sd-oxide/crates/libsystemd */
 /* We open a single fd, and we'll share it with the current process,
  * all its threads, and all its subprocesses. This means we need to
  * initialize it atomically, and need to operate on it atomically
@@ -91,7 +92,6 @@ void close_journal_fd(void) {
 #endif
 }
 
-#ifndef SD_OXIDE /* sd-oxide: with -Dsd-oxide=true these come from sd-oxide/crates/libsystemd */
 _public_ int sd_journal_print(int priority, const char *format, ...) {
         int r;
         va_list ap;
@@ -144,7 +144,7 @@ _public_ int sd_journal_printv(int priority, const char *format, va_list ap) {
         return sd_journal_sendv(iov, 2);
 }
 
-static _printf_(1, 0) int fill_iovec_sprintf(
+_printf_(1, 0) static int fill_iovec_sprintf(
                 const char *format,
                 va_list ap,
                 size_t extra,

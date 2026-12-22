@@ -1,23 +1,30 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 
-/* The three functions of sd-daemon that take a printf() format and variable
- * arguments. They are C because the formatting is libc's vasprintf() either
+/* The functions of the library that take a printf() format and variable
+ * arguments: three of sd-daemon and, below them, six of sd-journal.
+ * They are C because the formatting is libc's vasprintf() either
  * way, and a Rust definition (possible in newer compilers than the 1.85
  * the tree names as its minimum) would be an unsafe function around the
- * same call. Each formats with vasprintf(), as
- * systemd v263's src/libsystemd/sd-daemon/sd-daemon.c does, and hands the
+ * same call. Those of sd-daemon format with vasprintf(), as
+ * systemd v263's src/libsystemd/sd-daemon/sd-daemon.c does, and hand the
  * string to the Rust function under all of the notify calls. Compiled by
  * tools/build-libsystemd.sh into libsystemd.so.0, and by systemd's build
- * with -Dsd-oxide=true in place of the three in sd-daemon.c. */
+ * with -Dsd-oxide=true in place of the ones in sd-daemon.c and
+ * journal-send.c. */
 
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
 #include <errno.h>
+#include <printf.h>
 #include <stdarg.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/types.h>
+#include <sys/uio.h>
+#include <wchar.h>
 
 /* crates/libsystemd/src/sd_daemon.rs. A NULL state is -EINVAL there, as in
  * upstream's pid_notify_with_fds_internal(); it drops $NOTIFY_SOCKET if
@@ -76,16 +83,12 @@ _public_ int sd_pid_notifyf_with_fds(pid_t pid, int unset_environment, const int
         return r;
 }
 
-/* The six variadic sending functions of sd-journal. As with the three above,
- * the formatting is the C library's vsnprintf()/vasprintf() and the wire
- * format is in Rust: crates/libsystemd/src/sd_journal_send.rs, through
- * sd_journal_sendv(). Mirrors src/libsystemd/sd-journal/journal-send.c of
- * systemd v263. Used in place of those with -Dsd-oxide=true. */
-
-#include <string.h>
-#include <sys/uio.h>
-#include <printf.h>
-#include <wchar.h>
+/* The six printf-style sending functions of sd-journal, as in
+ * src/libsystemd/sd-journal/journal-send.c of systemd v263. The formatting is
+ * the C library's; the fields go to sd_journal_sendv() of
+ * crates/libsystemd/src/sd_journal_send.rs. Where upstream takes memory from
+ * the stack for a long message, this takes it from malloc(): unlike
+ * sd_journal_sendv(), these are not async-signal-safe upstream either. */
 
 #define LINE_MAX_ 2048
 #define LONG_LINE_MAX_ (1U * 1024U * 1024U)
@@ -93,95 +96,117 @@ _public_ int sd_pid_notifyf_with_fds(pid_t pid, int unset_environment, const int
 int sd_journal_sendv(const struct iovec *iov, int n);
 
 int sd_journal_print(int priority, const char *format, ...) __attribute__((format(printf, 2, 3)));
-int sd_journal_printv(int priority, const char *format, va_list ap);
-int sd_journal_send(const char *format, ...) __attribute__((format(printf, 1, 2)));
+int sd_journal_printv(int priority, const char *format, va_list ap) __attribute__((format(printf, 2, 0)));
+int sd_journal_send(const char *format, ...) __attribute__((format(printf, 1, 0)));
 int sd_journal_print_with_location(int priority, const char *file, const char *line, const char *func, const char *format, ...) __attribute__((format(printf, 5, 6)));
-int sd_journal_printv_with_location(int priority, const char *file, const char *line, const char *func, const char *format, va_list ap);
-int sd_journal_send_with_location(const char *file, const char *line, const char *func, const char *format, ...) __attribute__((format(printf, 4, 5)));
+int sd_journal_printv_with_location(int priority, const char *file, const char *line, const char *func, const char *format, va_list ap) __attribute__((format(printf, 5, 0)));
+int sd_journal_send_with_location(const char *file, const char *line, const char *func, const char *format, ...) __attribute__((format(printf, 4, 0)));
 
-/* delete_trailing_chars(s, WHITESPACE): strip trailing " \t\n\r" in place. */
-static void strip_trailing_ws(char *s) {
-        char *c = s;
-        for (char *p = s; *p; p++)
-                if (!strchr(" \t\n\r", *p))
-                        c = p + 1;
-        *c = 0;
+/* IOVEC_MAKE_STRING(): NULL gives an entry that sd_journal_sendv() refuses. */
+static struct iovec string_iovec(const char *s) {
+        return (struct iovec) { .iov_base = (char*) s, .iov_len = s ? strlen(s) : 0 };
 }
 
-/* CODE_FUNC= + func, as ALLOCA_CODE_FUNC() builds it. Caller frees. */
+/* malloc() that leaves errno alone when it succeeds, for a later %m. */
+static void *allocate(size_t size) {
+        int e = errno;
+        void *p = malloc(size);
+        if (p)
+                errno = e;
+        return p;
+}
+
+/* delete_trailing_chars(s, WHITESPACE) */
+static void strip_trailing_whitespace(char *s) {
+        size_t n = strlen(s);
+
+        while (n > 0 && strchr(" \t\n\r", s[n - 1]))
+                n--;
+        s[n] = 0;
+}
+
+/* ALLOCA_CODE_FUNC(), to be freed */
 static char *code_func(const char *func) {
-        size_t fl = strlen(func) + 1;
-        char *f = malloc(fl + 10);
+        size_t n = func ? strlen(func) : 0;
+        char *f = allocate(n + 11);
+
         if (!f)
                 return NULL;
         memcpy(f, "CODE_FUNC=", 10);
-        memcpy(f + 10, func, fl);
+        if (n > 0)
+                memcpy(f + 10, func, n);
+        f[10 + n] = 0;
         return f;
 }
 
-static int printv_loc(int priority, const char *file, const char *line, const char *func, const char *format, va_list ap) {
-        char p[2 + 10 + 1];
+/* sd_journal_printv(), and with `location` sd_journal_printv_with_location(). */
+__attribute__((format(printf, 6, 0)))
+static int journal_printv(int priority, bool location, const char *file, const char *line, const char *func, const char *format, va_list ap) {
+        char p[] = "PRIORITY=0";
         char sbuf[LINE_MAX_ + 8] = "MESSAGE=";
-        char *buffer = sbuf, *heap = NULL, *f = NULL;
+        char *buffer = sbuf, *large = NULL, *f = NULL;
         struct iovec iov[5];
-        int len, n, r;
+        int len, n = 0, r;
         va_list aq;
 
         if (priority < 0 || priority > 7 || !format)
                 return -EINVAL;
 
-        snprintf(p, sizeof(p), "PRIORITY=%i", priority & 7);
+        p[9] += priority;
 
+        /* Without room for all of it, or if a conversion fails, this leaves
+         * what it wrote until then. */
         va_copy(aq, ap);
         len = vsnprintf(buffer + 8, LINE_MAX_, format, aq);
         va_end(aq);
-        if (len < 0)
-                return -EINVAL;
+
         if (len >= (int) LONG_LINE_MAX_ - 8)
                 return -ENOBUFS;
+
         if (len >= LINE_MAX_) {
-                heap = malloc(len + 9);
-                if (!heap)
+                buffer = large = allocate(len + 9);
+                if (!large)
                         return -ENOMEM;
-                buffer = heap;
                 memcpy(buffer, "MESSAGE=", 8);
-                vsnprintf(buffer + 8, len + 1, format, ap);
+                if (vsnprintf(buffer + 8, len + 1, format, ap) != len)
+                        abort(); /* upstream: assert_se() */
         }
 
-        strip_trailing_ws(buffer);
+        strip_trailing_whitespace(buffer);
+
+        /* Suppress empty lines */
         if (buffer[8] == 0) {
-                free(heap);
+                free(large);
                 return 0;
         }
 
-        iov[0] = (struct iovec){ buffer, strlen(buffer) };
-        iov[1] = (struct iovec){ p, strlen(p) };
-        n = 2;
-        if (func) {
+        iov[n++] = string_iovec(buffer);
+        iov[n++] = string_iovec(p);
+        if (location) {
                 f = code_func(func);
                 if (!f) {
-                        free(heap);
+                        free(large);
                         return -ENOMEM;
                 }
-                iov[2] = (struct iovec){ (char *) file, strlen(file) };
-                iov[3] = (struct iovec){ (char *) line, strlen(line) };
-                iov[4] = (struct iovec){ f, strlen(f) };
-                n = 5;
+                iov[n++] = string_iovec(file);
+                iov[n++] = string_iovec(line);
+                iov[n++] = string_iovec(f);
         }
 
         r = sd_journal_sendv(iov, n);
         free(f);
-        free(heap);
+        free(large);
         return r;
 }
 
 _public_ int sd_journal_printv(int priority, const char *format, va_list ap) {
-        return printv_loc(priority, NULL, NULL, NULL, format, ap);
+        return journal_printv(priority, false, NULL, NULL, NULL, format, ap);
 }
 
 _public_ int sd_journal_print(int priority, const char *format, ...) {
         va_list ap;
         int r;
+
         va_start(ap, format);
         r = sd_journal_printv(priority, format, ap);
         va_end(ap);
@@ -189,45 +214,44 @@ _public_ int sd_journal_print(int priority, const char *format, ...) {
 }
 
 _public_ int sd_journal_printv_with_location(int priority, const char *file, const char *line, const char *func, const char *format, va_list ap) {
-        if (!func)
-                return -EINVAL;
-        return printv_loc(priority, file, line, func, format, ap);
+        return journal_printv(priority, true, file, line, func, format, ap);
 }
 
 _public_ int sd_journal_print_with_location(int priority, const char *file, const char *line, const char *func, const char *format, ...) {
         va_list ap;
         int r;
+
         va_start(ap, format);
         r = sd_journal_printv_with_location(priority, file, line, func, format, ap);
         va_end(ap);
         return r;
 }
 
-/* VA_FORMAT_ADVANCE() of src/basic/stdio-util.h: step ap past the arguments
- * that `format` consumes, so the next va_arg() reads the next format. */
-#define VA_FMT_ADVANCE(format, ap)                                      \
+/* VA_FORMAT_ADVANCE() of src/basic/stdio-util.h: moves `ap` past the arguments
+ * of `format`, so that the next va_arg() is the format after them. Like
+ * upstream it ends the process where it cannot know how far that is. */
+#define VA_FORMAT_ADVANCE_(format, ap)                                  \
         do {                                                            \
-                int _argtypes[128];                                     \
-                size_t _i, _k;                                          \
-                _k = parse_printf_format((format), 128, _argtypes);     \
-                if (_k > 128)                                           \
-                        _k = 128;                                       \
-                for (_i = 0; _i < _k; _i++) {                           \
-                        if (_argtypes[_i] & PA_FLAG_PTR) {              \
-                                (void) va_arg(ap, void *);              \
+                int _types[128];                                        \
+                size_t _n = parse_printf_format((format), 128, _types); \
+                if (_n >= 128)                                          \
+                        abort();                                        \
+                for (size_t _i = 0; _i < _n; _i++) {                    \
+                        if (_types[_i] & PA_FLAG_PTR) {                 \
+                                (void) va_arg(ap, void*);               \
                                 continue;                               \
                         }                                               \
-                        switch (_argtypes[_i]) {                        \
+                        switch (_types[_i]) {                           \
                         case PA_INT:                                    \
-                        case PA_INT | PA_FLAG_SHORT:                    \
+                        case PA_INT|PA_FLAG_SHORT:                      \
                         case PA_CHAR:                                   \
                                 (void) va_arg(ap, int);                 \
                                 break;                                  \
-                        case PA_INT | PA_FLAG_LONG:                     \
-                                (void) va_arg(ap, long int);            \
+                        case PA_INT|PA_FLAG_LONG:                       \
+                                (void) va_arg(ap, long);                \
                                 break;                                  \
-                        case PA_INT | PA_FLAG_LONG_LONG:                \
-                                (void) va_arg(ap, long long int);       \
+                        case PA_INT|PA_FLAG_LONG_LONG:                  \
+                                (void) va_arg(ap, long long);           \
                                 break;                                  \
                         case PA_WCHAR:                                  \
                                 (void) va_arg(ap, wint_t);              \
@@ -235,64 +259,65 @@ _public_ int sd_journal_print_with_location(int priority, const char *file, cons
                         case PA_WSTRING:                                \
                         case PA_STRING:                                 \
                         case PA_POINTER:                                \
-                                (void) va_arg(ap, void *);              \
+                                (void) va_arg(ap, void*);               \
                                 break;                                  \
                         case PA_FLOAT:                                  \
                         case PA_DOUBLE:                                 \
                                 (void) va_arg(ap, double);              \
                                 break;                                  \
-                        case PA_DOUBLE | PA_FLAG_LONG_DOUBLE:           \
+                        case PA_DOUBLE|PA_FLAG_LONG_DOUBLE:             \
                                 (void) va_arg(ap, long double);         \
                                 break;                                  \
                         default:                                        \
-                                break;                                  \
+                                abort();                                \
                         }                                               \
                 }                                                       \
-        } while (0)
+        } while (false)
 
-/* fill_iovec_sprintf(): vasprintf() each format, strip trailing whitespace,
- * collect into iov[extra..]. extra leading slots are zeroed for the caller. */
-static int send_fields(const char *format, va_list ap, size_t extra, struct iovec **ret_iov, size_t *ret_n) {
-        struct iovec *iov = NULL;
-        size_t n = 0, allocated = 0;
+static void free_fields(struct iovec *iov, size_t extra, size_t n) {
+        for (size_t i = extra; i < n; i++)
+                free(iov[i].iov_base);
+        free(iov);
+}
 
-        if (extra > 0) {
-                iov = calloc(extra, sizeof(struct iovec));
-                if (!iov)
-                        return -ENOMEM;
-                n = extra;
-                allocated = extra;
-        }
+/* fill_iovec_sprintf(): the formatted strings, after `extra` empty entries for
+ * the caller to fill. Free the result with free_fields(). */
+__attribute__((format(printf, 1, 0)))
+static int format_fields(const char *format, va_list ap, size_t extra, struct iovec **ret_iov, size_t *ret_n) {
+        size_t n = extra, room = extra + 8;
+        struct iovec *iov = malloc(room * sizeof(struct iovec));
+
+        if (!iov)
+                return -ENOMEM;
 
         while (format) {
-                char *buffer = NULL;
+                char *s = NULL;
                 va_list aq;
-                va_copy(aq, ap);
-                if (vasprintf(&buffer, format, aq) < 0) {
-                        va_end(aq);
-                        for (size_t i = extra; i < n; i++)
-                                free(iov[i].iov_base);
-                        free(iov);
-                        return -ENOMEM;
-                }
-                va_end(aq);
-                VA_FMT_ADVANCE(format, ap);
-                format = va_arg(ap, char *);
-                strip_trailing_ws(buffer);
-                if (n >= allocated) {
-                        size_t m = allocated == 0 ? 4 : allocated * 2;
-                        struct iovec *t = realloc(iov, m * sizeof(struct iovec));
+                int r;
+
+                if (n == room) {
+                        struct iovec *t = reallocarray(iov, room * 2, sizeof(struct iovec));
                         if (!t) {
-                                free(buffer);
-                                for (size_t i = extra; i < n; i++)
-                                        free(iov[i].iov_base);
-                                free(iov);
+                                free_fields(iov, extra, n);
                                 return -ENOMEM;
                         }
                         iov = t;
-                        allocated = m;
+                        room *= 2;
                 }
-                iov[n++] = (struct iovec){ buffer, strlen(buffer) };
+
+                va_copy(aq, ap);
+                r = vasprintf(&s, format, aq);
+                va_end(aq);
+                if (r < 0) {
+                        free_fields(iov, extra, n);
+                        return -ENOMEM;
+                }
+
+                VA_FORMAT_ADVANCE_(format, ap);
+                format = va_arg(ap, char*);
+
+                strip_trailing_whitespace(s);
+                iov[n++] = string_iovec(s);
         }
 
         *ret_iov = iov;
@@ -300,54 +325,59 @@ static int send_fields(const char *format, va_list ap, size_t extra, struct iove
         return 0;
 }
 
-static void send_fields_free(struct iovec *iov, size_t n, size_t extra) {
-        for (size_t i = extra; i < n; i++)
-                free(iov[i].iov_base);
-        free(iov);
+/* format_fields() with PROTECT_ERRNO. A %m in a later format sees the errno
+ * the caller had, unless an allocation fails. */
+__attribute__((format(printf, 1, 0)))
+static int fill_fields(const char *format, va_list ap, size_t extra, struct iovec **ret_iov, size_t *ret_n) {
+        int e = errno, r;
+
+        r = format_fields(format, ap, extra, ret_iov, ret_n);
+        if (e >= 0)
+                errno = e;
+        return r;
 }
 
 _public_ int sd_journal_send(const char *format, ...) {
-        struct iovec *iov = NULL;
-        size_t n = 0;
+        struct iovec *iov;
         va_list ap;
+        size_t n;
         int r;
+
         va_start(ap, format);
-        r = send_fields(format, ap, 0, &iov, &n);
+        r = fill_fields(format, ap, 0, &iov, &n);
         va_end(ap);
         if (r < 0)
                 return r;
-        r = sd_journal_sendv(iov, (int) n);
-        send_fields_free(iov, n, 0);
+
+        r = sd_journal_sendv(iov, n);
+        free_fields(iov, 0, n);
         return r;
 }
 
 _public_ int sd_journal_send_with_location(const char *file, const char *line, const char *func, const char *format, ...) {
-        struct iovec *iov = NULL;
-        size_t n = 0;
+        struct iovec *iov;
         va_list ap;
+        size_t n;
         char *f;
         int r;
 
-        if (!func)
-                return -EINVAL;
-
         va_start(ap, format);
-        r = send_fields(format, ap, 3, &iov, &n);
+        r = fill_fields(format, ap, 3, &iov, &n);
         va_end(ap);
         if (r < 0)
                 return r;
 
         f = code_func(func);
         if (!f) {
-                send_fields_free(iov, n, 3);
+                free_fields(iov, 3, n);
                 return -ENOMEM;
         }
-        iov[0] = (struct iovec){ (char *) file, strlen(file) };
-        iov[1] = (struct iovec){ (char *) line, strlen(line) };
-        iov[2] = (struct iovec){ f, strlen(f) };
+        iov[0] = string_iovec(file);
+        iov[1] = string_iovec(line);
+        iov[2] = string_iovec(f);
 
-        r = sd_journal_sendv(iov, (int) n);
+        r = sd_journal_sendv(iov, n);
         free(f);
-        send_fields_free(iov, n, 3);
+        free_fields(iov, 3, n);
         return r;
 }

@@ -535,7 +535,7 @@ src/basic/fd-util.c	fd_in_set	11	not-started
 src/basic/fd-util.c	fd_is_opath	8	not-started
 src/basic/fd-util.c	fd_is_writable	10	not-started
 src/basic/fd-util.c	fd_move_above_stdio	18	not-started
-src/basic/fd-util.c	fd_nonblock	13	not-started
+src/basic/fd-util.c	fd_nonblock	13	ported	libsystemd::sys::fd_nonblock
 src/basic/fd-util.c	fd_reopen	46	not-started
 src/basic/fd-util.c	fd_reopen_condition	22	not-started
 src/basic/fd-util.c	fd_reopen_propagate_append_and_position	22	not-started
@@ -1795,7 +1795,7 @@ src/basic/socket-util.c	cmsg_close_all	15	not-started
 src/basic/socket-util.c	cmsg_find	10	not-started
 src/basic/socket-util.c	cmsg_find_and_copy_data	10	not-started
 src/basic/socket-util.c	connect_unix_inode	5	not-started
-src/basic/socket-util.c	connect_unix_path	18	not-started
+src/basic/socket-util.c	connect_unix_path	18	partial	libsystemd::sd_journal_send::connect_unix_path
 src/basic/socket-util.c	connect_unix_path_simple	13	not-started
 src/basic/socket-util.c	fd_set_rcvbuf	18	not-started
 src/basic/socket-util.c	fd_set_sndbuf	18	partial	libsystemd::sd_daemon::fd_inc_sndbuf
@@ -1821,7 +1821,7 @@ src/basic/socket-util.c	receive_one_fd	9	not-started
 src/basic/socket-util.c	receive_one_fd_iov	31	not-started
 src/basic/socket-util.c	recvmsg_safe_full	33	not-started
 src/basic/socket-util.c	send_one_fd_iov_sa	32	not-started
-src/basic/socket-util.c	send_one_fd_sa	8	not-started
+src/basic/socket-util.c	send_one_fd_sa	8	tested	libsystemd::sys::send_one_fd	journal_send_differential
 src/basic/socket-util.c	sockaddr_equal	16	not-started
 src/basic/socket-util.c	sockaddr_in_addr	13	not-started
 src/basic/socket-util.c	sockaddr_len	19	not-started
@@ -2021,7 +2021,7 @@ src/basic/string-util.c	string_erase	6	not-started
 src/basic/string-util.c	string_extract_line	24	not-started
 src/basic/string-util.c	string_has_ansi_sequence	9	not-started
 src/basic/string-util.c	string_has_cc	10	not-started
-src/basic/string-util.c	string_is_safe	29	partial	libsystemd::device::string_is_safe,libsystemd::sd_journal_send::string_is_safe,sd_unit_file::lexer::string_is_safe
+src/basic/string-util.c	string_is_safe	29	partial	libsystemd::device::string_is_safe,sd_unit_file::lexer::string_is_safe
 src/basic/string-util.c	string_replace_char	9	not-started
 src/basic/string-util.c	string_truncate_lines	38	not-started
 src/basic/string-util.c	strip_tab_ansi	81	not-started
@@ -2181,7 +2181,7 @@ src/basic/syslog-util.c	log_facility_unshifted_to_string_alloc	1	not-started
 src/basic/syslog-util.c	log_level_from_string	1	not-started
 src/basic/syslog-util.c	log_level_is_valid	3	not-started
 src/basic/syslog-util.c	log_level_to_string_alloc	1	not-started
-src/basic/syslog-util.c	log_namespace_name_valid	9	tested	libsystemd::sd_journal_send::log_namespace_name_valid,sd_unit_file::context::log_namespace_name_valid	settings_differential
+src/basic/syslog-util.c	log_namespace_name_valid	9	tested	sd_unit_file::context::log_namespace_name_valid	settings_differential
 src/basic/syslog-util.c	syslog_parse_priority	35	not-started
 src/basic/terminal-util.c	acquire_terminal	93	not-started
 src/basic/terminal-util.c	any_key_to_proceed	13	not-started
@@ -4262,20 +4262,20 @@ src/libsystemd/sd-journal/journal-file.h	journal_file_entry_item_object_offset	6
 src/libsystemd/sd-journal/journal-file.h	journal_file_entry_item_size	5	not-started
 src/libsystemd/sd-journal/journal-file.h	journal_file_open	24	not-started
 src/libsystemd/sd-journal/journal-internal.h	JOURNAL_ERRNO_IS_UNAVAILABLE_FIELD	6	not-started
-src/libsystemd/sd-journal/journal-send.c	close_journal_fd	12	not-started
-src/libsystemd/sd-journal/journal-send.c	fill_iovec_perror_and_send	31	not-started
+src/libsystemd/sd-journal/journal-send.c	close_journal_fd	12	swapped	libsystemd::sd_journal_send::close_journal_fd
+src/libsystemd/sd-journal/journal-send.c	fill_iovec_perror_and_send	31	tested	libsystemd::sd_journal_send::perror	journal_send_differential
 src/libsystemd/sd-journal/journal-send.c	fill_iovec_sprintf	36	not-started
-src/libsystemd/sd-journal/journal-send.c	journal_fd	16	not-started
-src/libsystemd/sd-journal/journal-send.c	journal_fd_nonblock	7	not-started
+src/libsystemd/sd-journal/journal-send.c	journal_fd	16	tested	libsystemd::sd_journal_send::journal_fd	journal_send_differential
+src/libsystemd/sd-journal/journal-send.c	journal_fd_nonblock	7	swapped	libsystemd::sd_journal_send::journal_fd_nonblock
 src/libsystemd/sd-journal/journal-send.c	sd_journal_perror	4	swapped	libsystemd::sd_journal_send::sd_journal_perror	journal_send_differential
 src/libsystemd/sd-journal/journal-send.c	sd_journal_perror_with_location	12	swapped	libsystemd::sd_journal_send::sd_journal_perror_with_location	journal_send_differential
 src/libsystemd/sd-journal/journal-send.c	sd_journal_print	8	swapped	libsystemd::sd_journal_send::sd_journal_sendv	journal_send_differential
-src/libsystemd/sd-journal/journal-send.c	sd_journal_print_with_location	8	swapped	libsystemd::sd_journal_send::sd_journal_sendv_with_location	journal_send_differential
+src/libsystemd/sd-journal/journal-send.c	sd_journal_print_with_location	8	swapped	libsystemd::sd_journal_send::sd_journal_sendv	journal_send_differential
 src/libsystemd/sd-journal/journal-send.c	sd_journal_printv	28	swapped	libsystemd::sd_journal_send::sd_journal_sendv	journal_send_differential
-src/libsystemd/sd-journal/journal-send.c	sd_journal_printv_with_location	33	swapped	libsystemd::sd_journal_send::sd_journal_sendv_with_location	journal_send_differential
+src/libsystemd/sd-journal/journal-send.c	sd_journal_printv_with_location	33	swapped	libsystemd::sd_journal_send::sd_journal_sendv	journal_send_differential
 src/libsystemd/sd-journal/journal-send.c	sd_journal_send	13	swapped	libsystemd::sd_journal_send::sd_journal_sendv	journal_send_differential
-src/libsystemd/sd-journal/journal-send.c	sd_journal_send_with_location	20	swapped	libsystemd::sd_journal_send::sd_journal_sendv_with_location	journal_send_differential
-src/libsystemd/sd-journal/journal-send.c	sd_journal_sendv	76	swapped	libsystemd::journal_send::frame,libsystemd::journal_send::frame_one,libsystemd::sd_journal_send::sd_journal_sendv	journal_send_differential
+src/libsystemd/sd-journal/journal-send.c	sd_journal_send_with_location	20	swapped	libsystemd::sd_journal_send::sd_journal_sendv	journal_send_differential
+src/libsystemd/sd-journal/journal-send.c	sd_journal_sendv	76	swapped	libsystemd::journal_send::build,libsystemd::journal_send::check_field,libsystemd::journal_send::measure,libsystemd::sd_journal_send::sd_journal_sendv	journal_send_differential
 src/libsystemd/sd-journal/journal-send.c	sd_journal_sendv_with_location	16	swapped	libsystemd::sd_journal_send::sd_journal_sendv_with_location	journal_send_differential
 src/libsystemd/sd-journal/journal-send.c	sd_journal_stream_fd	3	swapped	libsystemd::sd_journal_send::sd_journal_stream_fd	journal_send_differential
 src/libsystemd/sd-journal/journal-send.c	sd_journal_stream_fd_with_namespace	53	swapped	libsystemd::sd_journal_send::sd_journal_stream_fd_with_namespace	journal_send_differential
