@@ -18,6 +18,7 @@ tests below with them, as part of the gate (see "The gate" in
     SD_ORACLE_UNIT=build/sd-oxide-unit-oracle SD_ORACLE_ANALYZE=build/systemd-analyze \
         SD_ORACLE_SYSTEMCTL=build/systemctl cargo test --test settings_differential
                                                 # needs all three
+    SD_ORACLE_SYSTEMCTL=build/systemctl cargo test --test install_differential
     tools/stats.sh && tools/stats.sh --show
 
 The corpus of real unit files is `corpus/` (see its README); the corpus

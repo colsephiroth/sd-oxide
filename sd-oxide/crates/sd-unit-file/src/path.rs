@@ -9,6 +9,7 @@
 
 use sd_verified::bytes::{bytes_eq, push_range, range_eq, tail_eq};
 use vstd::prelude::*;
+use vstd::slice::slice_subrange;
 
 
 verus! {
@@ -196,6 +197,11 @@ fn contains_pair(p: &[u8], a: u8, b: u8) -> bool
 pub(crate) fn is_valid(p: &[u8]) -> bool
 {
     is_valid_full(p, true)
+}
+
+/// `path_is_safe()`: valid, and without `..`.
+pub(crate) fn is_safe(p: &[u8]) -> bool {
+    is_valid_full(p, false)
 }
 
 /// `path_is_normalized()`.
@@ -388,6 +394,49 @@ pub(crate) fn find_last_component(p: &[u8], accept_dot_dot: bool) -> (r: Result<
         return Err(());
     }
     Ok(Some((begin, len)))
+}
+
+/// `path_extract_directory()`: the directory part of a path, simplified.
+/// `EADDRNOTAVAIL` (99) for the root directory and `.`, `EINVAL` (22) for
+/// a path that is not valid, `EDESTADDRREQ` (89) for a bare file name.
+// port: src/basic/path-util.h path_extract_directory tested=install_differential
+pub(crate) fn extract_directory(p: &[u8]) -> (r: Result<Vec<u8>, i32>)
+    ensures
+        r matches Err(e) ==> e == 22 || e == 99 || e == 89,
+{
+    let (start, _len) = match extract_filename(p) {
+        Ok(range) => range,
+        Err(e) => return Err(if e == 99 { 99 } else { 22 }),
+    };
+    let dir = simplify(slice_subrange(p, 0, start));
+    if dir.len() == 0 || (dir.len() == 1 && dir[0] == b'.') {
+        return Err(89);
+    }
+    Ok(dir)
+}
+
+/// `path_equal()`: the same components, both absolute or both relative.
+/// Paths with a component that is too long are compared as they are
+/// written, where upstream compares what follows that component.
+// port: src/basic/path-util.c path_compare partial
+pub(crate) fn equal(a: &[u8], b: &[u8]) -> bool {
+    bytes_eq(simplify(a).as_slice(), simplify(b).as_slice())
+}
+
+/// `path_equal_filename()`: both have a file name, and it is the same.
+/// Two paths without one are equal when both are the root directory or
+/// `.`, or when both are invalid and written the same.
+// port: src/basic/path-util.c path_compare_filename tested=install_differential
+pub(crate) fn equal_filename(a: &[u8], b: &[u8]) -> bool {
+    match (extract_filename(a), extract_filename(b)) {
+        (Ok((sa, la)), Ok((sb, lb))) => bytes_eq(slice_subrange(a, sa, sa + la), slice_subrange(b, sb, sb + lb)),
+        (Err(ea), Err(eb)) => if ea == 99 || eb == 99 {
+            ea == eb
+        } else {
+            bytes_eq(a, b)
+        },
+        _ => false,
+    }
 }
 
 /// `path_extract_filename()`: where the file name of a path starts and how

@@ -292,6 +292,31 @@ if [ -n "${SD_ORACLE_UNIT:-}" ] && [ -n "${SD_ORACLE_ANALYZE:-}" ] && [ -n "${SD
     done
 fi
 
+# 3e. The state of unit files against 263's systemctl --root=DIR is-enabled,
+#     on generated trees, and what mask, unmask, link, disable, enable,
+#     reenable, add-wants, add-requires, set-default and revert do to such
+#     trees.
+if [ -n "${SD_ORACLE_SYSTEMCTL:-}" ]; then
+    out=$(cargo test --release --quiet --test install_differential matches_upstream_on_generated_trees -- --nocapture 2>&1)
+    printf '%s\n' "$out" >>"$log"
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    if [ -n "$counts" ]; then
+        record install-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} systemctl" "$counts"
+    else
+        echo "install differential test produced no result:" >&2
+        printf '%s\n' "$out" | tail -5 >&2
+    fi
+    out=$(cargo test --release --quiet --test install_differential matches_upstream_on_changes -- --nocapture 2>&1)
+    printf '%s\n' "$out" >>"$log"
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    if [ -n "$counts" ]; then
+        record install-change-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} systemctl" "$counts"
+    else
+        echo "install change differential test produced no result:" >&2
+        printf '%s\n' "$out" | tail -5 >&2
+    fi
+fi
+
 # 4. Lexer and unit names over each corpus. There is no automated upstream comparison for
 #    the lexer yet, so the oracle is "none" and only our own counts are kept.
 unit_files() { # dir...

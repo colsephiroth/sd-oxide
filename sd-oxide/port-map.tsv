@@ -638,7 +638,7 @@ src/basic/fd-util.c	is_literal_root	6	not-started
 src/basic/fd-util.c	move_fd	28	not-started
 src/basic/fd-util.c	nonblock_resetp	6	not-started
 src/basic/fd-util.c	pack_fds	25	not-started
-src/basic/fd-util.c	path_is_root_at	17	not-started
+src/basic/fd-util.c	path_is_root_at	17	partial	sd_unit_file::rm_rf::is_root
 src/basic/fd-util.c	proc_fd_enoent_errno	9	not-started
 src/basic/fd-util.c	read_nr_open	10	not-started
 src/basic/fd-util.c	rearrange_stdio	61	not-started
@@ -752,7 +752,7 @@ src/basic/fs-util.c	fchmod_and_chown_with_fallback	43	not-started
 src/basic/fs-util.c	fchmod_opath	15	not-started
 src/basic/fs-util.c	fchmod_umask	4	not-started
 src/basic/fs-util.c	futimens_opath	4	not-started
-src/basic/fs-util.c	get_files_in_directory	25	not-started
+src/basic/fs-util.c	get_files_in_directory	25	partial	sd_unit_file::install::revert
 src/basic/fs-util.c	getenv_tmp_dir	34	tested	sd_unit_file::facts::tmp_dir	specifier_differential
 src/basic/fs-util.c	link_fd	13	not-started
 src/basic/fs-util.c	linkat_replace	54	not-started
@@ -769,9 +769,9 @@ src/basic/fs-util.c	readlink_value	16	not-started
 src/basic/fs-util.c	readlinkat_malloc	25	not-started
 src/basic/fs-util.c	rename_noreplace	26	not-started
 src/basic/fs-util.c	rmdir_and_free	7	not-started
-src/basic/fs-util.c	rmdir_parents	25	not-started
+src/basic/fs-util.c	rmdir_parents	25	partial	sd_unit_file::install::rmdir_parents
 src/basic/fs-util.c	stat_warn_permissions	13	not-started
-src/basic/fs-util.c	symlinkat_atomic_full_label	34	not-started
+src/basic/fs-util.c	symlinkat_atomic_full_label	34	partial	sd_unit_file::install::symlink_atomic
 src/basic/fs-util.c	symlinkat_idempotent	25	not-started
 src/basic/fs-util.c	tmp_dir	4	not-started
 src/basic/fs-util.c	tmp_dir_internal	18	tested	sd_unit_file::facts::tmp_dir	specifier_differential
@@ -1393,9 +1393,9 @@ src/basic/mkdir.c	mkdir_parents_internal	16	not-started
 src/basic/mkdir.c	mkdir_parents_safe	3	not-started
 src/basic/mkdir.c	mkdirat_errno_wrapper	3	not-started
 src/basic/mkdir.c	mkdirat_parents	3	not-started
-src/basic/mkdir.c	mkdirat_parents_internal	38	partial	sd_unit_file::dropin::mkdir_parents
+src/basic/mkdir.c	mkdirat_parents_internal	38	partial	sd_unit_file::dropin::mkdir_parents,sd_unit_file::install::mkdir_parents
 src/basic/mkdir.c	mkdirat_safe	3	not-started
-src/basic/mkdir.c	mkdirat_safe_internal	50	partial	sd_unit_file::dropin::mkdir_parents
+src/basic/mkdir.c	mkdirat_safe_internal	50	partial	sd_unit_file::dropin::mkdir_parents,sd_unit_file::install::mkdir_exact
 src/basic/mkdir.h	mkdir_p_root	3	not-started
 src/basic/mkdir.h	mkdir_parents	3	not-started
 src/basic/mkdir.h	mkdir_safe	3	not-started
@@ -1414,7 +1414,7 @@ src/basic/mountpoint-util.c	fstype_is_network	13	not-started
 src/basic/mountpoint-util.c	fstype_is_ro	8	not-started
 src/basic/mountpoint-util.c	fstype_needs_quota	9	not-started
 src/basic/mountpoint-util.c	fstype_norecovery_option	18	not-started
-src/basic/mountpoint-util.c	is_mount_point_at	32	not-started
+src/basic/mountpoint-util.c	is_mount_point_at	32	partial	sd_unit_file::rm_rf::OpenDir::remove_entry
 src/basic/mountpoint-util.c	is_name_to_handle_at_fatal_error	8	ported	libsystemd::sd_daemon::handle_error_is_fatal
 src/basic/mountpoint-util.c	mount_fd	16	not-started
 src/basic/mountpoint-util.c	mount_new_api_supported	10	not-started
@@ -1585,8 +1585,8 @@ src/basic/path-util.c	is_device_path	4	tested	sd_unit_file::path::is_device_path
 src/basic/path-util.c	is_path	5	not-started
 src/basic/path-util.c	last_path_component	15	not-started
 src/basic/path-util.c	open_and_check_executable	37	not-started
-src/basic/path-util.c	path_compare	34	partial	sd_unit_file::settings::path_compare
-src/basic/path-util.c	path_compare_filename	18	not-started
+src/basic/path-util.c	path_compare	34	partial	sd_unit_file::path::equal,sd_unit_file::settings::path_compare
+src/basic/path-util.c	path_compare_filename	18	tested	sd_unit_file::path::equal_filename	install_differential
 src/basic/path-util.c	path_equal_or_inode_same_full	7	not-started
 src/basic/path-util.c	path_extend_internal	45	partial	sd_unit_file::dropin::path_join,sd_unit_file::resolve::join
 src/basic/path-util.c	path_find_first_component	30	tested	sd_unit_file::path::find_first_component	escape_differential
@@ -1622,7 +1622,7 @@ src/basic/path-util.h	find_executable	3	not-started
 src/basic/path-util.h	path_equal	3	not-started
 src/basic/path-util.h	path_equal_filename	3	not-started
 src/basic/path-util.h	path_equal_or_inode_same	3	not-started
-src/basic/path-util.h	path_extract_directory	4	not-started
+src/basic/path-util.h	path_extract_directory	4	tested	sd_unit_file::path::extract_directory	install_differential
 src/basic/path-util.h	path_extract_filename	3	tested	sd_unit_file::path::extract_filename	settings_differential
 src/basic/path-util.h	path_is_absolute	5	not-started
 src/basic/path-util.h	path_is_safe	3	tested	sd_unit_file::path::is_normalized	escape_differential
@@ -2112,7 +2112,7 @@ src/basic/stat-util.c	is_temporary_fs	3	not-started
 src/basic/stat-util.c	mode_verify_directory	7	not-started
 src/basic/stat-util.c	mode_verify_regular	9	not-started
 src/basic/stat-util.c	mode_verify_socket	9	not-started
-src/basic/stat-util.c	null_or_empty_path_with_root	24	not-started
+src/basic/stat-util.c	null_or_empty_path_with_root	24	tested	sd_unit_file::install::null_or_empty_path_with_root	install_differential
 src/basic/stat-util.c	path_is_read_only_fs	8	not-started
 src/basic/stat-util.c	path_is_temporary_fs	6	not-started
 src/basic/stat-util.c	proc_mounted	8	ported	libsystemd::sd_id128::proc_mounted
@@ -2225,7 +2225,7 @@ src/basic/string-util.c	strrep	17	not-started
 src/basic/string-util.c	strreplace	33	not-started
 src/basic/string-util.c	strrstr_internal	14	not-started
 src/basic/string-util.c	strrstr_no_case_internal	8	not-started
-src/basic/string-util.c	strshorten	8	not-started
+src/basic/string-util.c	strshorten	8	partial	sd_unit_file::install_rules::temporary_name
 src/basic/string-util.c	strspn_from_end	10	not-started
 src/basic/string-util.c	strstrip	5	tested	sd_verified::ascii::strip	settings_differential
 src/basic/string-util.c	truncate_nl_full	9	not-started
@@ -2543,8 +2543,8 @@ src/basic/tmpfile-util.c	mkdtemp_open	15	not-started
 src/basic/tmpfile-util.c	mkostemp_safe	5	not-started
 src/basic/tmpfile-util.c	open_tmpfile_linkable_at_full	22	not-started
 src/basic/tmpfile-util.c	open_tmpfile_unlinkable	20	not-started
-src/basic/tmpfile-util.c	tempfn_build	40	not-started
-src/basic/tmpfile-util.c	tempfn_random	8	partial	sd_unit_file::dropin::write_string_file_atomic
+src/basic/tmpfile-util.c	tempfn_build	40	partial	sd_unit_file::install_rules::temporary_name
+src/basic/tmpfile-util.c	tempfn_random	8	partial	sd_unit_file::dropin::write_string_file_atomic,sd_unit_file::install_rules::temporary_name
 src/basic/tmpfile-util.c	tempfn_random_child	13	not-started
 src/basic/tmpfile-util.c	tempfn_xxxxxx	3	not-started
 src/basic/tmpfile-util.c	unlink_tempfilep	5	not-started
@@ -8265,9 +8265,9 @@ src/libsystemd/sd-netlink/sd-netlink.c	sd_netlink_wait	11	not-started
 src/libsystemd/sd-netlink/sd-netlink.c	time_callback	8	not-started
 src/libsystemd/sd-netlink/sd-netlink.c	timeout_compare	4	not-started
 src/libsystemd/sd-netlink/sd-netlink.c	timespan_to_timestamp	17	not-started
-src/libsystemd/sd-path/path-lookup.c	acquire_generator_dirs	39	not-started
-src/libsystemd/sd-path/path-lookup.c	acquire_lookup_dirs	60	not-started
-src/libsystemd/sd-path/path-lookup.c	acquire_transient_dir	17	not-started
+src/libsystemd/sd-path/path-lookup.c	acquire_generator_dirs	39	partial	sd_unit_file::install::InstallPaths::new
+src/libsystemd/sd-path/path-lookup.c	acquire_lookup_dirs	60	partial	sd_unit_file::install::InstallPaths::new
+src/libsystemd/sd-path/path-lookup.c	acquire_transient_dir	17	partial	sd_unit_file::install::InstallPaths::new
 src/libsystemd/sd-path/path-lookup.c	config_directory_generic	16	not-started
 src/libsystemd/sd-path/path-lookup.c	generator_binary_paths_internal	34	not-started
 src/libsystemd/sd-path/path-lookup.c	get_paths_from_environ	18	not-started
@@ -10185,11 +10185,11 @@ src/shared/dns-type.c	tlsa_selector_to_string	13	not-started
 src/shared/dropin.c	drop_in_file	34	tested	sd_unit_file::dropin::drop_in_file	dropin_differential
 src/shared/dropin.c	unit_file_add_dir	22	not-started
 src/shared/dropin.c	unit_file_add_dir_if_exists	19	not-started
-src/shared/dropin.c	unit_file_classify_dependency_entry	31	partial	sd_unit_file::lookup::classify_dependency_entry
+src/shared/dropin.c	unit_file_classify_dependency_entry	31	tested	sd_unit_file::install::dependency_entry_is_symlink	install_differential
 src/shared/dropin.c	unit_file_expand_dropin_names	59	tested	sd_unit_file::resolve::dropin_names	resolve_differential
 src/shared/dropin.c	unit_file_find_dirs	21	not-started
 src/shared/dropin.c	unit_file_find_dropin_dirs	34	tested	sd_unit_file::resolve::dropin_dirs	resolve_differential
-src/shared/dropin.c	unit_file_find_dropin_entry	59	not-started
+src/shared/dropin.c	unit_file_find_dropin_entry	59	tested	sd_unit_file::install::InstallPaths::find_dropin_entry	install_differential
 src/shared/dropin.c	unit_file_find_dropin_paths	25	tested	sd_unit_file::lookup::UnitFiles::find	resolve_differential
 src/shared/dropin.c	write_drop_in	17	tested	sd_unit_file::dropin::write_drop_in	dropin_differential
 src/shared/dropin.c	write_drop_in_format	20	not-started
@@ -10789,107 +10789,107 @@ src/shared/install-printf.c	specifier_prefix_and_instance	18	tested	sd_unit_file
 src/shared/install.c	ERRNO_IS_NEG_UNIT_ISSUE	15	not-started
 src/shared/install.c	alias_provided_below	61	not-started
 src/shared/install.c	cached_search_path_done	5	not-started
-src/shared/install.c	cached_search_path_scan	74	not-started
+src/shared/install.c	cached_search_path_scan	74	partial	sd_unit_file::install::scan
 src/shared/install.c	cached_symlink_list_free	10	not-started
 src/shared/install.c	cached_symlink_list_freep	1	not-started
-src/shared/install.c	cached_symlink_map_add	43	not-started
-src/shared/install.c	chroot_unit_symlinks_equivalent	35	not-started
-src/shared/install.c	config_parse_alias	24	not-started
-src/shared/install.c	config_parse_also	39	not-started
-src/shared/install.c	config_parse_default_instance	35	not-started
-src/shared/install.c	config_path_from_flags	26	not-started
-src/shared/install.c	create_symlink	55	not-started
-src/shared/install.c	dependency_dir_is_named	24	not-started
-src/shared/install.c	dependency_dir_suffix	4	not-started
-src/shared/install.c	dependency_entry_is_symlink	13	not-started
-src/shared/install.c	dependency_entry_is_used	34	not-started
-src/shared/install.c	dependency_is_enablement	43	not-started
-src/shared/install.c	dependency_name_matches	14	not-started
+src/shared/install.c	cached_symlink_map_add	43	partial	sd_unit_file::install::scan
+src/shared/install.c	chroot_unit_symlinks_equivalent	35	tested	sd_unit_file::install::InstallPaths::symlinks_equivalent	install_differential
+src/shared/install.c	config_parse_alias	24	tested	sd_unit_file::install::Context::load	install_differential
+src/shared/install.c	config_parse_also	39	tested	sd_unit_file::install::Context::load	install_differential
+src/shared/install.c	config_parse_default_instance	35	tested	sd_unit_file::install::Context::load	install_differential
+src/shared/install.c	config_path_from_flags	26	partial	sd_unit_file::install::InstallPaths::config_path
+src/shared/install.c	create_symlink	55	tested	sd_unit_file::install::InstallPaths::create_symlink	install_differential
+src/shared/install.c	dependency_dir_is_named	24	tested	sd_unit_file::install::Context::dependency_dir_is_named	install_differential
+src/shared/install.c	dependency_dir_suffix	4	tested	sd_unit_file::install_rules::dependency_dir_suffix	install_differential
+src/shared/install.c	dependency_entry_is_symlink	13	tested	sd_unit_file::install::InstallPaths::dependency_entry_is_used	install_differential
+src/shared/install.c	dependency_entry_is_used	34	tested	sd_unit_file::install::InstallPaths::dependency_entry_is_used	install_differential
+src/shared/install.c	dependency_is_enablement	43	tested	sd_unit_file::install::Context::dependency_is_enablement	install_differential
+src/shared/install.c	dependency_name_matches	14	tested	sd_unit_file::install::dependency_name_matches	install_differential
 src/shared/install.c	dependency_provided_below	54	not-started
-src/shared/install.c	dependency_symlink_matches	25	not-started
-src/shared/install.c	dependency_symlinks_list	54	not-started
-src/shared/install.c	direct_symlink_matches	20	not-started
-src/shared/install.c	do_unit_file_disable	41	not-started
-src/shared/install.c	do_unit_file_enable	28	not-started
+src/shared/install.c	dependency_symlink_matches	25	tested	sd_unit_file::install::Context::find_symlinks	install_differential
+src/shared/install.c	dependency_symlinks_list	54	partial	sd_unit_file::install::dependency_symlinks_list,sd_unit_file::install::dependency_symlinks_list_following
+src/shared/install.c	direct_symlink_matches	20	tested	sd_unit_file::install_rules::direct_symlink	install_differential
+src/shared/install.c	do_unit_file_disable	41	tested	sd_unit_file::install::disable	install_differential
+src/shared/install.c	do_unit_file_enable	28	tested	sd_unit_file::install::do_enable	install_differential
 src/shared/install.c	execute_preset	43	not-started
-src/shared/install.c	find_symlinks	48	not-started
-src/shared/install.c	find_symlinks_in_scope	74	not-started
-src/shared/install.c	in_search_path	10	not-started
+src/shared/install.c	find_symlinks	48	tested	sd_unit_file::install::Context::find_symlinks	install_differential
+src/shared/install.c	find_symlinks_in_scope	74	partial	sd_unit_file::install::Context::find_symlinks_in_scope,sd_unit_file::install_rules::ScopeFindings::add
+src/shared/install.c	in_search_path	10	tested	sd_unit_file::install::InstallPaths::in_search_path,sd_unit_file::install::link	install_differential
 src/shared/install.c	install_change_done	5	not-started
-src/shared/install.c	install_change_dump_error	71	not-started
-src/shared/install.c	install_change_dump_success	28	not-started
+src/shared/install.c	install_change_dump_error	71	partial	sd_unit_file::install::Change::error_message
+src/shared/install.c	install_change_dump_success	28	tested	sd_unit_file::install::Change::success	install_differential
 src/shared/install.c	install_change_type_from_string	1	not-started
 src/shared/install.c	install_change_type_to_string	1	not-started
-src/shared/install.c	install_changes_add	28	not-started
-src/shared/install.c	install_changes_dump	32	not-started
+src/shared/install.c	install_changes_add	28	tested	sd_unit_file::install::change	install_differential
+src/shared/install.c	install_changes_dump	32	tested	sd_unit_file::install::changes_dump	install_differential
 src/shared/install.c	install_changes_free	1	not-started
-src/shared/install.c	install_context_apply	54	not-started
+src/shared/install.c	install_context_apply	54	tested	sd_unit_file::install::Context::apply	install_differential
 src/shared/install.c	install_context_done	5	not-started
-src/shared/install.c	install_context_mark_for_removal	66	not-started
-src/shared/install.c	install_context_mask_dependencies	33	not-started
-src/shared/install.c	install_context_unmask_dependencies	63	not-started
-src/shared/install.c	install_info_add	54	not-started
-src/shared/install.c	install_info_add_auto	15	not-started
-src/shared/install.c	install_info_apply	30	not-started
+src/shared/install.c	install_context_mark_for_removal	66	partial	sd_unit_file::install::Context::mark_for_removal
+src/shared/install.c	install_context_mask_dependencies	33	tested	sd_unit_file::install::Context::mask_dependencies	install_differential
+src/shared/install.c	install_context_unmask_dependencies	63	tested	sd_unit_file::install::Context::unmask_dependencies	install_differential
+src/shared/install.c	install_info_add	54	tested	sd_unit_file::install::Context::add	install_differential
+src/shared/install.c	install_info_add_auto	15	tested	sd_unit_file::install::Context::discover_and_check	install_differential
+src/shared/install.c	install_info_apply	30	tested	sd_unit_file::install::Context::apply_info	install_differential
 src/shared/install.c	install_info_clear	14	not-started
 src/shared/install.c	install_info_collect_vendor_symlinks	51	not-started
-src/shared/install.c	install_info_discover	20	not-started
-src/shared/install.c	install_info_discover_and_check	15	not-started
-src/shared/install.c	install_info_find	7	not-started
-src/shared/install.c	install_info_follow	18	not-started
+src/shared/install.c	install_info_discover	20	partial	sd_unit_file::install::Context::discover
+src/shared/install.c	install_info_discover_and_check	15	tested	sd_unit_file::install::Context::discover_and_check	install_differential
+src/shared/install.c	install_info_find	7	tested	sd_unit_file::install::Context::find	install_differential
+src/shared/install.c	install_info_follow	18	tested	sd_unit_file::install::Context::follow	install_differential
 src/shared/install.c	install_info_free	4	not-started
 src/shared/install.c	install_info_freep	1	not-started
-src/shared/install.c	install_info_has_also	4	not-started
-src/shared/install.c	install_info_has_rules	7	not-started
-src/shared/install.c	install_info_mask_dependencies	80	not-started
-src/shared/install.c	install_info_may_process	14	not-started
-src/shared/install.c	install_info_symlink_alias	64	not-started
-src/shared/install.c	install_info_symlink_link	23	not-started
-src/shared/install.c	install_info_symlink_wants	83	not-started
-src/shared/install.c	install_info_traverse	66	not-started
+src/shared/install.c	install_info_has_also	4	tested	sd_unit_file::install::InstallInfo::has_also	install_differential
+src/shared/install.c	install_info_has_rules	7	tested	sd_unit_file::install::InstallInfo::has_rules	install_differential
+src/shared/install.c	install_info_mask_dependencies	80	tested	sd_unit_file::install::Context::mask_info_dependencies	install_differential
+src/shared/install.c	install_info_may_process	14	tested	sd_unit_file::install::Context::discover_and_check	install_differential
+src/shared/install.c	install_info_symlink_alias	64	partial	sd_unit_file::install::Context::symlink_alias
+src/shared/install.c	install_info_symlink_link	23	tested	sd_unit_file::install::Context::symlink_link	install_differential
+src/shared/install.c	install_info_symlink_wants	83	partial	sd_unit_file::install::Context::symlink_wants
+src/shared/install.c	install_info_traverse	66	tested	sd_unit_file::install::Context::traverse	install_differential
 src/shared/install.c	install_mode_to_string	1	not-started
-src/shared/install.c	is_symlink_with_known_name	19	not-started
-src/shared/install.c	mark_symlink_for_removal	20	not-started
-src/shared/install.c	normalize_linked_files	40	not-started
-src/shared/install.c	path_is_config	15	not-started
-src/shared/install.c	path_is_control	12	not-started
-src/shared/install.c	path_is_generator	13	not-started
-src/shared/install.c	path_is_mask	9	not-started
-src/shared/install.c	path_is_runtime	23	not-started
-src/shared/install.c	path_is_transient	10	not-started
+src/shared/install.c	is_symlink_with_known_name	19	tested	sd_unit_file::install_rules::known_name	install_differential
+src/shared/install.c	mark_symlink_for_removal	20	tested	sd_unit_file::install::PathSet::mark	install_differential
+src/shared/install.c	normalize_linked_files	40	tested	sd_unit_file::install::reenable	install_differential
+src/shared/install.c	path_is_config	15	tested	sd_unit_file::install::InstallPaths::is_config	install_differential
+src/shared/install.c	path_is_control	12	tested	sd_unit_file::install::InstallPaths::is_control	install_differential
+src/shared/install.c	path_is_generator	13	tested	sd_unit_file::install::InstallPaths::is_generator	install_differential
+src/shared/install.c	path_is_mask	9	tested	sd_unit_file::install::InstallPaths::path_is_mask	install_differential
+src/shared/install.c	path_is_runtime	23	tested	sd_unit_file::install::InstallPaths::is_runtime	install_differential
+src/shared/install.c	path_is_transient	10	tested	sd_unit_file::install::InstallPaths::is_transient	install_differential
 src/shared/install.c	path_is_usr_local	9	not-started
-src/shared/install.c	path_is_vendor	11	not-started
-src/shared/install.c	path_is_vendor_or_generator	9	not-started
-src/shared/install.c	path_shall_revert	12	not-started
+src/shared/install.c	path_is_vendor	11	tested	sd_unit_file::install::InstallPaths::is_vendor	install_differential
+src/shared/install.c	path_is_vendor_or_generator	9	tested	sd_unit_file::install::InstallPaths::is_vendor_or_generator	install_differential
+src/shared/install.c	path_shall_revert	12	tested	sd_unit_file::install::InstallPaths::shall_revert	install_differential
 src/shared/install.c	pattern_match_multiple_instances	37	not-started
 src/shared/install.c	preset_action_past_tense_to_string	1	not-started
 src/shared/install.c	preset_prepare_one	45	not-started
 src/shared/install.c	presets_find_config	27	not-started
 src/shared/install.c	query_presets	34	not-started
 src/shared/install.c	read_presets	78	not-started
-src/shared/install.c	remove_marked_symlinks	36	not-started
-src/shared/install.c	remove_marked_symlinks_fd	130	not-started
-src/shared/install.c	set_contains_symlink	12	not-started
-src/shared/install.c	skip_root	14	not-started
+src/shared/install.c	remove_marked_symlinks	36	partial	sd_unit_file::install::InstallPaths::remove_marked
+src/shared/install.c	remove_marked_symlinks_fd	130	partial	sd_unit_file::install::InstallPaths::remove_marked_in
+src/shared/install.c	set_contains_symlink	12	tested	sd_unit_file::install::PathSet::contains_symlink	install_differential
+src/shared/install.c	skip_root	14	tested	sd_unit_file::install_rules::skip_root	install_differential
 src/shared/install.c	split_pattern_into_name_and_instances	21	not-started
 src/shared/install.c	symlink_cache_build	19	not-started
 src/shared/install.c	symlink_cache_done	7	not-started
-src/shared/install.c	underneath_search_path	5	not-started
-src/shared/install.c	unit_file_add_dependency	55	not-started
-src/shared/install.c	unit_file_disable	20	not-started
-src/shared/install.c	unit_file_enable	20	not-started
-src/shared/install.c	unit_file_exists_full	38	not-started
-src/shared/install.c	unit_file_get_default	20	not-started
+src/shared/install.c	underneath_search_path	5	tested	sd_unit_file::install::link	install_differential
+src/shared/install.c	unit_file_add_dependency	55	partial	sd_unit_file::install::add_dependency
+src/shared/install.c	unit_file_disable	20	partial	sd_unit_file::install::disable
+src/shared/install.c	unit_file_enable	20	partial	sd_unit_file::install::enable
+src/shared/install.c	unit_file_exists_full	38	partial	sd_unit_file::install::Context::symlink_wants
+src/shared/install.c	unit_file_get_default	20	tested	sd_unit_file::install::get_default	install_differential
 src/shared/install.c	unit_file_get_list	70	not-started
-src/shared/install.c	unit_file_get_state	15	not-started
-src/shared/install.c	unit_file_link	68	not-started
+src/shared/install.c	unit_file_get_state	15	partial	sd_unit_file::install::unit_file_state
+src/shared/install.c	unit_file_link	68	tested	sd_unit_file::install::link	install_differential
 src/shared/install.c	unit_file_list_free	6	not-started
 src/shared/install.c	unit_file_list_freep	1	not-started
-src/shared/install.c	unit_file_load	95	partial	sd_unit_file::settings::Loader::install
-src/shared/install.c	unit_file_load_or_readlink	27	not-started
-src/shared/install.c	unit_file_lookup_state	7	not-started
-src/shared/install.c	unit_file_lookup_state_cached	74	not-started
-src/shared/install.c	unit_file_mask	34	not-started
+src/shared/install.c	unit_file_load	95	tested	sd_unit_file::install::Context::load	install_differential
+src/shared/install.c	unit_file_load_or_readlink	27	tested	sd_unit_file::install::Context::load_or_readlink	install_differential
+src/shared/install.c	unit_file_lookup_state	7	partial	sd_unit_file::install::unit_file_state
+src/shared/install.c	unit_file_lookup_state_cached	74	partial	sd_unit_file::install::unit_file_state
+src/shared/install.c	unit_file_mask	34	tested	sd_unit_file::install::mask	install_differential
 src/shared/install.c	unit_file_preset	34	not-started
 src/shared/install.c	unit_file_preset_all	47	not-started
 src/shared/install.c	unit_file_preset_mode_from_string	1	not-started
@@ -10897,18 +10897,18 @@ src/shared/install.c	unit_file_preset_mode_to_string	1	not-started
 src/shared/install.c	unit_file_preset_rule_done	5	not-started
 src/shared/install.c	unit_file_presets_done	8	not-started
 src/shared/install.c	unit_file_query_preset	12	not-started
-src/shared/install.c	unit_file_reenable	27	not-started
-src/shared/install.c	unit_file_revert	115	not-started
-src/shared/install.c	unit_file_search	82	not-started
-src/shared/install.c	unit_file_set_default	30	not-started
+src/shared/install.c	unit_file_reenable	27	partial	sd_unit_file::install::reenable
+src/shared/install.c	unit_file_revert	115	tested	sd_unit_file::install::revert	install_differential
+src/shared/install.c	unit_file_search	82	tested	sd_unit_file::install::Context::search	install_differential
+src/shared/install.c	unit_file_set_default	30	partial	sd_unit_file::install::set_default
 src/shared/install.c	unit_file_state_from_string	1	not-started
-src/shared/install.c	unit_file_state_to_string	1	not-started
-src/shared/install.c	unit_file_unmask	89	not-started
-src/shared/install.c	unit_file_verify_alias	76	not-started
+src/shared/install.c	unit_file_state_to_string	1	tested	sd_unit_file::install_rules::UnitFileState::as_str	install_differential
+src/shared/install.c	unit_file_unmask	89	tested	sd_unit_file::install::unmask	install_differential
+src/shared/install.c	unit_file_verify_alias	76	tested	sd_unit_file::install::Context::verify_alias	install_differential
 src/shared/install.c	vendor_symlinks_done	6	not-started
 src/shared/install.c	vendor_symlinks_find_unit	15	not-started
 src/shared/install.h	INSTALL_CHANGE_TYPE_VALID	3	not-started
-src/shared/install.h	install_changes_have_modification	10	not-started
+src/shared/install.h	install_changes_have_modification	10	tested	sd_unit_file::install::ChangeKind::is_modification	install_differential
 src/shared/install.h	unit_file_exists	3	not-started
 src/shared/io-uring-filter.c	io_uring_bpf_filter_supported	35	not-started
 src/shared/io-uring-filter.c	io_uring_op_from_string	1	not-started
@@ -11376,7 +11376,7 @@ src/shared/mkdir.c	mkdirat_parents_label	3	not-started
 src/shared/mkdir.c	mkdirat_safe_label	3	not-started
 src/shared/mkdir.h	mkdir_label	3	not-started
 src/shared/mkdir.h	mkdir_p_label	3	not-started
-src/shared/mkdir.h	mkdir_parents_label	3	not-started
+src/shared/mkdir.h	mkdir_parents_label	3	partial	sd_unit_file::install::mkdir_parents
 src/shared/mkdir.h	mkdir_parents_safe_label	3	not-started
 src/shared/mkdir.h	mkdir_safe_label	3	not-started
 src/shared/mkfs-util.c	make_filesystem	285	not-started
@@ -12092,11 +12092,11 @@ src/shared/rm-rf.c	fstatat_harder	23	not-started
 src/shared/rm-rf.c	is_physical_fs	3	not-started
 src/shared/rm-rf.c	openat_harder	40	not-started
 src/shared/rm-rf.c	patch_dirfd_mode	27	not-started
-src/shared/rm-rf.c	rm_rf_at	65	not-started
+src/shared/rm-rf.c	rm_rf_at	65	partial	sd_unit_file::rm_rf::remove_tree
 src/shared/rm-rf.c	rm_rf_child	11	not-started
-src/shared/rm-rf.c	rm_rf_children	13	not-started
-src/shared/rm-rf.c	rm_rf_children_impl	93	not-started
-src/shared/rm-rf.c	rm_rf_inner_child	53	not-started
+src/shared/rm-rf.c	rm_rf_children	13	partial	sd_unit_file::rm_rf::remove_children
+src/shared/rm-rf.c	rm_rf_children_impl	93	partial	sd_unit_file::rm_rf::remove_children
+src/shared/rm-rf.c	rm_rf_inner_child	53	partial	sd_unit_file::rm_rf::OpenDir::remove_entry
 src/shared/rm-rf.c	rm_rf_physical_and_free	7	not-started
 src/shared/rm-rf.c	rm_rf_safe	7	not-started
 src/shared/rm-rf.c	rm_rf_subvolume_and_free	7	not-started
@@ -12912,7 +12912,7 @@ src/shared/unit-file.c	unit_file_remove_from_name_map	26	not-started
 src/shared/unit-file.c	unit_file_resolve_symlink	66	tested	sd_unit_file::resolve::symlink_target	resolve_differential
 src/shared/unit-file.c	unit_ids_map_get	30	tested	sd_unit_file::resolve::ids_get	resolve_differential
 src/shared/unit-file.c	unit_symlink_name_compatible	24	tested	sd_unit_file::resolve::symlink_name_compatible	settings_differential
-src/shared/unit-file.c	unit_validate_alias_symlink_or_warn	56	tested	sd_unit_file::resolve::validate_alias	resolve_differential
+src/shared/unit-file.c	unit_validate_alias_symlink_or_warn	56	tested	sd_unit_file::resolve::validate_alias_errno	resolve_differential
 src/shared/unit-file.h	unit_type_may_alias	9	tested	sd_unit_file::resolve::may_alias	resolve_differential
 src/shared/unit-file.h	unit_type_may_template	8	tested	sd_unit_file::resolve::may_template	resolve_differential
 src/shared/unit-result.c	unit_result_done	6	not-started
