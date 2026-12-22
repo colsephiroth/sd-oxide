@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 
-/* Calls the sd-daemon and sd-id128 functions of whichever libsystemd.so.0
+/* Calls the sd-daemon and sd-id128 functions, and the sending ones of
+ * sd-journal, of whichever libsystemd.so.0
  * the dynamic linker finds, as told on stdin, and prints what they return.
  * The differential tests of crates/libsystemd run it twice over the same
  * script, once with v263's library and once with the Rust one in
@@ -9,7 +10,8 @@
  *
  * One command per line, words separated by spaces; a command is the name of
  * the function to call, or one of the helpers below. A string argument is
- * "-" for NULL or "x" followed by its bytes in hex. For each command the
+ * "-" for NULL or "x" followed by its bytes in hex; "+" joins parts, and a
+ * part "r5x6162" is "ab" five times. For each command the
  * program prints "> " and the command, then the results. Results never
  * hold a pid, a port or an inode number: those differ between two runs, so
  * they are printed relative to this process ("self", "parent").
@@ -27,6 +29,30 @@
  *   barrier_peer SLOT               fork a child that receives on SLOT and
  *                                   closes the descriptors it gets
  *   drain SLOT                      print what arrived on a receiver
+ *
+ * The functions of sd-journal send to a fixed path. sendmsg(), connect(),
+ * openat(), write() and writev() are defined here, in front of the C library's, and
+ * lead what goes to /run/systemd/journal* to a directory of the test, so
+ * neither a journald nor any privilege is needed. malloc() is as well, to
+ * count the calls of functions that may run in a signal handler.
+ *
+ *   journal_dir PATH                the directory; opens the socket in it
+ *   journal_away 0|1                1: nobody is there (ENOENT), 0: again
+ *   journal_fail E...               the next sendmsg() to the journal fails
+ *                                   with the first number, and so on; 0 not
+ *   journal_nofile 0|1              1: the functions can open no descriptor
+ *   journal_short N                 the header of the next stream is taken in
+ *                                   parts, the first of N bytes
+ *   journal_nomem 0|1               1: the functions get no memory
+ *   progname STR                    program_invocation_short_name
+ *   journal_sendv [LOCATION] -- STR...     LOCATION: file, line, func
+ *   journal_sendv_many N STR TIMES  N copies of STR, called TIMES times
+ *   journal_sendv_null N            a NULL array
+ *   journal_print PRIO ERRNO [LOCATION] -- FORM ...
+ *   journal_send ERRNO [LOCATION] -- FORM ...
+ *   journal_perror ERRNO [LOCATION] -- STR
+ *   journal_stream IDENTIFIER PRIO PREFIX
+ *   journal_stream_ns NAMESPACE IDENTIFIER PRIO PREFIX
  */
 
 #define _GNU_SOURCE
@@ -34,25 +60,35 @@
 #include <fcntl.h>
 #include <mqueue.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/uio.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <wchar.h>
 
 #include "sd-daemon.h"
 #include "sd-id128.h"
+#define SD_JOURNAL_SUPPRESS_LOCATION
+#include "sd-journal.h"
 
-#define MAX_WORDS 16
+#define MAX_WORDS 64
 #define MAX_SLOT 256
+
+/* Whether this is the command, `c`. */
+#define IS(name) (strcmp(c, name) == 0)
 
 static char *words[MAX_WORDS];
 static int n_words;
@@ -74,27 +110,46 @@ static long num(int i) {
         return strtol(word(i), NULL, 0);
 }
 
-/* "-" is NULL, "x6162" is "ab". The result is NUL-terminated beyond *len. */
+static int nibble(char c) {
+        if (c >= '0' && c <= '9')
+                return c - '0';
+        if (c >= 'a' && c <= 'f')
+                return c - 'a' + 10;
+        fprintf(stderr, "libsystemd-driver: bad string argument\n");
+        exit(2);
+}
+
+/* "-" is NULL, "x6162" is "ab", "x61+r3x62" is "abbb". The result is
+ * NUL-terminated beyond *len. */
 static char *str(int i, size_t *len) {
         const char *a = word(i);
-        size_t n;
-        char *r;
+        size_t n = 0;
+        char *r = NULL;
 
         if (len)
                 *len = 0;
         if (strcmp(a, "-") == 0)
                 return NULL;
-        if (a[0] != 'x' || strlen(a + 1) % 2 != 0) {
-                fprintf(stderr, "libsystemd-driver: bad string argument %s\n", a);
-                exit(2);
+        for (;;) {
+                size_t times = 1, k;
+
+                if (*a == 'r')
+                        times = strtoul(a + 1, (char**) &a, 10);
+                if (*a != 'x')
+                        nibble('?');
+                k = strcspn(++a, "+");
+                r = realloc(r, n + times * (k / 2) + 2);
+                if (!r)
+                        die("realloc");
+                for (; times > 0; times--)
+                        for (size_t j = 0; j + 1 < k; j += 2)
+                                r[n++] = (char) (nibble(a[j]) << 4 | nibble(a[j + 1]));
+                a += k;
+                if (*a != '+')
+                        break;
+                a++;
         }
-        n = strlen(a + 1) / 2;
-        r = calloc(n + 2, 1);
-        for (size_t k = 0; k < n; k++) {
-                unsigned v;
-                sscanf(a + 1 + 2 * k, "%2x", &v);
-                r[k] = (char) v;
-        }
+        r[n] = r[n + 1] = 0;
         if (len)
                 *len = n;
         return r;
@@ -491,13 +546,517 @@ static uint16_t port_of(int fd) {
         return ntohs(u.sa.sa_family == AF_INET6 ? u.in6.sin6_port : u.in.sin_port);
 }
 
+/* The sending functions of sd-journal. */
+
+#define JOURNAL "/run/systemd/journal"
+
+static char *journal_dir;
+static int journal_socket = -1;
+static bool journal_away;
+static int journal_fail[4];
+static size_t journal_short;
+static bool journal_nofile;
+static bool journal_nomem;
+static bool counting;
+static unsigned allocations;
+
+/* The C library's own, under the names it exports them for this. */
+void *__libc_malloc(size_t n);
+void *__libc_calloc(size_t n, size_t m);
+void *__libc_realloc(void *p, size_t n);
+
+/* Between before() and stop(): counts, and may say that there is none. */
+static bool no_memory(void) {
+        if (!counting)
+                return false;
+        allocations++;
+        if (journal_nomem)
+                errno = ENOMEM;
+        return journal_nomem;
+}
+
+void *malloc(size_t n) {
+        return no_memory() ? NULL : __libc_malloc(n);
+}
+
+void *calloc(size_t n, size_t m) {
+        return no_memory() ? NULL : __libc_calloc(n, m);
+}
+
+void *realloc(void *p, size_t n) {
+        return no_memory() ? NULL : __libc_realloc(p, n);
+}
+
+void *reallocarray(void *p, size_t n, size_t m) {
+        size_t size;
+
+        if (__builtin_mul_overflow(n, m, &size)) {
+                errno = ENOMEM;
+                return NULL;
+        }
+        return realloc(p, size);
+}
+
+/* The path in the test's directory for one of the journal's. */
+static bool redirect(const char *path, char *ret, size_t size) {
+        if (!journal_dir || strncmp(path, JOURNAL, strlen(JOURNAL)) != 0)
+                return false;
+        if ((size_t) snprintf(ret, size, "%s/%s%s", journal_dir, journal_away ? "away" : "j", path + strlen(JOURNAL)) >= size) {
+                static const char m[] = "libsystemd-driver: path too long\n";
+                (void) !write(2, m, sizeof m - 1);
+                _exit(2);
+        }
+        return true;
+}
+
+/* Whether the address is one of the journal's, and if so the path in the
+ * test's directory. It has to be as long as its path with the NUL, as
+ * upstream's is. */
+static bool redirect_address(const struct sockaddr *sa, socklen_t len, char *ret, size_t size) {
+        const struct sockaddr_un *un = (const struct sockaddr_un*) sa;
+        const size_t start = offsetof(struct sockaddr_un, sun_path);
+
+        return sa && len > start && len <= sizeof *un && sa->sa_family == AF_UNIX && un->sun_path[0] == '/' &&
+                strnlen(un->sun_path, len - start) + 1 + start == len &&
+                redirect(un->sun_path, ret, size);
+}
+
+ssize_t sendmsg(int fd, const struct msghdr *m, int flags) {
+        struct sockaddr_un un = { .sun_family = AF_UNIX };
+        struct msghdr copy = *m;
+
+        if (redirect_address(m->msg_name, m->msg_namelen, un.sun_path, sizeof un.sun_path)) {
+                int e = journal_fail[0];
+
+                memmove(journal_fail, journal_fail + 1, sizeof journal_fail - sizeof journal_fail[0]);
+                journal_fail[3] = 0;
+                if (e != 0) {
+                        errno = e;
+                        return -1;
+                }
+                copy.msg_name = &un;
+                copy.msg_namelen = sizeof un;
+        }
+        return syscall(SYS_sendmsg, fd, &copy, flags);
+}
+
+int connect(int fd, const struct sockaddr *sa, socklen_t len) {
+        struct sockaddr_un un = { .sun_family = AF_UNIX };
+        char path[4096];
+        int inode, r;
+
+        if (!redirect_address(sa, len, path, sizeof path))
+                return syscall(SYS_connect, fd, sa, len);
+
+        /* The test's path may be too long for an address where the
+         * journal's is not. */
+        inode = syscall(SYS_openat, AT_FDCWD, path, O_PATH|O_CLOEXEC, 0);
+        if (inode < 0)
+                return -1;
+        snprintf(un.sun_path, sizeof un.sun_path, "/proc/self/fd/%d", inode);
+        r = syscall(SYS_connect, fd, &un, sizeof un);
+        close(inode);
+        return r;
+}
+
+static int open_at(int dir, const char *path, int flags, mode_t mode) {
+        char other[4096];
+
+        return syscall(SYS_openat, dir, redirect(path, other, sizeof other) ? other : path, flags, mode);
+}
+
+/* Every name the libraries may call it by. */
+#define OPEN_MODE(flags)                                                \
+        ({                                                              \
+                mode_t _m = 0;                                          \
+                if ((flags) & (O_CREAT|O_TMPFILE)) {                    \
+                        va_list _ap;                                    \
+                        va_start(_ap, flags);                           \
+                        _m = va_arg(_ap, mode_t);                       \
+                        va_end(_ap);                                    \
+                }                                                       \
+                _m;                                                     \
+        })
+int openat(int dir, const char *path, int flags, ...) { return open_at(dir, path, flags, OPEN_MODE(flags)); }
+int openat64(int dir, const char *path, int flags, ...) { return open_at(dir, path, flags, OPEN_MODE(flags)); }
+int open(const char *path, int flags, ...) { return open_at(AT_FDCWD, path, flags, OPEN_MODE(flags)); }
+int open64(const char *path, int flags, ...) { return open_at(AT_FDCWD, path, flags, OPEN_MODE(flags)); }
+
+/* Set for the header of a stream only. Upstream writes it with write(). */
+static size_t short_write;
+
+ssize_t write(int fd, const void *p, size_t n) {
+        if (short_write > 0 && short_write < n)
+                n = short_write;
+        short_write = 0;
+        return syscall(SYS_write, fd, p, n);
+}
+
+ssize_t writev(int fd, const struct iovec *iov, int n) {
+        if (short_write > 0) {
+                char bytes[64];
+                size_t k = 0;
+
+                /* As many bytes, from as many entries as it takes. */
+                for (int i = 0; i < n; i++)
+                        for (size_t j = 0; j < iov[i].iov_len && k < sizeof bytes; j++)
+                                bytes[k++] = ((const char*) iov[i].iov_base)[j];
+                return write(fd, bytes, k);
+        }
+        return syscall(SYS_writev, fd, iov, n);
+}
+
+/* Bytes in hex, or for many their number, a hash (FNV-1a) and both ends. */
+static void content(const unsigned char *p, size_t n) {
+        uint64_t h = 0xcbf29ce484222325;
+
+        if (n <= 2048) {
+                hex(p, n);
+                return;
+        }
+        for (size_t k = 0; k < n; k++)
+                h = (h ^ p[k]) * 0x100000001b3;
+        printf("n=%zu h=%016llx ", n, (unsigned long long) h);
+        hex(p, 64);
+        printf("..");
+        hex(p + n - 64, 64);
+}
+
+/* What arrived at the socket: every datagram, and of every descriptor with
+ * it the seals and the content. */
+static void journal_drain(void) {
+        static unsigned char data[16 * 1024 * 1024 + 4096];
+
+        for (;;) {
+                union {
+                        struct cmsghdr h;
+                        char buf[CMSG_SPACE(sizeof(int) * 8)];
+                } control;
+                struct iovec iov = { data, sizeof data };
+                struct msghdr mh = { .msg_iov = &iov, .msg_iovlen = 1, .msg_control = &control, .msg_controllen = sizeof control };
+                ssize_t n = recvmsg(journal_socket, &mh, MSG_DONTWAIT|MSG_CMSG_CLOEXEC);
+
+                if (n < 0) {
+                        if (errno != EAGAIN)
+                                die("recvmsg");
+                        return;
+                }
+                printf("  message flags=%x ", mh.msg_flags & ~MSG_CMSG_CLOEXEC);
+                content(data, n);
+                for (struct cmsghdr *c = CMSG_FIRSTHDR(&mh); c; c = CMSG_NXTHDR(&mh, c)) {
+                        size_t count = (c->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+                        int fds[8];
+
+                        printf(" cmsg %d/%d", c->cmsg_level, c->cmsg_type);
+                        if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS)
+                                continue;
+                        memcpy(fds, CMSG_DATA(c), count * sizeof(int));
+                        for (size_t i = 0; i < count; i++) {
+                                struct stat st;
+                                void *p = NULL;
+                                char link[64], name[64] = "";
+
+                                if (fstat(fds[i], &st) < 0)
+                                        die("fstat");
+                                snprintf(link, sizeof link, "/proc/self/fd/%d", fds[i]);
+                                (void) !readlink(link, name, sizeof name - 1);
+                                printf(" fd %s mode=%o seals=%x at=%lld ", name, st.st_mode, fcntl(fds[i], F_GET_SEALS), (long long) lseek(fds[i], 0, SEEK_CUR));
+                                if (st.st_size > 0) {
+                                        p = mmap(NULL, st.st_size, PROT_READ, MAP_PRIVATE, fds[i], 0);
+                                        if (p == MAP_FAILED)
+                                                die("mmap");
+                                }
+                                content(p, st.st_size);
+                                if (p)
+                                        munmap(p, st.st_size);
+                                close(fds[i]);
+                        }
+                }
+                printf("\n");
+        }
+}
+
+/* The three words of a location before "--", if they are there. */
+static bool location(int *i, char *loc[3]) {
+        bool has = strcmp(word(*i), "--") != 0;
+
+        for (int k = 0; k < 3; k++)
+                loc[k] = has ? str((*i)++, NULL) : NULL;
+        if (strcmp(word((*i)++), "--") != 0) {
+                fprintf(stderr, "libsystemd-driver: %s: -- expected\n", words[0]);
+                exit(2);
+        }
+        return has;
+}
+
+/* A sending function is called between before() and after(), which prints
+ * the result, errno, how often it allocated, where that is asked for, and
+ * what arrived. */
+static struct rlimit nofile;
+
+static void before(int e) {
+        if (getrlimit(RLIMIT_NOFILE, &nofile) < 0 ||
+            (journal_nofile && setrlimit(RLIMIT_NOFILE, &(struct rlimit) { 0, nofile.rlim_max }) < 0))
+                die("RLIMIT_NOFILE");
+        allocations = 0;
+        counting = true;
+        errno = e;
+}
+
+/* The end of the call; returns errno. */
+static int stop(void) {
+        int e = errno;
+
+        counting = false;
+        short_write = 0;
+        if (setrlimit(RLIMIT_NOFILE, &nofile) < 0)
+                die("RLIMIT_NOFILE");
+        return e;
+}
+
+static void after(int r, bool count) {
+        int e = stop();
+
+        printf("  r=%d errno=%d", r, e);
+        if (count)
+                printf(" allocations=%u", allocations);
+        printf("\n");
+        journal_drain();
+}
+
+/* The arguments of the formats: enough kinds for each case of
+ * VA_FORMAT_ADVANCE(). */
+#define FORMS(call)                                                                                     \
+        switch (form) {                                                                                 \
+        case 0: call("%s", s); break;                                                                   \
+        case 1: call("MESSAGE=plain"); break;                                                           \
+        case 2: call("MESSAGE=%m"); break;                                                              \
+        case 3: call("A=%d%s", d, s); break;                                                            \
+        case 4: call("A=%ld %lld %zu %jd %td", (long) d, (long long) d << 20, (size_t) d, (intmax_t) d, (ptrdiff_t) d); break; \
+        case 5: call("A=%hhd %hd %c%c", d, d, 'x', 'y'); break;                                         \
+        case 6: call("A=%f %g %.3Lf %a", d / 3.0, d * 1e10, (long double) d / 7, 0.5); break;           \
+        case 7: call("A=%*d|%-*.*s|", d % 40, d, 12, 3, s); break;                                      \
+        case 8: call("A=%p %%", (void*) (intptr_t) (d | 1)); break;                                     \
+        case 9: call("A=%lc%ls", (wint_t) 'w', L"ide"); break;                                          \
+        case 10: call("A=before %ls after", L"\u4e00"); break;                                          \
+        case 11: call("A=%2$s %1$d", d, s); break;                                                      \
+        case 12: call("%s\n \t\r\n", s); break;                                                         \
+        case 13: call("A=%x %o %u %#lx %llu", d, d, d, (long) d, (unsigned long long) d); break;        \
+        default: call("%s%s%s%s", s, s, s, s); break;                                                   \
+        }
+
+static void journal(void) {
+        const char *c = words[0];
+        char *loc[3];
+        int r = 0, i;
+
+        if (IS("journal_dir")) {
+                struct sockaddr_un un = { .sun_family = AF_UNIX };
+                char *path;
+
+                journal_dir = str(1, NULL);
+                if (asprintf(&path, "%s/j", journal_dir) < 0)
+                        die("asprintf");
+                if (mkdir(path, 0755) < 0 && errno != EEXIST)
+                        die(path);
+                if ((size_t) snprintf(un.sun_path, sizeof un.sun_path, "%s/socket", path) >= sizeof un.sun_path) {
+                        errno = ENAMETOOLONG;
+                        die(path);
+                }
+                unlink(un.sun_path);
+                journal_socket = socket(AF_UNIX, SOCK_DGRAM|SOCK_CLOEXEC, 0);
+                if (journal_socket < 0 || bind(journal_socket, (struct sockaddr*) &un, sizeof un) < 0)
+                        die(un.sun_path);
+                free(path);
+        } else if (IS("journal_away"))
+                journal_away = num(1);
+        else if (IS("journal_fail"))
+                for (i = 0; i < 4; i++)
+                        journal_fail[i] = i + 1 < n_words ? num(i + 1) : 0;
+        else if (IS("journal_nofile"))
+                journal_nofile = num(1);
+        else if (IS("journal_short"))
+                journal_short = num(1);
+        else if (IS("journal_nomem"))
+                journal_nomem = num(1);
+        else if (IS("progname"))
+                program_invocation_short_name = str(1, NULL);
+        else if (IS("journal_sendv")) {
+                struct iovec iov[MAX_WORDS];
+                bool has;
+                int n = 0;
+
+                i = 1;
+                has = location(&i, loc);
+                for (; i < n_words; i++, n++)
+                        iov[n].iov_base = str(i, &iov[n].iov_len);
+                before(77);
+                if (has)
+                        r = sd_journal_sendv_with_location(loc[0], loc[1], loc[2], iov, n);
+                else
+                        r = sd_journal_sendv(iov, n);
+                after(r, true);
+                while (n > 0)
+                        free(iov[--n].iov_base);
+        } else if (IS("journal_sendv_many")) {
+                int n = num(1);
+                struct iovec *iov = calloc(n + 1, sizeof *iov);
+                size_t len;
+                char *s = str(2, &len);
+
+                for (i = 0; i < n; i++)
+                        iov[i] = (struct iovec) { s, len };
+                for (i = 0; i < num(3); i++) {
+                        before(77);
+                        r = sd_journal_sendv(iov, n);
+                        after(r, true);
+                        before(77);
+                        r = sd_journal_sendv_with_location("CODE_FILE=f", "CODE_LINE=1", "f", iov, n);
+                        after(r, true);
+                }
+                free(s);
+                free(iov);
+        } else if (IS("journal_sendv_null")) {
+                before(77);
+                r = sd_journal_sendv(NULL, num(1));
+                after(r, true);
+                before(77);
+                r = sd_journal_sendv_with_location("CODE_FILE=f", "CODE_LINE=1", "f", NULL, num(1));
+                after(r, true);
+        } else if (IS("journal_print")) {
+                int prio = num(1), e = num(2);
+                bool has;
+
+                i = 3;
+                has = location(&i, loc);
+                if (strcmp(word(i), "-") == 0) {
+                        before(e);
+                        r = has ? sd_journal_print_with_location(prio, loc[0], loc[1], loc[2], NULL) : sd_journal_print(prio, NULL);
+                } else {
+                        int form = num(i), d = num(i + 1);
+                        char *s = str(i + 2, NULL);
+
+                        before(e);
+                        if (has) {
+#define CALL(...) r = sd_journal_print_with_location(prio, loc[0], loc[1], loc[2], __VA_ARGS__)
+                                FORMS(CALL)
+#undef CALL
+                        } else {
+#define CALL(...) r = sd_journal_print(prio, __VA_ARGS__)
+                                FORMS(CALL)
+#undef CALL
+                        }
+                        free(s);
+                }
+                after(r, true);
+        } else if (IS("journal_send")) {
+                int e = num(1);
+                bool has;
+
+                i = 2;
+                has = location(&i, loc);
+                if (strcmp(word(i), "-") == 0) {
+                        const char *none = NULL;
+
+                        before(e);
+                        r = has ? sd_journal_send_with_location(loc[0], loc[1], loc[2], none, NULL) : sd_journal_send(none, NULL);
+                } else {
+                        /* The form is in the middle: what comes after it is
+                         * only found if its arguments are stepped over. */
+                        int form = num(i), d = num(i + 1);
+                        char *s = str(i + 2, NULL);
+
+                        before(e);
+                        if (has) {
+#define CALL(...) r = sd_journal_send_with_location(loc[0], loc[1], loc[2], "FIRST=%d", 1, __VA_ARGS__, "N=%s%d", "last", 2, "E=%m", NULL)
+                                FORMS(CALL)
+#undef CALL
+                        } else {
+#define CALL(...) r = sd_journal_send(__VA_ARGS__, "N=%s%d", "last", 2, "E=%m", NULL)
+                                FORMS(CALL)
+#undef CALL
+                        }
+                        free(s);
+                }
+                after(r, false);
+        } else if (IS("journal_perror")) {
+                int e = num(1);
+                bool has;
+                char *s;
+
+                i = 2;
+                has = location(&i, loc);
+                s = str(i, NULL);
+                before(e);
+                r = has ? sd_journal_perror_with_location(loc[0], loc[1], loc[2], s) : sd_journal_perror(s);
+                after(r, true);
+                free(s);
+        } else if (IS("journal_stream") || IS("journal_stream_ns")) {
+                bool ns = IS("journal_stream_ns");
+                char *name = ns ? str(1, NULL) : NULL, *id = str(1 + ns, NULL), *path;
+                int prio = num(2 + ns), prefix = num(3 + ns), dir, listener;
+                struct sockaddr_un un = { .sun_family = AF_UNIX };
+
+                /* Somebody listens where the function has to go. */
+                if (asprintf(&path, "%s/j%s%s", journal_dir, name ? "." : "", name && !strchr(name, '/') ? name : "") < 0)
+                        die("asprintf");
+                if (mkdir(path, 0755) < 0 && errno != EEXIST && errno != ENAMETOOLONG)
+                        die(path);
+                dir = open(path, O_PATH|O_DIRECTORY|O_CLOEXEC);
+                snprintf(un.sun_path, sizeof un.sun_path, "/proc/self/fd/%d/stdout", dir);
+                unlink(un.sun_path);
+                listener = socket(AF_UNIX, SOCK_STREAM|SOCK_CLOEXEC, 0);
+                if (listener < 0 || (dir >= 0 && (bind(listener, (struct sockaddr*) &un, sizeof un) < 0 || listen(listener, 4) < 0)))
+                        die(path);
+
+                short_write = journal_short;
+                journal_short = 0;
+                before(77);
+                if (ns)
+                        r = sd_journal_stream_fd_with_namespace(name, id, prio, prefix);
+                else
+                        r = sd_journal_stream_fd(id, prio, prefix);
+                stop();
+                printf("  r=%d allocations=%u", r < 0 ? r : 0, allocations);
+                if (r >= 0) {
+                        static char data[64 * 1024];
+                        int peer = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
+                        ssize_t n = 0, k;
+                        char b;
+
+                        if (peer < 0)
+                                die("accept4");
+                        printf(" fdflags=%d flags=%x reads=%zd", fcntl(r, F_GETFD), fcntl(r, F_GETFL), recv(r, &b, 1, MSG_DONTWAIT));
+                        close(r);
+                        while ((k = read(peer, data + n, sizeof data - n)) > 0)
+                                n += k;
+                        printf(" header ");
+                        content((unsigned char*) data, n);
+                        close(peer);
+                }
+                printf("\n");
+                close(listener);
+                unlink(un.sun_path);
+                if (dir >= 0)
+                        close(dir);
+                free(path);
+                free(name);
+                free(id);
+        } else {
+                fprintf(stderr, "libsystemd-driver: unknown command %s\n", c);
+                exit(2);
+        }
+        if (IS("journal_sendv") || IS("journal_print") || IS("journal_send") || IS("journal_perror"))
+                for (i = 0; i < 3; i++)
+                        free(loc[i]);
+}
+
 static void run(void) {
         const char *c = words[0];
         size_t n;
         char *s;
         int r;
 
-#define IS(name) (strcmp(c, name) == 0)
         if (IS("setenv")) {
                 s = str(2, NULL);
                 if (setenv(word(1), s ?: "", 1) < 0)
@@ -722,7 +1281,9 @@ static void run(void) {
                 printf("  r=%d", r);
                 env_state(notify_env);
                 printf("\n");
-        } else {
+        } else if (strncmp(c, "journal_", 8) == 0 || IS("progname"))
+                journal();
+        else {
                 fprintf(stderr, "libsystemd-driver: unknown command %s\n", c);
                 exit(2);
         }

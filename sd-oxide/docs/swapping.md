@@ -56,6 +56,14 @@ set):
   six of `sd_login_monitor`, and the static helpers. So
   `loginctl`, `systemd-logind`'s clients and everything else in the
   tree that asks about sessions through the library calls the Rust;
+- `src/libsystemd/sd-journal/journal-send.c`: all 12 exported functions,
+  and the internal `journal_fd_nonblock()` and `close_journal_fd()`, which
+  belong to the same socket: `systemd-coredump` makes it non-blocking
+  before it logs a crash of journald. The six that take a `printf()`
+  format are in `variadic.c`. Upstream closes the socket under valgrind at
+  the end of a test; here valgrind reports it as open. systemd's own
+  programs log through `log_internal()`, which has a socket of its own and
+  stays C;
 - `src/libsystemd/sd-path/sd-path.c`: both exported functions,
   `sd_path_lookup()` and `sd_path_lookup_strv()`, and the static helpers.
   So `systemd-path`, and `lookup_paths_init()` in PID 1 and everything
@@ -129,6 +137,9 @@ file of upstream's does (`.github/` has four new ones, and one more line in
   their functions;
 - `src/libsystemd/sd-bus/bus-internal.c`: two pairs, around
   `object_path_is_valid()` and around the three name validators.
+- `src/libsystemd/sd-journal/journal-send.c`: one pair, around everything
+  after the macros: the socket, the twelve public functions and their
+  helpers.
 
 What the swapped build was tested with, and how to repeat it: build two
 trees, `-Dsd-oxide=true` and without, both with `-Dtests=true`, run

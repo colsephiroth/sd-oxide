@@ -390,7 +390,7 @@ fn vsock_bind_privileged_port(fd: &OwnedFd) -> Result<(), i32> {
 
 /// `fd_inc_sndbuf()`.
 // port: src/basic/socket-util.c fd_set_sndbuf partial
-fn fd_inc_sndbuf(fd: &Fd, n: c_int) -> Result<(), i32> {
+pub(crate) fn fd_inc_sndbuf(fd: &Fd, n: c_int) -> Result<(), i32> {
     let enough = |fd: &Fd| matches!(sys::getsockopt_int(fd, sys::SOL_SOCKET, sys::SO_SNDBUF), Ok(v) if i64::from(v) >= i64::from(n) * 2);
     if enough(fd) {
         return Ok(());

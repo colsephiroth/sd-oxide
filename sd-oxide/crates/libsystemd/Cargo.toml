@@ -1,6 +1,6 @@
 [package]
 name = "libsystemd"
-description = "sd-daemon, sd-id128, sd-login, sd-path and the start of sd-bus of libsystemd.so.0, with systemd's own symbols, signatures and symbol versions"
+description = "sd-daemon, sd-id128, sd-login, sd-path, the sending functions of sd-journal and the start of sd-bus of libsystemd.so.0, with systemd's own symbols, signatures and symbol versions"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

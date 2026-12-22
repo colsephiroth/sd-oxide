@@ -9,7 +9,8 @@
 
 use sd_libsystemd::cabi::{
     array_out, cbuf_copy, cstr_null, cstr_out, names_out, ptr_put_null, ret_out, strv_put_null, AddrLen, Arg, ArrSlot,
-    FdsPtr, Handle, Id128, NamesSlot, OptStr, Out, OutBuf, OwnedHandle, PathPtr, SockAddrPtr, StrSlot, UnixPath,
+    FdsPtr, Handle, Id128, IoVecC, IoVecCount, IoVecsPtr, NamesSlot, OptStr, Out, OutBuf, OwnedHandle, PathPtr, SockAddrPtr,
+    StrSlot, UnixPath,
 };
 use sd_libsystemd::sd_login::{
     fd_to_monitor, monitor_to_fd, sd_login_monitor_flush, sd_login_monitor_get_events, sd_login_monitor_get_fd,
@@ -139,6 +140,24 @@ fn names_go_out_all_or_none() {
     let mut slot = NamesSlot::new();
     let mut out = slot.arg().take().unwrap();
     assert_eq!(names_out(&vec![b"x".to_vec()], &mut out), Ok(()));
+}
+
+#[test]
+fn iovec_arguments() {
+    let list = [IoVecC::of(b"MESSAGE=hello"), IoVecC::null(), IoVecC::of(b""), IoVecC::of(b"x"), IoVecC::of(b"A=")];
+    let (p, n) = IoVecsPtr::from_slice(&list);
+    let v = p.with(n).unwrap();
+    assert_eq!(v.len(), 5);
+    // An entry too short to be a field reads as an empty one.
+    let got: Vec<&[u8]> = (0..6).map(|i| v.get(i)).collect();
+    assert_eq!(got, [&b"MESSAGE=hello"[..], b"", b"", b"", b"A=", b""]);
+    // No list: NULL, or a count that is not positive.
+    let (_, n) = IoVecsPtr::from_slice(&list);
+    assert!(IoVecsPtr::null().with(n).is_none());
+    for count in [0, -1] {
+        let (p, _) = IoVecsPtr::from_slice(&list);
+        assert!(p.with(IoVecCount::none(count)).is_none());
+    }
 }
 
 #[test]

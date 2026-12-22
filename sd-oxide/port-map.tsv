@@ -620,7 +620,7 @@ src/basic/fd-util.c	fd_in_set	11	not-started
 src/basic/fd-util.c	fd_is_opath	8	not-started
 src/basic/fd-util.c	fd_is_writable	10	not-started
 src/basic/fd-util.c	fd_move_above_stdio	18	not-started
-src/basic/fd-util.c	fd_nonblock	13	not-started
+src/basic/fd-util.c	fd_nonblock	13	ported	libsystemd::sys::fd_nonblock
 src/basic/fd-util.c	fd_reopen	46	not-started
 src/basic/fd-util.c	fd_reopen_condition	22	not-started
 src/basic/fd-util.c	fd_reopen_propagate_append_and_position	22	not-started
@@ -1351,13 +1351,13 @@ src/basic/macro.h	size_add	3	not-started
 src/basic/macro.h	u64_multiply_safe	5	not-started
 src/basic/math-util.c	xexp10i	14	tested	sd_verified::json::xexp10i	json_differential
 src/basic/memfd-util.c	memfd_add_seals	4	not-started
-src/basic/memfd-util.c	memfd_create_wrapper	13	not-started
+src/basic/memfd-util.c	memfd_create_wrapper	13	partial	libsystemd::sys::memfd_sealable
 src/basic/memfd-util.c	memfd_get_sealed	8	not-started
 src/basic/memfd-util.c	memfd_get_seals	10	not-started
 src/basic/memfd-util.c	memfd_get_size	9	not-started
 src/basic/memfd-util.c	memfd_new_and_seal	19	not-started
 src/basic/memfd-util.c	memfd_new_full	21	not-started
-src/basic/memfd-util.c	memfd_set_sealed	3	not-started
+src/basic/memfd-util.c	memfd_set_sealed	3	ported	libsystemd::sys::memfd_set_sealed
 src/basic/memfd-util.c	memfd_set_sealed_gracefully	12	not-started
 src/basic/memfd-util.c	memfd_set_size	4	not-started
 src/basic/memfd-util.h	memfd_new	3	not-started
@@ -1975,7 +1975,7 @@ src/basic/socket-util.c	cmsg_close_all	15	not-started
 src/basic/socket-util.c	cmsg_find	10	not-started
 src/basic/socket-util.c	cmsg_find_and_copy_data	10	not-started
 src/basic/socket-util.c	connect_unix_inode	5	not-started
-src/basic/socket-util.c	connect_unix_path	18	not-started
+src/basic/socket-util.c	connect_unix_path	18	partial	libsystemd::sd_journal_send::connect_unix_path
 src/basic/socket-util.c	connect_unix_path_simple	13	not-started
 src/basic/socket-util.c	fd_set_rcvbuf	18	not-started
 src/basic/socket-util.c	fd_set_sndbuf	18	partial	libsystemd::sd_daemon::fd_inc_sndbuf
@@ -2001,7 +2001,7 @@ src/basic/socket-util.c	receive_one_fd	9	not-started
 src/basic/socket-util.c	receive_one_fd_iov	31	not-started
 src/basic/socket-util.c	recvmsg_safe_full	33	not-started
 src/basic/socket-util.c	send_one_fd_iov_sa	32	not-started
-src/basic/socket-util.c	send_one_fd_sa	8	not-started
+src/basic/socket-util.c	send_one_fd_sa	8	tested	libsystemd::sys::send_one_fd	journal_send_differential
 src/basic/socket-util.c	sockaddr_equal	16	not-started
 src/basic/socket-util.c	sockaddr_in_addr	13	not-started
 src/basic/socket-util.c	sockaddr_len	19	not-started
