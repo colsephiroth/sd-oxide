@@ -42,8 +42,8 @@ gh api repos/colsephiroth/systemd/issues/84/labels -f 'labels[]=status:In progre
 ```
 
 The workflow `sd-oxide board` then sets the field: within a minute, or later
-while gate runs keep GitHub's runners busy. If it cannot, for example because the issue has two `status:` labels, its run
-fails and says why.
+while gate runs keep GitHub's runners busy. If it cannot, for example because
+the issue has two `status:` labels, its run fails and says why.
 
 - An issue without a label of a kind keeps what the project has, and
   removing a label changes nothing there. So most issues have no such
