@@ -154,7 +154,9 @@ fn path_join(a: &[u8], b: &[u8]) -> Vec<u8> {
 
 /// `getuid()` and `getgid()`: the real IDs in `/proc/self/status`.
 fn real_ids() -> (u32, u32) {
-    let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
+    // The name of the process is in there, and need not be UTF-8.
+    let status = fs::read("/proc/self/status").unwrap_or_default();
+    let status = String::from_utf8_lossy(&status);
     let id = |key: &str| {
         status
             .lines()
@@ -177,13 +179,13 @@ fn database_entry(file: &str, id: u32) -> Option<Vec<Vec<u8>>> {
 
 /// `synthesize_nobody()`
 // port: src/basic/user-util.c synthesize_nobody
-fn synthesize_nobody() -> bool {
+pub(crate) fn synthesize_nobody() -> bool {
     !Path::new("/etc/systemd/dont-synthesize-nobody").exists()
 }
 
 /// `uid_to_name()` and `gid_to_name()`: the name, or the number when there
 /// is no entry.
-fn id_to_name(file: &str, id: u32) -> Vec<u8> {
+pub(crate) fn id_to_name(file: &str, id: u32) -> Vec<u8> {
     if id == 0 {
         return b"root".to_vec();
     }
@@ -287,7 +289,7 @@ fn tmp_dir(getenv: Getenv, def: &[u8]) -> Fact {
 /// `sd_id128_from_string()`: 32 hex digits, or the same with the dashes of
 /// a UUID.
 // port: src/libsystemd/sd-id128/sd-id128.c sd_id128_from_string tested=specifier_differential
-fn id128_from_string(s: &[u8]) -> Option<[u8; 16]> {
+pub(crate) fn id128_from_string(s: &[u8]) -> Option<[u8; 16]> {
     let (mut s, mut is_guid) = (s, false);
     if s.len() >= 9 && s.get(..9).is_some_and(|p| p.eq_ignore_ascii_case(b"urn:uuid:")) {
         s = s.get(9..)?;
@@ -321,7 +323,7 @@ fn id128_from_string(s: &[u8]) -> Option<[u8; 16]> {
 /// digits. `uuid` chooses between `ID128_FORMAT_UUID` and
 /// `ID128_FORMAT_PLAIN`.
 // port: src/libsystemd/sd-id128/id128-util.c id128_read_fd partial
-fn id128_read(contents: &[u8], uuid: bool) -> Fact {
+pub(crate) fn id128_read(contents: &[u8], uuid: bool) -> Fact {
     // we expect a short read of either 32/33 or 36/37 chars
     let buffer = contents.get(..38).unwrap_or(contents);
     let body = match buffer.len() {
@@ -382,7 +384,7 @@ fn boot_id() -> Fact {
 /// `open_os_release()` and reading the file: `$SYSTEMD_OS_RELEASE`, else
 /// `/etc/os-release`, else `/usr/lib/os-release`. A file with a NUL byte is
 /// refused, as `read_full_file()` does when the caller wants a string.
-fn os_release(getenv: Getenv, root: Option<&[u8]>) -> Result<Vec<u8>, i32> {
+pub(crate) fn os_release(getenv: Getenv, root: Option<&[u8]>) -> Result<Vec<u8>, i32> {
     let contents = match getenv("SYSTEMD_OS_RELEASE") {
         Some(e) => read_below(root, &e),
         None => match read_below(root, b"/etc/os-release") {
