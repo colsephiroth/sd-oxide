@@ -47,7 +47,7 @@
 
 use crate::cabi::{
     array_out, cbuf_copy, cstr_out, names_out, out_put, ptr_put, ptr_put_null, ret_out, strv_copy, strv_put,
-    strv_put_null, Handle, OptStr, Out, OutArr, OutCStr, OutNames, OutPtr, OutStr, OutStrv,
+    strv_put_null, Handle, OptStr, Out, OutArr, OutCStr, OutNames, OutPtr, OutStr, OutStrv, OwnedHandle,
 };
 use crate::login::{self, SeatActive, SeatSessions, EBADF, EINVAL, EIO, ENODATA, ENOENT, ENOMEM};
 use crate::sys::{self, Fd};
@@ -1404,11 +1404,9 @@ shim! {
     /// `sd_login_monitor* sd_login_monitor_unref(sd_login_monitor *m)`:
     /// always NULL, returned as the pointer-sized zero it is.
     // port: src/libsystemd/sd-login/sd-login.c sd_login_monitor_unref tested=login_differential
-    fn sd_login_monitor_unref<'a>(m: Handle) -> usize {
-        if m != 0 {
-            if let Some(fd) = Fd::new(monitor_to_fd(m)) {
-                sys::fd_close(fd);
-            }
+    fn sd_login_monitor_unref<'a>(m: OwnedHandle) -> usize {
+        if let Some(fd) = m {
+            sys::fd_close(fd);
         }
         0
     }

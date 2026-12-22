@@ -9,7 +9,7 @@ proofs lean on, each a few lines around one `unsafe` operation with a
 contract Verus does not look behind; `OutVal`, `Strv`, `OutStrv`,
 `CBuf` and `OutPtr` are opaque to Verus. The argument types outside
 `verus!` (`OptStr`, `Out`, `OutBuf`, `OutStr`, `OutArr`, `FdsPtr`,
-`SockAddrPtr`, `PathPtr`) are not verified: they are checked by review,
+`SockAddrPtr`, `PathPtr`, `Handle`, `OwnedHandle`) are not verified: they are checked by review,
 by Miri (`tests/cabi.rs`) and by the differential tests. One assumption is under all of it and is not
 provable from this side: the pointers C passes are what the prototype
 and the man page say.

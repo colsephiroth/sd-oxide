@@ -58,6 +58,9 @@
 use core::ffi::{c_char, c_int, c_uint, c_void, CStr};
 use core::marker::PhantomData;
 use core::ptr::NonNull;
+use crate::sd_login::{fd_to_monitor, monitor_to_fd};
+use crate::sys;
+use std::os::fd::{FromRawFd, OwnedFd};
 use vstd::prelude::*;
 
 unsafe extern "C" {
@@ -659,6 +662,42 @@ impl<'a> Arg<'a> for Handle {
     type Safe = usize;
     fn take(self) -> usize {
         self.0.addr()
+    }
+}
+
+/// A [`Handle`] of a descriptor that the function takes from the caller to
+/// close it, as `sd_login_monitor_unref()` does. The body gets the
+/// descriptor itself, once, or `None` for NULL and for a negative number,
+/// which is no descriptor. Rust code makes one only out of a descriptor it
+/// owns, so that it cannot have one closed that is somebody else's.
+#[repr(transparent)]
+pub struct OwnedHandle(*mut c_void);
+
+impl OwnedHandle {
+    pub fn from_fd(fd: OwnedFd) -> OwnedHandle {
+        OwnedHandle(core::ptr::without_provenance_mut(fd_to_monitor(sys::fd_release(fd))))
+    }
+
+    pub fn null() -> OwnedHandle {
+        OwnedHandle(core::ptr::null_mut())
+    }
+}
+
+impl<'a> Arg<'a> for OwnedHandle {
+    type Safe = Option<OwnedFd>;
+    fn take(self) -> Option<OwnedFd> {
+        let bits = self.0.addr();
+        let fd = monitor_to_fd(bits);
+        if bits == 0 || fd < 0 {
+            return None;
+        }
+        // SAFETY: the number came with ownership of the descriptor: from
+        // from_fd(), or from C, which passes a handle here to have it
+        // closed and does not use it afterwards. That is the same
+        // assumption about the caller as for every pointer of this module.
+        // Should the descriptor not be open, the only thing done with it,
+        // sys::fd_close(), fails with EBADF, as upstream's close() does.
+        Some(unsafe { OwnedFd::from_raw_fd(fd) })
     }
 }
 

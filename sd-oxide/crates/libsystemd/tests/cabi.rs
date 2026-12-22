@@ -9,7 +9,7 @@
 
 use sd_libsystemd::cabi::{
     array_out, cbuf_copy, cstr_null, cstr_out, names_out, ptr_put_null, ret_out, strv_put_null, AddrLen, Arg, ArrSlot,
-    FdsPtr, Handle, Id128, NamesSlot, OptStr, Out, OutBuf, PathPtr, SockAddrPtr, StrSlot, UnixPath,
+    FdsPtr, Handle, Id128, NamesSlot, OptStr, Out, OutBuf, OwnedHandle, PathPtr, SockAddrPtr, StrSlot, UnixPath,
 };
 use sd_libsystemd::sd_login::{
     fd_to_monitor, monitor_to_fd, sd_login_monitor_flush, sd_login_monitor_get_events, sd_login_monitor_get_fd,
@@ -302,6 +302,17 @@ fn no_list_is_null() {
     assert_eq!(slot.take(), None);
 }
 
+/// Who hands a descriptor to `sd_login_monitor_unref()` no longer has it.
+/// Not under Miri: `close()` is a call into the C library.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_monitor_is_closed_once() {
+    let (mut reader, writer) = std::io::pipe().unwrap();
+    assert_eq!(sd_login_monitor_unref(OwnedHandle::from_fd(writer.into())), 0);
+    // The end of the pipe: its only writer is gone.
+    assert_eq!(std::io::Read::read(&mut reader, &mut [0]).unwrap(), 0);
+}
+
 /// The entry points of sd-login as far as they answer without reading a
 /// file, which Miri cannot do: the argument checks, and the machine
 /// `.host`. The rest is `login_differential`.
@@ -376,8 +387,8 @@ fn a_monitor_is_a_descriptor_number_plus_one() {
     assert_eq!(sd_login_monitor_flush(null()), -EINVAL);
     // A negative descriptor has nothing to read, as poll() has it.
     assert_eq!(sd_login_monitor_flush(Handle::from_bits(0xffff_ffff)), 0);
-    assert_eq!(sd_login_monitor_unref(null()), 0);
-    assert_eq!(sd_login_monitor_unref(Handle::from_bits(0xffff_ffff)), 0);
+    assert_eq!(sd_login_monitor_unref(OwnedHandle::null()), 0);
+    assert!(OwnedHandle::null().take().is_none());
     // Without a place for the monitor, none is made.
     assert_eq!(sd_login_monitor_new(OptStr::from_cstr(None), Out::from_mut(None)), -EINVAL);
 }

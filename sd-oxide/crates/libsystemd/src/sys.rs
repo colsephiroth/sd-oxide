@@ -29,7 +29,9 @@
 //!
 //! Functions without pointer arguments are declared `safe fn` in the
 //! `unsafe extern` block: calling them cannot violate memory safety
-//! whatever the numbers passed.
+//! whatever the numbers passed. `close()` is not: closing a descriptor
+//! that something else owns pulls it away from that owner, so [`fd_close`]
+//! takes an [`OwnedFd`].
 //!
 //! [`fd_cloexec`] is the one primitive verified code calls; it sits in
 //! `verus!` with an `external_body` contract and a `trusted` row in
@@ -62,7 +64,7 @@ unsafe extern "C" {
     safe fn inotify_init1(flags: c_int) -> c_int;
     fn inotify_add_watch(fd: c_int, path: *const c_char, mask: u32) -> c_int;
     fn read(fd: c_int, buf: *mut c_void, count: usize) -> isize;
-    safe fn close(fd: c_int) -> c_int;
+    fn close(fd: c_int) -> c_int;
     fn pipe2(fds: *mut [c_int; 2], flags: c_int) -> c_int;
     fn syscall(number: c_long, ...) -> c_long;
     fn statx(dirfd: c_int, path: *const c_char, flags: c_int, mask: c_uint, buf: *mut [u64; 32]) -> c_int;
@@ -589,12 +591,13 @@ pub fn fd_release(fd: OwnedFd) -> i32 {
     fd.into_raw_fd()
 }
 
-/// `close()` of a descriptor number the C caller hands back as its own,
-/// whatever the result, as upstream's `(void) close()`. No memory is
-/// touched; that the number is the caller's to close is the caller's
-/// word, as it is in C.
-pub fn fd_close(fd: Fd) {
-    let _ = close(fd.raw());
+/// `close()`, whatever the result, as upstream's `(void) close()`. Not by
+/// dropping the descriptor: std takes one that is not open for a bug and
+/// may end the process, and here C may have passed such a number.
+pub fn fd_close(fd: OwnedFd) {
+    // SAFETY: `fd` was the only owner of the descriptor and no longer is:
+    // into_raw_fd() took it apart without closing it.
+    let _ = unsafe { close(fd.into_raw_fd()) };
 }
 
 pub fn uid() -> u32 {
