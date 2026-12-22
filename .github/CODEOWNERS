@@ -55,3 +55,7 @@
 
 # systemd-sysupdate
 /src/sysupdate/                         @adrianvovk
+
+# sd-oxide: every pull request here needs Cole's approval. The last match wins,
+# so keep this line at the end.
+*                                       @colsephiroth
