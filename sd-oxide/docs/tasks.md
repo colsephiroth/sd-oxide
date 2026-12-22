@@ -58,6 +58,6 @@ evidence bar.
 
 | # | Task | Depends on | Claimed by |
 |---|---|---|---|
-| E1 | A reproducer for entry 8 (`unit_file_build_name_map()` and the root directory). | none | Cole's sessions (branch `evidence/entry-8-root-symlink`) |
+| E1 | Entry 8 (an absolute symlink in the unit search path leaves `--root=`): the reproducer is there and says `present` on v263. Left: run `upstream-repro/08-root-symlink-leaves-root.sh` on a build of current main and save the transcript, search upstream's tracker, and read what `--root=` is meant to promise for `systemd-analyze` and `systemctl`. | a build of upstream main | |
 | E2 | A candidate patch for entry 21 under `upstream-repro/patches/`, tested on v263 and on main. | none | |
 | E3 | Check the documentation-only entries 22 to 27 against current main and batch them into one write-up. | none | |
