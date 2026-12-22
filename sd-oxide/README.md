@@ -10,8 +10,8 @@ The branch this lives on is based on the upstream `v263` tag, which is the
 compatibility reference. Everything outside `sd-oxide/` is upstream's tree
 and serves as read-only reference: source, tests and fuzz corpora. It is
 unchanged except for the files listed in [`docs/swapping.md`](/sd-oxide/docs/swapping.md),
-which carry its build option, and two files of ours in `.github/`: this page
-and the workflow that runs the gate.
+which carry its build option, and three files of ours in `.github/`: this
+page, the contributing guide and the workflow that runs the gate.
 
 ## Goals
 
@@ -28,7 +28,7 @@ and checked is in [`CONTRIBUTING.md`](/sd-oxide/CONTRIBUTING.md) and
 - Compared with systemd 263: 0 differences in 245,891 cases.
 - Ported: 2.54% of the service manager's C (337 of 13,302 functions).
 - `libsystemd.so.0`: 36 of 910 exported symbols (partial).
-- Upstream findings: 43.
+- Upstream findings: 45.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="/sd-oxide/stats/progress-dark.svg">

@@ -40,11 +40,7 @@
 //!   `sd_seat_get_sessions()` here writes the user ids and then the
 //!   sessions, so if `malloc()` fails for the second, the first is
 //!   already written and the function returns `-ENOMEM`; the caller owns
-//!   that array then. Nothing else differs when memory runs out;
-//! - `sd_seat_get_sessions()` with more words in `UIDS` than in `SESSIONS`
-//!   fails with `EUCLEAN` or the error of a word that is no user id, where
-//!   upstream first writes past its allocation
-//!   (`docs/upstream-issues.md`).
+//!   that array then. Nothing else differs when memory runs out.
 
 use crate::cabi::{
     array_out, cstr_out, names_out, out_put, ptr_put_null, ret_out, strv_put_null, Handle, OptStr, Out, OutArr,
