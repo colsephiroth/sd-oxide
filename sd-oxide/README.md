@@ -66,5 +66,6 @@ the checks it has to pass, which `tools/gate.sh` runs in one command;
 - [`docs/swapping.md`](/sd-oxide/docs/swapping.md): building systemd with Rust in place of C functions (`-Dsd-oxide=true`).
 - [`docs/progress.md`](/sd-oxide/docs/progress.md): how the progress numbers are counted.
 - [`docs/libsystemd.md`](/sd-oxide/docs/libsystemd.md): the partial Rust `libsystemd.so.0`.
+- [`docs/design-models.md`](/sd-oxide/docs/design-models.md): the TLA+ design models (a pilot) and what they found.
 
 Licence: LGPL-2.1-or-later, see `LICENSE.LGPL2.1` at the repository root.

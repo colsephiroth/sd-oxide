@@ -108,6 +108,11 @@ Paths are relative to `sd-oxide/`.
 - `tools/dev/Dockerfile`: an image with every tool the gate needs at
   pinned versions; see "The development container" in `CONTRIBUTING.md`.
 - `tools/verus.sh`: checks the Verus proofs.
+- `models/`: TLA+ design models, one directory each (so far `job-merge`,
+  how two jobs for one unit merge), and `tools/check-models.py`, which
+  runs TLC on them and compares the model's functions with the C code
+  through `tools/oracle/job-type-oracle.c`; see
+  [`design-models.md`](design-models.md).
 - `tools/stats.sh`: runs the differential tests, the lexer and the unit name
   comparison over each corpus, and appends the numbers to
   `stats/history.jsonl`, then refreshes the
