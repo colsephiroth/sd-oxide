@@ -813,7 +813,7 @@ class RustFile:
         self.toks, self.ports, self.raw = rust_tokens(self.src)
         self.match = self.match_brackets()
         self.fns = []
-        self.named = []  # (name, first token, end) of constants and types
+        self.named = []  # (name, first token, end, impl owner, is a type) of constants and types
         self.items = {}  # first token index -> (kind, path, RustFn or None, is test code)
         self.category = ["decl"] * len(self.toks)
         self.parse(0, len(self.toks), False, False, [], None)
@@ -931,8 +931,8 @@ class RustFile:
                 if kw in ("const", "static") and name == "mut":
                     name = self.t(i + 2)
                 self.items[first] = (kw, "::".join([self.crate] + self.module + mods + [name]), None, item_test)
-                if kw in ("struct", "enum", "union", "const", "static", "type") and not item_test:
-                    self.named.append((name, first, j))
+                if kw in ("struct", "enum", "union", "const", "static", "type") and not item_test and name != "_":
+                    self.named.append((name, first, j, owner, kw not in ("const", "static")))
                 ghost = (mode != "exec" or kw == "group" or (kw == "use" and "broadcast" in [x for x, _ in self.toks[first:i]]))
                 self.mark(first, j, "test" if item_test else "spec" if ghost else "decl")
                 i = j
@@ -1285,36 +1285,63 @@ def reading_list(files, rows):
     """For each row, what its inspection is about: the functions it names,
     and every spec fn, constant and type of our crates that these use,
     followed through each other. A list of (path, "file:line", source text
-    without comments and layout) in a fixed order. Names are followed as
-    names: two items that share one are both in the list."""
-    by_file = {rf.rel: rf for rf in files}
-    defs = {}
+    without comments and layout) in a fixed order.
 
-    def entry(rf, path, first, end):
-        names = {t for t, _ in rf.toks[first:end] if IDENT.fullmatch(t)}
-        return (path, "%s:%d" % (rf.rel, rf.toks[first][1]), " ".join(rf.raw[first:end])), names
+    There is no name resolution here. A name means the items of the module
+    it stands in, or else those of the crate, or else those of the crates
+    that this one names. A type brings the spec fns and associated types of
+    its impls along, since `x@`, `==` and a type invariant do not name them."""
+    by_file = {rf.rel: rf for rf in files}
+    defs, members, uses = {}, {}, {}
+    for rf in files:
+        uses.setdefault(rf.crate, set()).update(t for t, _ in rf.toks)
+
+    def entry(rf, path, first, end, owner):
+        names = {t for t, _ in rf.toks[first:end] if IDENT.fullmatch(t)} | ({owner} if owner else set())
+        return rf, (path, "%s:%d" % (rf.rel, rf.toks[first][1]), " ".join(rf.raw[first:end])), names
 
     for rf in files:
         for f in rf.fns:
             if f.mode == "spec" and not f.test:
-                defs.setdefault(f.name, []).append(entry(rf, f.item, f.first, f.end))
-        for name, first, end in rf.named:
-            defs.setdefault(name, []).append(entry(rf, "::".join([rf.crate] + rf.module + [name]), first, end))
+                e = entry(rf, f.item, f.first, f.end, f.owner)
+                defs.setdefault(f.name, []).append(e)
+                if f.owner:
+                    members.setdefault(f.owner, []).append(e)
+        for name, first, end, owner, is_type in rf.named:
+            path = "::".join([rf.crate] + rf.module + ([owner] if owner else []) + [name])
+            e = entry(rf, path, first, end, owner)
+            if owner:
+                members.setdefault(owner, []).append(e)
+            if not (owner and is_type):
+                defs.setdefault(name, []).append(e)
+
+    def meant(table, name, rf):
+        found = table.get(name, [])
+        for near in ([e for e in found if e[0] is rf], [e for e in found if e[0].crate == rf.crate]):
+            if near:
+                return near
+        return [e for e in found if e[0].crate in uses[rf.crate]]
+
     out = []
     for r in rows:
         found, work, seen = set(), [], set()
         for f in r["fns"]:
-            item, names = entry(by_file[f.file], f.item, f.first, f.end)
+            rf, item, names = entry(by_file[f.file], f.item, f.first, f.end, f.owner)
             found.add(item)
-            work += names
+            work += [(rf, name) for name in names]
         while work:
-            name = work.pop()
-            if name in seen:
+            rf, name = work.pop()
+            if (rf.rel, name) in seen:
                 continue
-            seen.add(name)
-            for item, names in defs.get(name, ()):
-                found.add(item)
-                work += names
+            seen.add((rf.rel, name))
+            entries = meant(defs, name, rf)
+            for e in list(entries):
+                entries = entries + meant(members, name, e[0])
+            # The impls of a type that is not ours (`impl Safe for bool`).
+            for where, item, names in entries or [e for e in members.get(name, []) if e[0] is rf]:
+                if item not in found:
+                    found.add(item)
+                    work += [(where, n) for n in names]
         out.append(sorted(found))
     return out
 
@@ -1328,7 +1355,13 @@ def fingerprint(row, items):
 
 
 def git(*args):
-    p = subprocess.run(["git", "-C", OXIDE, *args], capture_output=True, text=True, errors="replace")
+    """The output, or None where git fails or is not there. In a container
+    the tree can belong to another user, which git refuses by itself."""
+    try:
+        p = subprocess.run(["git", "-c", "safe.directory=" + ROOT, "-C", OXIDE, *args],
+                           capture_output=True, text=True, errors="replace")
+    except OSError:
+        return None
     return p.stdout if p.returncode == 0 else None
 
 
@@ -1350,34 +1383,40 @@ class Commit:
 
 def table_history():
     """({inspection: the commit that recorded it}, {the five cells of a row:
-    the last commit that wrote them}), from the history of the tables."""
+    the last commit that wrote them}), from the history of the tables, or
+    None where git cannot read it."""
     recorded, written = {}, {}
+    out = git("log", "--reverse", "--topo-order", "-c", "-p", "-U0", "--no-color", "--no-ext-diff", "--since=" + HISTORY_FROM,
+              "--format=commit\t%H\t%aI\t%an\t%ae\t%(trailers:key=Co-Authored-By,valueonly,separator=|)",
+              "--", "docs/properties", "docs/properties.md")
+    if out is None:
+        return None
     # The oldest commits of a shallow clone look as if they wrote everything.
-    shallow = git("rev-parse", "--path-format=absolute", "--git-path", "shallow")
     try:
-        with open((shallow or "").strip()) as f:
+        with open((git("rev-parse", "--path-format=absolute", "--git-path", "shallow") or "").strip()) as f:
             cut_off = set(f.read().split())
     except OSError:
         cut_off = set()
-    out = git("log", "--reverse", "--no-merges", "-p", "-U0", "--no-color", "--no-ext-diff", "--since=" + HISTORY_FROM,
-              "--format=commit\t%H\t%aI\t%an\t%ae\t%(trailers:key=Co-Authored-By,valueonly,separator=|)",
-              "--", "docs/properties", "docs/properties.md")
-    commit, removed = None, set()
-    for line in (out or "").split("\n"):
-        if line.startswith("commit\t"):
-            commit, removed = Commit(line[len("commit\t"):]), set()
-        elif commit and commit.full in cut_off:
+    for block in re.split(r"^commit\t", out, flags=re.M)[1:]:
+        head, _, diff = block.partition("\n")
+        commit = Commit(head)
+        if commit.full in cut_off:
             continue
-        elif line.startswith(("-|", "+|")):
-            cells = row_cells(line[1:])
-            if len(cells) < 5 or not is_row(cells):
+        parents, added, removed = 1, [], set()
+        for line in diff.split("\n"):
+            if line.startswith("@@"):
+                parents = len(line) - len(line.lstrip("@")) - 1
                 continue
-            key = tuple(cells[:5])
-            if line[0] == "-":
-                removed.add(key)
+            marks, cells = line[:parents], row_cells(line[parents:])
+            if len(cells) not in (5, 6) or not is_row(cells):
                 continue
-            if key not in removed:  # else only its inspection changed
-                written[key] = commit
+            if set(marks) == {"+"}:  # a merge has a mark for each parent
+                added.append(cells)
+            elif "-" in marks:
+                removed.add(tuple(cells[:5]))
+        for cells in added:
+            if tuple(cells[:5]) not in removed:  # else it moved, or only its inspection changed
+                written[tuple(cells[:5])] = commit
             if len(cells) == 6 and INSPECTED.match(cells[5]):
                 recorded.setdefault(cells[5], commit)
     return recorded, written
@@ -1390,7 +1429,8 @@ def inspection_problems(files, rows):
     if not rows:
         return [], []
     errors, notes, unknown, stale = [], [], 0, []
-    recorded = table_history()[0]
+    history = table_history()
+    recorded = history[0] if history else {}
     for r, items in zip(rows, reading_list(files, rows)):
         commit = recorded.get(r["inspected"])
         if commit is None:
@@ -1400,7 +1440,9 @@ def inspection_problems(files, rows):
                           "line naming the model: record it again in a commit that has one" % (r["section"], r["line"], commit.id))
         if INSPECTED.match(r["inspected"]).group(2) != fingerprint(r, items):
             stale.append("%s %d" % (r["section"], r["number"]))
-    if unknown:
+    if history is None:
+        notes.append("git cannot read the history here, so who recorded the %d inspections was not checked" % len(rows))
+    elif unknown:
         notes.append("%d inspections are not committed yet, or are older than this clone's history" % unknown)
     if stale:
         notes.append("%d inspections are out of date, the row or its code changed since: %s" % (len(stale), ", ".join(stale)))
@@ -1416,7 +1458,7 @@ def inspections(argv):
     if not rows or (len(argv) > 1 and len(rows) != len(set(argv[1:]))):
         print("error: no such module or row in docs/properties/", file=sys.stderr)
         return 1
-    recorded, written = table_history()
+    recorded, written = table_history() or ({}, {})
     tally = {}
     for r, items in zip(rows, reading_list(files, rows)):
         m = INSPECTED.match(r["inspected"])
@@ -1501,6 +1543,10 @@ def record(argv):
         lines = f.read().split("\n")
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%MZ")
     for r, items in zip(rows, reading_list(files, rows)):
+        if r["inspected"] == "%s %s" % (now, fingerprint(r, items)):
+            print("error: %s %d was recorded in this same minute: run this again in the next one" % (section, r["number"]),
+                  file=sys.stderr)
+            return 1
         lines[r["line"] - 1] = set_inspected(lines[r["line"] - 1], "%s %s" % (now, fingerprint(r, items)))
         print("%s %d: inspected %s" % (section, r["number"], now))
     with open(path, "w", encoding="utf-8") as f:
