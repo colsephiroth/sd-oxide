@@ -1,0 +1,120 @@
+# Layout
+
+Paths are relative to `sd-oxide/`.
+
+- `crates/sd-verified`: verified primitives that the other crates share,
+  and nothing about unit files: byte strings (`bytes.rs`: compare, copy,
+  append, search), ASCII classes, case and stripping (`ascii.rs`), hex
+  digits (`hex.rs`), `strtoull()` (`num.rs`) and UTF-8 (`utf8.rs`),
+  glibc's `fnmatch()` for the "C" locale (`fnmatch.rs`, follows glibc
+  2.39 `posix/fnmatch_loop.c`) and the order of version strings
+  (`vercmp.rs`, follows `strverscmp_improved()` of
+  `src/fundamental/string-util.c`); and
+  for the public library SHA-256 (`sha256.rs`, follows
+  `src/fundamental/sha256.c`), HMAC-SHA256 (`hmac.rs`, follows
+  `src/basic/hmac.c`) and the pure part of sd-id128 (`id128.rs`); and of
+  D-Bus the signatures and type codes (`bus_signature.rs`, follows
+  `src/libsystemd/sd-bus/bus-signature.c` and `bus-type.c`), the names
+  (`bus_names.rs`, the validators of `bus-internal.c`) and reading and
+  writing aligned values, strings and signatures in a block of bytes
+  (`bus_wire.rs`, the `message_peek_*()` and `validate_*()` of
+  `bus-message.c`). Each is written in `verus!` and proved once; each
+  header says what is proved.
+- `crates/sd-unit-file`: library for the unit file syntax layer. Lexer
+  (`lexer.rs`, follows `src/shared/conf-parser.c`), unit names: validation,
+  templates and instances, names from paths, mangling, slices (`name.rs`,
+  follows `src/basic/unit-name.c`), their escaping and unescaping
+  (`escape.rs`, verified with Verus, see [`verified-code.md`](verified-code.md)), unit types (`unit_type.rs`,
+  follows `src/basic/unit-def.c`), splitting values into words (`words.rs`,
+  follows `src/basic/extract-word.c`), merged view (`unit.rs`). Finding
+  unit files: the search path of the system and user managers, the map from
+  names to unit files with aliases and template fallback, and drop-ins in
+  the order they apply (`resolve.rs` for the decisions, verified with Verus;
+  `lookup.rs` for the file system access around them; follows
+  `src/libsystemd/sd-path/path-lookup.c`, `src/shared/unit-file.c`,
+  `src/shared/dropin.c` and `src/basic/conf-files.c`). Specifier
+  expansion, `%n`, `%i`, `%h` and the rest, for unit settings, unit names,
+  `[Install]` and the generic table (`specifier.rs`, verified with Verus;
+  `facts.rs` for reading what the host, the user and the manager look like;
+  follows `src/shared/specifier.c`, `src/core/unit-printf.c` and
+  `src/shared/install-printf.c`), with the parser for os-release style
+  files that needs (`env_file.rs`, follows `src/basic/env-file.c`). Typed
+  settings: what the manager makes of `[Unit]`, `[Install]` and `[Service]`
+  (`settings.rs` for loading a unit with its drop-ins and for each
+  `config_parse_*()` function, with upstream's table of keys converted to
+  `settings_table.rs`; `parse.rs` for booleans, numbers, time spans, sizes
+  and prefixes, and `command.rs` for `ExecStart=` command lines, both
+  verified with Verus; follows `src/core/load-fragment.c`,
+  `src/shared/conf-parser.c`, `src/core/unit.c` and `src/core/service.c`).
+  The header of `settings.rs` says which keys are read and which are not.
+  Conditions and asserts: testing `Condition…=` and `Assert…=` (`condition.rs`,
+  follows `src/shared/condition.c`; the operators, the comparisons and
+  what a list of results comes to are verified with Verus). 19 of the 37
+  types are tested, the ones that read only files, the environment and
+  the user database; the header says which, and where the reading
+  differs from upstream's. The others report that they are not ported.
+  Dependencies: `sd-verified`, and `vstd`, which erases the Verus
+  annotations in a plain build.
+- `crates/sd-oxide-ffi`: the C interface: finished ports exported under
+  upstream's names and prototypes, as a static library that systemd's own
+  build can link in place of the C functions (`unit_name.rs` for
+  `src/basic/unit-name.c`, `extract_word.rs` for
+  `src/basic/extract-word.c`). `cmem.rs` is its only module with
+  `unsafe` code; see [`c-interface.md`](c-interface.md).
+- `crates/libsystemd`: the start of a replacement for the public library
+  `libsystemd.so.0`: sd-daemon, sd-id128 and the first four functions
+  of sd-bus, under upstream's names, prototypes and symbol versions.
+  `daemon.rs` has the decisions, in `verus!`; `sd_daemon.rs`,
+  `sd_id128.rs` and `sd_bus.rs` the exported functions; `bus_message.rs`
+  is the parser and reader of D-Bus messages, in `verus!`, not exported
+  to C yet;
+  `cabi.rs` and `sys.rs` are the two modules with `unsafe`, towards the C
+  caller and towards the C library; `variadic.c` has the three
+  printf-style functions. See [`libsystemd.md`](libsystemd.md).
+- `crates/sd-unit`: CLI. `sd-unit show FILE`, `sd-unit lex FILE...`,
+  `sd-unit escape [-p] [-u] STRING...`, `sd-unit name NAME...`,
+  `sd-unit unit-paths`, `sd-unit unit-files`, `sd-unit resolve NAME...`
+  `sd-unit printf UNIT STRING...` and `sd-unit settings UNIT...` (the
+  loaded unit as `Key=value` lines, the way `systemctl show` prints them),
+  each with `[--user|--global] [--root DIR]`; and `sd-unit condition
+  LINE...`, the stand-in for `systemd-analyze condition`.
+- `tools/oracle/`: small C programs linked against a v263 build.
+  `extract-word-oracle.c` runs upstream's `extract_first_word()` for the
+  word splitting differential test; `build-extract-word-oracle.sh BUILD_DIR`
+  builds it. `unit-oracle.c` is a v263 manager in test mode, as the system
+  or the user manager, that takes commands on stdin: make or load a unit,
+  expand a string for it (`unit_full_printf()`, `unit_name_printf()`,
+  `install_name_printf()`, `specifier_printf()`), dump it (`unit_dump()`),
+  list its dependencies and conditions, and serve the manager's private
+  D-Bus socket, so that 263's `systemctl show` can read the properties of
+  the units it loaded.
+  It needs neither root nor a booted systemd; `build-unit-oracle.sh
+  BUILD_DIR` builds it. The file's header has the protocol.
+  `libsystemd-driver.c` calls the functions of sd-daemon and sd-id128 as
+  told on stdin, with whichever `libsystemd.so.0` the dynamic linker
+  finds, for the differential tests of the library;
+  `libsystemd-example.c` is a small socket-activated service for
+  `tools/libsystemd-programs.py`.
+- `tools/build-libsystemd.sh`, `tools/check-libsystemd-abi.sh`,
+  `tools/libsystemd-programs.py`: build the Rust `libsystemd.so.0`,
+  compare its ELF interface with upstream's, and run real programs on
+  both.
+- `tools/convert-extract-word-test.py`: turns upstream's
+  `src/test/test-extract-word.c` into `tests/extract_word_upstream.rs`.
+- `tools/convert-load-fragment-table.py`: turns the build's
+  `src/core/load-fragment-gperf.gperf` into `settings_table.rs`.
+- `docs/upstream-issues.md`: things in upstream that look like bugs, for
+  Cole to verify before anything is reported.
+- `corpus/`: real unit files from distributions, stored by hash, with where
+  each came from; `tools/corpus/` has the scripts that collected them.
+- `upstream-repro/`: a reproducer script per entry of that list, run
+  against v263 and upstream main, with transcripts; see its README.
+- `tools/gate.sh`: runs the whole gate of
+  [`CONTRIBUTING.md`](../CONTRIBUTING.md) and prints one table.
+- `tools/dev/Dockerfile`: an image with every tool the gate needs at
+  pinned versions; see "The development container" in `CONTRIBUTING.md`.
+- `tools/verus.sh`: checks the Verus proofs.
+- `tools/stats.sh`: runs the differential tests, the lexer and the unit name
+  comparison over each corpus, and appends the numbers to
+  `stats/history.jsonl`, then refreshes the
+  "Status" figures above (`tools/readme-status.py`).
