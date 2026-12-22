@@ -507,6 +507,23 @@ fn gen_uevent(rng: &mut Rng) -> Vec<u8> {
 /// Device numbers that get a link under `/sys/dev`.
 const DEVNUMS: &[&[u8]] = &[b"8:1", b"259:131072", b"4:64", b"180:7", b"13:0", b"4095:1048575", b"1:0", b"7:1048576", b"0:5", b"8:2", b"4:65"];
 
+/// Subsystems with something that is no directory where a directory of
+/// theirs should be: a file, or a link that leads to itself.
+const BROKEN: &[&[u8]] = &[b"file", b"loop", b"file-in", b"loop-in"];
+
+/// Ids of a network interface that no kernel has to be asked about.
+const BAD_IFINDEX: &[&[u8]] = &[b"n", b"nx", b"n0", b"n-1", b"n00", b"n-0", b"n2147483648", b"n-2147483649", b"n1x", b"n 0"];
+
+/// A device looked for where a file or a looping link is in the way.
+fn gen_broken(rng: &mut Rng) -> (&'static [u8], Vec<u8>) {
+    let broken = BROKEN[rng.below(BROKEN.len())];
+    match rng.below(3) {
+        0 => (broken, [&b"sda"[..], b"ahci", b"drivers"][rng.below(3)].to_vec()),
+        1 => ([&b"subsystem"[..], b"module"][rng.below(2)], broken.to_vec()),
+        _ => (b"drivers", [broken, [&b":"[..], b":ahci", b":drivers", b""][rng.below(4)]].concat()),
+    }
+}
+
 /// A device named in one of the other ways: the command up to the calls.
 fn gen_other(rng: &mut Rng, world: &World) -> String {
     const SUBS: &[&[u8]] = &[b"subsystem", b"module", b"drivers", b"nope", b"", b"a/b", b"..", b"/abs", b"net/", b"."];
@@ -555,6 +572,17 @@ fn gen_other(rng: &mut Rng, world: &World) -> String {
             },
         }
     };
+    if rng.chance(12) {
+        return format!("id {}", hex(BAD_IFINDEX[rng.below(BAD_IFINDEX.len())]));
+    }
+    if rng.chance(8) {
+        let (s, name) = gen_broken(rng);
+        return if rng.chance(2) {
+            format!("ss {} {}", hex(s), hex(&name))
+        } else {
+            format!("id {}", hex(&[b"+", s, b":", &name[..]].concat()))
+        };
+    }
     match rng.below(8) {
         0 | 1 => {
             let pair = DEVNUMS[rng.below(DEVNUMS.len())];
@@ -839,6 +867,19 @@ fn gen_world(rng: &mut Rng, root: PathBuf) -> World {
                 world.add(&link, Node::Link(relative(&dir, device)));
             }
         }
+    }
+    // Files and looping links in the way.
+    for dir in [&b"sys/bus/"[..], b"sys/class/", b"sys/firmware/", b"sys/module/"] {
+        if rng.chance(2) {
+            world.add(&[dir, b"file"].concat(), Node::File(b"no directory\n".to_vec()));
+        }
+        if rng.chance(2) {
+            world.add(&[dir, b"loop"].concat(), Node::Link(b"loop".to_vec()));
+        }
+    }
+    for below in [&b"drivers"[..], b"devices"] {
+        world.add(&[b"sys/bus/file-in/", below].concat(), Node::File(Vec::new()));
+        world.add(&[b"sys/bus/loop-in/", below].concat(), Node::Link(below.to_vec()));
     }
     // A driver, listed where devices are.
     if rng.chance(2) {
