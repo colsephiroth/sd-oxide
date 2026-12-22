@@ -18,8 +18,8 @@ list every changed upstream file in `sd-oxide/docs/swapping.md`.
 Four more files outside `sd-oxide/` are ours: `.github/workflows/sd-oxide-gate.yml`,
 `.github/workflows/sd-oxide-board.yml`, `.github/README.md` and
 `.github/CONTRIBUTING.md`. The second copies issue labels to the project board
-(`sd-oxide/docs/tasks.md`) with a token of Cole's: never let it run on anything
-but issue labels, and read its header before you change it. GitHub shows the
+(`sd-oxide/CONTRIBUTING.md`, "Tasks") with a token of Cole's: never let it run
+on anything but issue labels, and read its header before you change it. GitHub shows the
 last two as the repository's front page and contributing guide. The front page
 is a symlink to `sd-oxide/README.md`. The guide is a copy of `sd-oxide/CONTRIBUTING.md`, because
 the page GitHub links on new issues and pull requests does not follow symlinks:
@@ -87,7 +87,9 @@ somebody else can cause, writing or deleting outside the directory a command
 was given, gaining privileges or leaving a sandbox, and anything you are not
 sure about. That covers code, comments, tests, commit messages, branch names,
 pull requests, reviews, issues, `docs/upstream-issues.md` and
-`upstream-repro/`.
+`upstream-repro/`. If a model's safety guardrails stop you from checking or
+verifying an issue, treat it as one of these, and do not try the stopped step
+again in other words.
 
 - When you find one, stop before you push, and tell the person you work for.
 - With their yes, record it in the private place Cole gave them, if there is
@@ -133,11 +135,13 @@ there is no long-running work branch.
   for people and sessions alike. Keep it and this file in agreement.
 - The remaining work and who has each piece is in the GitHub project
   <https://github.com/users/colsephiroth/projects/2> and in the issues of
-  `colsephiroth/systemd`, one for each task; `sd-oxide/docs/tasks.md` says
-  how they are used. Before starting a task, check that its issue has no
-  assignee, assign it, set it to In progress (label `status:In progress`, in
+  `colsephiroth/systemd`, one for each task; `sd-oxide/CONTRIBUTING.md`,
+  "Tasks", says how they are used. Before starting a task, check that its
+  issue has no assignee, assign it, set it to In progress (label `status:In progress`, in
   place of the `status:` label it has), and name the issue in the
   pull request (`Task: #NUMBER`). Do not keep a list of tasks in a file.
+- When its pull request leaves draft, set the task to Waiting for review; a
+  reviewer who starts sets it to In review.
 - When the work merges, update the issue, since the merge does not close
   it: close it (the project then sets it to Done), or narrow it to what is
   left and correct its size. Open issues for follow-up tasks the work
@@ -207,6 +211,11 @@ Run from `sd-oxide/`:
   `tools/progress.py --write` and commit `port-map.tsv`. A property proved
   in `verus!` that stands apart from the code goes into
   `docs/properties/<module>.md` (module names are unique across the crates). `docs/progress.md` has the rules.
+  When you have read a property and its specification against the C and its
+  source, record it with `tools/progress.py --inspected MODULE ROW...` and
+  commit that yourself, with the `Co-Authored-By` line that names your model;
+  never for proofs that merely pass, and never on another's behalf
+  (`docs/properties/README.md`, "Inspections").
   `--write` also regenerates `port-map-libsystemd.tsv`, the map of the
   second scope (the public library `libsystemd.so.0`; its file list is
   `tools/libsystemd-public-scope.txt`, recomputed with

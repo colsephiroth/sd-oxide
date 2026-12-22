@@ -807,8 +807,16 @@ const SECS: &[&str] = &[
     "18446744073709551614us", "5sec", "5  min", "0x10", "+5",
 ];
 const NUMBERS: &[&str] =
-    &["0", "1", "5", "255", "256", "4294967295", "4294967296", "-1", "0x10", "010", "abc", "+5", " 7", "", "7 ", "1.5", "99999999999999999999"];
-const MODES: &[&str] = &["0644", "755", "7777", "8", "10000", "abc", "", "0", "0o755", "-1", "07777", "017777"];
+    &["0", "1", "5", "255", "256", "4294967295", "4294967296", "-1", "0x10", "010", "abc", "+5", " 7", "", "7 ", "1.5", "99999999999999999999",
+      // Prefixes: mangle_base() takes "0b" and "0o" away at the start and
+      // leaves white space and a sign after them to strtoul(), which knows
+      // neither prefix.
+      "0b11", "0B101", "0o17", "0O7", "0b", "0o", "0b2", "0o8", "+0b11", "-0b11", "+0B1", "+0o17", "0b0b1", "0B0b1", "0b0B1", "0o0b1", "0o0o7",
+      "0b0x1", "0b -1", "0b -0", "0b +1", "0b 1", "0B -11", "0o -1", "0o +7", "0b-1", "0o-7",
+      // Minus 2^64 - 1 is 1 in 64 bits, minus 2^64 is too large to be read.
+      "0b -1111111111111111111111111111111111111111111111111111111111111111",
+      "0b -11111111111111111111111111111111111111111111111111111111111111111", "0o -1777777777777777777777"];
+const MODES: &[&str] = &["0644", "755", "7777", "8", "10000", "abc", "", "0", "0o755", "-1", "07777", "017777", "0b1", "0b11"];
 const SIGNALS: &[&str] = &[
     "SIGTERM", "TERM", "15", "RTMIN+3", "SIGRTMAX-1", "0", "65", "64", "bogus", "sigterm", "SIGRTMIN", "RTMAX", "RTMIN+31",
     "RTMAX-31", "RTMIN-1", "SIGIOT", "POLL", "CLD", "", "9", "SIGSIG", "RTMIN+", "+15", " 15",
@@ -906,7 +914,8 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
             pick(rng, NUMBERS).to_owned()
         }
         "config_parse_exec_nice" | "config_parse_exec_oom_score_adjust" => {
-            pick(rng, &["0", "-20", "19", "20", "-21", "5", "-1000", "1000", "1001", "x", "", "+3", "99999999999", " 4", "0x5"]).to_owned()
+            pick(rng, &["0", "-20", "19", "20", "-21", "5", "-1000", "1000", "1001", "x", "", "+3", "99999999999", " 4", "0x5",
+                        "0b11", "-0b11", "+0b1", "0b -11", "0b0b1", "0o -7", "-0o7", "0B +1"]).to_owned()
         }
         "config_parse_mode" => pick(rng, MODES).to_owned(),
         "config_parse_log_level" => pick(

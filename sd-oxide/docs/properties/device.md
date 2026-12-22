@@ -1,0 +1,25 @@
+# Properties of `device`
+
+The columns and the statuses are explained in [README.md](README.md).
+
+`device` (in `libsystemd`) is the pure part of sd-device, as far as it is
+ported: what a line of a uevent file means, which values a device takes
+from it, the names and numbers derived from a path under `/sys`, and the
+device id. Reading `/sys` is in `libsystemd::sd_device`, outside Verus.
+
+| Property | Source | Proved by | Covers | Status | Inspected |
+|---|---|---|---|---|---|
+| A device number taken from a uevent file has a major from 1 to 4095 and a minor of at most 1048575. A major written in decimal comes out as that number, and there is no device number exactly when it is 0 | code only | `device::parse_devnum` | `device::parse_devnum` | proved | not recorded |
+| An interface index and a disk sequence number taken from a uevent file are positive | sd_device_get_syspath(3), Description | `device::parse_ifindex`, `device::parse_diskseq` | `device::parse_ifindex`, `device::parse_diskseq` | proved | not recorded |
+| The mode of a device node has no bits above 07777 | code only | `device::parse_devmode` | `device::parse_devmode` | proved | not recorded |
+| The name of a device node starts with `/dev/` and has something after it | sd_device_get_syspath(3), Description | `device::mangle_devname` | `device::mangle_devname` | proved | not recorded |
+| The name of a device is not empty, and what `sd_device_get_sysnum()` counts as its number is shorter than the name | sd_device_get_syspath(3), Description | `device::sysname` | `device::sysname` | proved | not recorded |
+| The lines of a uevent file are not empty, are in the order of the file and do not touch, and a byte of the file is in one of them exactly when it is no newline or carriage return | code only | `device::lines` | `device::lines` | proved | not recorded |
+| A line is split at its first `=`, and is left whole only when it has none | code only | `device::split_line` | `device::split_line` | proved | not recorded |
+| An attribute read as a string is all of its content in front of the first NUL, or all of its content when there is none | code only (there is no man page for the function; udev_device_has_tag(3), Return Value, advises against reading attributes with NUL bytes with that of libudev) | `device::c_str` | `device::c_str` | proved | not recorded |
+| With its end stripped it does not end in a newline or carriage return, and what was taken away is only those | code only | `device::stripped` | `device::stripped` | proved | not recorded |
+| A property name is valid exactly when it is not empty and has only letters, digits, `_` and `.` | code only | `device::property_name_is_valid` | `device::property_name_is_valid` | proved | not recorded |
+| A property has a valid name, and a value that is empty or valid UTF-8 without control characters; every such pair is accepted | code only | `device::property_is_valid`, `device::string_is_safe` | `device::property_is_valid`, `device::string_is_safe` | proved | not recorded |
+| The subsystem of a driver, taken from its path, is not empty | code only | `device::drivers_subsystem` | `device::drivers_subsystem` | proved | not recorded |
+| Two names of an attribute have the same key in the cache exactly when `path_compare()` takes them for the same path (today: a key is absolute exactly when the name is; the rest is compared with 263) | code only | | `device::cache_key` | wanted | - |
+| A device id names its device: `sd_device_new_from_device_id()` of it is the same device | sd_device_get_syspath(3), Description | | `device::id_of_devnum`, `device::id_of_ifindex`, `device::id_of_name` | wanted | - |

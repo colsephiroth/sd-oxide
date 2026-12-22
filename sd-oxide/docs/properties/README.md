@@ -36,6 +36,9 @@ with a crate's name.
     (`external_body`): floating point, and the primitives of the C
     interfaces in `cmem`, `cabi` and `sys`, each around one `unsafe` operation. Nothing is proved; the row is there so that what the proofs
     lean on is listed.
+- **Inspected**: when somebody last inspected the row, and the fingerprint
+  of what they read; or `not recorded`; or `-` for a `wanted` row, which
+  has nothing to inspect.
 
 A row counts as proved only if everything under "proved by" is checked by
 Verus without `assume`, `admit` or an external body, and each function
@@ -45,6 +48,53 @@ specification to the code: `escape()` returns `escape_spec()`, and the
 lemma is about `escape_spec()`. The functions covered by a proved row make
 up the "independent property" level of the verified number. A trusted row
 covers nothing.
+
+## Inspections
+
+A row is *inspected* when somebody has read the property and the
+specification behind it against the C code they are about and the source
+the row cites, and found that they say the same: that the words claim no
+more than the `ensures` clauses do, that a spec fn means what upstream
+does, that a trusted contract is true. That Verus passes, that the tests
+do, or that the code around it was reviewed is not an inspection.
+
+    tools/progress.py --inspections            # every row: who, when, still current?
+    tools/progress.py --inspections hex 1      # and what there is to read for row 1
+    tools/progress.py --inspected hex 1        # you read it all: record it
+
+- Record only what you read yourself, and commit it yourself, best in a
+  commit of its own. The table has the date; who it was is the commit that
+  recorded it, by the model its `Co-Authored-By` line names or, for a
+  person, by its author. An agent that had another one do the reading
+  leaves the recording to that one.
+- An agent's commit without that line does not say who inspected, so
+  `--check` fails on one whose author is Claude. Record the inspection
+  again, in a new commit that has the line; do not rewrite one that was
+  pushed. The script cannot tell an agent that commits under a person's
+  name: there the line is up to you.
+- If the row turns out to be wrong, correct it or open an issue, and record
+  nothing until it is right.
+- The fingerprint covers the row's text, the functions it names, and the
+  spec fns, constants and types of our crates that these use, with the spec
+  fns and invariants of those types. When any of
+  that changes, comments and layout aside, the inspection is out of date:
+  `--inspections` says so and `--check` prints a note. That is not an error.
+  The cell stays as it is until the row is inspected again. It does not see
+  changes in upstream's C (which stays at v263), in the functions that a
+  body calls, in macros such as `shim!`, or in the version of Verus. It
+  follows names without resolving them as the compiler does, so an unrelated
+  item with the same name can make it out of date too.
+- `--write` adds the column to a table that lacks it. Never fill in an
+  inspection from memory or on somebody's behalf.
+
+No row had a recorded inspection when the column was added, on 2026-12-22:
+the history before that shows who wrote the proofs, not that anybody
+inspected them afterwards. The older ones, up to commit `05800c2151` of
+that day, were written with Claude Fable 5.2, as Cole says and as the
+commits' own lines do. `--inspections` shows for each row the commit that
+last wrote its text.
+
+## Index
 
 The index is written by `tools/progress.py --write`, and `--check` fails
 when it no longer matches the tables.
@@ -69,6 +119,7 @@ when it no longer matches the tables.
 | [context](context.md) | 16 | 0 | 4 | 1 | 0 |
 | [cpu_set](cpu_set.md) | 6 | 0 | 2 | 0 | 0 |
 | [daemon](daemon.md) | 7 | 0 | 2 | 1 | 0 |
+| [device](device.md) | 12 | 0 | 2 | 0 | 0 |
 | [dropin](dropin.md) | 5 | 0 | 2 | 0 | 0 |
 | [env](env.md) | 8 | 0 | 0 | 0 | 0 |
 | [env_file](env_file.md) | 0 | 0 | 2 | 0 | 0 |
@@ -99,5 +150,5 @@ when it no longer matches the tables.
 | [utf8](utf8.md) | 3 | 0 | 1 | 0 | 0 |
 | [vercmp](vercmp.md) | 1 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 4 | 0 | 5 | 1 | 0 |
-| all | 218 | 0 | 90 | 26 | 17 |
+| all | 230 | 0 | 92 | 26 | 17 |
 <!-- end of index -->
