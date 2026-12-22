@@ -9,13 +9,17 @@
 //! number, the id, the parent, the cache of attribute values, and what
 //! udev's database under `/run/udev/data` says about the device: its
 //! properties, tags and device links, and when it was set up. Not there
-//! yet: the other ways to make a device, enumeration, the monitor, and
+//! yet: a device from its node under `/dev` or from a network interface, enumeration, the monitor, and
 //! the C interface. Until that is there, nothing of this is exported from
 //! `libsystemd.so.0`.
 //!
 //! Upstream keeps tags and device links in hash sets, whose order changes
 //! from one process to the next. Here they are sorted, and so are the
 //! lists in the properties `TAGS`, `CURRENT_TAGS` and `DEVLINKS`.
+//!
+//! Besides its path, a device can be named by its device number, by
+//! subsystem and name, and by its id; the id of a network interface is
+//! not resolved yet.
 //!
 //! Paths are resolved by [`chase`], which follows upstream's `chase()`
 //! step by step but by path, where upstream keeps a descriptor on each
@@ -30,12 +34,12 @@
 
 use crate::device::{
     self, c_str, cache_key, make_relative, path_join, path_startswith, stripped, Implicit, Key, CHASE_MAX, EBADF,
-    EBUSY, EFBIG, EINVAL, ELOOP, ENOANO, ENODATA, ENODEV, ENOENT, ENOMEM, ENOTDIR, ENXIO, EREMOTE, ESTALE,
+    EBUSY, EFBIG, EINVAL, ELOOP, ENOANO, ENODATA, ENODEV, ETOOMANYREFS, ENOENT, ENOMEM, ENOTDIR, ENXIO, EREMOTE, ESTALE,
     READ_VIRTUAL_BYTES_MAX,
 };
 use crate::sys;
 use sd_unit_file::parse::parse_boolean;
-use sd_unit_file::path::{extract_directory, extract_filename, find_first_component, simplify, Component};
+use sd_unit_file::path::{is_normalized, extract_directory, extract_filename, find_first_component, simplify, Component};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{Read, Seek, SeekFrom};
@@ -380,6 +384,153 @@ impl Device {
         };
         device.set_syspath(syspath)?;
         Ok(device)
+    }
+
+    /// `sd_device_new_from_devnum()`: the block (`b`) or character (`c`)
+    /// device with this major and minor number.
+    // port: src/libsystemd/sd-device/sd-device.c sd_device_new_from_devnum tested=device_differential
+    pub fn new_from_devnum(tree: &Tree, kind: u8, devnum: (u32, u32)) -> Result<Device, i32> {
+        match kind {
+            b'b' => Device::new_from_mode_and_devnum(tree, true, devnum),
+            b'c' => Device::new_from_mode_and_devnum(tree, false, devnum),
+            _ => Err(EINVAL),
+        }
+    }
+
+    /// `device_new_from_mode_and_devnum()`, for the two kinds of device
+    /// node: what `/sys/dev/block` or `/sys/dev/char` names, if it has
+    /// this number and is a block device or not as asked.
+    // port: src/libsystemd/sd-device/sd-device.c device_new_from_mode_and_devnum partial
+    fn new_from_mode_and_devnum(tree: &Tree, block: bool, devnum: (u32, u32)) -> Result<Device, i32> {
+        if devnum.0 == 0 {
+            return Err(ENODEV);
+        }
+        let kind = if block { "block" } else { "char" };
+        let syspath = format!("/sys/dev/{kind}/{}:{}", devnum.0, devnum.1);
+        let mut device = Device::new_from_syspath(tree, syspath.as_bytes())?;
+        match device.devnum() {
+            Err(ENOENT) => return Err(ENXIO),
+            Err(e) => return Err(e),
+            Ok(n) if n != devnum => return Err(ENXIO),
+            Ok(_) => {},
+        }
+        if device.in_subsystem(b"block")? != block {
+            return Err(ENXIO);
+        }
+        Ok(device)
+    }
+
+    /// `device_new_from_path_join()`: the device at a path made of
+    /// `parts`, if there is one and it has this subsystem and name. A
+    /// second device found for the same pair must be the first one.
+    // port: src/libsystemd/sd-device/sd-device.c device_new_from_path_join tested=device_differential
+    fn new_from_path_join(
+        found: &mut Option<Device>,
+        tree: &Tree,
+        subsystem: Option<&[u8]>,
+        driver_subsystem: Option<&[u8]>,
+        sysname: &[u8],
+        parts: &[&[u8]],
+    ) -> Result<(), i32> {
+        let mut path: Vec<u8> = Vec::new();
+        for part in parts {
+            path = if path.is_empty() { part.to_vec() } else { path_join(&path, part) };
+        }
+        let mut new = match Device::new_from_syspath(tree, &path) {
+            Err(ENODEV) => return Ok(()),
+            Err(e) => return Err(e),
+            Ok(d) => d,
+        };
+        if !new.in_subsystem_or_none(subsystem)? {
+            return Ok(());
+        }
+        if new.driver_subsystem().ok() != driver_subsystem {
+            return Ok(());
+        }
+        if new.sysname()? != sysname {
+            return Ok(());
+        }
+        match found {
+            None => *found = Some(new),
+            Some(first) => {
+                if first.devpath() != new.devpath() {
+                    return Err(ETOOMANYREFS);
+                }
+            },
+        }
+        Ok(())
+    }
+
+    /// `sd_device_new_from_subsystem_sysname()`: the device of this name
+    /// in this subsystem, looked for under `/sys/bus`, `/sys/class` and
+    /// `/sys/firmware`; and the subsystems, modules and drivers
+    /// themselves, as `subsystem`, `module` and `drivers`. `ENODEV` if
+    /// there is none.
+    // port: src/libsystemd/sd-device/sd-device.c sd_device_new_from_subsystem_sysname tested=device_differential
+    pub fn new_from_subsystem_sysname(tree: &Tree, subsystem: &[u8], sysname: &[u8]) -> Result<Device, i32> {
+        if !is_normalized(subsystem) || !is_normalized(sysname) {
+            return Err(EINVAL);
+        }
+        let name = device::replace_char(sysname, b'/', b'!');
+        let mut found: Option<Device> = None;
+        if subsystem == b"subsystem" {
+            for dir in [&b"/sys/bus/"[..], b"/sys/class/"] {
+                Device::new_from_path_join(&mut found, tree, Some(subsystem), None, sysname, &[dir, &name])?;
+            }
+        } else if subsystem == b"module" {
+            Device::new_from_path_join(&mut found, tree, Some(subsystem), None, sysname, &[b"/sys/module/", &name])?;
+        } else if subsystem == b"drivers" {
+            // "SUBSYSTEM:DRIVER"
+            if let Some((colon, rest)) = device::split_colon(&name) {
+                let of = name.get(..colon).unwrap_or_default();
+                let driver = name.get(rest..).unwrap_or_default();
+                if driver == b"drivers" {
+                    // The directory of the drivers itself.
+                    let parts: [&[u8]; 3] = [b"/sys/bus/", of, b"/drivers"];
+                    Device::new_from_path_join(&mut found, tree, Some(subsystem), Some(of), b"drivers", &parts)?;
+                } else {
+                    let parts: [&[u8]; 4] = [b"/sys/bus/", of, b"/drivers/", driver];
+                    let wanted = sysname.get(rest..).unwrap_or_default();
+                    Device::new_from_path_join(&mut found, tree, Some(subsystem), Some(of), wanted, &parts)?;
+                }
+            }
+        }
+        let parts: [&[u8]; 4] = [b"/sys/bus/", subsystem, b"/devices/", &name];
+        Device::new_from_path_join(&mut found, tree, Some(subsystem), None, sysname, &parts)?;
+        let parts: [&[u8]; 3] = [b"/sys/class/", subsystem, &name];
+        Device::new_from_path_join(&mut found, tree, Some(subsystem), None, sysname, &parts)?;
+        // Devices under /sys/firmware have no subsystem.
+        let parts: [&[u8]; 3] = [b"/sys/firmware/", subsystem, &name];
+        Device::new_from_path_join(&mut found, tree, None, None, sysname, &parts)?;
+        found.ok_or(ENODEV)
+    }
+
+    /// `sd_device_new_from_device_id()`: the device an id of
+    /// `sd_device_get_device_id()` names: `b8:1`, `c4:64`,
+    /// `+SUBSYSTEM:NAME`.
+    ///
+    /// Not there yet: `n3`, the id of a network interface, which is
+    /// resolved by asking the kernel for the interface's name. It gives
+    /// `EOPNOTSUPP` here.
+    // port: src/libsystemd/sd-device/sd-device.c sd_device_new_from_device_id partial
+    pub fn new_from_device_id(tree: &Tree, id: &[u8]) -> Result<Device, i32> {
+        let rest = id.get(1..).unwrap_or_default();
+        match id.first() {
+            Some(&kind @ (b'b' | b'c')) => {
+                let devnum = device::parse_devnum_pair(rest)?;
+                Device::new_from_devnum(tree, kind, devnum)
+            },
+            Some(b'n') => Err(EOPNOTSUPP),
+            Some(b'+') => {
+                let (colon, name) = device::split_colon(rest).ok_or(EINVAL)?;
+                let subsystem = rest.get(..colon).unwrap_or_default();
+                // The id has the directory's name; the name of the
+                // device has slashes where that has "!".
+                let sysname = device::replace_char(rest.get(name..).unwrap_or_default(), b'!', b'/');
+                Device::new_from_subsystem_sysname(tree, subsystem, &sysname)
+            },
+            _ => Err(EINVAL),
+        }
     }
 
     /// `device_set_syspath(device, syspath, verify = true)`
@@ -763,12 +914,18 @@ impl Device {
     }
 
     /// `device_in_subsystem()`
-    // port: src/libsystemd/sd-device/device-util.c device_in_subsystem_strv partial
     fn in_subsystem(&mut self, subsystem: &[u8]) -> Result<bool, i32> {
+        self.in_subsystem_or_none(Some(subsystem))
+    }
+
+    /// `device_in_subsystem()` with one subsystem, or with none: then it
+    /// asks whether the device has no subsystem.
+    // port: src/libsystemd/sd-device/device-util.c device_in_subsystem_strv partial
+    fn in_subsystem_or_none(&mut self, subsystem: Option<&[u8]>) -> Result<bool, i32> {
         match self.subsystem() {
-            Err(ENOENT) => Ok(false),
+            Err(ENOENT) => Ok(subsystem.is_none()),
             Err(e) => Err(e),
-            Ok(s) => Ok(s == subsystem),
+            Ok(s) => Ok(Some(s) == subsystem),
         }
     }
 
@@ -1239,6 +1396,9 @@ fn step<'a>(list: &'a [Vec<u8>], iterator: &mut (u64, usize)) -> Option<&'a [u8]
     iterator.1 += 1;
     Some(item)
 }
+
+/// `EOPNOTSUPP`
+const EOPNOTSUPP: i32 = 95;
 
 /// The bytes of a C string in a buffer, for callers that hold a value
 /// with its size.

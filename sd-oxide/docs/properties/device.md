@@ -23,6 +23,9 @@ device id, and the entries of a file of udev's database. Reading `/sys` is in `l
 | The subsystem of a driver, taken from its path, is not empty | code only | `device::drivers_subsystem` | `device::drivers_subsystem` | proved |
 | Two names of an attribute have the same key in the cache exactly when `path_compare()` takes them for the same path (today: a key is absolute exactly when the name is; the rest is compared with 263) | code only | | `device::cache_key` | wanted |
 | An entry of a database file has a value of at least one character, inside the file | code only | `device::db_lines` | `device::db_lines` | proved |
+| A device number read from an id is in range: major up to 4095, minor up to 1048575 | code only | `device::parse_devnum_pair` | `device::parse_devnum_pair` | proved |
+| Replacing a character changes that character and no other | code only | `device::replace_char` | `device::replace_char` | proved |
+| The split of `A:B` is at a colon and leaves a `B` that is not empty | code only | `device::split_colon` | `device::split_colon` | proved |
 | A tag is not empty | code only | `device::is_valid_tag` | `device::is_valid_tag` | proved |
 | A device without tags or device links gets no `TAGS`, `CURRENT_TAGS` or `DEVLINKS` property: the joined list of nothing is empty | code only | `device::join` | `device::join` | proved |
 | A tag has only letters, digits, `-` and `_` | code only | | `device::is_valid_tag` | wanted |
