@@ -1,6 +1,6 @@
 # The sources of the public library libsystemd.so.0 at v263: the scope of
 # the libsystemd track. Written by tools/progress.py
-# --public-libsystemd-scope BUILD; see the README.
+# --public-libsystemd-scope BUILD; see docs/progress.md.
 #
 # Method: the library is linked from all of libsystemd_static.a and what
 # that needs of libbasic.a (which holds the objects of src/basic and

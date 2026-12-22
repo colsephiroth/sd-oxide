@@ -83,6 +83,7 @@ Run on 2026-12-20 on x86-64 Arch Linux in an unprivileged container (uid
 | `21-verify-colon-in-unit-name` | 21 | stock | present | present | no patch |
 | `28-id128-read-einval` | 28 | harness | present | present | no patch |
 | `29-listen-fdnames-backslash` | 29 | stock and harness | present | present | no patch |
+| `30-sd-bus-message-not-the-specification` | 30 to 35 | the build's `fuzz-bus-message` | present | not run (no test programs in the main build; same source) | no patch |
 
 08 was written later, on 2026-12-22, and run only on a v263 build of this tree (configured
 without `-Dsd-oxide=true`, root in a container); it has no transcript for main yet.
