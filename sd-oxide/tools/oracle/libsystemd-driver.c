@@ -40,6 +40,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sched.h>
+#include <poll.h>
+#include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -51,7 +54,7 @@
 #include "sd-daemon.h"
 #include "sd-id128.h"
 
-#define MAX_WORDS 16
+#define MAX_WORDS 64
 #define MAX_SLOT 256
 
 static char *words[MAX_WORDS];
@@ -74,6 +77,13 @@ static long num(int i) {
         return strtol(word(i), NULL, 0);
 }
 
+static int nibble(char c) {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+}
+
 /* "-" is NULL, "x6162" is "ab". The result is NUL-terminated beyond *len. */
 static char *str(int i, size_t *len) {
         const char *a = word(i);
@@ -91,9 +101,12 @@ static char *str(int i, size_t *len) {
         n = strlen(a + 1) / 2;
         r = calloc(n + 2, 1);
         for (size_t k = 0; k < n; k++) {
-                unsigned v;
-                sscanf(a + 1 + 2 * k, "%2x", &v);
-                r[k] = (char) v;
+                int hi = nibble(a[1 + 2 * k]), lo = nibble(a[2 + 2 * k]);
+                if (hi < 0 || lo < 0) {
+                        fprintf(stderr, "libsystemd-driver: bad hex in %s\n", a);
+                        exit(2);
+                }
+                r[k] = (char) ((hi << 4) | lo);
         }
         if (len)
                 *len = n;
@@ -491,6 +504,100 @@ static uint16_t port_of(int fd) {
         return ntohs(u.sa.sa_family == AF_INET6 ? u.in6.sin6_port : u.in.sin_port);
 }
 
+/* sd-journal sending. Declared here so the driver needs no sd-journal.h. */
+int sd_journal_sendv(const struct iovec *iov, int n);
+int sd_journal_sendv_with_location(const char *file, const char *line, const char *func, const struct iovec *iov, int n);
+int sd_journal_print(int priority, const char *format, ...);
+int sd_journal_print_with_location(int priority, const char *file, const char *line, const char *func, const char *format, ...);
+int sd_journal_send(const char *format, ...);
+int sd_journal_send_with_location(const char *file, const char *line, const char *func, const char *format, ...);
+int sd_journal_perror(const char *message);
+int sd_journal_perror_with_location(const char *file, const char *line, const char *func, const char *message);
+int sd_journal_stream_fd(const char *identifier, int priority, int level_prefix);
+int sd_journal_stream_fd_with_namespace(const char *name_space, const char *identifier, int priority, int level_prefix);
+
+#define JOURNAL_SOCKET "/run/systemd/journal/socket"
+#define JOURNAL_STDOUT "/run/systemd/journal/stdout"
+
+static int journal_dgram_fd = -1;
+static int journal_ready = 0;   /* 0 untried, 1 ready, -1 unsupported here */
+
+/* A private mount namespace with a fresh tmpfs /run, so a socket can be
+ * bound at the fixed journal path without touching the host (which has no
+ * journald here anyway). Needs CAP_SYS_ADMIN; where that is unavailable the
+ * journal commands report "unsupported" and the test skips. Done once. */
+static int journal_setup(void) {
+        struct sockaddr_un sa = { .sun_family = AF_UNIX };
+        int big = 8 * 1024 * 1024;
+
+        if (journal_ready != 0)
+                return journal_ready;
+        journal_ready = -1;
+
+        if (unshare(CLONE_NEWNS) != 0)
+                return -1;
+        /* Keep our tmpfs from propagating to the host's mount tree. */
+        (void) mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL);
+        if (mount("tmpfs", "/run", "tmpfs", 0, NULL) != 0)
+                return -1;
+        if ((mkdir("/run/systemd", 0755) != 0 && errno != EEXIST) ||
+            (mkdir("/run/systemd/journal", 0755) != 0 && errno != EEXIST))
+                return -1;
+
+        journal_dgram_fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+        if (journal_dgram_fd < 0)
+                return -1;
+        strncpy(sa.sun_path, JOURNAL_SOCKET, sizeof(sa.sun_path) - 1);
+        if (bind(journal_dgram_fd, (struct sockaddr *) &sa, sizeof sa) != 0)
+                return -1;
+        setsockopt(journal_dgram_fd, SOL_SOCKET, SO_RCVBUFFORCE, &big, sizeof big);
+        setsockopt(journal_dgram_fd, SOL_SOCKET, SO_RCVBUF, &big, sizeof big);
+        journal_ready = 1;
+        return 1;
+}
+
+/* Everything the journal socket received: each datagram's payload, and for
+ * each descriptor passed with it its seals and its whole content. */
+static void journal_drain(void) {
+        for (;;) {
+                static char data[1024 * 1024];
+                union {
+                        struct cmsghdr h;
+                        char buf[CMSG_SPACE(sizeof(int) * 8)];
+                } control;
+                struct iovec iov = { data, sizeof data };
+                struct msghdr mh = { .msg_iov = &iov, .msg_iovlen = 1, .msg_control = &control, .msg_controllen = sizeof control };
+                ssize_t n = recvmsg(journal_dgram_fd, &mh, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
+                if (n < 0) {
+                        if (errno != EAGAIN)
+                                printf("  recv: %s\n", strerror(errno));
+                        return;
+                }
+                printf("  msg ");
+                hex(data, (size_t) n);
+                for (struct cmsghdr *cm = CMSG_FIRSTHDR(&mh); cm; cm = CMSG_NXTHDR(&mh, cm)) {
+                        if (cm->cmsg_level != SOL_SOCKET || cm->cmsg_type != SCM_RIGHTS)
+                                continue;
+                        int cnt = (int) ((cm->cmsg_len - CMSG_LEN(0)) / sizeof(int));
+                        int fds[8];
+                        memcpy(fds, CMSG_DATA(cm), (size_t) cnt * sizeof(int));
+                        for (int i = 0; i < cnt; i++) {
+                                static char fbuf[1024 * 1024];
+                                int seals = fcntl(fds[i], F_GET_SEALS);
+                                ssize_t fn = pread(fds[i], fbuf, sizeof fbuf, 0);
+                                printf(" fd(seals=%x content=", seals);
+                                if (fn >= 0)
+                                        hex(fbuf, (size_t) fn);
+                                else
+                                        printf("err");
+                                printf(")");
+                                close(fds[i]);
+                        }
+                }
+                printf("\n");
+        }
+}
+
 static void run(void) {
         const char *c = words[0];
         size_t n;
@@ -722,6 +829,145 @@ static void run(void) {
                 printf("  r=%d", r);
                 env_state(notify_env);
                 printf("\n");
+        } else if (IS("journal_probe")) {
+                printf("  %s\n", journal_setup() < 0 ? "unsupported" : "supported");
+        } else if (IS("journal_sendv") || IS("journal_sendv_loc")) {
+                int base = IS("journal_sendv_loc") ? 4 : 1;
+                struct iovec iov[32];
+                char *bufs[32];
+                int cnt = 0;
+                if (journal_setup() < 0) { printf("  unsupported\n"); return; }
+                for (int k = base; k < n_words && cnt < 32; k++) {
+                        size_t len;
+                        bufs[cnt] = str(k, &len);
+                        iov[cnt].iov_base = bufs[cnt];
+                        iov[cnt].iov_len = bufs[cnt] ? len : 0;
+                        cnt++;
+                }
+                if (base == 4) {
+                        char *file = str(1, NULL), *line = str(2, NULL), *func = str(3, NULL);
+                        r = sd_journal_sendv_with_location(file, line, func, iov, cnt);
+                        free(file); free(line); free(func);
+                } else
+                        r = sd_journal_sendv(iov, cnt);
+                printf("  r=%d\n", r);
+                journal_drain();
+                for (int k = 0; k < cnt; k++)
+                        free(bufs[k]);
+        } else if (IS("journal_print") || IS("journal_print_loc")) {
+                int loc = IS("journal_print_loc");
+                int prio = (int) num(1);
+                char *file = loc ? str(2, NULL) : NULL;
+                char *line = loc ? str(3, NULL) : NULL;
+                char *func = loc ? str(4, NULL) : NULL;
+                char *msg = str(loc ? 5 : 2, NULL);
+                if (journal_setup() < 0) { printf("  unsupported\n"); return; }
+                if (loc)
+                        r = msg ? sd_journal_print_with_location(prio, file, line, func, "%s", msg)
+                                : sd_journal_print_with_location(prio, file, line, func, NULL);
+                else
+                        r = msg ? sd_journal_print(prio, "%s", msg) : sd_journal_print(prio, NULL);
+                printf("  r=%d\n", r);
+                journal_drain();
+                free(file); free(line); free(func); free(msg);
+        } else if (IS("journal_send") || IS("journal_send_loc")) {
+                int loc = IS("journal_send_loc");
+                int base = loc ? 4 : 1;
+                char *file = loc ? str(1, NULL) : NULL;
+                char *line = loc ? str(2, NULL) : NULL;
+                char *func = loc ? str(3, NULL) : NULL;
+                char *f[6] = {0};
+                int cnt = 0;
+                if (journal_setup() < 0) { printf("  unsupported\n"); return; }
+                for (int k = base; k < n_words && cnt < 6; k++) {
+                        f[cnt] = str(k, NULL);
+                        if (!f[cnt]) f[cnt] = calloc(1, 1);
+                        cnt++;
+                }
+#define S0 "%s"
+#define A(i) f[i]
+                if (loc) {
+                        switch (cnt) {
+                        case 0: r = sd_journal_send_with_location(file, line, func, (char *) NULL); break;
+                        case 1: r = sd_journal_send_with_location(file, line, func, S0, A(0), (char *) NULL); break;
+                        case 2: r = sd_journal_send_with_location(file, line, func, S0, A(0), S0, A(1), (char *) NULL); break;
+                        case 3: r = sd_journal_send_with_location(file, line, func, S0, A(0), S0, A(1), S0, A(2), (char *) NULL); break;
+                        case 4: r = sd_journal_send_with_location(file, line, func, S0, A(0), S0, A(1), S0, A(2), S0, A(3), (char *) NULL); break;
+                        case 5: r = sd_journal_send_with_location(file, line, func, S0, A(0), S0, A(1), S0, A(2), S0, A(3), S0, A(4), (char *) NULL); break;
+                        default: r = sd_journal_send_with_location(file, line, func, S0, A(0), S0, A(1), S0, A(2), S0, A(3), S0, A(4), S0, A(5), (char *) NULL); break;
+                        }
+                } else {
+                        switch (cnt) {
+                        case 0: r = sd_journal_send((char *) NULL); break;
+                        case 1: r = sd_journal_send(S0, A(0), (char *) NULL); break;
+                        case 2: r = sd_journal_send(S0, A(0), S0, A(1), (char *) NULL); break;
+                        case 3: r = sd_journal_send(S0, A(0), S0, A(1), S0, A(2), (char *) NULL); break;
+                        case 4: r = sd_journal_send(S0, A(0), S0, A(1), S0, A(2), S0, A(3), (char *) NULL); break;
+                        case 5: r = sd_journal_send(S0, A(0), S0, A(1), S0, A(2), S0, A(3), S0, A(4), (char *) NULL); break;
+                        default: r = sd_journal_send(S0, A(0), S0, A(1), S0, A(2), S0, A(3), S0, A(4), S0, A(5), (char *) NULL); break;
+                        }
+                }
+#undef S0
+#undef A
+                printf("  r=%d\n", r);
+                journal_drain();
+                free(file); free(line); free(func);
+                for (int k = 0; k < cnt; k++)
+                        free(f[k]);
+        } else if (IS("journal_perror") || IS("journal_perror_loc")) {
+                int loc = IS("journal_perror_loc");
+                char *file = loc ? str(1, NULL) : NULL;
+                char *line = loc ? str(2, NULL) : NULL;
+                char *func = loc ? str(3, NULL) : NULL;
+                int e = (int) num(loc ? 4 : 1);
+                char *msg = str(loc ? 5 : 2, NULL);
+                if (journal_setup() < 0) { printf("  unsupported\n"); return; }
+                errno = e;
+                if (loc)
+                        r = sd_journal_perror_with_location(file, line, func, msg);
+                else
+                        r = sd_journal_perror(msg);
+                printf("  r=%d\n", r);
+                journal_drain();
+                free(file); free(line); free(func); free(msg);
+        } else if (IS("journal_stream") || IS("journal_stream_ns")) {
+                int ns = IS("journal_stream_ns");
+                char *name_space = ns ? str(1, NULL) : NULL;
+                char *id = str(ns ? 2 : 1, NULL);
+                int prio = (int) num(ns ? 3 : 2);
+                int lvl = (int) num(ns ? 4 : 3);
+                struct sockaddr_un sa = { .sun_family = AF_UNIX };
+                int listener;
+                if (journal_setup() < 0) { printf("  unsupported\n"); return; }
+                strncpy(sa.sun_path, JOURNAL_STDOUT, sizeof(sa.sun_path) - 1);
+                unlink(JOURNAL_STDOUT);
+                listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+                if (listener < 0 || bind(listener, (struct sockaddr *) &sa, sizeof sa) != 0 || listen(listener, 4) != 0)
+                        die("journal stdout listener");
+                if (ns)
+                        r = sd_journal_stream_fd_with_namespace(name_space, id, prio, lvl);
+                else
+                        r = sd_journal_stream_fd(id, prio, lvl);
+                if (r < 0)
+                        printf("  r=%d\n", r);
+                else {
+                        int c2 = accept4(listener, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
+                        printf("  ok hdr=");
+                        if (c2 >= 0) {
+                                char hbuf[512];
+                                struct pollfd pfd = { .fd = c2, .events = POLLIN };
+                                poll(&pfd, 1, 200);
+                                ssize_t hn = read(c2, hbuf, sizeof hbuf);
+                                if (hn > 0)
+                                        hex(hbuf, (size_t) hn);
+                                close(c2);
+                        }
+                        printf("\n");
+                        close(r);
+                }
+                close(listener);
+                unlink(JOURNAL_STDOUT);
+                free(name_space); free(id);
         } else {
                 fprintf(stderr, "libsystemd-driver: unknown command %s\n", c);
                 exit(2);

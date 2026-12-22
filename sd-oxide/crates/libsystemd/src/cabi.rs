@@ -927,6 +927,62 @@ impl<T> Drop for ArrSlot<T> {
     }
 }
 
+/// One `struct iovec` as C lays it out: a pointer and a length.
+#[repr(C)]
+pub struct IoVecC {
+    base: *const u8,
+    len: usize,
+}
+
+/// A `const struct iovec *iov` argument, read together with its count.
+#[repr(transparent)]
+pub struct IoVecsPtr<'a> {
+    ptr: *const IoVecC,
+    life: PhantomData<&'a [IoVecC]>,
+}
+
+impl<'a> Arg<'a> for IoVecsPtr<'a> {
+    type Safe = IoVecsPtr<'a>;
+    fn take(self) -> IoVecsPtr<'a> {
+        self
+    }
+}
+
+impl<'a> IoVecsPtr<'a> {
+    pub fn is_null(&self) -> bool {
+        self.ptr.is_null()
+    }
+
+    /// The `n` iovecs as byte slices, or `None` if any has a NULL base (a
+    /// field C must not pass, `-EINVAL` to the caller). A field's length is
+    /// whatever C gave; the wire logic rejects one that is `<= 1`.
+    pub fn slices(&self, n: usize) -> Option<Vec<&'a [u8]>> {
+        let mut out: Vec<&'a [u8]> = Vec::with_capacity(n);
+        let mut i = 0usize;
+        while i < n {
+            // SAFETY: C passed a `const struct iovec *` of at least `n`
+            // entries (the `n` argument of sd_journal_sendv), valid for the
+            // call; the `i`-th is in range, and `IoVecC` matches its layout.
+            let e = unsafe { &*self.ptr.add(i) };
+            if e.base.is_null() {
+                return None;
+            }
+            // SAFETY: a non-NULL base points to `e.len` readable bytes (the
+            // iovec's contract); `u8` needs no alignment. The slice is only
+            // read, and lives for `'a`, the pointer's lifetime.
+            let s = unsafe { core::slice::from_raw_parts(e.base, e.len) };
+            out.push(s);
+            i += 1;
+        }
+        Some(out)
+    }
+
+    #[cfg(test)]
+    pub fn from_slice(s: &'a [IoVecC]) -> IoVecsPtr<'a> {
+        IoVecsPtr { ptr: s.as_ptr(), life: PhantomData }
+    }
+}
+
 /// A `const int *fds` argument.
 #[repr(transparent)]
 pub struct FdsPtr<'a> {

@@ -80,9 +80,14 @@ unsafe extern "C" {
     fn ppoll(fds: *mut PollFd, n: u64, timeout: *const TimeSpec, sigmask: *const c_void) -> c_int;
     fn name_to_handle_at(dirfd: c_int, path: *const c_char, handle: *mut FileHandle, mount_id: *mut c_int, flags: c_int) -> c_int;
     fn getrandom(buf: *mut c_void, len: usize, flags: c_uint) -> isize;
+    fn memfd_create(name: *const c_char, flags: c_uint) -> c_int;
+    fn write(fd: c_int, buf: *const c_void, len: usize) -> isize;
+    fn strerror_r(errnum: c_int, buf: *mut c_char, buflen: usize) -> *mut c_char;
     fn secure_getenv(name: *const c_char) -> *const c_char;
     fn getenv(name: *const c_char) -> *const c_char;
     fn unsetenv(name: *const c_char) -> c_int;
+    #[link_name = "program_invocation_short_name"]
+    static program_invocation_short_name_ptr: *const c_char;
     safe fn getpid() -> c_int;
     safe fn fork() -> c_int;
     safe fn _exit(status: c_int) -> !;
@@ -130,6 +135,9 @@ struct FileHandle {
 
 pub const EPERM: i32 = 1;
 pub const ENOENT: i32 = 2;
+pub const EAGAIN: i32 = 11;
+pub const EMSGSIZE: i32 = 90;
+pub const EREMOTE: i32 = 66;
 pub const EINTR: i32 = 4;
 pub const EIO: i32 = 5;
 pub const ENXIO: i32 = 6;
@@ -186,10 +194,19 @@ pub const PROC_SUPER_MAGIC: u64 = 0x9fa0;
 const O_CLOEXEC: c_int = 0o2000000;
 const F_GETFD: c_int = 1;
 const F_SETFD: c_int = 2;
+const F_ADD_SEALS: c_int = 1033;
+const F_SEAL_SEAL: c_uint = 0x0001;
+const F_SEAL_SHRINK: c_uint = 0x0002;
+const F_SEAL_GROW: c_uint = 0x0004;
+const F_SEAL_WRITE: c_uint = 0x0008;
+const MFD_CLOEXEC: c_uint = 0x0001;
+const MFD_ALLOW_SEALING: c_uint = 0x0002;
+const MFD_NOEXEC_SEAL: c_uint = 0x0008;
 const FD_CLOEXEC: c_int = 1;
 const AT_FDCWD: c_int = -100;
 const AT_EMPTY_PATH: c_int = 0x1000;
 const STATX_BASIC_STATS: c_uint = 0x7ff;
+const SHUT_RD: c_int = 0;
 const SHUT_WR: c_int = 1;
 const GRND_INSECURE: c_uint = 4;
 const SYS_PIDFD_OPEN: c_long = 434;
@@ -521,6 +538,11 @@ pub fn shutdown_write(fd: &OwnedFd) -> Result<(), i32> {
     check(shutdown(fd.as_raw_fd(), SHUT_WR)).map(|_| ())
 }
 
+/// `shutdown(fd, SHUT_RD)`.
+pub fn shutdown_read(fd: &OwnedFd) -> Result<(), i32> {
+    check(shutdown(fd.as_raw_fd(), SHUT_RD)).map(|_| ())
+}
+
 /// `recv(fd, &c, 1, MSG_NOSIGNAL)`: how many bytes came, 0 or 1.
 pub fn recv_one(fd: &OwnedFd) -> Result<usize, i32> {
     let mut c = [0u8; 1];
@@ -750,6 +772,101 @@ pub fn keyring_read16(key: i32) -> Result<(usize, [u8; 16]), i32> {
 pub fn getrandom_insecure(buf: &mut [u8]) -> isize {
     // SAFETY: `buf` is writable storage of the length passed.
     unsafe { getrandom(buf.as_mut_ptr().cast::<c_void>(), buf.len(), GRND_INSECURE) }
+}
+
+/// `memfd_create(name, MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_NOEXEC_SEAL)`,
+/// `memfd_new_full()` with the compat retry for a kernel before 6.3 that
+/// does not know `MFD_NOEXEC_SEAL`.
+// port: src/basic/memfd-util.c memfd_create_wrapper partial
+pub fn memfd_sealable(name: &CStr) -> Result<OwnedFd, i32> {
+    let base = MFD_CLOEXEC | MFD_ALLOW_SEALING;
+    // SAFETY: `name` is a NUL-terminated string; memfd_create() returns a
+    // new descriptor or -1, and touches no memory of ours.
+    let mut fd = unsafe { memfd_create(name.as_ptr(), base | MFD_NOEXEC_SEAL) };
+    if fd < 0 && errno() == EINVAL {
+        // SAFETY: as above.
+        fd = unsafe { memfd_create(name.as_ptr(), base) };
+    }
+    if fd < 0 {
+        return Err(errno());
+    }
+    // SAFETY: memfd_create() just returned this descriptor for this call
+    // alone; nothing else owns it.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// `memfd_set_sealed()`: `fcntl(fd, F_ADD_SEALS, F_SEAL_SEAL | SHRINK |
+/// GROW | WRITE)`.
+// port: src/basic/memfd-util.c memfd_set_sealed
+pub fn memfd_set_sealed(fd: &OwnedFd) -> Result<(), i32> {
+    let seals = F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE;
+    // SAFETY: F_ADD_SEALS takes an int (the seal bits) and touches no
+    // memory; `fd` is a live descriptor for the call.
+    check(unsafe { fcntl(fd.as_raw_fd(), F_ADD_SEALS, seals as c_int) }).map(|_| ())
+}
+
+/// Writes all of `buf` to `fd`, retrying short writes and `EINTR`, as
+/// `loop_write()` does for a blocking descriptor.
+pub fn write_all(fd: &OwnedFd, buf: &[u8]) -> Result<(), i32> {
+    let mut off: usize = 0;
+    while off < buf.len() {
+        // SAFETY: `buf[off..]` is readable storage of the length passed;
+        // write() only reads it and returns how many bytes it took.
+        let n = unsafe { write(fd.as_raw_fd(), buf.as_ptr().add(off).cast::<c_void>(), buf.len() - off) };
+        if n < 0 {
+            let e = errno();
+            if e == EINTR {
+                continue;
+            }
+            return Err(e);
+        }
+        if n == 0 {
+            return Err(EIO);
+        }
+        off += n as usize;
+    }
+    Ok(())
+}
+
+/// The current value of the C library's `errno`, raw: unlike [`errno`] it
+/// does not clamp, so `sd_journal_perror()` sees the value the caller set,
+/// even 0 or a negative one, as upstream's `_saved_errno_` does.
+pub fn last_errno() -> i32 {
+    std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
+}
+
+/// `strerror_r()` (the GNU variant): the message for `errnum`, copied.
+pub fn strerror(errnum: i32) -> Vec<u8> {
+    let mut buf = [0i8; 256];
+    // SAFETY: `buf` is writable storage of 256 bytes; the GNU strerror_r()
+    // returns a pointer to a NUL-terminated string, either `buf` or a
+    // static one, which is read at once and not kept.
+    let p = unsafe { strerror_r(errnum, buf.as_mut_ptr(), buf.len()) };
+    if p.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: a non-NULL return is a NUL-terminated string.
+    unsafe { CStr::from_ptr(p) }.to_bytes().to_vec()
+}
+
+/// `program_invocation_short_name`, glibc's basename of `argv[0]`: a copy,
+/// or `None` when it is NULL or empty. Read for the implicit
+/// `SYSLOG_IDENTIFIER` of `sd_journal_sendv()`.
+pub fn program_invocation_short_name() -> Option<Vec<u8>> {
+    // SAFETY: glibc sets this global to a NUL-terminated string (the
+    // basename of argv[0]) before main() and does not change it; it is
+    // copied at once.
+    let p = unsafe { program_invocation_short_name_ptr };
+    if p.is_null() {
+        return None;
+    }
+    // SAFETY: a non-NULL value points to glibc's NUL-terminated string.
+    let s = unsafe { CStr::from_ptr(p) }.to_bytes();
+    if s.is_empty() {
+        None
+    } else {
+        Some(s.to_vec())
+    }
 }
 
 /// `secure_getenv(name)`, copied: `None` when unset or when the process
