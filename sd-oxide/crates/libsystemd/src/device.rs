@@ -84,11 +84,11 @@ pub const ENOENT: i32 = 2;
 
 pub const ENXIO: i32 = 6;
 
-pub const E2BIG: i32 = 7;
-
 pub const EBADF: i32 = 9;
 
 pub const ENOMEM: i32 = 12;
+
+pub const EBUSY: i32 = 16;
 
 pub const ENODEV: i32 = 19;
 
@@ -105,9 +105,6 @@ pub const ENOANO: i32 = 55;
 pub const ERANGE: i32 = 34;
 /// `ETOOMANYREFS`
 pub const ETOOMANYREFS: i32 = 109;
-/// `EBUSY`
-pub const EBUSY: i32 = 16;
-/// `ENODATA`
 pub const ENODATA: i32 = 61;
 
 pub const EREMOTE: i32 = 66;
@@ -121,10 +118,6 @@ pub const CHASE_MAX: usize = 128;
 
 /// `READ_VIRTUAL_BYTES_MAX`: the largest attribute that is read.
 pub const READ_VIRTUAL_BYTES_MAX: u64 = 4 * 1024 * 1024 - 2;
-
-/// `READ_FULL_BYTES_MAX`: the most `read_full_file()` returns; more is
-/// `E2BIG`.
-pub const READ_FULL_BYTES_MAX: u64 = 64 * 1024 * 1024 - 1;
 
 /// `DEVNUM_MAJOR_MAX`
 pub const MAJOR_MAX: u32 = 0xFFF;
@@ -1040,9 +1033,17 @@ pub struct DbLine {
     pub end: usize,
 }
 
+/// What ends an entry: a newline, a carriage return or a NUL.
+pub open spec fn db_line_end(c: u8) -> bool {
+    c == b'\n' || c == b'\r' || c == 0
+}
+
 /// `strchr(NEWLINE, c)`: true for the two line ends, and for a NUL, which
 /// `strchr()` finds at the end of the string it searches.
-fn ends_line(c: u8) -> (r: bool) {
+fn ends_line(c: u8) -> (r: bool)
+    ensures
+        r == db_line_end(c),
+{
     c == b'\n' || c == b'\r' || c == 0
 }
 
@@ -1056,7 +1057,10 @@ fn ends_line(c: u8) -> (r: bool) {
 // port: src/libsystemd/sd-device/sd-device.c device_read_db_internal_filename partial
 pub fn db_lines(db: &[u8]) -> (r: Vec<DbLine>)
     ensures
-        forall|k: int| 0 <= k < r.len() ==> (#[trigger] r[k]).start < r[k].end <= db.len(),
+        forall|k: int| 0 <= k < r.len() ==> (#[trigger] r[k]).start < r[k].end < db.len(),
+        forall|k: int| 0 <= k < r.len() ==> db_line_end(db[(#[trigger] r[k]).end as int]),
+        forall|k: int, j: int|
+            0 <= k < r.len() && (#[trigger] r[k]).start < j < r[k].end ==> !db_line_end(#[trigger] db[j]),
 {
     let mut out: Vec<DbLine> = Vec::new();
     // 0: before a key, 1: after it, 2: before a value, 3: in one, 4: in a
@@ -1068,8 +1072,11 @@ pub fn db_lines(db: &[u8]) -> (r: Vec<DbLine>)
     while i < db.len()
         invariant
             i <= db.len(),
-            state == 3 ==> start < i,
-            forall|k: int| 0 <= k < out.len() ==> (#[trigger] out[k]).start < out[k].end <= db.len(),
+            state == 3 ==> start < i && forall|j: int| start < j < i ==> !db_line_end(#[trigger] db[j]),
+            forall|k: int| 0 <= k < out.len() ==> (#[trigger] out[k]).start < out[k].end < db.len(),
+            forall|k: int| 0 <= k < out.len() ==> db_line_end(db[(#[trigger] out[k]).end as int]),
+            forall|k: int, j: int|
+                0 <= k < out.len() && (#[trigger] out[k]).start < j < out[k].end ==> !db_line_end(#[trigger] db[j]),
         decreases db.len() - i,
     {
         let c = db[i];
@@ -1096,16 +1103,22 @@ pub fn db_lines(db: &[u8]) -> (r: Vec<DbLine>)
     out
 }
 
+/// A letter, a digit, `-` or `_`.
+pub open spec fn tag_char(c: u8) -> bool {
+    b'a' <= c && c <= b'z' || b'A' <= c && c <= b'Z' || b'0' <= c && c <= b'9' || c == b'-' || c == b'_'
+}
+
 /// `is_valid_tag()`: letters, digits, `-` and `_`, and a file name.
 // port: src/libsystemd/sd-device/sd-device.c is_valid_tag tested=device_differential
 pub fn is_valid_tag(tag: &[u8]) -> (r: bool)
     ensures
-        r ==> tag.len() > 0,
+        r ==> tag.len() > 0 && forall|k: int| 0 <= k < tag.len() ==> tag_char(#[trigger] tag[k]),
 {
     let mut i: usize = 0;
     while i < tag.len()
         invariant
             i <= tag.len(),
+            forall|k: int| 0 <= k < i ==> tag_char(#[trigger] tag[k]),
         decreases tag.len() - i,
     {
         let c = tag[i];
@@ -1125,7 +1138,8 @@ pub fn parse_usec(s: &[u8]) -> (r: Result<u64, i32>) {
 }
 
 /// `set_strjoin()`: the items with `separator` between them, and around
-/// them if `wrap`. Nothing for no items.
+/// them if `wrap`. Nothing for no items. Upstream leaves out empty items;
+/// a tag and a device link never are empty.
 // port: src/basic/hashmap.c set_strjoin partial
 pub fn join(items: &[Vec<u8>], separator: u8, wrap: bool) -> (r: Vec<u8>)
     ensures

@@ -247,10 +247,10 @@ another version answers differently):
   size that is read, database files with entries of every kind, links
   out of `/sys`, in circles and in chains around
   the 128 steps a path may take, and in half of the trees directories and
-  files without some permissions, which count when the tests are not run
-  as root), and on
+  files without some permissions, and in a quarter files of the database,
+  which count when the tests are not run as root), and on
   each tree paths written every way, devices named by their number, by a
-  subsystem and name and by a device id (`b8:1`, `+SUBSYSTEM:NAME`, `n3`),
+  subsystem and name and by a device id (`b8:1`, `+SUBSYSTEM:NAME`, `nx`),
   with random sequences of calls,
   through v263's library and through ours. v263's runs in
   `tools/oracle/device-oracle.c` (`build-device-oracle.sh`), which is
@@ -259,7 +259,8 @@ another version answers differently):
   generated directory; ours runs in the test, on `Tree::at()`. The
   results, the values and the order of errors must be the same; tags,
   device links and the three properties that list them are compared
-  sorted.
+  sorted. Apart from the trees: database files around the 64 MiB that
+  upstream reads, and tags and links around the longest that are valid.
 - `tests/login_differential.rs`: trees laid out like `/run/systemd`
   (files, empty files, directories and symbolic links under valid,
   hidden and invalid names; values of the right and the wrong kind in
