@@ -10,7 +10,8 @@
 //!   `unhexchar_spec()`;
 //! - a digit written is a lower-case hex digit and reads back as its value
 //!   (`lemma_hex_roundtrip`); the two halves of a byte are below 16 and
-//!   make up the byte (`lemma_nibbles`).
+//!   make up the byte (`lemma_nibbles`);
+//! - [`hexmem`] writes two digits for each byte, the higher half first.
 //!
 //! To check: `tools/verus.sh`.
 //!
@@ -110,6 +111,36 @@ pub proof fn lemma_hex_roundtrip(n: u8)
         unhexchar_spec(hexchar_spec(n)) == Some(n),
         (b'0' <= hexchar_spec(n) <= b'9') || (b'a' <= hexchar_spec(n) <= b'f'),
 {
+}
+
+/// Bytes in hexadecimal, two digits each: `hexmem()`.
+// port: src/basic/hexdecoct.c hexmem tested=settings_differential
+pub fn hexmem(p: &[u8]) -> (r: Vec<u8>)
+    ensures
+        r.len() == 2 * p.len(),
+        forall|i: int|
+            0 <= i < p.len() ==> r[2 * i] == hexchar_spec((#[trigger] p[i]) >> 4) && r[2 * i + 1] == hexchar_spec(p[i] & 15),
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0;
+    while i < p.len()
+        invariant
+            i <= p.len(),
+            out.len() == 2 * i,
+            forall|k: int|
+                0 <= k < i ==> out[2 * k] == hexchar_spec((#[trigger] p[k]) >> 4) && out[2 * k + 1] == hexchar_spec(
+                    p[k] & 15,
+                ),
+        decreases p.len() - i,
+    {
+        proof {
+            lemma_nibbles(p[i as int]);
+        }
+        out.push(hexchar(p[i] >> 4));
+        out.push(hexchar(p[i] & 15));
+        i += 1;
+    }
+    out
 }
 
 } // verus!

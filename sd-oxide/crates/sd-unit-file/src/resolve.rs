@@ -200,7 +200,7 @@ pub fn type_of(n: &[u8], from: usize) -> (r: Option<Ty>)
 
 /// `unit_type_may_alias()`.
 // port: src/shared/unit-file.h unit_type_may_alias tested=resolve_differential
-fn may_alias(t: Ty) -> bool {
+pub fn may_alias(t: Ty) -> bool {
     match t {
         Ty::Service | Ty::Socket | Ty::Target | Ty::Device | Ty::Timer | Ty::Path => true,
         _ => false,
@@ -914,41 +914,56 @@ pub fn fragment(m: &Vec<IdEntry>, name: &[u8]) -> (r: Fragment)
 
 /// `unit_validate_alias_symlink_or_warn()`: whether a symlink called `src`
 /// may make that name an alias of the unit `dst`. Both are file names.
-// port: src/shared/unit-file.c unit_validate_alias_symlink_or_warn tested=resolve_differential
 pub fn validate_alias(src: &[u8], dst: &[u8]) -> bool {
+    validate_alias_errno(src, dst).is_ok()
+}
+
+/// As [`validate_alias`], with upstream's error: `EINVAL` (22) when the
+/// name of the symlink is no unit name or of a type without aliases,
+/// `ELOOP` (40) for an alias to itself, `EXDEV` (18) when the two names
+/// do not go together.
+// port: src/shared/unit-file.c unit_validate_alias_symlink_or_warn tested=resolve_differential
+pub fn validate_alias_errno(src: &[u8], dst: &[u8]) -> (r: Result<(), i32>)
+    ensures
+        r matches Err(e) ==> e == 22 || e == 40 || e == 18,
+{
     let s = match parse(src) {
-        None => return false,
+        None => return Err(22),
         Some(s) => s,
     };
     if !may_alias(s.ty) {
-        return false;
+        return Err(22);
     }
     if s.at.is_some() && !may_template(s.ty) {
-        return false;
+        return Err(22);
     }
     if bytes_eq(src, dst) {
-        return false;
+        return Err(40);
     }
     let d = match parse(dst) {
-        None => return false,
+        None => return Err(18),
         Some(d) => d,
     };
     let same_kind = (s.at.is_none() && d.at.is_none()) || (s.is_template() && d.is_template()) || (
     s.is_instance() && d.is_instance());
     if !(same_kind || (s.is_instance() && d.is_template())) {
-        return false;
+        return Err(18);
     }
     if d.is_instance() {
         match (s.at, d.at) {
             (Some(a), Some(b)) => {
                 if !bytes_eq(slice_subrange(src, a + 1, s.dot), slice_subrange(dst, b + 1, d.dot)) {
-                    return false;
+                    return Err(18);
                 }
             },
-            _ => return false,
+            _ => return Err(18),
         }
     }
-    s.ty == d.ty
+    if s.ty == d.ty {
+        Ok(())
+    } else {
+        Err(18)
+    }
 }
 
 /// Where the last component of `p` starts, trailing slashes aside.
@@ -1319,7 +1334,7 @@ pub proof fn lemma_uniq(s: Seq<Seq<u8>>)
     }
 }
 
-fn contains(l: &Vec<Vec<u8>>, x: &[u8]) -> (r: bool)
+pub(crate) fn contains(l: &Vec<Vec<u8>>, x: &[u8]) -> (r: bool)
     ensures
         r == views(l@).contains(x@),
 {
