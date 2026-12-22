@@ -50,6 +50,10 @@ Paths are relative to `sd-oxide/`.
   verified with Verus; follows `src/core/load-fragment.c`,
   `src/shared/conf-parser.c`, `src/core/unit.c` and `src/core/service.c`).
   The header of `settings.rs` says which keys are read and which are not.
+  Control group paths: escaping of names, the path of a slice, and the
+  unit, slice, session and owner a path belongs to (`cgroup.rs`, verified
+  with Verus; follows the string functions of `src/basic/cgroup-util.c`;
+  nothing in it reads the cgroup tree).
   The state of a unit file, what `systemctl is-enabled` prints
   (`install.rs` for finding the unit file, reading `[Install]` and looking
   for the symlinks that enable it, `install_rules.rs`, verified with
@@ -86,7 +90,9 @@ Paths are relative to `sd-oxide/`.
 - `tools/oracle/`: small C programs linked against a v263 build.
   `extract-word-oracle.c` runs upstream's `extract_first_word()` for the
   word splitting differential test; `build-extract-word-oracle.sh BUILD_DIR`
-  builds it. `unit-oracle.c` is a v263 manager in test mode, as the system
+  builds it. `cgroup-oracle.c` does the same for the string functions of
+  `src/basic/cgroup-util.c`, built by `build-cgroup-oracle.sh BUILD_DIR`.
+  `unit-oracle.c` is a v263 manager in test mode, as the system
   or the user manager, that takes commands on stdin: make or load a unit,
   expand a string for it (`unit_full_printf()`, `unit_name_printf()`,
   `install_name_printf()`, `specifier_printf()`), dump it (`unit_dump()`),

@@ -39,6 +39,10 @@
 #   SD_ORACLE_EXTRACT extract_first_word() oracle from
 #                     tools/oracle/build-extract-word-oracle.sh; the word
 #                     splitting row is skipped if unset
+#   SD_ORACLE_CGROUP  cgroup-util.c oracle from
+#                     tools/oracle/build-cgroup-oracle.sh; built from
+#                     SD_ORACLE_LIBSYSTEMD if unset, and the cgroup path row
+#                     is skipped without either
 #   SD_CORPUS         unit file corpus (the directory holding
 #                     provenance.jsonl and blobs/); default: corpus/
 #   SD_STATS_LOG      file to append the full output of every test run to
@@ -230,6 +234,20 @@ if [ -n "${SD_ORACLE_EXTRACT:-}" ]; then
         record words-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} libbasic" "$counts${given:+,$given}"
     else
         echo "words differential test produced no result:" >&2
+        printf '%s\n' "$out" | tail -5 >&2
+    fi
+fi
+
+# 3a. Cgroup path helpers against upstream's cgroup-util.c, through the
+#     oracle built by tools/oracle/build-cgroup-oracle.sh.
+if [ -n "${SD_ORACLE_CGROUP:-}${SD_ORACLE_LIBSYSTEMD:-}" ]; then
+    out=$(cargo test --release --quiet --test cgroup_differential -- --nocapture 2>&1)
+    printf '%s\n' "$out" >>"$log"
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    if [ -n "$counts" ]; then
+        record cgroup-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} libbasic" "$counts"
+    else
+        echo "cgroup differential test produced no result:" >&2
         printf '%s\n' "$out" | tail -5 >&2
     fi
 fi
