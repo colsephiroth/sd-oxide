@@ -10,9 +10,10 @@ There is one file per Rust module, named after it, each with one table:
 the modules of `sd_unit_file`, those of `sd_verified`, the crate of
 shared primitives (`ascii`, `bytes`, `hex`, `num`, `utf8`, and for the
 library `sha256`, `hmac`, `id128`, `bus_signature`, `bus_names`,
-`bus_wire`, `json`), those of `sd_oxide_ffi`, the C
+`bus_wire`), those of `sd_oxide_ffi`, the C
 interface (`cmem`, `extract_word`, `unit_name`), and those of
-`libsystemd`, the public library (`daemon`, `cabi`, `sys`). No two crates
+`libsystemd`, the public library (`daemon`, `bus_message`, `cabi`,
+`sys`). No two crates
 have a module of the same name. `tools/progress.py --check` reads the
 tables; names in them are paths in the crate that has the module, or start
 with a crate's name.
@@ -52,6 +53,7 @@ when it no longer matches the tables.
 | Module | proved | stated | wanted | contradicted | trusted |
 |---|---|---|---|---|---|
 | [ascii](ascii.md) | 4 | 0 | 1 | 0 | 0 |
+| [bus_message](bus_message.md) | 10 | 0 | 3 | 6 | 0 |
 | [bus_names](bus_names.md) | 5 | 0 | 0 | 2 | 0 |
 | [bus_signature](bus_signature.md) | 6 | 0 | 0 | 2 | 0 |
 | [bus_wire](bus_wire.md) | 5 | 0 | 0 | 1 | 0 |
@@ -80,5 +82,5 @@ when it no longer matches the tables.
 | [unit_name](unit_name.md) | 2 | 0 | 1 | 0 | 0 |
 | [utf8](utf8.md) | 2 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 3 | 0 | 5 | 1 | 0 |
-| all | 96 | 0 | 50 | 16 | 14 |
+| all | 106 | 0 | 53 | 22 | 14 |
 <!-- end of index -->
