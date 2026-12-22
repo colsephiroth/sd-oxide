@@ -391,10 +391,10 @@ src/basic/devnum-util.c	format_devnum	3	not-started
 src/basic/devnum-util.c	parse_devnum	26	tested	libsystemd::device::parse_devnum_pair	device_differential
 src/basic/devnum-util.h	devnum_is_zero	3	not-started
 src/basic/devnum-util.h	devnum_set_and_equal	3	not-started
-src/basic/dirent-util.c	dirent_ensure_type	27	not-started
+src/basic/dirent-util.c	dirent_ensure_type	27	partial	libsystemd::sd_device::entry_kind
 src/basic/dirent-util.c	dirent_is_file	8	tested	libsystemd::sd_login::Login::files	login_differential
 src/basic/dirent-util.c	dirent_is_file_with_suffix	10	not-started
-src/basic/dirent-util.c	readdir_ensure_type	18	not-started
+src/basic/dirent-util.c	readdir_ensure_type	18	partial	libsystemd::sd_device::entry_kind
 src/basic/dirent-util.c	readdir_no_dot	9	not-started
 src/basic/dlfcn-util.c	block_dlopen	3	not-started
 src/basic/dlfcn-util.c	dlopen_many_sym_or_warn_sentinel	18	not-started
@@ -3554,7 +3554,7 @@ src/libsystemd/sd-device/sd-device.c	device_new_from_mode_and_devnum	35	partial	
 src/libsystemd/sd-device/sd-device.c	device_new_from_path_join	52	tested	libsystemd::sd_device::Device::new_from_path_join	device_differential
 src/libsystemd/sd-device/sd-device.c	device_new_from_syspath	16	partial	libsystemd::sd_device::Device::new_from_syspath
 src/libsystemd/sd-device/sd-device.c	device_open	59	not-started
-src/libsystemd/sd-device/sd-device.c	device_opendir	23	tested	libsystemd::sd_device::Device::read_dir	device_differential
+src/libsystemd/sd-device/sd-device.c	device_opendir	23	tested	libsystemd::sd_device::Device::open_dir	device_differential
 src/libsystemd/sd-device/sd-device.c	device_properties_prepare	44	tested	libsystemd::sd_device::Device::properties_prepare	device_differential
 src/libsystemd/sd-device/sd-device.c	device_property_name_is_valid	3	tested	libsystemd::device::property_name_is_valid	device_differential
 src/libsystemd/sd-device/sd-device.c	device_read_db_internal_filename	62	partial	libsystemd::device::db_lines

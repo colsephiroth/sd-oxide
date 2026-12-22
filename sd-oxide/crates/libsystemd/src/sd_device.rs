@@ -45,6 +45,7 @@ use sd_unit_file::parse::parse_boolean;
 use sd_unit_file::path::{is_normalized, is_safe, extract_directory, extract_filename, find_first_component, simplify, Component};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+use std::fs::{DirEntry, ReadDir};
 use std::io::{Read, Seek, SeekFrom};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -334,7 +335,7 @@ pub struct Device {
     devlinks_outdated: bool,
     devlinks_iterator: (u64, usize),
     /// The names of the attributes, sorted.
-    sysattr_names: BTreeSet<Vec<u8>>,
+    sysattr_names: Vec<Vec<u8>>,
     sysattrs_read: bool,
     sysattrs_iterator: usize,
     /// The devices below this one, by their path from it, sorted.
@@ -392,7 +393,7 @@ impl Device {
             devlinks_generation: 0,
             devlinks_outdated: false,
             devlinks_iterator: (0, 0),
-            sysattr_names: BTreeSet::new(),
+            sysattr_names: Vec::new(),
             sysattrs_read: false,
             sysattrs_iterator: 0,
             children: Vec::new(),
@@ -1431,12 +1432,36 @@ enum Kind {
     Other,
 }
 
+/// `dirent_ensure_type()`: what an entry is, asked of the file itself
+/// where the directory does not say. `None` if it is gone since it was
+/// listed; `readdir_ensure_type()` goes on with the next one then.
+// port: src/basic/dirent-util.c dirent_ensure_type partial
+// port: src/basic/dirent-util.c readdir_ensure_type partial
+fn entry_kind(entry: &DirEntry) -> Result<Option<Kind>, i32> {
+    match entry.file_type() {
+        Ok(t) if t.is_dir() => Ok(Some(Kind::Dir)),
+        Ok(t) if t.is_symlink() => Ok(Some(Kind::Link)),
+        Ok(t) if t.is_file() => Ok(Some(Kind::File)),
+        Ok(_) => Ok(Some(Kind::Other)),
+        Err(e) if errno(&e) == ENOENT => Ok(None),
+        Err(e) => Err(errno(&e)),
+    }
+}
+
+/// The path from the device to an entry of its directory, or of `subdir`
+/// in it.
+fn path_in(subdir: Option<&[u8]>, entry: &DirEntry) -> Vec<u8> {
+    let name = entry.file_name().into_vec();
+    match subdir {
+        None => name,
+        Some(subdir) => path_join(subdir, &name),
+    }
+}
+
 impl Device {
-    /// `device_opendir()` and the loop over what it has: the entries of
-    /// the device's directory, or of `subdir` in it, without `.` and
-    /// `..`.
+    /// `device_opendir()`: the device's directory, or `subdir` in it.
     // port: src/libsystemd/sd-device/sd-device.c device_opendir tested=device_differential
-    fn read_dir(&self, subdir: Option<&[u8]>) -> Result<Vec<(Vec<u8>, Kind)>, i32> {
+    fn open_dir(&self, subdir: Option<&[u8]>) -> Result<ReadDir, i32> {
         let path = match subdir {
             None => self.syspath.clone(),
             Some(subdir) => {
@@ -1446,18 +1471,7 @@ impl Device {
                 path_join(&self.syspath, subdir)
             },
         };
-        let mut entries = Vec::new();
-        for entry in std::fs::read_dir(self.tree.real(&path)).map_err(|e| errno(&e))? {
-            let entry = entry.map_err(|e| errno(&e))?;
-            let kind = match entry.file_type() {
-                Ok(t) if t.is_dir() => Kind::Dir,
-                Ok(t) if t.is_symlink() => Kind::Link,
-                Ok(t) if t.is_file() => Kind::File,
-                _ => Kind::Other,
-            };
-            entries.push((entry.file_name().into_vec(), kind));
-        }
-        Ok(entries)
+        std::fs::read_dir(self.tree.real(&path)).map_err(|e| errno(&e))
     }
 
     /// `device_sysattrs_read_all_internal()`: the attributes in the
@@ -1465,11 +1479,11 @@ impl Device {
     /// `stack`; one that is a device of its own is left alone.
     // port: src/libsystemd/sd-device/sd-device.c device_sysattrs_read_all_internal tested=device_differential
     fn sysattrs_read_dir(&mut self, subdir: Option<&[u8]>, stack: &mut BTreeSet<Vec<u8>>) -> Result<(), i32> {
-        let entries = match self.read_dir(subdir) {
+        let dir = match self.open_dir(subdir) {
             // A child device that is gone by now.
             Err(ENOENT) if subdir.is_some() => return Ok(()),
             Err(e) => return Err(e),
-            Ok(entries) => entries,
+            Ok(dir) => dir,
         };
         if let Some(subdir) = subdir {
             let uevent = path_join(&path_join(&self.syspath, subdir), b"uevent");
@@ -1480,26 +1494,28 @@ impl Device {
                 Err(_) => return Ok(()),
             }
         }
-        for (name, kind) in entries {
+        for entry in dir {
+            let entry = entry.map_err(|e| errno(&e))?;
+            let Some(kind) = entry_kind(&entry)? else {
+                continue;
+            };
             if kind == Kind::Other {
                 continue;
             }
-            let p = match subdir {
-                None => name,
-                Some(subdir) => path_join(subdir, &name),
-            };
+            let p = path_in(subdir, &entry);
             if kind == Kind::Dir {
                 stack.insert(p);
                 continue;
             }
-            let Ok(meta) = std::fs::symlink_metadata(self.tree.real(&path_join(&self.syspath, &p))) else {
+            // Of a link, the link itself, looked up in the open directory.
+            let Ok(meta) = entry.metadata() else {
                 continue;
             };
             // Neither readable nor writable by its owner.
             if meta.mode() & 0o600 == 0 {
                 continue;
             }
-            self.sysattr_names.insert(p);
+            insert_sorted(&mut self.sysattr_names, &p);
         }
         Ok(())
     }
@@ -1541,7 +1557,7 @@ impl Device {
     }
 
     fn sysattr_step(&mut self) -> Option<&[u8]> {
-        let name = self.sysattr_names.iter().nth(self.sysattrs_iterator)?;
+        let name = self.sysattr_names.get(self.sysattrs_iterator)?;
         self.sysattrs_iterator += 1;
         Some(name)
     }
@@ -1566,14 +1582,13 @@ impl Device {
         stack: &mut BTreeSet<Vec<u8>>,
         children: &mut Vec<(Vec<u8>, Device)>,
     ) -> Result<(), i32> {
-        for (name, kind) in self.read_dir(subdir)? {
-            if kind != Kind::Dir && kind != Kind::Link {
-                continue;
-            }
-            let p = match subdir {
-                None => name,
-                Some(subdir) => path_join(subdir, &name),
+        for entry in self.open_dir(subdir)? {
+            let entry = entry.map_err(|e| errno(&e))?;
+            let kind = match entry_kind(&entry)? {
+                Some(kind @ (Kind::Dir | Kind::Link)) => kind,
+                _ => continue,
             };
+            let p = path_in(subdir, &entry);
             match self.new_child(&p) {
                 Ok(child) => children.push((p, child)),
                 Err(ENODEV) => {
