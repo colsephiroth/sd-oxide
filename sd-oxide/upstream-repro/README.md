@@ -85,15 +85,10 @@ Run on 2026-12-20 on x86-64 Arch Linux in an unprivileged container (uid
 | `29-listen-fdnames-backslash` | 29 | stock and harness | present | present | no patch |
 | `30-sd-bus-message-not-the-specification` | 30 to 35 | the build's `fuzz-bus-message` | present | not run (no test programs in the main build; same source) | no patch |
 | `37-calendar-end-of-month-list` | 37 | stock | present | not run | no patch |
-| `47-seat-get-sessions-uids-overflow` | 47 | `tools/oracle/login-oracle.c` | present | not run | no patch |
+| `48-bus-exit-flush` | 48 | a harness on `libsystemd.so.0` | present | not run | no patch |
 
 08 was written later, on 2026-12-22, and run only on a v263 build of this tree (configured
 without `-Dsd-oxide=true`, root in a container); it has no transcript for main yet.
-
-47 was written on 2026-12-22 and run only on a v263 build of this tree, as
-root in a container; it has no transcript for main yet. It compiles
-`tools/oracle/login-oracle.c` against the build's `libsystemd.so.0` and
-needs a build directory.
 
 28 and 29 were run on this tree's `build-ref` (v263 plus sd-oxide, configured
 without `-Dsd-oxide=true`, so every function is upstream's C) and on the same

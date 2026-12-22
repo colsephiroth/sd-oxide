@@ -901,12 +901,6 @@ pub open spec fn count(l: Option<Vec<Vec<u8>>>) -> int {
 
 /// `sd_seat_get_sessions()` from `SESSIONS` and `UIDS`. With user ids
 /// asked for, there have to be as many as sessions: `EUCLEAN` if not.
-///
-/// Upstream allocates room for as many user ids as there are sessions and
-/// then stores every word of `UIDS` before it compares the two numbers,
-/// so more words than sessions are written past the end of the
-/// allocation (`docs/upstream-issues.md`). Here that is `EUCLEAN`, or the
-/// error of a word that is not a user id, without the write.
 pub fn seat_sessions(
     sessions: Result<Option<Vec<u8>>, i32>,
     uids: Result<Option<Vec<u8>>, i32>,

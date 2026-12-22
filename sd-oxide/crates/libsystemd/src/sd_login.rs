@@ -29,11 +29,7 @@
 //!   Only root can write the file, and logind writes a valid seat name;
 //!   `docs/properties/login.md` limits its first property to names that
 //!   are passed in;
-//! - nothing is logged (upstream warns about a file that is not UTF-8);
-//! - `sd_seat_get_sessions()` with more words in `UIDS` than in `SESSIONS`
-//!   fails with `EUCLEAN` or the error of a word that is no user id, where
-//!   upstream first writes past its allocation
-//!   (`docs/upstream-issues.md`).
+//! - nothing is logged (upstream warns about a file that is not UTF-8).
 
 use crate::login::{self, SeatActive, SeatSessions, EIO, ENODATA, ENOENT};
 use std::ffi::OsStr;

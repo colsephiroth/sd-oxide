@@ -21,8 +21,11 @@
 //! - nothing here panics: every index is in bounds, no arithmetic
 //!   overflows, every loop ends;
 //! - [`needs_escape`] says no only for a valid file name that does not
-//!   start with `_`, and [`escape`] returns its input or `_` and its input,
-//!   always a valid file name, of which [`unescape`] gives the input back;
+//!   start with `_`, `.` or `cgroup.`, and [`escape`] returns its input or
+//!   `_` and its input, always a valid file name, of which [`unescape`]
+//!   gives the input back;
+//! - [`mask_from_string`] has the bit of the memory controller exactly when
+//!   the list has the word `memory`;
 //! - [`path_get_unit_path`] and [`path_get_user_unit_path`] return a prefix
 //!   of the path, and [`shift_path`] an offset into it.
 //!
@@ -59,11 +62,16 @@
 use crate::command::filename_is_valid;
 #[cfg(verus_keep_ghost)]
 use crate::command::filename_is_valid_spec;
+use crate::context::listed_flags;
+#[cfg(verus_keep_ghost)]
+use crate::context::{has_bit, list_words};
 use crate::name::{self, NameKind};
 use crate::parse::{self, EINVAL, ENXIO};
 use crate::path::{self, Component};
-use crate::words::{self, Extracted};
-use sd_verified::bytes::{append, bytes_eq, push_range, range_eq};
+use sd_verified::ascii::starts_with;
+#[cfg(verus_keep_ghost)]
+use sd_verified::ascii::has_prefix;
+use sd_verified::bytes::{append, bytes_eq, push_range, range_eq, to_vec};
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
@@ -74,6 +82,17 @@ pub const CONTROLLER_MAX: usize = 14;
 
 /// `_CGROUP_MASK_ALL`
 pub const MASK_ALL: u32 = 0x3fff;
+
+/// `CGROUP_CONTROLLER_MEMORY`
+pub const MEMORY: usize = 5;
+
+/// `CGROUP_MASK_MEMORY`
+pub const MASK_MEMORY: u32 = 0x20;
+
+/// `memory`
+pub open spec fn memory_name() -> Seq<u8> {
+    seq![b'm', b'e', b'm', b'o', b'r', b'y']
+}
 
 // ---------------------------------------------------------------------------
 // Small helpers on a path and a position in it.
@@ -198,54 +217,44 @@ pub fn capsule_name_is_valid(name: &[u8]) -> bool
     parse::valid_user_group_name(prefixed.as_slice(), false, false)
 }
 
-/// The name of controller `c`, in the order of `CGroupController`.
+/// The names of the controllers, in the order of `CGroupController`. A
+/// proof knows the length of a byte string and not its bytes, so the name
+/// that one is about is written out.
+fn controllers() -> (r: [&'static [u8]; 14])
+    ensures
+        forall|c: int| 0 <= c < 14 ==> (#[trigger] r@[c]).len() > 0,
+        r@[MEMORY as int]@ == memory_name(),
+{
+    let memory: &'static [u8] = &[b'm', b'e', b'm', b'o', b'r', b'y'];
+    assert(memory@ =~= memory_name());
+    [
+        b"cpu",
+        b"cpuacct",
+        b"cpuset",
+        b"io",
+        b"blkio",
+        memory,
+        b"devices",
+        b"pids",
+        b"bpf-firewall",
+        b"bpf-devices",
+        b"bpf-foreign",
+        b"bpf-socket-bind",
+        b"bpf-restrict-network-interfaces",
+        b"bpf-bind-network-interface",
+    ]
+}
+
+/// The name of controller `c`, empty where there is none.
 fn controller_name(c: usize) -> (r: Vec<u8>)
     ensures
         c < CONTROLLER_MAX ==> r.len() > 0,
 {
-    let mut v: Vec<u8> = Vec::new();
-    if c == 0 {
-        append(&mut v, &[b'c', b'p', b'u']);
-    } else if c == 1 {
-        append(&mut v, &[b'c', b'p', b'u', b'a', b'c', b'c', b't']);
-    } else if c == 2 {
-        append(&mut v, &[b'c', b'p', b'u', b's', b'e', b't']);
-    } else if c == 3 {
-        append(&mut v, &[b'i', b'o']);
-    } else if c == 4 {
-        append(&mut v, &[b'b', b'l', b'k', b'i', b'o']);
-    } else if c == 5 {
-        append(&mut v, &[b'm', b'e', b'm', b'o', b'r', b'y']);
-    } else if c == 6 {
-        append(&mut v, &[b'd', b'e', b'v', b'i', b'c', b'e', b's']);
-    } else if c == 7 {
-        append(&mut v, &[b'p', b'i', b'd', b's']);
-    } else if c == 8 {
-        append(&mut v, &[b'b', b'p', b'f', b'-', b'f', b'i', b'r', b'e', b'w', b'a', b'l', b'l']);
-    } else if c == 9 {
-        append(&mut v, &[b'b', b'p', b'f', b'-', b'd', b'e', b'v', b'i', b'c', b'e', b's']);
-    } else if c == 10 {
-        append(&mut v, &[b'b', b'p', b'f', b'-', b'f', b'o', b'r', b'e', b'i', b'g', b'n']);
-    } else if c == 11 {
-        append(&mut v, &[b'b', b'p', b'f', b'-', b's', b'o', b'c', b'k', b'e', b't', b'-', b'b', b'i', b'n', b'd']);
-    } else if c == 12 {
-        append(
-            &mut v,
-            &[
-                b'b', b'p', b'f', b'-', b'r', b'e', b's', b't', b'r', b'i', b'c', b't', b'-', b'n', b'e', b't',
-                b'w', b'o', b'r', b'k', b'-', b'i', b'n', b't', b'e', b'r', b'f', b'a', b'c', b'e', b's',
-            ],
-        );
-    } else if c == 13 {
-        append(
-            &mut v,
-            &[
-                b'b', b'p', b'f', b'-', b'b', b'i', b'n', b'd', b'-', b'n', b'e', b't', b'w', b'o', b'r', b'k',
-                b'-', b'i', b'n', b't', b'e', b'r', b'f', b'a', b'c', b'e',
-            ],
-        );
+    if c < CONTROLLER_MAX {
+        to_vec(controllers()[c])
+    } else {
+        Vec::new()
     }
-    v
 }
 
 /// `cgroup_controller_to_string()`
@@ -455,40 +464,28 @@ pub fn mask_to_string(mask: u32) -> Option<Vec<u8>>
 /// `cg_mask_from_string()`: the mask of the controllers named in `s`.
 /// Words that name none are skipped.
 // port: src/basic/cgroup-util.c cg_mask_from_string tested=cgroup_differential
-pub fn mask_from_string(s: &[u8]) -> Result<u32, i32>
+pub fn mask_from_string(s: &[u8]) -> (r: Result<u32, i32>)
+    ensures
+        r matches Ok(m) ==> m <= MASK_ALL,
+        r is Err == list_words(s@, false) is Err,
+        list_words(s@, false) matches Ok(words) ==> r matches Ok(m) && (m & MASK_MEMORY != 0 <==> words.contains(
+            memory_name(),
+        )),
 {
-    let seps: [u8; 4] = [b' ', b'\t', b'\n', b'\r'];
-    let o = words::opts(0);
-    let mut m: u32 = 0;
-    let mut pos: usize = 0;
-    loop
-        invariant
-            pos <= s.len(),
-        decreases s.len() - pos,
-    {
-        let rest = slice_subrange(s, pos, s.len());
-        match words::extract(rest, &seps, &o) {
-            Extracted::Failed { .. } => return Err(EINVAL),
-            Extracted::Done { word: None, .. } => return Ok(m),
-            Extracted::Done { word: Some(w), next } => {
-                match controller_from_string(w.as_slice()) {
-                    Some(v) => {
-                        m = m | (1u32 << (v as u32));
-                    },
-                    None => {},
-                }
-                match next {
-                    None => return Ok(m),
-                    Some(j) => {
-                        if j == 0 {
-                            return Ok(m);
-                        }
-                        pos += j;
-                    },
-                }
-            },
-        }
+    let names = controllers();
+    let f = listed_flags(s, &names, false);
+    if f.failed {
+        return Err(EINVAL);
     }
+    let bits = f.bits;
+    assert(1u64 << 14u64 == 0x4000) by (bit_vector);
+    assert(has_bit(bits, MEMORY as int) == (bits as u32 & MASK_MEMORY != 0)) by {
+        assert((bits >> 5u64) & 1 == 1 <==> (bits as u32) & 0x20u32 != 0) by (bit_vector);
+    }
+    assert(list_words(s@, false) matches Ok(words) ==> has_bit(bits, MEMORY as int) == words.contains(
+        names@[MEMORY as int]@,
+    ));
+    Ok(bits as u32)
 }
 
 // ---------------------------------------------------------------------------
@@ -536,7 +533,11 @@ fn unescape_at(p: &[u8], from: usize, end: usize) -> (r: usize)
 // port: src/basic/cgroup-util.c cg_needs_escape tested=cgroup_differential
 pub fn needs_escape(p: &[u8]) -> (r: bool)
     ensures
-        !r ==> filename_is_valid_spec(p@) && p@[0] != b'_',
+        !r ==> filename_is_valid_spec(p@) && p@[0] != b'_' && p@[0] != b'.' && !has_prefix(
+            p@,
+            0,
+            seq![b'c', b'g', b'r', b'o', b'u', b'p', b'.'],
+        ),
 {
     if !filename_is_valid(p) {
         return true;
@@ -554,7 +555,8 @@ pub fn needs_escape(p: &[u8]) -> (r: bool)
         return true;
     }
     let d: [u8; 7] = [b'c', b'g', b'r', b'o', b'u', b'p', b'.'];
-    if has_at(p, 0, n, &d) {
+    assert(d@ =~= seq![b'c', b'g', b'r', b'o', b'u', b'p', b'.']);
+    if starts_with(p, 0, &d) {
         return true;
     }
     let mut i = 0;

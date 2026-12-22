@@ -196,10 +196,8 @@ another version answers differently):
   puts the tree in the place of those prefixes; any other path fails
   with `EXDEV`. It needs no privileges
   and reads nothing of the host. It uses the public interface only
-  (`tools/oracle/build-login-oracle.sh`). Not asked: the user ids of a
-  seat whose `UIDS=` has more words than its `SESSIONS=`, where upstream
-  writes past an allocation (`upstream-issues.md`, 47). Six planted bugs
-  have to be noticed.
+  (`tools/oracle/build-login-oracle.sh`). Six planted bugs have to be
+  noticed.
 - `tests/cabi.rs`: the argument types and the functions that make no
   system call, from Rust. `tools/miri.sh` runs it under Miri. Miri cannot
   run `sys.rs` (calls into the C library), so the system call wrappers
