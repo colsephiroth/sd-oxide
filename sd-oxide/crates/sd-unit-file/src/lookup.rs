@@ -316,11 +316,11 @@ pub(crate) fn conf_files(dirs: &[Vec<u8>], keep: fn(&[u8]) -> bool) -> Vec<Vec<u
                 .into_iter()
                 .filter(|(file, _)| keep(file))
                 // Upstream drops a file whose path does not resolve, such
-                // as a symlink loop. A symlink to nothing stays.
-                .filter(|(file, file_type)| {
-                    !file_type.is_symlink()
-                        || chase(&[dir.as_slice(), b"/", file].concat(), None, ChaseFlags { nofollow: false, nonexistent: true })
-                            .is_ok()
+                // as a symlink loop, or a file in a directory that may be
+                // read and not searched. A symlink to nothing stays.
+                .filter(|(file, _)| {
+                    let path = [dir.as_slice(), b"/", file].concat();
+                    chase(&path, None, ChaseFlags { nofollow: false, nonexistent: true }).is_ok()
                 })
                 .map(|(file, _)| file)
                 .collect()
