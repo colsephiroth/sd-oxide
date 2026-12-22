@@ -28,9 +28,10 @@
 #                systemd, so the check is that each test ends the same way
 #                with the Rust as with the C. A test that differs is run
 #                once more in both trees before it counts.
-#   vm           the VM tests ($GATE_VM_TESTS, default
-#                tools/vm-test/mkosi/run-tests.sh). Skipped unless
-#                /dev/kvm is usable and that script exists.
+#   vm           the program $GATE_VM_TESTS names, for a VM test that
+#                should count for the gate. Skipped unless it is set and
+#                /dev/kvm is usable: the VM tests under tools/vm-test are
+#                run by hand.
 #
 # --quick leaves out swap-build, swap-tests and vm. The default is all.
 # A step left out by an option or by what the machine lacks (KVM) shows as
@@ -43,7 +44,8 @@
 #                    other build directory is touched.
 #   GATE_JOBS        parallel jobs for ninja, cargo and meson test
 #                    (default: the number of CPUs); -j N sets it too
-#   GATE_VM_TESTS    the program the vm step runs
+#   GATE_VM_TESTS    the program the vm step runs, without arguments
+#                    (default: none, the step is skipped)
 #   VERUS            the verus binary (tools/verus.sh; default: from PATH)
 #   MIRI_TOOLCHAIN   as in tools/miri.sh
 #   SD_ORACLE_ESCAPE, SD_ORACLE_EXTRACT, SD_ORACLE_ANALYZE,
@@ -453,14 +455,19 @@ step_swap_tests() {
 kvm_usable() { [ -c /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; }
 
 step_vm() {
-    local tests=${GATE_VM_TESTS:-$here/vm-test/mkosi/run-tests.sh}
+    local tests=${GATE_VM_TESTS:-}
+    if [ -z "$tests" ]; then
+        detail="the VM tests are run by hand (GATE_VM_TESTS names a program to run here)"
+        return 77
+    fi
     if ! kvm_usable; then
         detail="no usable /dev/kvm here (in a container: --device /dev/kvm)"
         return 77
     fi
     if ! [ -x "$tests" ]; then
-        detail="the mkosi VM tests are not in this tree yet (no $tests; GATE_VM_TESTS names another)"
-        return 77
+        detail="GATE_VM_TESTS: no program at $tests"
+        echo "gate.sh: $detail" >&2
+        return 1
     fi
     GATE_BUILD_DIR=$build GATE_JOBS=$jobs "$tests" || { detail="$tests failed"; return 1; }
     detail=$tests

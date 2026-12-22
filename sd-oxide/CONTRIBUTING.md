@@ -110,14 +110,13 @@ sd-oxide/tools/gate.sh`. The image's user has uid 1000; if yours differs,
 build with `--build-arg UID=$(id -u)` so the container can write to the
 clone.
 
-The VM tests need KVM. Where the host has it, pass the device in:
+The VM tests are not part of the gate: they are run by hand, on a machine
+with KVM, and the `vm` step reports `skip`. To have the gate run a VM test,
+name a program with `GATE_VM_TESTS` and pass the device in:
 
     docker run --rm -it -v "$PWD":/src --device /dev/kvm \
-        --group-add "$(stat -c %g /dev/kvm)" sd-oxide-dev sd-oxide/tools/gate.sh
-
-Without it the `vm` step reports `skip` and the rest runs as before.
-(The mkosi tests that step runs are not merged yet; until they are it
-skips either way.)
+        --group-add "$(stat -c %g /dev/kvm)" -e GATE_VM_TESTS=/src/PROGRAM \
+        sd-oxide-dev sd-oxide/tools/gate.sh
 
 The image is reproducible as far as an image of a rolling distribution can
 be: Arch has no versioned releases, so the base image is pinned by digest
