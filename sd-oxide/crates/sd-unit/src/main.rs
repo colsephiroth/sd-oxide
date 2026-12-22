@@ -2,6 +2,7 @@
 //! `sd-unit`: a small CLI over `sd-unit-file`, for differential testing.
 #![forbid(unsafe_code)]
 
+use sd_unit_file::condition::{condition_test_list, Host};
 use sd_unit_file::facts::{self, UnitInput};
 use sd_unit_file::resolve::{Scope, Target};
 use sd_unit_file::settings::LoadState;
@@ -34,6 +35,12 @@ Usage:
                                 Load each UNIT as the manager would and print its settings as
                                 Key=value, the way systemctl show does, then its dependencies,
                                 conditions and [Install]; diagnostics go to stderr
+  sd-unit condition [--user] LINE...
+                                Like systemd-analyze condition: test each LINE
+                                (ConditionPathExists=/etc, AssertUser=root) as a setting of
+                                test.service and print what the manager would log, then
+                                \"Asserts succeeded.\" and \"Conditions failed.\" as they turn out.
+                                Exits with 2 if a condition is of a type that is not ported
 ";
 
 fn main() -> ExitCode {
@@ -48,6 +55,7 @@ fn main() -> ExitCode {
         Some("resolve") => resolve(args.collect()),
         Some("printf") => printf(args.collect()),
         Some("settings") => settings(args.collect()),
+        Some("condition") => return condition(args.collect()),
         _ => {
             eprint!("{USAGE}");
             return ExitCode::from(2);
@@ -408,4 +416,59 @@ fn settings(args: Vec<OsString>) -> io::Result<bool> {
     }
     io::stdout().lock().write_all(&out)?;
     Ok(all_loaded)
+}
+
+/// `verify_conditions()` of `systemd-analyze condition`, for conditions
+/// given on the command line.
+fn condition(args: Vec<OsString>) -> ExitCode {
+    let mut scope = Scope::System;
+    let mut lines = Vec::new();
+    for a in args {
+        match a.to_str() {
+            Some("--user") => scope = Scope::User,
+            Some("--system") => scope = Scope::System,
+            _ => lines.push(a.into_vec()),
+        }
+    }
+    let unit = match sd_unit_file::settings::parse_conditions(scope, &lines, &facts::process_env) {
+        Ok(u) => u,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    for d in &unit.diagnostics {
+        eprintln!("{}: {}", d.file.display(), d.message);
+    }
+    let environment: Vec<Vec<u8>> =
+        std::env::vars_os().map(|(k, v)| [k.as_bytes(), b"=", v.as_bytes()].concat()).collect();
+    let host = Host { scope, getenv: &facts::process_env, environment: &environment };
+    let mut all = true;
+    let mut err = Vec::new();
+    for (list, prefix, what) in [(&unit.asserts, "Assert", "Asserts"), (&unit.conditions, "Condition", "Conditions")] {
+        let outcome = match condition_test_list(list, prefix, &host) {
+            Ok(o) => o,
+            Err(e) => {
+                let _ = io::stderr().write_all(&err);
+                eprintln!("sd-unit: {}= is not ported", e.name);
+                return ExitCode::from(2);
+            }
+        };
+        for line in &outcome.log {
+            err.extend_from_slice(b"test.service: ");
+            err.extend_from_slice(line);
+            err.push(b'\n');
+        }
+        let holds = outcome.result > 0;
+        if !list.is_empty() {
+            err.extend_from_slice(format!("{what} {}.\n", if holds { "succeeded" } else { "failed" }).as_bytes());
+        }
+        all &= holds;
+    }
+    let _ = io::stderr().write_all(&err);
+    if all {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }

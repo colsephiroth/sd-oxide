@@ -5,7 +5,11 @@ Paths are relative to `sd-oxide/`.
 - `crates/sd-verified`: verified primitives that the other crates share,
   and nothing about unit files: byte strings (`bytes.rs`: compare, copy,
   append, search), ASCII classes, case and stripping (`ascii.rs`), hex
-  digits (`hex.rs`), `strtoull()` (`num.rs`) and UTF-8 (`utf8.rs`); and
+  digits (`hex.rs`), `strtoull()` (`num.rs`) and UTF-8 (`utf8.rs`),
+  glibc's `fnmatch()` for the "C" locale (`fnmatch.rs`, follows glibc
+  2.39 `posix/fnmatch_loop.c`) and the order of version strings
+  (`vercmp.rs`, follows `strverscmp_improved()` of
+  `src/fundamental/string-util.c`); and
   for the public library SHA-256 (`sha256.rs`, follows
   `src/fundamental/sha256.c`), HMAC-SHA256 (`hmac.rs`, follows
   `src/basic/hmac.c`) and the pure part of sd-id128 (`id128.rs`); and of
@@ -59,6 +63,12 @@ Paths are relative to `sd-oxide/`.
   `set-default` and `revert` are there, with the list of changes
   `systemctl` reports, and `get-default`. `rm_rf.rs` is the removal of a
   directory that `revert` needs (`src/shared/rm-rf.c`).
+  Conditions and asserts: testing `Condition…=` and `Assert…=` (`condition.rs`,
+  follows `src/shared/condition.c`; the operators, the comparisons and
+  what a list of results comes to are verified with Verus). 19 of the 37
+  types are tested, the ones that read only files, the environment and
+  the user database; the header says which, and where the reading
+  differs from upstream's. The others report that they are not ported.
   Dependencies: `sd-verified`, and `vstd`, which erases the Verus
   annotations in a plain build.
 - `crates/sd-oxide-ffi`: the C interface: finished ports exported under
@@ -85,7 +95,8 @@ Paths are relative to `sd-oxide/`.
   `sd-unit unit-paths`, `sd-unit unit-files`, `sd-unit resolve NAME...`
   `sd-unit printf UNIT STRING...` and `sd-unit settings UNIT...` (the
   loaded unit as `Key=value` lines, the way `systemctl show` prints them),
-  each with `[--user|--global] [--root DIR]`.
+  each with `[--user|--global] [--root DIR]`; and `sd-unit condition
+  LINE...`, the stand-in for `systemd-analyze condition`.
 - `tools/oracle/`: small C programs linked against a v263 build.
   `extract-word-oracle.c` runs upstream's `extract_first_word()` for the
   word splitting differential test; `build-extract-word-oracle.sh BUILD_DIR`
