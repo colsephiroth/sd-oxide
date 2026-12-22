@@ -328,3 +328,7 @@ tools/progress.py --json | while read -r kind rest; do
         api-libsystemd) record exported-api "upstream ${tag:-v263} libsystemd.sym" "port annotations" "$rest" ;;
     esac
 done
+
+# 7. The "Status" figures of README.md, from the rows above.
+tools/readme-status.py --write ||
+    echo "tools/readme-status.py --write failed: the README's figures are not updated" >&2

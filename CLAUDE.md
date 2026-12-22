@@ -160,3 +160,5 @@ Run from `sd-oxide/`:
   --check` fails unless the two sets agree.
 - `tools/stats.sh`: appends this run's numbers to `stats/history.jsonl`. Run it
   when a change affects results, and commit the new lines with the change.
+  It also regenerates the "Status" block of `sd-oxide/README.md`
+  (`tools/readme-status.py --write`); commit that with them.
