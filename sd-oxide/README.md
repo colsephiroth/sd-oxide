@@ -29,6 +29,11 @@ and checked is in [`CONTRIBUTING.md`](CONTRIBUTING.md) and
 - `libsystemd.so.0`: 36 of 910 exported symbols (partial).
 - Upstream findings: 36.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="stats/progress-dark.svg">
+  <img alt="Functions of the service manager ported to Rust: 240 on 2026-12-20, 337 on 2026-12-22, 265 of them compared with systemd 263, out of 13,302." src="stats/progress-light.svg" width="480">
+</picture>
+
 As of 2026-12-22 (commit `199e5e4adc70`); every run is in [`stats/history.jsonl`](stats/history.jsonl).
 <!-- status: end -->
 

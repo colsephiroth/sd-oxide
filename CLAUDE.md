@@ -165,7 +165,10 @@ Run from `sd-oxide/`:
   the 263 oracles. A function is swapped by a `shim!` in `sd-oxide-ffi` or
   `libsystemd` plus an `#ifndef SD_OXIDE` guard around its C definition; `tools/progress.py
   --check` fails unless the two sets agree.
-- `tools/stats.sh`: appends this run's numbers to `stats/history.jsonl`. Run it
-  when a change affects results, and commit the new lines with the change.
-  It also regenerates the "Status" block of `sd-oxide/README.md`
-  (`tools/readme-status.py --write`); commit that with them.
+- `tools/stats.sh`: appends this run's numbers to `stats/history.jsonl` and
+  regenerates the "Status" block and the graph of `sd-oxide/README.md`
+  (`tools/readme-status.py --write`). Only on what `sd-oxide` holds, never
+  in a pull request that changes code: after merging, take the rows the gate
+  workflow measured on `sd-oxide` and add them with `tools/stats.sh --add`,
+  in a pull request of their own (`sd-oxide/docs/progress.md`, "Keeping the
+  numbers current").

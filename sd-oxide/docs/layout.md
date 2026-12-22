@@ -106,4 +106,6 @@ Paths are relative to `sd-oxide/`.
 - `tools/stats.sh`: runs the differential tests, the lexer and the unit name
   comparison over each corpus, and appends the numbers to
   `stats/history.jsonl`, then refreshes the
-  "Status" figures above (`tools/readme-status.py`).
+  "Status" figures and graph of `README.md` (`tools/readme-status.py`,
+  `tools/progress_graph.py`). When to run it is in
+  [`progress.md`](progress.md).
