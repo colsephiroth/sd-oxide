@@ -5,8 +5,10 @@ piece by piece against systemd 263. This file is the standard every change
 is held to, whoever writes it. The root `CLAUDE.md` holds the same rules in
 the form the coding agents read; `README.md` and the files it links explain the tools named here.
 
-Work that is open to be picked up is listed in
-[`docs/tasks.md`](docs/tasks.md).
+Work is claimed and tracked in the
+[GitHub project](https://github.com/users/colsephiroth/projects/2) and its
+[issues](https://github.com/colsephiroth/systemd/issues), one for each
+task. [`docs/tasks.md`](docs/tasks.md) says how.
 
 ## What a change must be
 
@@ -61,8 +63,8 @@ systemd/systemd for now. Only Cole sets an entry to `ready to file`.
 
 - `sd-oxide` is the main branch. `main` tracks upstream and is left alone.
 - One short-lived branch and one pull request per area of work, against
-  `sd-oxide`. Open it as a draft early; that is also how a task is
-  claimed.
+  `sd-oxide`. Open it as a draft early, and name the issue of its task in
+  the description (`Task: #NUMBER`).
 - Do not push to `sd-oxide` directly. Do not amend, rebase or force-push a
   pushed branch; add commits.
 - The pull request description lists what was tested and what was not.
