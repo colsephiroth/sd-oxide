@@ -11,10 +11,14 @@
 //! with Verus. It is compared with v263's `systemctl --root=DIR
 //! is-enabled` by `tests/install_differential.rs`.
 //!
+//! After that, what changes the file system: `mask`, `unmask`, `link`,
+//! `disable`, `enable`, `reenable`, `add-wants`, `add-requires` and
+//! `set-default`, with the list of changes that `systemctl` prints.
+//!
 //! Not here yet: the user manager's own directories (a root directory
 //! cannot be combined with them, and `is-enabled` asks the running
-//! manager otherwise), and everything that changes the file system
-//! (enable, disable, preset, mask, link, revert).
+//! manager otherwise), the security labels upstream gives what it makes,
+//! and preset and revert.
 //!
 //! Errors are `errno` values, as upstream returns them.
 
@@ -28,9 +32,11 @@ use crate::resolve::{self, PathInput, Scope};
 use crate::specifier::{self, PrintfError, Table};
 use crate::words::{extract_first_word, ExtractFlags};
 use std::fs;
+use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io;
 use std::os::unix::ffi::OsStringExt;
-use std::os::unix::fs::{FileTypeExt, MetadataExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
+use std::path::{Component, Path, PathBuf};
 
 const EPERM: i32 = 1;
 const ENOENT: i32 = 2;
@@ -795,7 +801,6 @@ impl<'a> Context<'a> {
                 }
             }
             let name = info.name.clone();
-            let target = info.symlink_target.clone();
             // A linked unit file keeps its name whatever the target is called.
             match self.follow(i, flags, linked) {
                 Err(EXDEV) => {}
@@ -804,10 +809,13 @@ impl<'a> Context<'a> {
                     continue;
                 }
             }
-            let Some(target) = target else {
+            // Not followed, since the target has another name: go on with
+            // an entry for that. A target that was followed and turned out
+            // to be a symlink that may not lead where it does left nothing
+            // to go on with.
+            let Some(target) = self.infos.get(i).and_then(|info| info.symlink_target.clone()) else {
                 return Err(EXDEV);
             };
-            // The target has another name: go on with an entry for that.
             let (s, l) = path::extract_filename(&target)?;
             let target_name = target.get(s..s + l).unwrap_or_default();
             let instance = install_rules::instance_of(&name);
@@ -1036,6 +1044,7 @@ pub fn unit_file_state(paths: &InstallPaths, name: &[u8], getenv: Getenv) -> Res
 const ETXTBSY: i32 = 26;
 const EEXIST: i32 = 17;
 const ERFKILL: i32 = 132;
+const EDESTADDRREQ: i32 = 89;
 const EADDRNOTAVAIL: i32 = 99;
 const EIDRM: i32 = 43;
 const EUNATCH: i32 = 49;
@@ -1192,6 +1201,86 @@ pub fn changes_dump(result: Result<(), i32>, verb: &str, changes: &[Change], qui
     (lines, error)
 }
 
+/// The mode of a directory that is made for a unit.
+const DIRECTORY_MODE: u32 = 0o755;
+
+/// One directory of `mkdir_parents()`: made with `DIRECTORY_MODE`, exactly
+/// that and not what the umask leaves of it. What is there already is left
+/// as it is, whatever it is.
+// port: src/basic/mkdir.c mkdirat_safe_internal partial
+fn mkdir_exact(dir: &Path) -> Result<(), i32> {
+    match fs::DirBuilder::new().mode(DIRECTORY_MODE).create(dir) {
+        Ok(()) => {}
+        Err(e) if errno(&e) == EEXIST => return Ok(()),
+        Err(e) => return Err(errno(&e)),
+    }
+    // chmod_and_chown_at(). Upstream does it through a file descriptor of
+    // the directory, ours by the path once more.
+    let mode = fs::symlink_metadata(dir).map_err(|e| errno(&e))?.permissions().mode();
+    if mode & 0o7777 != DIRECTORY_MODE {
+        fs::set_permissions(dir, fs::Permissions::from_mode(DIRECTORY_MODE)).map_err(|e| errno(&e))?;
+    }
+    Ok(())
+}
+
+/// `mkdir_parents_label()` with mode 0755: make the directories above
+/// `path` that are missing. PID 1 runs with a umask of 0, so what
+/// `fs::create_dir_all()` makes would be writable for everyone.
+// port: src/shared/mkdir.h mkdir_parents_label partial
+// port: src/basic/mkdir.c mkdirat_parents_internal partial
+fn mkdir_parents(path: &[u8]) -> Result<(), i32> {
+    if !path::is_safe(path) {
+        return Err(ENOTDIR);
+    }
+    let parent = match path::extract_directory(path) {
+        Ok(p) => p,
+        // Nothing is above it.
+        Err(EADDRNOTAVAIL | EDESTADDRREQ) => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    match fs::metadata(to_path(&parent)) {
+        Ok(m) if m.is_dir() => return Ok(()),
+        Ok(_) => return Err(ENOTDIR),
+        Err(_) => {}
+    }
+    let mut at = PathBuf::new();
+    for part in to_path(&parent).components() {
+        at.push(part);
+        if part != Component::RootDir {
+            mkdir_exact(&at)?;
+        }
+    }
+    Ok(())
+}
+
+/// `random_u64()`, for names that must not meet and need not be secret.
+/// The standard library has the kernel's random numbers in the keys of its
+/// hash maps, and new keys for each of them.
+fn random_u64() -> u64 {
+    RandomState::new().build_hasher().finish()
+}
+
+/// `symlink_atomic()`: make `new_path` a symlink to `old_path` in place of
+/// what is there: under a hidden, random name first, then renamed over it.
+// port: src/basic/fs-util.c symlinkat_atomic_full_label partial
+fn symlink_atomic(old_path: &[u8], new_path: &[u8]) -> Result<(), i32> {
+    let (start, len) = path::extract_filename(new_path)?;
+    let name = install_rules::temporary_name(new_path.get(start..start + len).unwrap_or_default(), random_u64());
+    let temporary = match path::extract_directory(new_path) {
+        Ok(dir) => join(&dir, &name),
+        Err(EDESTADDRREQ) => name,
+        Err(e) => return Err(e),
+    };
+    if !path::is_valid(&temporary) {
+        return Err(EINVAL);
+    }
+    std::os::unix::fs::symlink(to_path(old_path), to_path(&temporary)).map_err(|e| errno(&e))?;
+    fs::rename(to_path(&temporary), to_path(new_path)).map_err(|e| {
+        let _ = fs::remove_file(to_path(&temporary));
+        errno(&e)
+    })
+}
+
 /// `rmdir_parents()`: remove the directories above `path` that are empty,
 /// up to `stop`.
 // port: src/basic/fs-util.c rmdir_parents partial
@@ -1208,20 +1297,6 @@ fn rmdir_parents(path: &[u8], stop: &[u8]) {
         }
         p = parent;
     }
-}
-
-/// `symlink_atomic()`: the symlink under another name first, then renamed
-/// over whatever is there.
-// port: src/basic/fs-util.c symlinkat_atomic_full_label partial
-fn symlink_atomic(old_path: &[u8], new_path: &[u8]) -> Result<(), i32> {
-    let temporary = [new_path, b".sd-oxide-tmp".as_slice()].concat();
-    let _ = fs::remove_file(to_path(&temporary));
-    std::os::unix::fs::symlink(to_path(old_path), to_path(&temporary))
-        .and_then(|()| fs::rename(to_path(&temporary), to_path(new_path)))
-        .map_err(|e| {
-            let _ = fs::remove_file(to_path(&temporary));
-            errno(&e)
-        })
 }
 
 /// The entries of a directory in the order `readdir()` gives them.
@@ -1277,13 +1352,13 @@ impl InstallPaths {
 
     /// Whether two targets of the symlink `src` mean the same to the
     /// enablement logic: the same file, or files of one name that are
-    /// both in the search path.
+    /// both in the search path. An error when one of them has no file
+    /// name, as a target that ends in `..`.
     // port: src/shared/install.c chroot_unit_symlinks_equivalent tested=install_differential
-    fn symlinks_equivalent(&self, src: &[u8], target_a: &[u8], target_b: &[u8]) -> bool {
+    fn symlinks_equivalent(&self, src: &[u8], target_a: &[u8], target_b: &[u8]) -> Result<bool, i32> {
         let root = self.root().unwrap_or(b"/");
-        let Ok(dirname) = path::extract_directory(src) else {
-            return false;
-        };
+        let relative = target_a.first() != Some(&b'/') || target_b.first() != Some(&b'/');
+        let dirname = if relative { path::extract_directory(src)? } else { Vec::new() };
         let full = |t: &[u8]| join(if t.first() == Some(&b'/') { root } else { &dirname }, t);
         let (a, b) = (full(target_a), full(target_b));
         let same_inode = || match (fs::metadata(to_path(&a)), fs::metadata(to_path(&b))) {
@@ -1291,10 +1366,12 @@ impl InstallPaths {
             _ => false,
         };
         if path::equal(&a, &b) || same_inode() {
-            return true;
+            return Ok(true);
         }
+        path::extract_filename(&a)?;
+        path::extract_filename(&b)?;
         let inside = |p: &[u8]| self.lookup.search_path.iter().any(|d| path::startswith(p, d).is_some());
-        path::equal_filename(&a, &b) && path::extract_filename(&a).is_ok() && inside(&a) && inside(&b)
+        Ok(path::equal_filename(&a, &b) && inside(&a) && inside(&b))
     }
 
     /// `create_symlink()`: make `new_path` a symlink to `old_path`, unless
@@ -1313,9 +1390,7 @@ impl InstallPaths {
             },
             None => new_path,
         };
-        if let Ok(parent) = path::extract_directory(new_path) {
-            let _ = fs::create_dir_all(to_path(&parent));
-        }
+        let _ = mkdir_parents(new_path);
         match std::os::unix::fs::symlink(to_path(old_path), to_path(new_path)) {
             Ok(()) => {
                 change(changes, ChangeKind::Symlink, new_path, Some(old_path));
@@ -1330,7 +1405,9 @@ impl InstallPaths {
             Err(e) if errno(&e) == EINVAL => return Err(failure(changes, EEXIST, new_path, None)),
             Err(e) => return Err(failure(changes, errno(&e), new_path, None)),
         };
-        if self.symlinks_equivalent(new_path, &dest, old_path) {
+        // Upstream takes an error for "the same" here: a symlink to `..`
+        // stays, and masking the unit does nothing and says nothing.
+        if self.symlinks_equivalent(new_path, &dest, old_path).unwrap_or(true) {
             return Ok(());
         }
         if !force {
@@ -1711,9 +1788,7 @@ impl<'a> Context<'a> {
                 continue;
             }
             if !dry_run {
-                if let Ok(parent) = path::extract_directory(&path) {
-                    let _ = fs::create_dir_all(to_path(&parent));
-                }
+                let _ = mkdir_parents(&path);
                 if let Err(e) = symlink_atomic(b"/dev/null", &path) {
                     gather(&mut ret, Err(failure(changes, e, &path, None)));
                     continue;
@@ -2422,4 +2497,95 @@ pub fn revert(paths: &InstallPaths, names: &[Vec<u8>], changes: &mut Vec<Change>
         }
     }
     r
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+    use std::os::unix::ffi::OsStrExt;
+
+    /// A directory for one test, removed with it.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(tag: &str) -> Scratch {
+            let dir = std::env::temp_dir().join(format!("sdox-{}-install-{tag}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            Scratch(dir)
+        }
+
+        fn at(&self, name: &str) -> Vec<u8> {
+            self.0.join(name).into_os_string().into_vec()
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn mode(path: &[u8]) -> u32 {
+        fs::symlink_metadata(to_path(path)).unwrap().permissions().mode() & 0o7777
+    }
+
+    #[test]
+    fn parents_are_made_with_mode_0755() {
+        let s = Scratch::new("mkdir");
+        let old = s.at("old");
+        fs::create_dir(to_path(&old)).unwrap();
+        // What is there keeps its mode. The bit for the group is one that a
+        // new directory below it inherits, unlike its mode.
+        fs::set_permissions(to_path(&old), fs::Permissions::from_mode(0o2700)).unwrap();
+        assert_eq!(mkdir_parents(&s.at("old/a/b/file")), Ok(()));
+        assert_eq!((mode(&old), mode(&s.at("old/a")), mode(&s.at("old/a/b"))), (0o2700, 0o755, 0o755));
+        assert!(fs::symlink_metadata(to_path(&s.at("old/a/b/file"))).is_err());
+
+        fs::write(to_path(&s.at("plain")), "").unwrap();
+        assert_eq!(mkdir_parents(&s.at("plain/file")), Err(ENOTDIR));
+        assert_eq!(mkdir_parents(&s.at("plain/a/file")), Err(ENOTDIR));
+        assert_eq!(mkdir_parents(&s.at("new/../a/file")), Err(ENOTDIR));
+        assert_eq!(mkdir_parents(b"/file"), Ok(()));
+        // Through a symlink to a directory, and not in place of one that
+        // leads nowhere.
+        std::os::unix::fs::symlink("old", to_path(&s.at("link"))).unwrap();
+        assert_eq!(mkdir_parents(&s.at("link/c/file")), Ok(()));
+        assert_eq!(mode(&s.at("old/c")), 0o755);
+        std::os::unix::fs::symlink("missing", to_path(&s.at("dangling"))).unwrap();
+        assert_eq!(mkdir_parents(&s.at("dangling/file")), Ok(()));
+        assert!(fs::symlink_metadata(to_path(&s.at("missing"))).is_err());
+    }
+
+    #[test]
+    fn a_symlink_is_replaced_under_a_name_that_fits() {
+        let s = Scratch::new("atomic");
+        let long = "n".repeat(247) + ".service";
+        for name in ["a.service", long.as_str()] {
+            let path = s.at(name);
+            std::os::unix::fs::symlink("/old", to_path(&path)).unwrap();
+            assert_eq!(symlink_atomic(b"/dev/null", &path), Ok(()));
+            assert_eq!(fs::read_link(to_path(&path)).unwrap().as_os_str().as_bytes(), b"/dev/null");
+        }
+        assert_eq!(fs::read_dir(&s.0).unwrap().count(), 2);
+        // Where the rename fails nothing is left behind.
+        fs::create_dir(to_path(&s.at("dir"))).unwrap();
+        assert_eq!(symlink_atomic(b"/dev/null", &s.at("dir")), Err(EISDIR));
+        assert_eq!(fs::read_dir(&s.0).unwrap().count(), 3);
+        assert_eq!(symlink_atomic(b"/dev/null", &s.at("dir/..")), Err(EINVAL));
+    }
+
+    #[test]
+    fn temporary_names() {
+        let name = install_rules::temporary_name(b"waldo", 0xbaa2_a261_1159_84a9);
+        assert_eq!(name, b".#waldobaa2a261115984a9");
+        assert_eq!(install_rules::temporary_name(b"", 0), b".#0000000000000000");
+        for len in [236, 237, 238, 255] {
+            let name = install_rules::temporary_name(&vec![b'x'; len], 1);
+            assert_eq!(name.len(), (len + 18).min(255));
+            assert!(name.ends_with(b"x0000000000000001"));
+        }
+        assert_ne!(random_u64(), random_u64());
+    }
 }

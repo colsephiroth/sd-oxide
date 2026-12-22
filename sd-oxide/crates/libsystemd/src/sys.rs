@@ -36,8 +36,8 @@
 //! `docs/properties/sys.md`, which lists the other functions too. So do
 //! [`env`] and [`env_unset`], the C library's `getenv()` and
 //! `unsetenv()`: the library never uses `std::env`, whose lock a forked
-//! child of a process with threads may wait on forever (README, "After
-//! `fork()`").
+//! child of a process with threads may wait on forever (docs/libsystemd.md,
+//! "After `fork()`").
 #![allow(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
 

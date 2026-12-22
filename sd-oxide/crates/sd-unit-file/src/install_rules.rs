@@ -26,14 +26,17 @@
 //! - [`skip_root`] returns a position inside the path at which a `/`
 //!   stands, or the path's start when there is no root directory;
 //! - [`dependency_dir_suffix`] returns where one of `.wants`, `.requires`
-//!   and `.upholds` starts, exactly when the name ends in one.
+//!   and `.upholds` starts, exactly when the name ends in one;
+//! - [`temporary_name`] of a file name is a hidden file name of at most 255
+//!   bytes that still starts like the name it stands in for.
 //!
 //! [Verus]: https://github.com/verus-lang/verus
 #![allow(clippy::indexing_slicing, clippy::len_zero, clippy::needless_return, clippy::ptr_arg, clippy::byte_char_slices)]
 
 use crate::name::{instance_range, replace_instance_bytes, NameKind};
 use crate::path::startswith_at;
-use sd_verified::bytes::bytes_eq;
+use sd_verified::bytes::{bytes_eq, push_range};
+use sd_verified::hex::hexchar;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
@@ -308,6 +311,61 @@ pub fn symlink_mode(masked: bool, inside: bool) -> (r: InstallMode)
     } else {
         InstallMode::Linked
     }
+}
+
+/// How much of a name `temporary_name()` keeps: `NAME_MAX` without `.#` and
+/// 16 digits.
+pub const TEMPORARY_NAME_KEEPS: usize = 237;
+
+/// What stands in for the file `name` while it is replaced, in the same
+/// directory: `.#NAME` and `random` in 16 hexadecimal digits, `name` cut so
+/// that the whole fits in a file name.
+// port: src/basic/tmpfile-util.c tempfn_random partial
+// port: src/basic/tmpfile-util.c tempfn_build partial
+// port: src/basic/string-util.c strshorten partial
+pub fn temporary_name(name: &[u8], random: u64) -> (r: Vec<u8>)
+    ensures
+        r.len() <= 255,
+        r.len() == 18 + if name.len() < TEMPORARY_NAME_KEEPS { name.len() } else { TEMPORARY_NAME_KEEPS },
+        r[0] == b'.' && r[1] == b'#',
+        r@.subrange(2, r.len() - 16) == name@.subrange(0, r.len() - 18),
+        (forall|i: int| 0 <= i < name.len() ==> name[i] != b'/' && name[i] != 0) ==> forall|i: int|
+            0 <= i < r.len() ==> r[i] != b'/' && r[i] != 0,
+{
+    let keep = if name.len() < TEMPORARY_NAME_KEEPS { name.len() } else { TEMPORARY_NAME_KEEPS };
+    let mut out: Vec<u8> = Vec::new();
+    out.push(b'.');
+    out.push(b'#');
+    push_range(&mut out, name, 0, keep);
+    let ghost start = seq![b'.', b'#'] + name@.subrange(0, keep as int);
+    assert(out@ =~= start);
+    let mut shift: u32 = 64;
+    while shift > 0
+        invariant
+            shift <= 64,
+            shift % 4 == 0,
+            keep <= name.len(),
+            keep <= TEMPORARY_NAME_KEEPS,
+            start == seq![b'.', b'#'] + name@.subrange(0, keep as int),
+            out.len() == start.len() + (64 - shift) / 4,
+            forall|i: int| 0 <= i < start.len() ==> out[i] == start[i],
+            forall|i: int| start.len() <= i < out.len() ==> out[i] != b'/' && out[i] != 0,
+        decreases shift,
+    {
+        shift -= 4;
+        assert((random >> shift) & 15 < 16) by (bit_vector);
+        let nibble = ((random >> shift) & 15) as u8;
+        out.push(hexchar(nibble));
+    }
+    assert(out[0] == start[0] && out[1] == start[1]);
+    assert forall|i: int| 0 <= i < keep implies out[i + 2] == name[i] by {
+        assert(start[i + 2] == name[i]);
+    }
+    assert(out@.subrange(2, out.len() - 16) =~= name@.subrange(0, keep as int));
+    assert forall|i: int| 2 <= i < 2 + keep implies out[i] == name[i - 2] by {
+        assert(start[i] == name[i - 2]);
+    }
+    out
 }
 
 /// The state of a unit file that no symlink of its `[Install]` section
