@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! Byte strings: comparing, copying, appending and searching.
 //!
-//! Nothing here follows an upstream function; these are the loops the
-//! ports are built from, written once. The code sits in `verus!` and is
+//! Apart from the lookup in a table of words ([`find_word`]) nothing here
+//! follows an upstream function; these are the loops the ports are built
+//! from, written once. The code sits in `verus!` and is
 //! checked by [Verus]. Verus proves, for all inputs:
 //!
 //! - nothing here panics: every index is in bounds, no arithmetic
 //!   overflows, every loop ends;
 //! - [`bytes_eq`] is equality of the contents, [`tail_eq`] equality with
-//!   the rest of a slice, and [`ends_with`] only says yes to something at
-//!   least as long as the suffix;
+//!   the rest of a slice, and [`ends_with`] equality with its end;
 //! - [`append`] and [`push_range`] leave what was there and add exactly the
 //!   bytes given, in order; [`to_vec`] returns a copy;
 //! - [`find_first`] returns `index()` and [`find_last`] `rindex()` of the
 //!   part searched; `lemma_index` and `lemma_rindex` show those two
 //!   definitions to be what their names say: the byte is there, no earlier
-//!   (later) position holds it, and -1 means it is nowhere.
+//!   (later) position holds it, and -1 means it is nowhere;
+//! - [`find_word`] returns the first entry of a table that is the word, and
+//!   `None` only when there is none.
 //!
 //! Not proved, only free of panics: what [`range_eq`] returns.
 //!
@@ -93,7 +95,7 @@ pub fn tail_eq(a: &[u8], from: usize, b: &[u8]) -> (r: bool)
 
 pub fn ends_with(a: &[u8], b: &[u8]) -> (r: bool)
     ensures
-        r ==> a.len() >= b.len(),
+        r == (a.len() >= b.len() && a@.subrange(a.len() - b.len(), a.len() as int) == b@),
 {
     a.len() >= b.len() && tail_eq(a, a.len() - b.len(), b)
 }
@@ -252,6 +254,30 @@ pub fn range_eq(a: &[u8], i: usize, b: &[u8], j: usize, len: usize) -> bool
         k += 1;
     }
     true
+}
+
+/// The first entry of `table` that is `s`, as an index: the loop of
+/// `string_table_lookup_from_string()` in `src/basic/string-table.c`.
+// port: src/basic/string-table.c string_table_lookup_from_string tested=settings_differential
+pub fn find_word(table: &[&[u8]], s: &[u8]) -> (r: Option<usize>)
+    ensures
+        r matches Some(i) ==> i < table.len() && table[i as int]@ == s@ && forall|j: int|
+            0 <= j < i ==> (#[trigger] table[j])@ != s@,
+        r is None ==> forall|j: int| 0 <= j < table.len() ==> (#[trigger] table[j])@ != s@,
+{
+    let mut i = 0;
+    while i < table.len()
+        invariant
+            i <= table.len(),
+            forall|j: int| 0 <= j < i ==> (#[trigger] table[j])@ != s@,
+        decreases table.len() - i,
+    {
+        if bytes_eq(table[i], s) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
 }
 
 /// `index()` is the first position of `c`: the byte is there, it is nowhere

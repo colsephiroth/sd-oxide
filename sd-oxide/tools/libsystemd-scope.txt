@@ -1,5 +1,5 @@
 # The src/libsystemd sources PID 1 needs at v263. Written by
-# tools/progress.py --libsystemd-scope BUILD; see the README.
+# tools/progress.py --libsystemd-scope BUILD; see docs/progress.md.
 src/libsystemd/sd-bus/bus-common-errors.c
 src/libsystemd/sd-bus/bus-container.c
 src/libsystemd/sd-bus/bus-control.c

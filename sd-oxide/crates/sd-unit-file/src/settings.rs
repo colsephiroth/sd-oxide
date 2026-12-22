@@ -23,7 +23,8 @@
 //! cgroup device, I/O and BPF
 //! settings. The sections of the other unit types are not read at all.
 //!
-//! The values of single settings are parsed by `parse.rs`, command lines
+//! The values of single settings are parsed by `parse.rs`, `percent.rs`
+//! and `context.rs`, command lines
 //! by `command.rs`, words split by `words.rs` and specifiers expanded by
 //! `specifier.rs`; those are verified with Verus. This file is the glue,
 //! and is not: it is plain Rust that is compared with v263 by
@@ -43,7 +44,7 @@
 //! - `exec_needs_mount_namespace()` is followed only for the settings
 //!   ported here;
 //! - the kernel has the scheduling policies of Linux 6.12 and later
-//!   (`SCHED_EXT` from that version on; see `sched_priority_range()`);
+//!   (`SCHED_EXT` from that version on; see `context::sched_priority_range()`);
 //! - `NUMAMask=all` is the nodes `/sys/devices/system/node` has as this
 //!   process reads it, and with `CPUAffinity=numa` every node of the mask
 //!   that has a `cpulist` there is read. Where one has none, `systemctl
@@ -54,12 +55,14 @@
 //! infinity before a service has started (docs/upstream-issues.md, 20).
 
 use crate::command::{self, ExecEnd};
+use crate::context::{self, ExecQuota, Refused};
 use crate::facts::{self, FactsError, Getenv, UnitInput};
 use crate::lexer::{lex, Sections};
 use crate::lookup::{ResolvedUnit, UnitFiles};
 use crate::name;
 use crate::parse::{self, AtoFlags, EINVAL, ERANGE, USEC_INFINITY, USEC_PER_MSEC, USEC_PER_SEC};
 use crate::path;
+use crate::percent;
 use crate::resolve::{self, Scope};
 use crate::settings_table::{Item, ITEMS};
 use crate::specifier::{self, Facts, PrintfError, Table};
@@ -678,101 +681,6 @@ fn documentation_url_is_valid(url: &[u8]) -> bool {
     matches!(rest, Some(r) if !r.is_empty() && ascii_is_valid(r))
 }
 
-/// `service_refresh_on_reload_table`, in its order: the flag and its name.
-const REFRESH_ON_RELOAD: &[(u8, &str)] = &[(1, "extensions"), (2, "credentials")];
-/// `_SERVICE_REFRESH_ON_RELOAD_ALL`
-const REFRESH_ALL: u8 = 3;
-/// `SERVICE_REFRESH_ON_RELOAD_DEFAULT`
-const REFRESH_DEFAULT: u8 = 1;
-/// `NAME_MAX`
-const NAME_MAX: usize = 255;
-/// `LOG_NAMESPACE_MAX`: what is left of a file name after a machine ID
-/// and a dot.
-const LOG_NAMESPACE_MAX: usize = NAME_MAX - 32 - 1;
-
-/// `service_refresh_on_reload_from_string_many()`: the flags of a list
-/// of names, `None` if one of them is not a name or the list has a
-/// backslash at its end.
-// port: src/core/service.c service_refresh_on_reload_from_string_many tested=settings_differential
-// port: src/core/service.c service_refresh_on_reload_flag_from_string tested=settings_differential
-fn refresh_on_reload_from_string_many(s: &[u8]) -> Option<u8> {
-    let mut flags = 0;
-    let mut p = Some(s);
-    while let Some(word) = extract_first_word(&mut p, None, ExtractFlags::NONE).ok()? {
-        flags |= REFRESH_ON_RELOAD.iter().find(|(_, n)| n.as_bytes() == word)?.0;
-    }
-    Some(flags)
-}
-
-/// `service_refresh_on_reload_to_strv()`
-// port: src/core/service.c service_refresh_on_reload_to_strv tested=settings_differential
-fn refresh_on_reload_to_strv(flags: u8) -> Vec<Vec<u8>> {
-    REFRESH_ON_RELOAD.iter().filter(|(f, _)| flags & f != 0).map(|(_, n)| n.as_bytes().to_vec()).collect()
-}
-
-/// `path_uses_vpick()` for a path that is absolute and normalized: its
-/// last component ends in `.v`, or has `___` in it and sits in a
-/// directory whose name ends in `.v`.
-// port: src/shared/vpick.c path_uses_vpick partial
-fn path_uses_vpick(path: &[u8]) -> bool {
-    let mut parts = path.split(|&c| c == b'/').filter(|c| !c.is_empty()).rev();
-    let Some(name) = parts.next() else {
-        return false;
-    };
-    if name.ends_with(b".v") {
-        return true;
-    }
-    name.windows(3).any(|w| w == b"___") && parts.next().is_some_and(|parent| parent.ends_with(b".v"))
-}
-
-/// `log_namespace_name_valid()`: a file name without control characters,
-/// backslashes, quotes or glob characters, short enough to follow a
-/// machine ID, and good as the instance of a unit name.
-// port: src/basic/syslog-util.c log_namespace_name_valid tested=settings_differential
-fn log_namespace_name_valid(s: &[u8]) -> bool {
-    sd_verified::utf8::utf8_valid(s)
-        && crate::lexer::string_is_safe(s)
-        && crate::command::filename_is_valid(s)
-        && s.len() <= LOG_NAMESPACE_MAX
-        && crate::name::instance_is_valid_bytes(s)
-}
-
-/// The names `personality_from_string()` knows: that of the architecture
-/// this was built for (`native_architecture()`, `PER_LINUX`) and of its
-/// 32-bit companion (`ARCHITECTURE_SECONDARY`, `PER_LINUX32`), as
-/// `architecture.h` pairs them. Every other name of an architecture is
-/// refused, as an unknown word is. The name is kept as it was written,
-/// which is what `personality_to_string()` makes of the two again.
-// port: src/basic/process-util.c personality_from_string tested=settings_differential
-fn personality_is_known(name: &[u8]) -> bool {
-    let be = cfg!(target_endian = "big");
-    let (native, secondary): (&[u8], Option<&[u8]>) = if cfg!(target_arch = "x86_64") {
-        (b"x86-64", Some(b"x86"))
-    } else if cfg!(target_arch = "x86") {
-        (b"x86", None)
-    } else if cfg!(target_arch = "powerpc64") {
-        if be { (b"ppc64", Some(b"ppc")) } else { (b"ppc64-le", Some(b"ppc-le")) }
-    } else if cfg!(target_arch = "powerpc") {
-        if be { (b"ppc", None) } else { (b"ppc-le", None) }
-    } else if cfg!(target_arch = "s390x") {
-        (b"s390x", Some(b"s390"))
-    } else if cfg!(target_arch = "aarch64") {
-        if be { (b"arm64-be", None) } else { (b"arm64", Some(b"arm")) }
-    } else if cfg!(target_arch = "arm") {
-        if be { (b"arm-be", None) } else { (b"arm", None) }
-    } else if cfg!(target_arch = "riscv64") {
-        (b"riscv64", None)
-    } else if cfg!(target_arch = "riscv32") {
-        (b"riscv32", None)
-    } else if cfg!(target_arch = "loongarch64") {
-        (b"loongarch64", None)
-    } else {
-        // An architecture not listed here: no name is taken.
-        (b"", None)
-    };
-    !name.is_empty() && (name == native || secondary == Some(name))
-}
-
 /// `env_assignment_is_valid()`
 // port: src/basic/env-util.c env_assignment_is_valid tested=settings_differential
 // port: src/basic/env-util.c env_value_is_valid tested=settings_differential
@@ -997,13 +905,13 @@ fn format_value(name: &str, v: &Value) -> Option<Vec<u8>> {
     match v {
         Value::Bool(b) => text(if *b { "yes" } else { "no" }.to_owned()),
         Value::I32(i) => text(i.to_string()),
-        Value::U32(u) if name.ends_with("DirectoryQuota") => text(format!("{}%", scale_to_percent(*u))),
+        Value::U32(u) if name.ends_with("DirectoryQuota") => Some(percent::format_percent(*u)),
         Value::U32(u) if name.contains("UMask") || name.contains("Mode") => text(format!("{u:04o}")),
         Value::U32(u) => text(u.to_string()),
         Value::Usec(USEC_INFINITY) if name == "ManagedOOMMemoryPressureDurationUSec" => text("[not set]".to_owned()),
         Value::Usec(u) => text(format_timespan(*u)),
         Value::U64(0) if matches!(name, "CPUWeight" | "StartupCPUWeight") => text("idle".to_owned()),
-        Value::U64(u) if name == "CoredumpFilter" => text(format!("0x{u:x}")),
+        Value::U64(u) if name == "CoredumpFilter" => Some(context::format_mask(*u)),
         Value::U64(u) if matches!(name, "CapabilityBoundingSet" | "AmbientCapabilities") => {
             Some(capability_set_to_string(*u).into_bytes()).filter(|t| !t.is_empty())
         }
@@ -1550,14 +1458,9 @@ impl Loader<'_> {
         boolean: Option<&'static str>,
         value: &[u8],
     ) -> Flow {
-        // string_table_lookup_from_string_with_boolean(): the boolean
-        // comes first.
-        let found = boolean
-            .and_then(|yes| {
-                parse::parse_boolean(value).map(|b| if b { yes } else { words.first().copied().unwrap_or("no") })
-            })
-            .or_else(|| words.iter().copied().find(|w| w.as_bytes() == value));
-        match found {
+        let table: Vec<&[u8]> = words.iter().map(|w| w.as_bytes()).collect();
+        let yes = boolean.and_then(|yes| words.iter().position(|w| *w == yes));
+        match context::lookup_with_boolean(&table, yes, value).and_then(|i| words.get(i)) {
             Some(w) => self.set(prop, str_value(w)),
             None => self.parse_error(key, value),
         }
@@ -1807,11 +1710,11 @@ impl Loader<'_> {
         if value.is_empty() {
             return self.set("LogNamespace", Value::Str(Vec::new()));
         }
-        let k = match self.printf(value, NAME_MAX, Table::UnitFull) {
+        let k = match self.printf(value, command::NAME_MAX, Table::UnitFull) {
             Ok(k) => k,
             Err(e) => return self.unresolved(value, e),
         };
-        if !log_namespace_name_valid(&k) {
+        if !context::log_namespace_name_valid(&k) {
             return self.warn(format!("Specified log namespace name is not valid, ignoring: {}", String::from_utf8_lossy(&k)));
         }
         self.set("LogNamespace", Value::Str(k))
@@ -1826,28 +1729,14 @@ impl Loader<'_> {
             self.refresh_on_reload_set = false;
             return Flow::Continue;
         }
-        if let Some(b) = parse::parse_boolean(value) {
-            self.refresh_on_reload_flags = if b { REFRESH_ALL } else { 0 };
-            self.refresh_on_reload_set = true;
-            return self.set("RefreshOnReload", Value::Strv(refresh_on_reload_to_strv(self.refresh_on_reload_flags)));
-        }
-        let (invert, names) = match value.strip_prefix(b"~") {
-            Some(rest) => (true, rest),
-            None => (false, value),
+        let current = self.refresh_on_reload_set.then_some(self.refresh_on_reload_flags);
+        let Some(flags) = context::refresh_on_reload_parse(current, value) else {
+            return self.parse_error(key, value.strip_prefix(b"~").unwrap_or(value));
         };
-        let Some(f) = refresh_on_reload_from_string_many(names) else {
-            return self.parse_error(key, names);
-        };
-        if !self.refresh_on_reload_set {
-            self.refresh_on_reload_flags = if invert { REFRESH_DEFAULT & !f } else { f };
-        } else if invert {
-            self.refresh_on_reload_flags &= !f;
-        } else {
-            self.refresh_on_reload_flags |= f;
-        }
+        self.refresh_on_reload_flags = flags;
         self.refresh_on_reload_set = true;
         // A unit that fails to load shows the flags as they were read.
-        self.set("RefreshOnReload", Value::Strv(refresh_on_reload_to_strv(self.refresh_on_reload_flags)))
+        self.set("RefreshOnReload", Value::Strv(context::refresh_on_reload_to_strv(self.refresh_on_reload_flags)))
     }
 
     /// `config_parse_unit_env_file()`
@@ -2098,11 +1987,12 @@ impl Loader<'_> {
     // port: src/core/load-fragment.c config_parse_exec_io_class tested=settings_differential
     // port: src/core/load-fragment.c config_parse_exec_io_priority tested=settings_differential
     // port: src/core/load-fragment.c config_parse_obsolete_unit_deps tested=settings_differential
-    // port: src/core/load-fragment.c config_parse_tty_size tested=settings_differential
+    // The value of config_parse_tty_size() is not shown by anything, so
+    // only whether it is taken is compared.
+    // port: src/core/load-fragment.c config_parse_tty_size
     // port: src/core/load-fragment.c config_parse_cg_cpu_weight tested=settings_differential
     // port: src/core/load-fragment.c config_parse_cg_weight tested=settings_differential
     // port: src/shared/conf-parser.c config_parse_sec_def_infinity tested=settings_differential
-    // port: src/basic/time-util.c parse_sec_def_infinity tested=settings_differential
     // port: src/core/load-fragment.c config_parse_managed_oom_mem_pressure_limit tested=settings_differential
     // port: src/core/load-fragment.c config_parse_managed_oom_mem_pressure_duration_sec tested=settings_differential
     // port: src/core/load-fragment.c config_parse_cpuset_partition tested=settings_differential
@@ -2110,7 +2000,6 @@ impl Loader<'_> {
     // port: src/core/load-fragment.c config_parse_exec_cpu_sched_prio tested=settings_differential
     // port: src/core/load-fragment.c config_parse_exec_secure_bits tested=settings_differential
     // port: src/core/load-fragment.c config_parse_exec_mount_propagation_flag tested=settings_differential
-    // port: src/basic/mountpoint-util.c mount_propagation_flag_from_string tested=settings_differential
     // port: src/core/load-fragment.c config_parse_exec_coredump_filter tested=settings_differential
     // port: src/core/load-fragment.c config_parse_exec_quota tested=settings_differential
     // port: src/core/load-fragment.c config_parse_delegate_subgroup tested=settings_differential
@@ -2283,7 +2172,7 @@ impl Loader<'_> {
                 // built for, or its 32-bit one.
                 if value.is_empty() {
                     self.set(key, Value::Str(Vec::new()))
-                } else if personality_is_known(value) {
+                } else if context::personality_is_known(value) {
                     self.set(key, Value::Str(value.to_vec()))
                 } else {
                     self.parse_error(key, value)
@@ -2375,16 +2264,14 @@ impl Loader<'_> {
                 }
             }
             "config_parse_cg_cpu_weight" | "config_parse_cg_weight" => {
-                match cg_weight_parse(value, item.parser == "config_parse_cg_cpu_weight") {
+                match context::cg_weight_parse(value, item.parser == "config_parse_cg_cpu_weight") {
                     Ok(w) => self.set(key, Value::U64(w)),
                     Err(_) => self.parse_error(key, value),
                 }
             }
             "config_parse_cpu_quota" => self.cpu_quota(value),
             "config_parse_sec_def_infinity" => {
-                // parse_sec_def_infinity(): nothing at all is no limit.
-                let parsed = if value.is_empty() { Ok(USEC_INFINITY) } else { parse::parse_sec(value) };
-                match parsed {
+                match parse::parse_sec_def_infinity(value) {
                     Ok(u) => self.set(sec_property(key), Value::Usec(u)),
                     Err(_) => self.parse_error(key, value),
                 }
@@ -2393,22 +2280,19 @@ impl Loader<'_> {
                 if value.is_empty() {
                     return self.set(key, Value::U32(0));
                 }
-                match parse_permyriad(value) {
-                    Ok(r) => self.set(key, Value::U32(scale_from_permyriad(r))),
+                match percent::parse_permyriad(value) {
+                    Ok(r) => self.set(key, Value::U32(percent::scale_from_permyriad(r))),
                     Err(_) => self.parse_error(key, value),
                 }
             }
             "config_parse_managed_oom_mem_pressure_duration_sec" => {
-                if value.is_empty() {
-                    return self.set("ManagedOOMMemoryPressureDurationUSec", Value::Usec(USEC_INFINITY));
-                }
-                match parse::parse_sec(value) {
-                    Ok(u) if u < USEC_PER_SEC || u == USEC_INFINITY => self.warn(format!(
+                match context::managed_oom_duration_parse(value) {
+                    Ok(u) => self.set("ManagedOOMMemoryPressureDurationUSec", Value::Usec(u)),
+                    Err(Refused::Range) => self.warn(format!(
                         "{key}= must be at least 1s and less than infinity, ignoring: {}",
                         String::from_utf8_lossy(value)
                     )),
-                    Ok(u) => self.set("ManagedOOMMemoryPressureDurationUSec", Value::Usec(u)),
-                    Err(_) => self.parse_error(key, value),
+                    Err(Refused::Syntax) => self.parse_error(key, value),
                 }
             }
             "config_parse_cpuset_partition" | "config_parse_numa_policy" => {
@@ -2421,31 +2305,30 @@ impl Loader<'_> {
                 self.enumeration(key, key, words, None, value)
             }
             "config_parse_exec_cpu_sched_policy" => self.cpu_sched_policy(key, value),
-            "config_parse_exec_cpu_sched_prio" => match atoi(value) {
-                Ok(i) if (0..=99).contains(&i) => self.set(key, Value::I32(i)),
-                Ok(_) => self.warn(format!(
+            "config_parse_exec_cpu_sched_prio" => match context::sched_priority_parse(value) {
+                Ok(i) => self.set(key, Value::I32(i)),
+                Err(Refused::Range) => self.warn(format!(
                     "CPU scheduling priority is out of range, ignoring: {}",
                     String::from_utf8_lossy(value)
                 )),
-                Err(_) => self.parse_error(key, value),
+                Err(Refused::Syntax) => self.parse_error(key, value),
             },
             "config_parse_exec_secure_bits" => {
-                let bits = secure_bits_from_string(value);
+                let bits = context::secure_bits_from_string(value);
                 self.set(key, Value::I32(bits))
             }
             "config_parse_exec_mount_propagation_flag" => {
-                // mount_propagation_flag_from_string()
-                match ["", "shared", "slave", "private"].into_iter().find(|w| w.as_bytes() == value) {
-                    Some(w) => self.set(key, str_value(w)),
-                    None => self.parse_error(key, value),
+                if !context::mount_propagation_flag_is_valid(value) {
+                    return self.parse_error(key, value);
                 }
+                self.set(key, Value::Str(value.to_vec()))
             }
             "config_parse_exec_coredump_filter" => {
                 if value.is_empty() {
                     self.unit.values.remove(key);
                     return Flow::Continue;
                 }
-                match coredump_filter_mask_from_string(value) {
+                match context::coredump_filter_mask_from_string(value) {
                     Ok(f) => {
                         let current = match self.unit.values.get(key) {
                             Some(Value::U64(c)) => *c,
@@ -2456,26 +2339,21 @@ impl Loader<'_> {
                     Err(_) => self.parse_error(key, value),
                 }
             }
-            "config_parse_exec_quota" => {
-                if value.is_empty() || value == b"off" {
+            "config_parse_exec_quota" => match context::exec_quota_parse(value) {
+                Ok(ExecQuota::Off) => {
                     self.unit.values.remove(key);
-                    return Flow::Continue;
+                    Flow::Continue
                 }
-                // Parts of the file system first, then a size.
-                match parse_permyriad(value) {
-                    Ok(r) => self.set(key, Value::U32(scale_from_permyriad(r))),
-                    Err(_) => match parse::parse_size(value, true) {
-                        Ok(bytes) => self.set(key, Value::U64(bytes)),
-                        Err(_) => self.parse_error(key, value),
-                    },
-                }
-            }
+                Ok(ExecQuota::Scale(scale)) => self.set(key, Value::U32(scale)),
+                Ok(ExecQuota::Size(bytes)) => self.set(key, Value::U64(bytes)),
+                Err(_) => self.parse_error(key, value),
+            },
             "config_parse_delegate_subgroup" => {
                 if value.is_empty() {
                     self.unit.values.remove(key);
                     return Flow::Continue;
                 }
-                if cg_needs_escape(value) {
+                if context::cg_needs_escape(value) {
                     return self.warn(format!("Invalid control group name, ignoring: {}", String::from_utf8_lossy(value)));
                 }
                 self.set(key, Value::Str(value.to_vec()))
@@ -2502,18 +2380,15 @@ impl Loader<'_> {
             _ if prop == "SyslogPriority" => 30,
             _ => -1,
         };
-        let (table, max) = if key == "SyslogFacility" { (LOG_FACILITIES, 127) } else { (LOG_LEVELS, 7) };
-        let Some(x) = lookup_with_fallback(table, value, max) else {
-            return self.parse_error(key, value);
-        };
         let v = if key == "SyslogFacility" {
-            (x << 3) | (current & 7)
-        } else if current < 0 {
-            x
+            context::log_facility_from_string(value).map(|f| context::set_syslog_facility(current, f))
         } else {
-            (current & LOG_FACMASK) | x
+            context::log_level_from_string(value).map(|l| context::set_syslog_level(current, l))
         };
-        self.set(prop, Value::I32(v))
+        match v {
+            Some(v) => self.set(prop, Value::I32(v)),
+            None => self.parse_error(key, value),
+        }
     }
 
     /// `config_parse_cpu_quota()`
@@ -2522,9 +2397,9 @@ impl Loader<'_> {
         if value.is_empty() {
             return self.set("CPUQuotaPerSecUSec", Value::Usec(USEC_INFINITY));
         }
-        match parse_permyriad_unbounded(value) {
-            Ok(r) if r > 0 => self.set("CPUQuotaPerSecUSec", Value::Usec(r * USEC_PER_SEC / 10000)),
-            _ => self.warn(format!("Invalid CPU quota '{}', ignoring.", String::from_utf8_lossy(value))),
+        match context::cpu_quota_parse(value) {
+            Some(quota) => self.set("CPUQuotaPerSecUSec", Value::Usec(quota)),
+            None => self.warn(format!("Invalid CPU quota '{}', ignoring.", String::from_utf8_lossy(value))),
         }
     }
 
@@ -2537,19 +2412,20 @@ impl Loader<'_> {
             self.unit.values.remove("CPUSchedulingPriority");
             return Flow::Continue;
         }
-        let Some(policy) = lookup_with_fallback(SCHED_POLICIES, value, i32::MAX) else {
+        let Some(policy) = context::sched_policy_from_string(value) else {
             return self.parse_error(key, value);
         };
-        let range = sched_priority_range(policy);
+        // Whether the kernel has SCHED_EXT is told by its version.
+        let release = std::fs::read("/proc/sys/kernel/osrelease").unwrap_or_default();
+        let range = context::sched_priority_range(policy, &release);
         if range.is_none() {
             self.log(Severity::Warning, format!("Unsupported CPU scheduling policy: {}", String::from_utf8_lossy(value)));
         }
-        let (min, max) = range.unwrap_or((0, 0));
         let priority = match self.unit.values.get("CPUSchedulingPriority") {
             Some(Value::I32(p)) => *p,
             _ => 0,
         };
-        self.unit.values.insert("CPUSchedulingPriority", Value::I32(priority.clamp(min, max)));
+        self.unit.values.insert("CPUSchedulingPriority", Value::I32(context::clamp_priority(priority, range)));
         self.set(key, Value::I32(policy))
     }
 
@@ -2565,7 +2441,7 @@ impl Loader<'_> {
         } else if value.is_empty() || value == b"infinity" {
             u64::MAX
         } else {
-            let bytes = match parse_permyriad(value) {
+            let bytes = match percent::parse_permyriad(value) {
                 Ok(r) => scale(physical_memory() / PAGE_SIZE, r).map_or(u64::MAX, |m| m.saturating_mul(PAGE_SIZE)),
                 Err(_) => match parse::parse_size(value, true) {
                     Ok(b) => b,
@@ -2593,7 +2469,7 @@ impl Loader<'_> {
         if value == b"infinity" {
             return self.set("TasksMax", Value::U64(u64::MAX));
         }
-        if let Ok(r) = parse_permyriad(value) {
+        if let Ok(r) = percent::parse_permyriad(value) {
             return self.set("TasksMax", Value::U64(scale(system_tasks_max(), r).unwrap_or(u64::MAX)));
         }
         match atou(value, u64::MAX) {
@@ -3185,10 +3061,10 @@ impl Loader<'_> {
         // service_add_extras(): unless set, extensions are refreshed where
         // service_can_reload_extensions() says they can be.
         if !self.refresh_on_reload_set {
-            let vpicked = matches!(self.unit.values.get("ExtensionDirectories"), Some(Value::Strv(l)) if l.iter().any(|d| path_uses_vpick(d)));
+            let vpicked = matches!(self.unit.values.get("ExtensionDirectories"), Some(Value::Strv(l)) if l.iter().any(|d| context::path_uses_vpick(d)));
             let can = vpicked && self.unit.commands.get("ExecStart").is_some_and(|l| !l.is_empty()) && self.scope == Scope::System;
-            self.refresh_on_reload_flags = if can { REFRESH_DEFAULT } else { 0 };
-            self.unit.values.insert("RefreshOnReload", Value::Strv(refresh_on_reload_to_strv(self.refresh_on_reload_flags)));
+            self.refresh_on_reload_flags = if can { context::REFRESH_DEFAULT } else { 0 };
+            self.unit.values.insert("RefreshOnReload", Value::Strv(context::refresh_on_reload_to_strv(self.refresh_on_reload_flags)));
         }
         if !self.unit.values.contains_key("OOMPolicy") {
             self.unit.values.insert("OOMPolicy", str_value(if self.flag("Delegate") { "continue" } else { "stop" }));
@@ -3433,196 +3309,10 @@ impl Loader<'_> {
     }
 }
 
-/// The property a `…Sec=` setting is shown as.
-/// `log_level_table`
-const LOG_LEVELS: &[(&str, i32)] = &[
-    ("emerg", 0),
-    ("alert", 1),
-    ("crit", 2),
-    ("err", 3),
-    ("warning", 4),
-    ("notice", 5),
-    ("info", 6),
-    ("debug", 7),
-];
-/// `log_facility_unshifted_table`
-const LOG_FACILITIES: &[(&str, i32)] = &[
-    ("kern", 0),
-    ("user", 1),
-    ("mail", 2),
-    ("daemon", 3),
-    ("auth", 4),
-    ("syslog", 5),
-    ("lpr", 6),
-    ("news", 7),
-    ("uucp", 8),
-    ("cron", 9),
-    ("authpriv", 10),
-    ("ftp", 11),
-    ("local0", 16),
-    ("local1", 17),
-    ("local2", 18),
-    ("local3", 19),
-    ("local4", 20),
-    ("local5", 21),
-    ("local6", 22),
-    ("local7", 23),
-];
-const LOG_FACMASK: i32 = 0x3f8;
-/// `sched_policy_table`, with the numbers of `<sched.h>`.
-const SCHED_POLICIES: &[(&str, i32)] = &[("other", 0), ("fifo", 1), ("rr", 2), ("batch", 3), ("idle", 5), ("ext", 7)];
 /// `mpol_table`
 const MPOL: &[&str] = &["default", "preferred", "bind", "interleave", "local", "preferred-many", "weighted-interleave"];
 
-/// A name of `table`, or else a number up to `max`.
-// port: src/basic/string-table.c string_table_lookup_from_string_fallback tested=settings_differential
-fn lookup_with_fallback(table: &[(&str, i32)], s: &[u8], max: i32) -> Option<i32> {
-    if let Some((_, n)) = table.iter().find(|(name, _)| name.as_bytes() == s) {
-        return Some(*n);
-    }
-    let u = atou(s, u64::from(u32::MAX)).ok()?;
-    i32::try_from(u).ok().filter(|u| *u <= max)
-}
-
-/// The priorities the kernel allows with a scheduling policy
-/// (`sched_get_priority_min()` and `sched_get_priority_max()`), or `None`
-/// for a policy it does not have. `SCHED_EXT` came with Linux 6.12.
-fn sched_priority_range(policy: i32) -> Option<(i32, i32)> {
-    match policy {
-        1 | 2 => Some((1, 99)),
-        0 | 3 | 5 | 6 => Some((0, 0)),
-        7 => {
-            let release = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
-            let mut numbers = release.split(|c: char| !c.is_ascii_digit()).map(|n| n.parse::<u32>().unwrap_or(0));
-            let version = (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0));
-            (version >= (6, 12)).then_some((0, 0))
-        }
-        _ => None,
-    }
-}
-
-/// `cg_weight_parse()`, and `cg_cpu_weight_parse()` if `cpu`: 1 to 10000,
-/// nothing for no weight (`CGROUP_WEIGHT_INVALID`), and for the CPU
-/// `idle` (`CGROUP_WEIGHT_IDLE`, 0).
-// port: src/shared/cgroup-setup.c cg_weight_parse tested=settings_differential
-// port: src/shared/cgroup-setup.c cg_cpu_weight_parse tested=settings_differential
-fn cg_weight_parse(s: &[u8], cpu: bool) -> Result<u64, i32> {
-    if cpu && s == b"idle" {
-        return Ok(0);
-    }
-    if s.is_empty() {
-        return Ok(u64::MAX);
-    }
-    let u = atou(s, u64::MAX)?;
-    if (1..=10000).contains(&u) {
-        Ok(u)
-    } else {
-        Err(ERANGE)
-    }
-}
-
-/// `UINT32_SCALE_FROM_PERMYRIAD()`
-fn scale_from_permyriad(r: u64) -> u32 {
-    u32::try_from((r.min(10000) * u64::from(u32::MAX) + 5000) / 10000).unwrap_or(u32::MAX)
-}
-
-/// `UINT32_SCALE_TO_PERCENT()`
-fn scale_to_percent(scale: u32) -> u64 {
-    (u64::from(scale) * 100 + u64::from(u32::MAX / 2)) / u64::from(u32::MAX)
-}
-
-/// `secure_bits_from_string()`: the bits of the words it knows. Other
-/// words are skipped, and a word that cannot be split off ends the list;
-/// neither is an error.
-// port: src/shared/securebits-util.c secure_bits_from_string tested=settings_differential
-fn secure_bits_from_string(s: &[u8]) -> i32 {
-    const BITS: &[&str] = &[
-        "noroot",
-        "noroot-locked",
-        "no-setuid-fixup",
-        "no-setuid-fixup-locked",
-        "keep-caps",
-        "keep-caps-locked",
-        "no-cap-ambient-raise",
-        "no-cap-ambient-raise-locked",
-        "exec-restrict-file",
-        "exec-restrict-file-locked",
-        "exec-deny-interactive",
-        "exec-deny-interactive-locked",
-    ];
-    let mut bits = 0;
-    let mut p = Some(s);
-    while let Ok(Some(word)) = extract_first_word(&mut p, None, ExtractFlags::UNQUOTE) {
-        if let Some(i) = BITS.iter().position(|b| b.as_bytes() == word) {
-            bits |= 1 << i;
-        }
-    }
-    bits
-}
-
-/// `coredump_filter_mask_from_string()`
-// port: src/shared/coredump-util.c coredump_filter_mask_from_string tested=settings_differential
-fn coredump_filter_mask_from_string(s: &[u8]) -> Result<u64, i32> {
-    const FILTERS: &[&str] = &[
-        "private-anonymous",
-        "shared-anonymous",
-        "private-file-backed",
-        "shared-file-backed",
-        "elf-headers",
-        "private-huge",
-        "shared-huge",
-        "private-dax",
-        "shared-dax",
-    ];
-    let mut m = 0u64;
-    let mut p = Some(s);
-    loop {
-        let word = match extract_first_word(&mut p, None, ExtractFlags::NONE) {
-            Ok(Some(w)) => w,
-            Ok(None) => return Ok(m),
-            Err(_) => return Err(EINVAL),
-        };
-        if word == b"default" {
-            // COREDUMP_FILTER_MASK_DEFAULT
-            m |= 0x33;
-        } else if word == b"all" {
-            // COREDUMP_FILTER_MASK_ALL: what is there so far goes.
-            m = u64::from(u32::MAX);
-        } else if let Some(i) = FILTERS.iter().position(|f| f.as_bytes() == word) {
-            m |= 1 << i;
-        } else {
-            m |= parse::safe_atou(&word, 16, &NO_FLAGS, u64::MAX)?;
-        }
-    }
-}
-
-/// `cg_needs_escape()`: whether a name is not one a control group of
-/// ours may have as it stands.
-// port: src/basic/cgroup-util.c cg_needs_escape tested=settings_differential
-fn cg_needs_escape(p: &[u8]) -> bool {
-    const CONTROLLERS: &[&str] = &[
-        "cpu",
-        "cpuacct",
-        "cpuset",
-        "io",
-        "blkio",
-        "memory",
-        "devices",
-        "pids",
-        "bpf-firewall",
-        "bpf-devices",
-        "bpf-foreign",
-        "bpf-socket-bind",
-        "bpf-restrict-network-interfaces",
-        "bpf-bind-network-interface",
-    ];
-    !command::filename_is_valid(p)
-        || matches!(p.first(), Some(b'_' | b'.'))
-        || [&b"notify_on_release"[..], b"release_agent", b"tasks"].contains(&p)
-        || p.starts_with(b"cgroup.")
-        || CONTROLLERS.iter().any(|c| p.strip_prefix(c.as_bytes()).is_some_and(|q| q.first() == Some(&b'.')))
-}
-
+/// The property a `…Sec=` setting is shown as.
 fn sec_property(key: &'static str) -> &'static str {
     match key {
         "StartLimitIntervalSec" | "StartLimitInterval" => "StartLimitIntervalUSec",
@@ -3675,65 +3365,6 @@ fn hostname_is_valid(s: &[u8]) -> bool {
         }
     }
     !dot && !hyphen
-}
-
-/// `parse_permyriad()`: `50%`, `5.5%`, `12.34%`, `5‰`, `5.5‰`, `5‱`, as
-/// parts of ten thousand, and no more than the whole.
-// port: src/basic/percent-util.c parse_permyriad tested=settings_differential
-fn parse_permyriad(p: &[u8]) -> Result<u64, i32> {
-    let v = parse_permyriad_unbounded(p)?;
-    if v > 10000 {
-        return Err(ERANGE);
-    }
-    Ok(v)
-}
-
-/// `parse_permyriad_unbounded()`: the same, and more than the whole too.
-// port: src/basic/percent-util.c parse_permyriad_unbounded tested=settings_differential
-fn parse_permyriad_unbounded(p: &[u8]) -> Result<u64, i32> {
-    // parse_parts_integer()
-    let integer = |n: &[u8]| -> Result<u64, i32> {
-        let flags = AtoFlags { refuse_plus_minus: true, refuse_leading_zero: true, refuse_leading_whitespace: false };
-        parse::safe_atou(n, 10, &flags, u64::from(u32::MAX)).and_then(|v| if v > 0x7FFF_FFFF { Err(ERANGE) } else { Ok(v) })
-    };
-    let digit = |c: Option<&u8>| -> Result<u64, i32> {
-        match c {
-            Some(c) if c.is_ascii_digit() => Ok(u64::from(c - b'0')),
-            _ => Err(EINVAL),
-        }
-    };
-    // The number before `symbol`, with up to `places` digits after a dot.
-    let with_places = |body: &[u8], places: usize| -> Result<u64, i32> {
-        let factor: u64 = if places == 2 { 100 } else { 10 };
-        let (whole, q) = match body.iter().position(|&c| c == b'.') {
-            Some(dot) => {
-                let frac = body.get(dot + 1..).unwrap_or_default();
-                let q = match (frac.len(), places) {
-                    (2, 2) => digit(frac.first())? * 10 + digit(frac.get(1))?,
-                    (1, 2) => digit(frac.first())? * 10,
-                    (1, 1) => digit(frac.first())?,
-                    _ => return Err(EINVAL),
-                };
-                (body.get(..dot).unwrap_or_default(), q)
-            }
-            None => (body, 0),
-        };
-        let v = integer(whole)?;
-        if v > (0x7FFF_FFFF - q) / factor {
-            return Err(ERANGE);
-        }
-        Ok(v * factor + q)
-    };
-    let v = if let Some(body) = p.strip_suffix("\u{2031}".as_bytes()) {
-        integer(body)?
-    } else if let Some(body) = p.strip_suffix("\u{2030}".as_bytes()) {
-        with_places(body, 1)?
-    } else if let Some(body) = p.strip_suffix(b"%") {
-        with_places(body, 2)?
-    } else {
-        return Err(EINVAL);
-    };
-    Ok(v)
 }
 
 /// `physical_memory_scale()` and `system_tasks_max_scale()` for parts of
@@ -4286,8 +3917,9 @@ impl Unit {
             Some(Value::I32(p)) => *p,
             _ => 30,
         };
-        line("SyslogLevel", (priority & 7).to_string().into_bytes());
-        line("SyslogFacility", (priority >> 3).to_string().into_bytes());
+        let (level, facility) = context::format_syslog_parts(priority);
+        line("SyslogLevel", level);
+        line("SyslogFacility", facility);
         // Without the setting it is the manager's own.
         if let Some(v) = self.values.get("CoredumpFilter") {
             if let Some(text) = format_value("CoredumpFilter", v) {
@@ -4372,7 +4004,7 @@ impl Unit {
     /// property cannot be read: upstream then prints no property at all.
     /// The one case covered is `CPUAffinity=numa` with a node in
     /// `NUMAMask=` whose `cpulist` the host does not have
-    /// (`property_get_cpu_affinity()`; docs/upstream-issues.md, entry 34).
+    /// (`property_get_cpu_affinity()`; docs/upstream-issues.md, entry 42).
     pub fn show_error(&self) -> Option<i32> {
         if !matches!(self.values.get("CPUAffinityFromNUMA"), Some(Value::Bool(true))) {
             return None;

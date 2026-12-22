@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod command;
+pub mod context;
 pub mod env_file;
 pub mod escape;
 pub mod facts;
@@ -17,6 +18,7 @@ pub mod settings_table;
 pub mod specifier;
 pub mod name;
 pub mod parse;
+pub mod percent;
 mod path;
 mod siphash;
 pub mod unit;
