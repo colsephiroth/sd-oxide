@@ -429,12 +429,12 @@ src/basic/env-file.h	write_env_file	3	not-started
 src/basic/env-util.c	_strv_env_assign_many	33	not-started
 src/basic/env-util.c	_strv_env_merge	34	not-started
 src/basic/env-util.c	env_append	27	not-started
-src/basic/env-util.c	env_assignment_is_valid	14	tested	sd_unit_file::settings::env_assignment_is_valid	settings_differential
+src/basic/env-util.c	env_assignment_is_valid	14	tested	sd_unit_file::env::assignment_is_valid	settings_differential
 src/basic/env-util.c	env_entry_has_name	9	not-started
 src/basic/env-util.c	env_match	11	not-started
-src/basic/env-util.c	env_name_is_valid	3	tested	sd_unit_file::settings::env_name_is_valid	settings_differential
-src/basic/env-util.c	env_name_is_valid_n	15	tested	sd_unit_file::settings::env_name_is_valid	settings_differential
-src/basic/env-util.c	env_value_is_valid	9	tested	sd_unit_file::settings::env_assignment_is_valid	settings_differential
+src/basic/env-util.c	env_name_is_valid	3	tested	sd_unit_file::env::name_is_valid	settings_differential
+src/basic/env-util.c	env_name_is_valid_n	15	tested	sd_unit_file::env::name_is_valid	settings_differential
+src/basic/env-util.c	env_value_is_valid	9	tested	sd_unit_file::env::assignment_is_valid	settings_differential
 src/basic/env-util.c	getenv_bool	7	not-started
 src/basic/env-util.c	getenv_path_list	29	not-started
 src/basic/env-util.c	getenv_steal_erase	22	not-started
@@ -1296,7 +1296,7 @@ src/basic/mountpoint-util.c	mount_propagation_flag_to_string	13	not-started
 src/basic/mountpoint-util.c	name_to_handle_at_loop	73	not-started
 src/basic/mountpoint-util.c	name_to_handle_at_try_fid	14	not-started
 src/basic/mountpoint-util.c	name_to_handle_at_u64	13	partial	libsystemd::sys::fd_handle_u64
-src/basic/mountpoint-util.c	path_below_api_vfs	4	tested	sd_unit_file::settings::below_api_vfs	settings_differential
+src/basic/mountpoint-util.c	path_below_api_vfs	4	tested	sd_unit_file::path::below_api_vfs	settings_differential
 src/basic/mountpoint-util.c	path_get_mnt_id_at	11	not-started
 src/basic/mountpoint-util.c	path_get_mnt_id_at_internal	16	not-started
 src/basic/mountpoint-util.c	path_get_unique_mnt_id_at	3	not-started
@@ -1450,7 +1450,7 @@ src/basic/path-util.c	filename_part_is_valid	11	not-started
 src/basic/path-util.c	find_executable_full	55	not-started
 src/basic/path-util.c	fsck_exists	3	not-started
 src/basic/path-util.c	fsck_exists_for_fstype	12	not-started
-src/basic/path-util.c	hidden_or_backup_file	32	tested	sd_unit_file::condition::hidden_or_backup_file,sd_unit_file::path::hidden_or_backup_file	condition_differential,settings_differential
+src/basic/path-util.c	hidden_or_backup_file	32	tested	sd_unit_file::path::hidden_or_backup_file	settings_differential
 src/basic/path-util.c	is_device_path	4	tested	sd_unit_file::path::is_device_path	name_differential
 src/basic/path-util.c	is_path	5	not-started
 src/basic/path-util.c	last_path_component	15	not-started
@@ -1612,7 +1612,7 @@ src/basic/process-util.c	namespace_fork_full	84	not-started
 src/basic/process-util.c	nice_is_valid	3	not-started
 src/basic/process-util.c	oom_score_adjust_is_valid	3	not-started
 src/basic/process-util.c	opinionated_personality	12	not-started
-src/basic/process-util.c	personality_from_string	15	not-started
+src/basic/process-util.c	personality_from_string	15	tested	sd_unit_file::context::personality_is_known	settings_differential
 src/basic/process-util.c	personality_to_string	12	not-started
 src/basic/process-util.c	pid_compare_func	5	not-started
 src/basic/process-util.c	pid_get_cmdline	35	not-started
@@ -2181,7 +2181,7 @@ src/basic/syslog-util.c	log_facility_unshifted_to_string_alloc	1	not-started
 src/basic/syslog-util.c	log_level_from_string	1	not-started
 src/basic/syslog-util.c	log_level_is_valid	3	not-started
 src/basic/syslog-util.c	log_level_to_string_alloc	1	not-started
-src/basic/syslog-util.c	log_namespace_name_valid	9	not-started
+src/basic/syslog-util.c	log_namespace_name_valid	9	tested	sd_unit_file::context::log_namespace_name_valid	settings_differential
 src/basic/syslog-util.c	syslog_parse_priority	35	not-started
 src/basic/terminal-util.c	acquire_terminal	93	not-started
 src/basic/terminal-util.c	any_key_to_proceed	13	not-started
@@ -2531,7 +2531,7 @@ src/basic/user-util.c	lookup_pwent_in_files	30	not-started
 src/basic/user-util.c	mangle_gecos	20	not-started
 src/basic/user-util.c	maybe_setgroups	26	not-started
 src/basic/user-util.c	merge_gid_lists	19	not-started
-src/basic/user-util.c	parse_uid	17	tested	libsystemd::daemon::id_of,sd_unit_file::condition::parse_uid,sd_unit_file::parse::parse_uid	condition_differential,settings_differential
+src/basic/user-util.c	parse_uid	17	tested	libsystemd::daemon::id_of,sd_unit_file::parse::parse_uid	settings_differential
 src/basic/user-util.c	parse_uid_range	30	not-started
 src/basic/user-util.c	putgrent_sane	8	not-started
 src/basic/user-util.c	putpwent_sane	8	not-started

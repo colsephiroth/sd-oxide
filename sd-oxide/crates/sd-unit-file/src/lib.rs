@@ -11,6 +11,7 @@ pub mod command;
 pub mod condition;
 pub mod context;
 mod dir_fd;
+pub mod env;
 pub mod env_file;
 pub mod escape;
 pub mod facts;

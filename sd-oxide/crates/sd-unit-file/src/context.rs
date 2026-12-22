@@ -19,7 +19,15 @@
 //!   and `ManagedOOMMemoryPressureDurationSec=` take ([`cpu_quota_parse`],
 //!   [`exec_quota_parse`], [`managed_oom_duration_parse`]), and the range
 //!   `CPUSchedulingPolicy=` leaves to `CPUSchedulingPriority=`
-//!   ([`sched_priority_range`], [`clamp_priority`]).
+//!   ([`sched_priority_range`], [`clamp_priority`]);
+//! - the flags of `RefreshOnReload=` ([`refresh_on_reload_parse`],
+//!   [`refresh_on_reload_to_strv`]), from `src/core/load-fragment.c` and
+//!   `src/core/service.c`;
+//! - whether a path is one with versions in it (`path_uses_vpick()` in
+//!   `src/shared/vpick.c`, [`path_uses_vpick`]), whether a name is good for
+//!   a log namespace (`log_namespace_name_valid()` in
+//!   `src/basic/syslog-util.c`, [`log_namespace_name_valid`]), and whether
+//!   the kernel has a personality ([`personality_is_known`]).
 //!
 //! The code sits in `verus!` and is checked by [Verus]. A plain build erases
 //! the specifications and proofs. Verus proves, for all inputs:
@@ -54,6 +62,11 @@
     clippy::manual_unwrap_or_default
 )]
 
+use crate::command::{filename_is_valid, NAME_MAX};
+#[cfg(verus_keep_ghost)]
+use crate::command::filename_is_valid_spec;
+use crate::lexer;
+use crate::name;
 #[cfg(verus_keep_ghost)]
 use crate::parse::plain_decimal;
 use crate::parse::{self, AtoFlags, EINVAL, ERANGE, USEC_INFINITY, USEC_PER_SEC};
@@ -63,11 +76,13 @@ use crate::percent::{percent_text, spelled, INT_MAX};
 use crate::words::{extract_at, NextWord, Opts};
 #[cfg(verus_keep_ghost)]
 use crate::words::{cursor, lemma_prepend, prepend, rest_spec, split_spec, ExtractError};
-use sd_verified::bytes::{bytes_eq, find_word};
+use sd_verified::bytes::{bytes_eq, find_word, to_vec};
 use sd_verified::num::{number, push_number};
 #[cfg(verus_keep_ghost)]
 use sd_verified::num::digits_spec;
+use sd_verified::utf8::utf8_valid;
 use vstd::prelude::*;
+use vstd::slice::slice_subrange;
 
 verus! {
 
@@ -1062,6 +1077,337 @@ pub fn exec_quota_parse(s: &[u8]) -> (r: Result<ExecQuota, i32>)
             Err(e) => Err(e),
         },
     }
+}
+
+// ---------------------------------------------------------------------------
+// RefreshOnReload=
+// ---------------------------------------------------------------------------
+/// `_SERVICE_REFRESH_ON_RELOAD_ALL`: extensions (1) and credentials (2).
+pub const REFRESH_ALL: u8 = 3;
+
+/// `SERVICE_REFRESH_ON_RELOAD_DEFAULT`: extensions.
+pub const REFRESH_DEFAULT: u8 = 1;
+
+/// `service_refresh_on_reload_table`, in its order: a bit for each name.
+fn refresh_names() -> (r: [&'static [u8]; 2])
+    ensures
+        r@.len() == 2,
+{
+    [b"extensions", b"credentials"]
+}
+
+/// `service_refresh_on_reload_from_string_many()`: the flags of a list
+/// of names, `None` if one of them is not a name or the list has a
+/// backslash at its end.
+// port: src/core/service.c service_refresh_on_reload_from_string_many tested=settings_differential
+// port: src/core/service.c service_refresh_on_reload_flag_from_string tested=settings_differential
+fn refresh_on_reload_from_string_many(s: &[u8]) -> (r: Option<u8>)
+    ensures
+        r matches Some(f) ==> f <= REFRESH_ALL,
+{
+    let f = listed_flags(s, &refresh_names(), false);
+    if f.failed || f.unknown {
+        return None;
+    }
+    assert(1u64 << 2u64 == 4) by (bit_vector);
+    Some(f.bits as u8)
+}
+
+/// The flags a list changes: those there are, or the default.
+pub open spec fn refresh_before(current: Option<u8>) -> u8 {
+    match current {
+        Some(c) => c,
+        None => REFRESH_DEFAULT,
+    }
+}
+
+/// What `config_parse_service_refresh_on_reload()` makes of the flags
+/// `current` for a value that is not empty. `current` is `None` as long as
+/// nothing was assigned: a list with a `~` in front is then taken off the
+/// default, and one without is all there is. `None` for a value that
+/// cannot be read.
+pub fn refresh_on_reload_parse(current: Option<u8>, s: &[u8]) -> (r: Option<u8>)
+    ensures
+        r matches Some(f) ==> {
+            let had = refresh_before(current);
+            let is_list = parse::parse_boolean_spec(s@) is None;
+            let inverted = s.len() > 0 && s[0] == b'~';
+            &&& had <= REFRESH_ALL ==> f <= REFRESH_ALL
+            // "~" takes away and nothing else, a list adds and nothing else.
+            &&& is_list && inverted ==> f & !had == 0
+            &&& is_list && !inverted && current is Some ==> f & had == had
+        },
+        parse::parse_boolean_spec(s@) == Some(true) ==> r == Some(REFRESH_ALL),
+        parse::parse_boolean_spec(s@) == Some(false) ==> r == Some(0u8),
+{
+    if let Some(b) = parse::parse_boolean(s) {
+        return Some(if b {
+            REFRESH_ALL
+        } else {
+            0
+        });
+    }
+    let invert = s.len() > 0 && s[0] == b'~';
+    let names = if invert {
+        slice_subrange(s, 1, s.len())
+    } else {
+        s
+    };
+    let f = refresh_on_reload_from_string_many(names)?;
+    let ghost had = refresh_before(current);
+    assert(f <= 3 && had <= 3 ==> had & !f <= 3 && had | f <= 3) by (bit_vector);
+    assert((had & !f) & !had == 0) by (bit_vector);
+    assert((had | f) & had == had) by (bit_vector);
+    Some(
+        match (current, invert) {
+            (None, true) => REFRESH_DEFAULT & !f,
+            (None, false) => f,
+            (Some(c), true) => c & !f,
+            (Some(c), false) => c | f,
+        },
+    )
+}
+
+/// `service_refresh_on_reload_to_strv()`
+// port: src/core/service.c service_refresh_on_reload_to_strv tested=settings_differential
+pub fn refresh_on_reload_to_strv(flags: u8) -> (r: Vec<Vec<u8>>)
+    ensures
+        r.len() <= 2,
+{
+    let names = refresh_names();
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    if flags & 1 != 0 {
+        out.push(to_vec(names[0]));
+    }
+    if flags & 2 != 0 {
+        out.push(to_vec(names[1]));
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Paths with versions.
+// ---------------------------------------------------------------------------
+/// `s` ends in `.v`.
+pub open spec fn ends_in_v(s: Seq<u8>) -> bool {
+    s.len() >= 2 && s[s.len() - 2] == b'.' && s[s.len() - 1] == b'v'
+}
+
+/// `s` has `___` in it.
+pub open spec fn has_wildcard(s: Seq<u8>) -> bool {
+    exists|i: int| 0 <= i && i + 3 <= s.len() && #[trigger] s[i] == b'_' && s[i + 1] == b'_' && s[i + 2] == b'_'
+}
+
+/// The last component of `p[..end]`, as where it starts and ends; slashes
+/// after it are skipped. `(0, 0)` when there is none.
+fn last_component(p: &[u8], end: usize) -> (r: (usize, usize))
+    requires
+        end <= p.len(),
+    ensures
+        r.0 <= r.1 <= end,
+        forall|i: int| r.1 <= i < end ==> p[i] == b'/',
+        forall|i: int| r.0 <= i < r.1 ==> p[i] != b'/',
+        r.0 > 0 ==> p[r.0 - 1] == b'/',
+        r.1 > 0 ==> r.0 < r.1,
+{
+    let mut e = end;
+    while e > 0 && p[e - 1] == b'/'
+        invariant
+            e <= end <= p.len(),
+            forall|i: int| e <= i < end ==> p[i] == b'/',
+        decreases e,
+    {
+        e -= 1;
+    }
+    let mut b = e;
+    while b > 0 && p[b - 1] != b'/'
+        invariant
+            b <= e <= p.len(),
+            e > 0 ==> p[e - 1] != b'/',
+            forall|i: int| b <= i < e ==> p[i] != b'/',
+        decreases b,
+    {
+        b -= 1;
+    }
+    (b, e)
+}
+
+fn range_ends_in_v(p: &[u8], from: usize, end: usize) -> (r: bool)
+    requires
+        from <= end <= p.len(),
+    ensures
+        r == ends_in_v(p@.subrange(from as int, end as int)),
+{
+    end - from >= 2 && p[end - 2] == b'.' && p[end - 1] == b'v'
+}
+
+fn range_has_wildcard(p: &[u8], from: usize, end: usize) -> (r: bool)
+    requires
+        from <= end <= p.len(),
+    ensures
+        r == has_wildcard(p@.subrange(from as int, end as int)),
+{
+    let ghost name = p@.subrange(from as int, end as int);
+    let mut i = from;
+    while end - i >= 3
+        invariant
+            from <= i <= end <= p.len(),
+            name == p@.subrange(from as int, end as int),
+            forall|k: int|
+                0 <= k < i - from ==> !(#[trigger] name[k] == b'_' && name[k + 1] == b'_' && name[k + 2] == b'_'),
+        decreases end - i,
+    {
+        if p[i] == b'_' && p[i + 1] == b'_' && p[i + 2] == b'_' {
+            assert(name[i - from] == b'_' && name[i - from + 1] == b'_' && name[i - from + 2] == b'_');
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// `path_uses_vpick()` for a path that is absolute and normalized: its
+/// last component ends in `.v`, or has `___` in it and sits in a
+/// directory whose name ends in `.v`.
+// port: src/shared/vpick.c path_uses_vpick partial
+pub fn path_uses_vpick(path: &[u8]) -> (r: bool)
+    ensures
+        forall|dir: Seq<u8>, name: Seq<u8>|
+            path@ == #[trigger] (dir.push(b'/') + name) && name.len() > 0 && !name.contains(b'/') && (dir.len() == 0
+                || dir.last() != b'/') ==> r == (ends_in_v(name) || (has_wildcard(name) && ends_in_v(dir))),
+{
+    let (b, e) = last_component(path, path.len());
+    let (pb, pe) = last_component(path, b);
+    let r = range_ends_in_v(path, b, e) || (range_has_wildcard(path, b, e) && range_ends_in_v(path, pb, pe));
+    proof {
+        assert forall|dir: Seq<u8>, name: Seq<u8>|
+            path@ == #[trigger] (dir.push(b'/') + name) && name.len() > 0 && !name.contains(b'/') && (dir.len() == 0
+                || dir.last() != b'/') implies r == (ends_in_v(name) || (has_wildcard(name) && ends_in_v(dir))) by {
+            let d = dir.len() as int;
+            assert(path@[d] == b'/');
+            assert forall|i: int| d < i < path.len() implies #[trigger] path@[i] != b'/' by {
+                assert(path@[i] == name[i - d - 1]);
+                assert(name.contains(name[i - d - 1]));
+            }
+            assert(path@[path.len() - 1] != b'/');
+            assert(e == path.len());
+            assert(b == d + 1) by {
+                if b < d + 1 {
+                    assert(path@[d] != b'/');
+                }
+                if b > d + 1 {
+                    assert(path@[b - 1] != b'/');
+                }
+            }
+            assert(path@.subrange(b as int, e as int) =~= name);
+            assert forall|i: int| 0 <= i < d implies #[trigger] path@[i] == dir[i] by {}
+            if d > 0 {
+                assert(path@[d - 1] != b'/');
+                assert(pe == d);
+            } else {
+                assert(pe == 0);
+            }
+            assert(ends_in_v(path@.subrange(pb as int, pe as int)) == ends_in_v(dir)) by {
+                if ends_in_v(dir) && pb > d - 2 {
+                    assert(pb == d - 1);
+                    assert(path@[d - 2] == b'/');
+                }
+            }
+        }
+    }
+    r
+}
+
+// ---------------------------------------------------------------------------
+// LogNamespace= and Personality=
+// ---------------------------------------------------------------------------
+/// `LOG_NAMESPACE_MAX`: what is left of a file name after a machine ID
+/// and a dot.
+pub const LOG_NAMESPACE_MAX: usize = NAME_MAX - 32 - 1;
+
+/// What may be in the name of a log namespace: what may be in the instance
+/// of a unit's name, without the backslash.
+pub open spec fn namespace_char(c: u8) -> bool {
+    (b'a' <= c <= b'z') || (b'A' <= c <= b'Z') || (b'0' <= c <= b'9') || c == b':' || c == b'-' || c == b'_' || c
+        == b'.' || c == b'@'
+}
+
+/// `log_namespace_name_valid()`: a file name without control characters,
+/// backslashes, quotes or glob characters, short enough to follow a
+/// machine ID, and good as the instance of a unit name.
+// port: src/basic/syslog-util.c log_namespace_name_valid tested=settings_differential
+pub fn log_namespace_name_valid(s: &[u8]) -> (r: bool)
+    ensures
+        r ==> {
+            &&& 0 < s.len() <= LOG_NAMESPACE_MAX
+            &&& forall|i: int| 0 <= i < s.len() ==> namespace_char(#[trigger] s[i])
+            &&& filename_is_valid_spec(s@)
+            &&& name::instance_valid_spec(s@)
+        },
+{
+    utf8_valid(s) && lexer::string_is_safe(s) && filename_is_valid(s) && s.len() <= LOG_NAMESPACE_MAX
+        && name::instance_is_valid_bytes(s)
+}
+
+/// The names `personality_from_string()` knows: that of the architecture
+/// this was built for (`native_architecture()`, `PER_LINUX`) and of its
+/// 32-bit companion (`ARCHITECTURE_SECONDARY`, `PER_LINUX32`), as
+/// `architecture.h` pairs them. Nothing for an architecture that is not
+/// listed here.
+fn personalities() -> (&'static [u8], &'static [u8]) {
+    let be = cfg!(target_endian = "big");
+    if cfg!(target_arch = "x86_64") {
+        (b"x86-64", b"x86")
+    } else if cfg!(target_arch = "x86") {
+        (b"x86", b"")
+    } else if cfg!(target_arch = "powerpc64") {
+        if be {
+            (b"ppc64", b"ppc")
+        } else {
+            (b"ppc64-le", b"ppc-le")
+        }
+    } else if cfg!(target_arch = "powerpc") {
+        if be {
+            (b"ppc", b"")
+        } else {
+            (b"ppc-le", b"")
+        }
+    } else if cfg!(target_arch = "s390x") {
+        (b"s390x", b"s390")
+    } else if cfg!(target_arch = "aarch64") {
+        if be {
+            (b"arm64-be", b"")
+        } else {
+            (b"arm64", b"arm")
+        }
+    } else if cfg!(target_arch = "arm") {
+        if be {
+            (b"arm-be", b"")
+        } else {
+            (b"arm", b"")
+        }
+    } else if cfg!(target_arch = "riscv64") {
+        (b"riscv64", b"")
+    } else if cfg!(target_arch = "riscv32") {
+        (b"riscv32", b"")
+    } else if cfg!(target_arch = "loongarch64") {
+        (b"loongarch64", b"")
+    } else {
+        (b"", b"")
+    }
+}
+
+/// Whether `personality_from_string()` takes `name`. Every other name of an
+/// architecture is refused, as an unknown word is. The name is kept as it
+/// was written, which is what `personality_to_string()` makes of the two
+/// again.
+// port: src/basic/process-util.c personality_from_string tested=settings_differential
+pub fn personality_is_known(name: &[u8]) -> (r: bool)
+    ensures
+        r ==> name.len() > 0,
+{
+    let (native, secondary) = personalities();
+    name.len() > 0 && (bytes_eq(name, native) || bytes_eq(name, secondary))
 }
 
 } // verus!

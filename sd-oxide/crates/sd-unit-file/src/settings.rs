@@ -15,14 +15,13 @@
 //! `settings_table.rs`. [`covers`] says which of those functions are
 //! ported; an assignment of any other key is kept out of the result and
 //! out of the diagnostics. Ported are all of `[Unit]` but `Tags=`, all of
-//! `[Install]`, and 238 of the 304 keys of `[Service]`. Not ported, in the
+//! `[Install]`, and 244 of the 304 keys of `[Service]`. Not ported, in the
 //! order of how often distributions use them: `SystemCallFilter=`,
 //! `RestrictAddressFamilies=`, `SystemCallArchitectures=`, `Slice=`,
 //! `DeviceAllow=`, `SystemCallErrorNumber=`, `IPAddressAllow=` and
 //! `IPAddressDeny=`, `BindPaths=` and `BindReadOnlyPaths=`, the CPU
 //! affinity and the allowed CPUs and memory nodes, `SocketBind*=`,
-//! `UnsetEnvironment=` and `PassEnvironment=`, `TimerSlackNSec=`,
-//! `Personality=`, `LogNamespace=`, `SetCredential=`, the images
+//! `TimerSlackNSec=`, `SetCredential=`, the images
 //! and their policies, the two managed OOM modes, and the rest of the
 //! cgroup device, I/O and BPF
 //! settings. The sections of the other unit types are not read at all.
@@ -55,12 +54,13 @@
 
 use crate::command::{self, ExecEnd};
 use crate::context::{self, ExecQuota, Refused};
+use crate::env::{self, ARG_MAX};
 use crate::facts::{self, FactsError, Getenv, UnitInput};
 use crate::lexer::{lex, Sections};
 use crate::lookup::{self, DependencyEntry, ResolvedUnit, UnitFiles};
 use crate::name;
 use crate::parse::{self, AtoFlags, EINVAL, ERANGE, USEC_INFINITY, USEC_PER_MSEC, USEC_PER_SEC};
-use crate::path;
+use crate::path::{self, PathProblem};
 use crate::percent;
 use crate::resolve::{self, Scope};
 use crate::settings_table::{Item, ITEMS};
@@ -72,8 +72,6 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-/// `sysconf(_SC_ARG_MAX)` with the usual 8M stack limit.
-const ARG_MAX: usize = 2 * 1024 * 1024;
 /// `SD_BUS_MAXIMUM_NAME_LENGTH`
 const BUS_NAME_MAX: usize = 255;
 const ENOEXEC: i32 = 8;
@@ -292,6 +290,7 @@ const PORTED: &[&str] = &[
     "config_parse_cg_cpu_weight",
     "config_parse_cg_weight",
     "config_parse_collect_mode",
+    "config_parse_colon_separated_paths",
     "config_parse_cpu_quota",
     "config_parse_cpuset_partition",
     "config_parse_delegate",
@@ -328,6 +327,7 @@ const PORTED: &[&str] = &[
     "config_parse_load_credential",
     "config_parse_log_facility",
     "config_parse_log_level",
+    "config_parse_log_namespace",
     "config_parse_managed_oom_mem_pressure_duration_sec",
     "config_parse_managed_oom_mem_pressure_limit",
     "config_parse_managed_oom_preference",
@@ -339,6 +339,8 @@ const PORTED: &[&str] = &[
     "config_parse_numa_policy",
     "config_parse_obsolete_unit_deps",
     "config_parse_oom_policy",
+    "config_parse_pass_environ",
+    "config_parse_personality",
     "config_parse_pid_file",
     "config_parse_pressure_watch",
     "config_parse_private_bpf",
@@ -357,6 +359,7 @@ const PORTED: &[&str] = &[
     "config_parse_sec_def_infinity",
     "config_parse_sec_fix_0",
     "config_parse_service_exit_type",
+    "config_parse_service_refresh_on_reload",
     "config_parse_service_restart",
     "config_parse_service_restart_mode",
     "config_parse_service_sockets",
@@ -377,6 +380,7 @@ const PORTED: &[&str] = &[
     "config_parse_unit_mounts_for",
     "config_parse_unit_path_printf",
     "config_parse_unit_string_printf",
+    "config_parse_unset_environ",
     "config_parse_unsigned",
     "config_parse_user_group_compat",
     "config_parse_user_group_strv_compat",
@@ -722,26 +726,6 @@ fn documentation_url_is_valid(url: &[u8]) -> bool {
     matches!(rest, Some(r) if !r.is_empty() && ascii_is_valid(r))
 }
 
-/// `env_assignment_is_valid()`
-// port: src/basic/env-util.c env_assignment_is_valid tested=settings_differential
-// port: src/basic/env-util.c env_value_is_valid tested=settings_differential
-fn env_assignment_is_valid(e: &[u8]) -> bool {
-    let Some(eq) = e.iter().position(|&c| c == b'=') else {
-        return false;
-    };
-    let (name, value) = (e.get(..eq).unwrap_or_default(), e.get(eq + 1..).unwrap_or_default());
-    env_name_is_valid(name) && sd_verified::utf8::utf8_valid(value) && e.len() < ARG_MAX
-}
-
-/// `env_name_is_valid()`
-// port: src/basic/env-util.c env_name_is_valid tested=settings_differential
-// port: src/basic/env-util.c env_name_is_valid_n tested=settings_differential
-fn env_name_is_valid(name: &[u8]) -> bool {
-    !name.is_empty()
-        && !name.first().is_some_and(u8::is_ascii_digit)
-        && name.len() <= ARG_MAX - 2
-        && name.iter().all(|&c| c.is_ascii_alphanumeric() || c == b'_')
-}
 
 /// `valid_user_group_name()` with `VALID_USER_ALLOW_NUMERIC|VALID_USER_RELAX`.
 fn valid_user_group_name(u: &[u8]) -> bool {
@@ -944,6 +928,9 @@ struct Loader<'a> {
     /// The directory settings (`StateDirectory=` and its like) with an
     /// entry marked `:ro`.
     read_only_directories: std::collections::BTreeSet<&'static str>,
+    /// `Service.refresh_on_reload_flags` and `refresh_on_reload_set`.
+    refresh_on_reload_flags: u8,
+    refresh_on_reload_set: bool,
     /// The exit statuses and signals of `SuccessExitStatus=` and its like.
     status_sets: BTreeMap<&'static str, (std::collections::BTreeSet<u8>, std::collections::BTreeSet<i32>)>,
 }
@@ -982,6 +969,8 @@ impl<'a> Loader<'a> {
             job_running_timeout_set: false,
             ioprio: (2, 4),
             read_only_directories: std::collections::BTreeSet::new(),
+            refresh_on_reload_flags: 0,
+            refresh_on_reload_set: false,
             status_sets: BTreeMap::new(),
         }
     }
@@ -1047,31 +1036,26 @@ impl Loader<'_> {
 
     /// The same, with `PATH_CHECK_RELATIVE` in place of
     /// `PATH_CHECK_ABSOLUTE` if `relative`.
-    // port: src/shared/parse-helpers.c path_simplify_and_warn partial
     fn simplify_path_as(&mut self, p: &[u8], key: &str, fatal: bool, non_api_vfs: bool, relative: bool) -> Option<Vec<u8>> {
-        let severity = if fatal { Severity::Error } else { Severity::Warning };
-        let complaint = if !sd_verified::utf8::utf8_valid(p) {
-            // log_syntax_invalid_utf8() is always an error.
-            self.log(Severity::Error, format!("{key}= path is not valid UTF-8"));
-            return None;
-        } else if !relative && p.first() != Some(&b'/') {
-            "is not absolute"
-        } else if relative && p.first() == Some(&b'/') {
-            "is not relative"
-        } else {
-            let s = path::simplify(p);
-            if !path::is_valid(&s) {
-                "has invalid length"
-            } else if !path::is_normalized(&s) {
-                "is not normalized"
-            } else if non_api_vfs && below_api_vfs(&s) {
-                "is below API VFS"
-            } else {
-                return Some(s);
+        match path::check_setting(p, non_api_vfs, relative) {
+            Ok(s) => Some(s),
+            Err(problem) => {
+                self.refused_path(p, key, fatal, problem);
+                None
             }
-        };
-        self.log(severity, format!("{key}= path {complaint}: {}", String::from_utf8_lossy(p)));
-        None
+        }
+    }
+
+    /// The log message of `path_simplify_and_warn()`.
+    fn refused_path(&mut self, p: &[u8], key: &str, fatal: bool, problem: PathProblem) {
+        let what = problem.describe();
+        if problem == PathProblem::InvalidUtf8 {
+            // log_syntax_invalid_utf8() is always an error.
+            self.log(Severity::Error, format!("{key}= path {what}"));
+        } else {
+            let severity = if fatal { Severity::Error } else { Severity::Warning };
+            self.log(severity, format!("{key}= path {what}: {}", String::from_utf8_lossy(p)));
+        }
     }
 
     /// The next word of `p`, or `None` at the end or after logging that
@@ -1509,7 +1493,7 @@ impl Loader<'_> {
                     continue;
                 }
             };
-            if !env_assignment_is_valid(&resolved) {
+            if !env::assignment_is_valid(&resolved) {
                 self.warn("Invalid environment assignment, ignoring".to_owned());
                 continue;
             }
@@ -1522,6 +1506,91 @@ impl Loader<'_> {
             }
         }
         self.set("Environment", Value::Strv(env))
+    }
+
+    /// The list of strings `key` has now, to be set again.
+    fn take_strv(&mut self, key: &str) -> Vec<Vec<u8>> {
+        match self.unit.values.remove(key) {
+            Some(Value::Strv(l)) => l,
+            _ => Vec::new(),
+        }
+    }
+
+    /// `PassEnvironment=` and, with `assignments`, `UnsetEnvironment=`: see
+    /// [`env::names_parse`].
+    fn environment_names(&mut self, key: &'static str, assignments: bool, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            return self.set(key, Value::Strv(Vec::new()));
+        }
+        let before = self.take_strv(key);
+        let names = env::names_parse(before, value, assignments, self.scope, &self.facts);
+        for c in names.complaints {
+            match c {
+                env::Complaint::Unreadable => {
+                    self.warn(format!("Trailing garbage in {key}, ignoring: {}", String::from_utf8_lossy(value)))
+                }
+                env::Complaint::Unresolved { word, error } => self.unresolved(&word, error),
+                env::Complaint::Invalid(k) => {
+                    self.warn(format!("Invalid environment name for {key}, ignoring: {}", String::from_utf8_lossy(&k)))
+                }
+            };
+        }
+        self.set(key, Value::Strv(names.list))
+    }
+
+    /// `ExecSearchPath=`: see [`env::search_path_parse`].
+    fn colon_separated_paths(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            return self.set(key, Value::Strv(Vec::new()));
+        }
+        let before = self.take_strv(key);
+        let paths = env::search_path_parse(before, value, self.scope, &self.facts);
+        match paths.stop {
+            None => {}
+            Some(env::Stop::Unreadable) => {
+                self.warn(format!("Failed to extract first word, ignoring: {}", String::from_utf8_lossy(value)));
+            }
+            Some(env::Stop::Unresolved { word, error }) => {
+                self.unresolved(&word, error);
+            }
+            Some(env::Stop::Refused { path, problem }) => self.refused_path(&path, key, false, problem),
+        }
+        self.set(key, Value::Strv(paths.list))
+    }
+
+    /// `config_parse_log_namespace()`
+    // port: src/core/load-fragment.c config_parse_log_namespace tested=settings_differential
+    fn log_namespace(&mut self, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            return self.set("LogNamespace", Value::Str(Vec::new()));
+        }
+        let k = match self.printf(value, command::NAME_MAX, Table::UnitFull) {
+            Ok(k) => k,
+            Err(e) => return self.unresolved(value, e),
+        };
+        if !context::log_namespace_name_valid(&k) {
+            return self.warn(format!("Specified log namespace name is not valid, ignoring: {}", String::from_utf8_lossy(&k)));
+        }
+        self.set("LogNamespace", Value::Str(k))
+    }
+
+    /// `config_parse_service_refresh_on_reload()`. The flags are kept in
+    /// the loader until `service_add_extras()` has had its say.
+    // port: src/core/load-fragment.c config_parse_service_refresh_on_reload tested=settings_differential
+    fn refresh_on_reload(&mut self, key: &str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            // The flags stay; only "set" goes.
+            self.refresh_on_reload_set = false;
+            return Flow::Continue;
+        }
+        let current = self.refresh_on_reload_set.then_some(self.refresh_on_reload_flags);
+        let Some(flags) = context::refresh_on_reload_parse(current, value) else {
+            return self.parse_error(key, value.strip_prefix(b"~").unwrap_or(value));
+        };
+        self.refresh_on_reload_flags = flags;
+        self.refresh_on_reload_set = true;
+        // A unit that fails to load shows the flags as they were read.
+        self.set("RefreshOnReload", Value::Strv(context::refresh_on_reload_to_strv(self.refresh_on_reload_flags)))
     }
 
     /// `config_parse_unit_env_file()`
@@ -1945,6 +2014,22 @@ impl Loader<'_> {
                 None => Flow::Continue,
             },
             "config_parse_environ" => self.environment(value),
+            "config_parse_pass_environ" => self.environment_names(key, false, value),
+            "config_parse_unset_environ" => self.environment_names(key, true, value),
+            "config_parse_colon_separated_paths" => self.colon_separated_paths(key, value),
+            "config_parse_log_namespace" => self.log_namespace(value),
+            "config_parse_personality" => {
+                // personality_from_string(): the architecture this was
+                // built for, or its 32-bit one.
+                if value.is_empty() {
+                    self.set(key, Value::Str(Vec::new()))
+                } else if context::personality_is_known(value) {
+                    self.set(key, Value::Str(value.to_vec()))
+                } else {
+                    self.parse_error(key, value)
+                }
+            }
+            "config_parse_service_refresh_on_reload" => self.refresh_on_reload(key, value),
             "config_parse_unit_env_file" => self.environment_file(key, value),
             "config_parse_user_group_compat" => self.user_group(key, value),
             "config_parse_user_group_strv_compat" => self.user_group_list(key, value),
@@ -2829,6 +2914,14 @@ impl Loader<'_> {
             let needed = ty == b"notify" || ty == b"notify-reload" || watchdog || fd_store;
             self.unit.values.insert("NotifyAccess", str_value(if needed { "main" } else { "none" }));
         }
+        // service_add_extras(): unless set, extensions are refreshed where
+        // service_can_reload_extensions() says they can be.
+        if !self.refresh_on_reload_set {
+            let vpicked = matches!(self.unit.values.get("ExtensionDirectories"), Some(Value::Strv(l)) if l.iter().any(|d| context::path_uses_vpick(d)));
+            let can = vpicked && self.unit.commands.get("ExecStart").is_some_and(|l| !l.is_empty()) && self.scope == Scope::System;
+            self.refresh_on_reload_flags = if can { context::REFRESH_DEFAULT } else { 0 };
+            self.unit.values.insert("RefreshOnReload", Value::Strv(context::refresh_on_reload_to_strv(self.refresh_on_reload_flags)));
+        }
         if !self.unit.values.contains_key("OOMPolicy") {
             self.unit.values.insert("OOMPolicy", str_value(if self.flag("Delegate") { "continue" } else { "stop" }));
         }
@@ -2983,7 +3076,7 @@ impl Loader<'_> {
         let working_directory = working_directory.strip_prefix(b"!").unwrap_or(working_directory);
         let refused = (self.scope != Scope::System && dynamic)
             || (dynamic && home)
-            || (below_api_vfs(working_directory) && self.needs_mount_namespace())
+            || (path::below_api_vfs(working_directory) && self.needs_mount_namespace())
             || (!self.unit.name.ends_with(b".service") && private_pids)
             || ((has(self, "User") || dynamic || has(self, "Group") || pam) && private_users == "managed")
             || (has(self, "UserNamespacePath") && private_users != "no")
@@ -3000,7 +3093,7 @@ impl Loader<'_> {
     /// covered settings decide it.
     // port: src/core/execute.c exec_needs_mount_namespace partial
     // port: src/core/execute.c exec_context_get_effective_mount_apivfs tested=settings_differential
-    // port: src/core/execute.c exec_context_get_effective_bind_log_sockets partial
+    // port: src/core/execute.c exec_context_get_effective_bind_log_sockets tested=settings_differential
     fn needs_mount_namespace(&self) -> bool {
         let has = |p: &str| !self.get_str(p).is_empty();
         let private_network = self.flag("PrivateNetwork") || has("NetworkNamespacePath");
@@ -3014,9 +3107,10 @@ impl Loader<'_> {
         // exec_context_get_effective_mount_apivfs(): with a root of its
         // own the API file systems are mounted unless MountAPIVFS= says no.
         let mount_apivfs = tristate("MountAPIVFS").unwrap_or(rootfs);
-        // exec_context_get_effective_bind_log_sockets(), but for
-        // LogNamespace=, which is not read.
-        let bind_log_sockets = tristate("BindLogSockets").unwrap_or(mount_apivfs || (rootfs && self.flag("PrivateDevices")));
+        // exec_context_get_effective_bind_log_sockets(): a log namespace
+        // is bound in place of the journal's directory.
+        let bind_log_sockets =
+            has("LogNamespace") || tristate("BindLogSockets").unwrap_or(mount_apivfs || (rootfs && self.flag("PrivateDevices")));
         has("RootImage")
             || ["ReadWritePaths", "ReadOnlyPaths", "InaccessiblePaths", "ExecPaths", "NoExecPaths", "ExtensionDirectories"]
                 .iter()
@@ -3270,12 +3364,6 @@ fn contains_instance_specifier_superset(s: &[u8]) -> bool {
         }
     }
     false
-}
-
-/// `path_below_api_vfs()`
-// port: src/basic/mountpoint-util.c path_below_api_vfs tested=settings_differential
-fn below_api_vfs(p: &[u8]) -> bool {
-    [&b"/dev"[..], b"/proc", b"/sys"].iter().any(|d| path::startswith(p, d).is_some())
 }
 
 /// `parse_condition()` of `systemd-analyze condition`: the conditions and
@@ -3601,6 +3689,12 @@ fn service_defaults() -> Vec<(&'static str, Value)> {
         ("ExecPaths", Value::Strv(Vec::new())),
         ("NoExecPaths", Value::Strv(Vec::new())),
         ("ExtensionDirectories", Value::Strv(Vec::new())),
+        ("PassEnvironment", Value::Strv(Vec::new())),
+        ("UnsetEnvironment", Value::Strv(Vec::new())),
+        ("ExecSearchPath", Value::Strv(Vec::new())),
+        ("RefreshOnReload", Value::Strv(Vec::new())),
+        s("LogNamespace", ""),
+        s("Personality", ""),
         ("RuntimeDirectory", Value::Strv(Vec::new())),
         ("StateDirectory", Value::Strv(Vec::new())),
         ("CacheDirectory", Value::Strv(Vec::new())),
