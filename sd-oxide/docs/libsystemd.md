@@ -193,7 +193,8 @@ another version answers differently):
   `open64()` and `openat64()` itself and puts the tree in the place of
   that prefix; any other path fails with `EXDEV`. It needs no privileges
   and reads nothing of the host. It uses the public interface only
-  (`tools/oracle/build-login-oracle.sh`). Six planted bugs have to be
+  (`tools/oracle/build-login-oracle.sh`). Files of about 64 MiB, the
+  most upstream reads, are compared too. Six planted bugs have to be
   noticed.
 - `tests/cabi.rs`: the argument types and the functions that make no
   system call, from Rust. `tools/miri.sh` runs it under Miri. Miri cannot

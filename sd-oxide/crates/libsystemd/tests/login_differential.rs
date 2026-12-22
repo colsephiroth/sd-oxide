@@ -533,6 +533,30 @@ fn matches_upstream_on_generated_trees() {
     oracle.compare("sd-login, files", &commands, &lines);
 }
 
+/// Files about as large as upstream reads. They are holes, so one that is
+/// read is `EBADMSG` for its NUL bytes, and one that is too large `E2BIG`.
+#[test]
+fn matches_upstream_on_large_files() {
+    let Some(oracle) = BusOracle::login(30000) else { return };
+    const MIB: u64 = 1024 * 1024;
+    let top = std::env::temp_dir().join(format!("sd-oxide-login-{}-large", std::process::id()));
+    let _ = std::fs::remove_dir_all(&top);
+    std::fs::create_dir_all(top.join("sessions")).unwrap();
+    // Not the very byte where it turns: that is up to malloc().
+    let sizes = [MIB, 64 * MIB - 2, 64 * MIB - 1, 64 * MIB, 64 * MIB + 1, 64 * MIB + 8192, 65 * MIB, 200 * MIB];
+    let mut commands = Vec::new();
+    for (i, size) in sizes.iter().enumerate() {
+        let name = format!("c{i}");
+        std::fs::File::create(top.join("sessions").join(&name)).unwrap().set_len(*size).unwrap();
+        commands.push(format!("session_get_uid {} u", arg(name.as_bytes())));
+    }
+    let trees = Trees { top: top.clone(), trees: vec![(top, commands)] };
+    let (commands, lines) = both(&trees, 0);
+    let results: Vec<&str> = lines.iter().skip(1).map(String::as_str).collect();
+    assert_eq!(results, ["-74", "-74", "-74", "-74", "-74", "-7", "-7", "-7"]);
+    oracle.compare("sd-login, large files", &commands, &lines);
+}
+
 /// The test of the test: each of these bugs in an answer is noticed.
 #[test]
 fn notices_planted_bugs() {
