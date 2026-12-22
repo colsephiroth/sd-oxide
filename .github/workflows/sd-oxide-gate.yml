@@ -47,6 +47,11 @@ jobs:
         with:
           persist-credentials: false
 
+      # tools/progress.py --check looks up which commit recorded each
+      # inspection of a property (HISTORY_FROM in that script).
+      - name: Fetch the history of sd-oxide
+        run: git fetch --no-tags --shallow-since=2026-12-19 origin "$GITHUB_SHA"
+
       - name: Free disk space
         run: |
           df -h /
