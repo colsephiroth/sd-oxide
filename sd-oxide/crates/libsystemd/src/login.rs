@@ -105,6 +105,14 @@ pub const ENOBUFS: i32 = 105;
 
 pub const ENOMEDIUM: i32 = 123;
 
+pub const EBADF: i32 = 9;
+
+pub const ENOTTY: i32 = 25;
+
+pub const ENOSYS: i32 = 38;
+
+pub const EREMOTE: i32 = 66;
+
 /// `LINUX_HOST_NAME_MAX`
 pub const HOST_NAME_MAX: usize = 64;
 
@@ -1302,6 +1310,20 @@ fn nodata(e: i32) -> (r: i32)
     }
 }
 
+/// The error of a `cg_pid_get_*()` function as its caller returns it:
+/// the functions that take a process id or a pidfd turn a path that has
+/// none into `ENODATA` (`public`), those that take a socket do not.
+fn fail(public: bool, e: i32) -> (r: i32)
+    ensures
+        is_errno(r),
+{
+    if public {
+        nodata(e)
+    } else {
+        errno_of(e)
+    }
+}
+
 /// What to read from the path of a process's control group.
 pub enum Of {
     /// `sd_pid_get_session()`
@@ -1317,20 +1339,24 @@ pub enum Of {
 }
 
 /// `cg_pid_get_session()`, `cg_pid_get_unit()`, `cg_pid_get_user_unit()`,
-/// `cg_pid_get_slice()` and `cg_pid_get_user_slice()`, with the public
-/// functions' `ENODATA` for a path that has none.
+/// `cg_pid_get_slice()` and `cg_pid_get_user_slice()`; with `public`,
+/// the `ENODATA` of `sd_pid_get_session()` and the like for a path that
+/// has none.
 // port: src/basic/cgroup-util.c cg_pid_get_session tested=login_differential
 // port: src/basic/cgroup-util.c cg_pid_get_unit_full partial
 // port: src/basic/cgroup-util.c cg_pid_get_user_unit_full partial
 // port: src/basic/cgroup-util.c cg_pid_get_slice tested=login_differential
 // port: src/basic/cgroup-util.c cg_pid_get_user_slice tested=login_differential
-pub fn pid_string(what: Of, own: &Result<Vec<u8>, i32>, init: &Result<Vec<u8>, i32>) -> (r: Result<Vec<u8>, i32>)
+pub fn pid_string(what: Of, own: &Result<Vec<u8>, i32>, init: &Result<Vec<u8>, i32>, public: bool) -> (r: Result<
+    Vec<u8>,
+    i32,
+>)
     ensures
         r matches Err(e) ==> is_errno(e),
 {
     let s = match pid_path_shifted(own, init) {
         Ok(s) => s,
-        Err(e) => return Err(nodata(e)),
+        Err(e) => return Err(fail(public, e)),
     };
     let path = slice_subrange(s.raw.as_slice(), s.shift, s.raw.len());
     let r = match what {
@@ -1348,23 +1374,23 @@ pub fn pid_string(what: Of, own: &Result<Vec<u8>, i32>, init: &Result<Vec<u8>, i
     };
     match r {
         Ok(v) => Ok(v),
-        Err(e) => Err(nodata(e)),
+        Err(e) => Err(fail(public, e)),
     }
 }
 
 /// `cg_pid_get_owner_uid()`: the user whose slice the process is in.
 // port: src/basic/cgroup-util.c cg_pid_get_owner_uid tested=login_differential
-pub fn pid_owner_uid(own: &Result<Vec<u8>, i32>, init: &Result<Vec<u8>, i32>) -> (r: Result<u32, i32>)
+pub fn pid_owner_uid(own: &Result<Vec<u8>, i32>, init: &Result<Vec<u8>, i32>, public: bool) -> (r: Result<u32, i32>)
     ensures
         r matches Err(e) ==> is_errno(e),
 {
     let s = match pid_path_shifted(own, init) {
         Ok(s) => s,
-        Err(e) => return Err(nodata(e)),
+        Err(e) => return Err(fail(public, e)),
     };
     match cgroup::path_get_owner_uid(slice_subrange(s.raw.as_slice(), s.shift, s.raw.len())) {
         Ok(uid) => Ok(uid),
-        Err(e) => Err(nodata(e)),
+        Err(e) => Err(fail(public, e)),
     }
 }
 
@@ -1431,12 +1457,183 @@ pub fn pid_unit_cgroup(user: bool, own: &Result<Vec<u8>, i32>, init: &Result<Vec
 }
 
 /// The error of reading the link that names a machine, as
-/// `sd_pid_get_machine_name()` returns it.
-pub fn machine_link_error(e: i32) -> (r: i32)
+/// `sd_pid_get_machine_name()` returns it (`public`) or
+/// `cg_pid_get_machine_name()` does.
+pub fn machine_link_error(e: i32, public: bool) -> (r: i32)
     ensures
         is_errno(r),
 {
-    nodata(e)
+    fail(public, e)
+}
+
+// ---------------------------------------------------------------------------
+// A process named by a pidfd or as the peer of a socket.
+// ---------------------------------------------------------------------------
+
+/// `ERRNO_IS_NOT_SUPPORTED()`: `EOPNOTSUPP`, `ENOTTY`, `ENOSYS`,
+/// `EAFNOSUPPORT`, `EPFNOSUPPORT`, `EPROTONOSUPPORT`, `ESOCKTNOSUPPORT`,
+/// `ENOPROTOOPT`.
+pub fn not_supported(e: i32) -> (r: bool)
+    ensures
+        r <==> (e == 95 || e == 25 || e == 38 || e == 97 || e == 96 || e == 93 || e == 94 || e == 92),
+{
+    e == 95 || e == ENOTTY || e == ENOSYS || e == 97 || e == 96 || e == 93 || e == 94 || e == 92
+}
+
+/// `ERRNO_IS_IOCTL_NOT_SUPPORTED()`: those and `EINVAL`.
+pub fn ioctl_not_supported(e: i32) -> (r: bool)
+    ensures
+        r <==> (e == 95 || e == 25 || e == 38 || e == 97 || e == 96 || e == 93 || e == 94 || e == 92 || e == 22),
+{
+    not_supported(e) || e == EINVAL
+}
+
+/// `ERRNO_IS_RESOURCE()`: `EMFILE`, `ENFILE`, `ENOMEM`.
+pub fn resource(e: i32) -> (r: bool)
+    ensures
+        r <==> (e == 24 || e == 23 || e == 12),
+{
+    e == 24 || e == 23 || e == ENOMEM
+}
+
+/// `parse_pid()`: a process id above zero.
+// port: src/basic/parse-util.c parse_pid
+pub fn parse_pid(s: &[u8]) -> (r: Result<i32, i32>)
+    ensures
+        match r {
+            Ok(pid) => pid > 0,
+            Err(e) => is_errno(e),
+        },
+{
+    let flags = AtoFlags { refuse_plus_minus: false, refuse_leading_zero: false, refuse_leading_whitespace: false };
+    match safe_atou(s, 0, &flags, 0xffff_ffff_ffff_ffff) {
+        // A number that is not the same as a pid_t, or not above zero.
+        Ok(v) => if v == 0 || v > 0x7fff_ffff {
+            Err(ERANGE)
+        } else {
+            Ok(v as i32)
+        },
+        Err(e) => Err(errno_of(e)),
+    }
+}
+
+/// `get_proc_field()` on the contents of a file like `/proc/self/status`:
+/// of the first line that starts with `key` and a colon, what follows
+/// the colon and the blanks after it, up to the next white space.
+/// `ENODATA` without such a line.
+// port: src/basic/fileio.c get_proc_field partial
+pub fn proc_field(contents: &[u8], key: &[u8]) -> (r: Result<Vec<u8>, i32>)
+    ensures
+        match r {
+            Ok(v) => forall|i: int| 0 <= i < v@.len() ==> v@[i] != b' ' && v@[i] != b'\t' && v@[i] != b'\n' && v@[i] != b'\r',
+            Err(e) => is_errno(e),
+        },
+{
+    let mut pos: usize = 0;
+    loop
+        invariant
+            pos <= contents.len(),
+        decreases contents.len() - pos,
+    {
+        let (line, n) = match read_line(contents, pos) {
+            Ok(l) => l,
+            Err(e) => return Err(e),
+        };
+        if n == 0 {
+            return Err(ENODATA);
+        }
+        pos += n;
+        if !(key.len() < line.len() && sd_verified::ascii::starts_with(line.as_slice(), 0, key) && line[key.len()]
+            == b':') {
+            continue ;
+        }
+        let mut k: usize = key.len() + 1;
+        while k < line.len() && (line[k] == b' ' || line[k] == b'\t')
+            invariant
+                k <= line.len(),
+            decreases line.len() - k,
+        {
+            k += 1;
+        }
+        let mut value: Vec<u8> = Vec::new();
+        while k < line.len() && !(line[k] == b' ' || line[k] == b'\t' || line[k] == b'\n' || line[k] == b'\r')
+            invariant
+                k <= line.len(),
+                forall|i: int|
+                    0 <= i < value@.len() ==> value@[i] != b' ' && value@[i] != b'\t' && value@[i] != b'\n'
+                        && value@[i] != b'\r',
+            decreases line.len() - k,
+        {
+            value.push(line[k]);
+            k += 1;
+        }
+        return Ok(value);
+    }
+}
+
+/// `pidfd_get_pid_fdinfo()`: the process of a pidfd from the `Pid` field
+/// of its `/proc/self/fdinfo/FD`, `file` being that file's contents or the
+/// errno value of opening it. No file is `EBADF`, or `ENOSYS` when
+/// `/proc` is not mounted; a file without the field is not a pidfd's,
+/// `ENOTTY`; `0` is a process in another pid namespace, `EREMOTE`; `-1`
+/// one that was reaped, `ESRCH`.
+// port: src/basic/pidfd-util.c pidfd_get_pid_fdinfo
+pub fn fdinfo_pid(file: &Result<Vec<u8>, i32>, proc_mounted: bool) -> (r: Result<i32, i32>)
+    ensures
+        match r {
+            Ok(pid) => pid > 0,
+            Err(e) => is_errno(e),
+        },
+{
+    let contents = match file {
+        Ok(c) => c.as_slice(),
+        Err(e) => return Err(if *e == ENOENT {
+            if proc_mounted {
+                EBADF
+            } else {
+                ENOSYS
+            }
+        } else {
+            errno_of(*e)
+        }),
+    };
+    let key = [b'P', b'i', b'd'];
+    let field = match proc_field(contents, &key) {
+        Ok(f) => f,
+        Err(e) => return Err(if e == ENODATA {
+            ENOTTY
+        } else {
+            e
+        }),
+    };
+    if field.len() == 1 && field[0] == b'0' {
+        return Err(EREMOTE);
+    }
+    if field.len() == 2 && field[0] == b'-' && field[1] == b'1' {
+        return Err(ESRCH);
+    }
+    parse_pid(field.as_slice())
+}
+
+/// `pidfd_verify_pid()`: whether a pidfd still names the process `pid`,
+/// `now` being what `pidfd_get_pid()` says at this moment. Another
+/// process is `ESRCH`.
+// port: src/basic/pidfd-util.c pidfd_verify_pid
+pub fn pidfd_verify(pid: i32, now: &Result<i32, i32>) -> (r: Result<(), i32>)
+    ensures
+        match r {
+            Ok(()) => *now == Ok::<i32, i32>(pid),
+            Err(e) => is_errno(e),
+        },
+{
+    match now {
+        Ok(p) => if *p == pid {
+            Ok(())
+        } else {
+            Err(ESRCH)
+        },
+        Err(e) => Err(errno_of(*e)),
+    }
 }
 
 } // verus!
@@ -1561,6 +1758,53 @@ mod tests {
         let len = |s: &[u8]| read_line(s, 0).map(|(l, n)| (l.len(), n));
         assert_eq!(len(&vec![b'x'; LONG_LINE_MAX - 1]), Ok((LONG_LINE_MAX - 1, LONG_LINE_MAX - 1)));
         assert_eq!(len(&vec![b'x'; LONG_LINE_MAX]), Err(ENOBUFS));
+    }
+
+    /// The fallback of `pidfd_get_pid()` for kernels before 6.13, which
+    /// the differential test reaches only for descriptors that are no
+    /// pidfd.
+    #[test]
+    fn fdinfo() {
+        let file = |s: &str| Ok::<Vec<u8>, i32>(s.as_bytes().to_vec());
+        let pidfd = "pos:\t0\nflags:\t02000002\nmnt_id:\t16\nino:\t4242\nPid:\t1234\nNSpid:\t1234\n";
+        assert_eq!(fdinfo_pid(&file(pidfd), true), Ok(1234));
+        assert_eq!(fdinfo_pid(&file("Pid: \t 77 x\n"), true), Ok(77));
+        assert_eq!(fdinfo_pid(&file("Pid:2147483647"), true), Ok(2147483647));
+        // A process in another pid namespace, and one that was reaped.
+        assert_eq!(fdinfo_pid(&file("Pid:\t0\n"), true), Err(EREMOTE));
+        assert_eq!(fdinfo_pid(&file("Pid:\t-1\n"), true), Err(ESRCH));
+        // Not a pidfd: no such field. NSpid, Pids and pid are other keys.
+        assert_eq!(fdinfo_pid(&file("pos:\t0\nflags:\t0100002\nmnt_id:\t30\n"), true), Err(ENOTTY));
+        assert_eq!(fdinfo_pid(&file("NSpid:\t5\nPids:\t6\npid:\t7\n Pid:\t8\n"), true), Err(ENOTTY));
+        assert_eq!(fdinfo_pid(&file(""), true), Err(ENOTTY));
+        // The first such line counts, whatever it holds.
+        assert_eq!(fdinfo_pid(&file("Pid:\tx\nPid:\t5\n"), true), Err(EINVAL));
+        assert_eq!(fdinfo_pid(&file("Pid:\n"), true), Err(EINVAL));
+        assert_eq!(fdinfo_pid(&file("Pid:\t2147483648\n"), true), Err(ERANGE));
+        assert_eq!(fdinfo_pid(&file("Pid:\t00\n"), true), Err(ERANGE));
+        assert_eq!(fdinfo_pid(&file("Pid:\t-2\n"), true), Err(ERANGE));
+        assert_eq!(fdinfo_pid(&file("Pid:\t0x10\n"), true), Ok(16));
+        // No file: the descriptor is not open, unless there is no /proc.
+        assert_eq!(fdinfo_pid(&Err(ENOENT), true), Err(EBADF));
+        assert_eq!(fdinfo_pid(&Err(ENOENT), false), Err(ENOSYS));
+        assert_eq!(fdinfo_pid(&Err(13), false), Err(13));
+
+        assert_eq!(proc_field(b"MemTotal:       1024 kB\nMemFree: 7\n", b"MemTotal"), Ok(b"1024".to_vec()));
+        assert_eq!(proc_field(b"MemTotal:       1024 kB\nMemFree: 7\n", b"MemFree"), Ok(b"7".to_vec()));
+        assert_eq!(proc_field(b"MemTotal:       1024 kB\n", b"Mem"), Err(ENODATA));
+        assert_eq!(proc_field(b"a:\rb: 2", b"b"), Ok(b"2".to_vec()));
+
+        assert_eq!(pidfd_verify(5, &Ok(5)), Ok(()));
+        assert_eq!(pidfd_verify(5, &Ok(6)), Err(ESRCH));
+        assert_eq!(pidfd_verify(5, &Err(ESRCH)), Err(ESRCH));
+        assert_eq!(pidfd_verify(5, &Err(EBADF)), Err(EBADF));
+
+        for e in [95, 25, 38, 97, 96, 93, 94, 92] {
+            assert!(not_supported(e) && ioctl_not_supported(e), "{e}");
+        }
+        assert!(!not_supported(EINVAL) && ioctl_not_supported(EINVAL));
+        assert!(!not_supported(EBADF) && !ioctl_not_supported(ESRCH) && !not_supported(88));
+        assert!(resource(24) && resource(23) && resource(ENOMEM) && !resource(EINVAL));
     }
 
     #[test]

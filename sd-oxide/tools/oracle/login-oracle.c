@@ -41,6 +41,19 @@
  *                                         cgroup unit_cgroup
  *                                         user_unit_cgroup
  *     pid_get_owner_uid PID OUT(u)
+ *     pidfd_get_string FIELD KIND N OUT(s)   pidfd_get_owner_uid KIND N OUT(u)
+ *     peer_get_string FIELD KIND N OUT(s)    peer_get_owner_uid KIND N OUT(u)
+ *
+ * The last four make the descriptor themselves. For a pidfd, KIND is
+ * "child" (a child that waits), "self", "zombie" (a child that has exited),
+ * "dead" (one that was reaped as well), "pipe" and "sock" (no pidfd),
+ * "closed" (no descriptor) or a negative number. For a socket it is
+ * "child" (the connection a child made to this process, the child
+ * waiting), "zombie" and "dead" (the same after the child's exit), "pair"
+ * and "dgram" (a socketpair, whose peer is this process), "unconnected",
+ * "inet", "pipe", "closed" or a negative number. While the function runs,
+ * /proc/PID of the process the descriptor names is the directory N of
+ * the root's "proc", since the tree cannot know the PID.
  *
  * The answer is the return value, then for a call that did not fail each
  * result that was asked for: "s=" and a STR, "l=" and the STRs with commas
@@ -56,17 +69,27 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
+#include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
+#include <sys/un.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "sd-login.h"
 
 static char root[4096];
+
+/* /proc/alias_pid is shown as /proc/alias_name of the root. */
+static pid_t alias_pid;
+static const char *alias_name;
 
 /* The path under the test's root, or NULL with errno set: /run/systemd is
  * the root itself, /proc its directory "proc". */
@@ -78,9 +101,22 @@ static const char* redirect(const char *path, char buf[static 8192]) {
         if (root[0] != 0 && strncmp(path, run, n) == 0 && (path[n] == '/' || path[n] == 0)) {
                 sub = "";
                 rest = path + n;
+        } else if (strncmp(path, "/proc/self/fdinfo/", 18) == 0) {
+                /* What the kernel says about a descriptor of this process is no part of a tree. */
+                return path;
         } else if (root[0] != 0 && strncmp(path, proc, m) == 0 && (path[m] == '/' || path[m] == 0)) {
+                char own[32];
+                int k = snprintf(own, sizeof(own), "/%d", (int) alias_pid);
+
                 sub = proc;
                 rest = path + m;
+                if (alias_pid > 0 && strncmp(rest, own, k) == 0 && (rest[k] == '/' || rest[k] == 0)) {
+                        if ((size_t) snprintf(buf, 8192, "%s%s/%s%s", root, sub, alias_name, rest + k) >= 8192) {
+                                errno = ENAMETOOLONG;
+                                return NULL;
+                        }
+                        return buf;
+                }
         } else {
                 errno = EXDEV;
                 return NULL;
@@ -282,6 +318,155 @@ static int pid_get_string(const char *field, pid_t pid, char **ret) {
         exit(2);
 }
 
+static int fd_get_string(bool peer, const char *field, int fd, char **ret) {
+        static const struct {
+                const char *name;
+                int (*pidfd)(int, char**);
+                int (*peer)(int, char**);
+        } table[] = {
+                { "session", sd_pidfd_get_session, sd_peer_get_session },
+                { "unit", sd_pidfd_get_unit, sd_peer_get_unit },
+                { "user_unit", sd_pidfd_get_user_unit, sd_peer_get_user_unit },
+                { "machine_name", sd_pidfd_get_machine_name, sd_peer_get_machine_name },
+                { "slice", sd_pidfd_get_slice, sd_peer_get_slice },
+                { "user_slice", sd_pidfd_get_user_slice, sd_peer_get_user_slice },
+                { "cgroup", sd_pidfd_get_cgroup, sd_peer_get_cgroup },
+                { "unit_cgroup", sd_pidfd_get_unit_cgroup, sd_peer_get_unit_cgroup },
+                { "user_unit_cgroup", sd_pidfd_get_user_unit_cgroup, sd_peer_get_user_unit_cgroup },
+        };
+
+        for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++)
+                if (strcmp(field, table[i].name) == 0)
+                        return (peer ? table[i].peer : table[i].pidfd)(fd, ret);
+        exit(2);
+}
+
+static void die(const char *what) {
+        perror(what);
+        exit(3);
+}
+
+/* A child that connects to `address` if there is one and then, if `stay`, waits to be killed. */
+static pid_t child(bool stay, const struct sockaddr_un *address, socklen_t size) {
+        pid_t pid = fork();
+
+        if (pid < 0)
+                die("fork");
+        if (pid == 0) {
+                if (address) {
+                        int c = socket(AF_UNIX, SOCK_STREAM|SOCK_CLOEXEC, 0);
+                        if (c < 0 || connect(c, (const struct sockaddr*) address, size) < 0)
+                                _exit(1);
+                }
+                while (stay)
+                        pause();
+                _exit(0);
+        }
+        if (!stay) {
+                /* Until it is a zombie, which is not reaped here. */
+                siginfo_t info;
+                if (waitid(P_PID, pid, &info, WEXITED|WNOWAIT) < 0)
+                        die("waitid");
+        }
+        return pid;
+}
+
+static void reap(pid_t pid) {
+        if (waitpid(pid, NULL, 0) < 0)
+                die("waitpid");
+}
+
+/* The descriptor of KIND. *ret_pid is the process it names, if any, and *ret_child a child to kill and
+ * reap afterwards. */
+static int make_fd(bool peer, const char *kind, pid_t *ret_pid, pid_t *ret_child) {
+        int fd, pair[2];
+
+        *ret_pid = *ret_child = 0;
+        if (kind[0] == '-')
+                return atoi(kind);
+        if (strcmp(kind, "closed") == 0) {
+                fd = dup(0);
+                if (fd < 0)
+                        die("dup");
+                close(fd);
+                return fd;
+        }
+        if (strcmp(kind, "pipe") == 0) {
+                if (pipe2(pair, O_CLOEXEC) < 0)
+                        die("pipe2");
+                close(pair[1]);
+                return pair[0];
+        }
+        if (strcmp(kind, "unconnected") == 0 || strcmp(kind, "inet") == 0 || (!peer && strcmp(kind, "sock") == 0)) {
+                fd = socket(kind[0] == 'i' ? AF_INET : AF_UNIX, (kind[0] == 'i' ? SOCK_DGRAM : SOCK_STREAM)|SOCK_CLOEXEC, 0);
+                if (fd < 0)
+                        die("socket");
+                return fd;
+        }
+        if (strcmp(kind, "pair") == 0 || strcmp(kind, "dgram") == 0) {
+                if (socketpair(AF_UNIX, (kind[0] == 'd' ? SOCK_DGRAM : SOCK_STREAM)|SOCK_CLOEXEC, 0, pair) < 0)
+                        die("socketpair");
+                close(pair[1]);
+                *ret_pid = getpid();
+                return pair[0];
+        }
+        if (!peer && strcmp(kind, "self") == 0) {
+                *ret_pid = getpid();
+                fd = (int) syscall(SYS_pidfd_open, getpid(), 0);
+                if (fd < 0)
+                        die("pidfd_open");
+                return fd;
+        }
+
+        bool stay = strcmp(kind, "child") == 0, dead = strcmp(kind, "dead") == 0;
+        if (!stay && !dead && strcmp(kind, "zombie") != 0)
+                exit(2);
+        if (!peer) {
+                pid_t pid = child(stay, NULL, 0);
+                fd = (int) syscall(SYS_pidfd_open, pid, 0);
+                if (fd < 0)
+                        die("pidfd_open");
+                if (dead)
+                        reap(pid);
+                else {
+                        *ret_pid = pid;
+                        *ret_child = pid;
+                }
+                return fd;
+        }
+
+        /* A socket with a name in the abstract namespace that only this process uses. */
+        static unsigned counter;
+        struct sockaddr_un address = { .sun_family = AF_UNIX };
+        int len = snprintf(address.sun_path + 1, sizeof(address.sun_path) - 1, "sd-oxide-login-oracle-%d-%u", (int) getpid(), counter++);
+        socklen_t size = (socklen_t) (offsetof(struct sockaddr_un, sun_path) + 1 + len);
+        int listener = socket(AF_UNIX, SOCK_STREAM|SOCK_CLOEXEC, 0);
+        if (listener < 0 || bind(listener, (struct sockaddr*) &address, size) < 0 || listen(listener, 1) < 0)
+                die("listen");
+        pid_t pid = child(stay, &address, size);
+        fd = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
+        if (fd < 0)
+                die("accept4");
+        close(listener);
+        if (dead)
+                reap(pid);
+        else {
+                *ret_pid = pid;
+                *ret_child = pid;
+        }
+        return fd;
+}
+
+static void drop_fd(const char *kind, int fd, pid_t pid) {
+        if (kind[0] != '-' && strcmp(kind, "closed") != 0)
+                close(fd);
+        if (pid > 0) {
+                kill(pid, SIGKILL);
+                reap(pid);
+        }
+        alias_pid = 0;
+}
+
 int main(void) {
         char line[65536];
 
@@ -321,6 +506,31 @@ int main(void) {
                         r = sd_pid_get_owner_uid((pid_t) INT(1), want(w[2], 'u') ? &u : NULL);
                         printf("%d", r);
                         if (r >= 0 && want(w[2], 'u'))
+                                printf(" u=%u", (unsigned) u);
+
+                } else if (strcmp(cmd, "pidfd_get_string") == 0 || strcmp(cmd, "peer_get_string") == 0) {
+                        char *v = NULL;
+                        pid_t forked;
+                        int fd = make_fd(cmd[1] == 'e', w[2], &alias_pid, &forked);
+                        alias_name = w[3];
+                        r = fd_get_string(cmd[1] == 'e', w[1], fd, want(w[4], 's') ? &v : NULL);
+                        drop_fd(w[2], fd, forked);
+                        printf("%d", r);
+                        if (r >= 0 && want(w[4], 's')) {
+                                printf(" s=");
+                                print_str(v);
+                        }
+                        free(v);
+
+                } else if (strcmp(cmd, "pidfd_get_owner_uid") == 0 || strcmp(cmd, "peer_get_owner_uid") == 0) {
+                        uid_t u = 0;
+                        pid_t forked;
+                        int fd = make_fd(cmd[1] == 'e', w[1], &alias_pid, &forked);
+                        alias_name = w[2];
+                        r = (cmd[1] == 'e' ? sd_peer_get_owner_uid : sd_pidfd_get_owner_uid)(fd, want(w[3], 'u') ? &u : NULL);
+                        drop_fd(w[1], fd, forked);
+                        printf("%d", r);
+                        if (r >= 0 && want(w[3], 'u'))
                                 printf(" u=%u", (unsigned) u);
 
                 } else if (strcmp(cmd, "uid_get_state") == 0 || strcmp(cmd, "uid_get_display") == 0) {

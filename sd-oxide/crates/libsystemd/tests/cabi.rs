@@ -12,8 +12,9 @@ use sd_libsystemd::cabi::{
     FdsPtr, Id128, NamesSlot, OptStr, Out, OutBuf, PathPtr, SockAddrPtr, StrSlot, UnixPath,
 };
 use sd_libsystemd::sd_login::{
-    sd_machine_get_class, sd_machine_get_ifindices, sd_pid_get_owner_uid, sd_pid_get_session, sd_seat_can_multi_session,
-    sd_session_get_seat, sd_session_is_active, sd_uid_get_sessions, sd_uid_get_state,
+    sd_machine_get_class, sd_machine_get_ifindices, sd_peer_get_cgroup, sd_peer_get_owner_uid, sd_pid_get_owner_uid,
+    sd_pid_get_session, sd_pidfd_get_owner_uid, sd_pidfd_get_session, sd_seat_can_multi_session, sd_session_get_seat,
+    sd_session_is_active, sd_uid_get_sessions, sd_uid_get_state,
 };
 use sd_libsystemd::sd_id128::{
     sd_id128_from_string, sd_id128_get_app_specific, sd_id128_string_equal, sd_id128_to_string, sd_id128_to_uuid_string,
@@ -320,6 +321,13 @@ fn sd_login_through_its_entry_points() {
     let mut uid = 7u32;
     assert_eq!(sd_pid_get_owner_uid(-5, Out::from_mut(Some(&mut uid))), -EINVAL);
     assert_eq!(uid, 7);
+
+    // A negative number is no descriptor, before anything is asked.
+    assert_eq!(sd_pidfd_get_session(-1, slot.arg()), -9);
+    assert_eq!(sd_peer_get_cgroup(i32::MIN, slot.arg()), -9);
+    assert_eq!(sd_pidfd_get_owner_uid(-1, Out::from_mut(Some(&mut uid))), -9);
+    assert_eq!(sd_peer_get_owner_uid(-2, Out::from_mut(None)), -9);
+    assert_eq!((uid, slot.take()), (7, None));
 
     let mut names = NamesSlot::new();
     assert_eq!(sd_uid_get_sessions(u32::MAX, 0, names.arg()), -EINVAL);

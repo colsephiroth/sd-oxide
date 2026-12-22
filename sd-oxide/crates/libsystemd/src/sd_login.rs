@@ -3,7 +3,9 @@
 //! that read the files logind and machined keep under `/run/systemd`, for
 //! a user, session, seat or machine that the caller names, and those that
 //! read the control group of a process from `/proc` (`sd_pid_get_*()`):
-//! forty-five of the seventy-one sd-login functions `libsystemd.sym`
+//! and the same for the process of a pidfd or at the other end of a
+//! socket (`sd_pidfd_get_*()`, `sd_peer_get_*()`): sixty-five of the
+//! seventy-one sd-login functions `libsystemd.sym`
 //! lists.
 //!
 //! They are methods of [`Login`], which knows the directories to read
@@ -30,6 +32,10 @@
 //!   `docs/properties/login.md` limits its first property to names that
 //!   are passed in;
 //! - nothing is logged (upstream warns about a file that is not UTF-8);
+//! - upstream's `pidfd_get_info()` also skips the ioctl once another
+//!   part of the library has found that pidfds are not on pidfs
+//!   (`have_pidfs`); nothing here sets that, as nothing does in these
+//!   functions upstream;
 //! - upstream writes its results after everything has succeeded.
 //!   `sd_seat_get_sessions()` here writes the user ids and then the
 //!   sessions, so if `malloc()` fails for the second, the first is
@@ -44,7 +50,10 @@ use crate::cabi::{
     array_out, cstr_out, names_out, out_put, ptr_put_null, ret_out, strv_put_null, OptStr, Out, OutArr, OutCStr,
     OutNames, OutPtr, OutStr, OutStrv,
 };
-use crate::login::{self, SeatActive, SeatSessions, EIO, ENODATA, ENOENT};
+use crate::login::{self, SeatActive, SeatSessions, EBADF, EIO, ENODATA, ENOENT};
+use crate::sys::{self, Fd};
+use std::os::fd::OwnedFd;
+use std::sync::atomic::{AtomicBool, Ordering};
 use crate::shim;
 use core::ffi::{c_int, c_uint, CStr};
 use std::ffi::OsStr;
@@ -69,6 +78,14 @@ fn io_errno(e: &std::io::Error) -> i32 {
         _ => EIO,
     }
 }
+
+/// Upstream's `cached_supported` of `pidfd_get_info()`: once the kernel
+/// has refused `ioctl(PIDFD_GET_INFO)` as unsupported, for whatever
+/// descriptor, the process asks `fdinfo` from then on. Which of the two
+/// is asked shows where they differ: a descriptor that is not open is
+/// `EBADF` from the ioctl, and from `fdinfo` `ENOSYS` if `/proc` is not
+/// mounted.
+static PIDFD_GET_INFO_SUPPORTED: AtomicBool = AtomicBool::new(true);
 
 /// Where logind's and machined's files are.
 pub struct Login {
@@ -404,27 +421,44 @@ impl Login {
         Ok((self.cgroup_file(pid), self.cgroup_file(1)))
     }
 
-    fn pid_string(&self, what: login::Of, pid: i32) -> Result<Vec<u8>, i32> {
+    /// `public`: as `sd_pid_get_session()` and the like return errors,
+    /// not as the `cg_pid_get_*()` under them do.
+    fn pid_string(&self, what: login::Of, pid: i32, public: bool) -> Result<Vec<u8>, i32> {
         let (own, init) = self.cgroup_files(pid)?;
-        login::pid_string(what, &own, &init)
+        login::pid_string(what, &own, &init, public)
+    }
+
+    fn machine_name(&self, pid: i32, public: bool) -> Result<Vec<u8>, i32> {
+        let unit = self.pid_string(login::Of::Unit, pid, public)?;
+        let mut name = b"unit:".to_vec();
+        name.extend_from_slice(&unit);
+        match std::fs::read_link(self.run.join("machines").join(OsStr::from_bytes(&name))) {
+            Ok(target) => Ok(target.as_os_str().as_bytes().to_vec()),
+            Err(e) => Err(login::machine_link_error(io_errno(&e), public)),
+        }
+    }
+
+    fn owner_uid(&self, pid: i32, public: bool) -> Result<u32, i32> {
+        let (own, init) = self.cgroup_files(pid)?;
+        login::pid_owner_uid(&own, &init, public)
     }
 
     /// The session of a process, 0 for the caller.
     // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_session tested=login_differential
     pub fn pid_get_session(&self, pid: i32) -> Result<Vec<u8>, i32> {
-        self.pid_string(login::Of::Session, pid)
+        self.pid_string(login::Of::Session, pid, true)
     }
 
     /// The unit of the system manager a process is in.
     // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_unit tested=login_differential
     pub fn pid_get_unit(&self, pid: i32) -> Result<Vec<u8>, i32> {
-        self.pid_string(login::Of::Unit, pid)
+        self.pid_string(login::Of::Unit, pid, true)
     }
 
     /// The unit of a user manager a process is in.
     // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_user_unit tested=login_differential
     pub fn pid_get_user_unit(&self, pid: i32) -> Result<Vec<u8>, i32> {
-        self.pid_string(login::Of::UserUnit, pid)
+        self.pid_string(login::Of::UserUnit, pid, true)
     }
 
     /// The machine a process is in: what the link
@@ -433,32 +467,25 @@ impl Login {
     // port: src/basic/cgroup-util.c cg_pid_get_machine_name tested=login_differential
     // port: src/basic/cgroup-util.c cg_path_get_machine_name tested=login_differential
     pub fn pid_get_machine_name(&self, pid: i32) -> Result<Vec<u8>, i32> {
-        let unit = self.pid_string(login::Of::Unit, pid)?;
-        let mut name = b"unit:".to_vec();
-        name.extend_from_slice(&unit);
-        match std::fs::read_link(self.run.join("machines").join(OsStr::from_bytes(&name))) {
-            Ok(target) => Ok(target.as_os_str().as_bytes().to_vec()),
-            Err(e) => Err(login::machine_link_error(io_errno(&e))),
-        }
+        self.machine_name(pid, true)
     }
 
     /// The slice of the system manager a process is in.
     // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_slice tested=login_differential
     pub fn pid_get_slice(&self, pid: i32) -> Result<Vec<u8>, i32> {
-        self.pid_string(login::Of::Slice, pid)
+        self.pid_string(login::Of::Slice, pid, true)
     }
 
     /// The slice of a user manager a process is in.
     // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_user_slice tested=login_differential
     pub fn pid_get_user_slice(&self, pid: i32) -> Result<Vec<u8>, i32> {
-        self.pid_string(login::Of::UserSlice, pid)
+        self.pid_string(login::Of::UserSlice, pid, true)
     }
 
     /// The user whose slice a process is in.
     // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_owner_uid tested=login_differential
     pub fn pid_get_owner_uid(&self, pid: i32) -> Result<u32, i32> {
-        let (own, init) = self.cgroup_files(pid)?;
-        login::pid_owner_uid(&own, &init)
+        self.owner_uid(pid, true)
     }
 
     /// The control group of a process, `/` for the root.
@@ -480,6 +507,219 @@ impl Login {
     pub fn pid_get_user_unit_cgroup(&self, pid: i32) -> Result<Vec<u8>, i32> {
         let (own, init) = self.cgroup_files(pid)?;
         login::pid_unit_cgroup(true, &own, &init)
+    }
+
+    /// Whether `/proc` is the proc file system: `proc_mounted()` is not 0.
+    // port: src/basic/stat-util.c proc_mounted partial
+    fn proc_mounted(&self) -> bool {
+        const PROC_SUPER_MAGIC: u64 = 0x9fa0;
+        match std::fs::File::open(&self.proc) {
+            Ok(dir) => !matches!(sys::fstatfs_type(&Fd::from(&OwnedFd::from(dir))), Ok(t) if t != PROC_SUPER_MAGIC),
+            Err(e) => io_errno(&e) != ENOENT,
+        }
+    }
+
+    /// `pidfd_get_pid()`: the process a pidfd names, from the kernel
+    /// (6.13 and later) or else from the descriptor's `fdinfo`.
+    // port: src/basic/pidfd-util.c pidfd_get_pid tested=login_differential
+    // port: src/basic/pidfd-util.c pidfd_get_info partial
+    fn pidfd_pid(&self, fd: &Fd) -> Result<i32, i32> {
+        if PIDFD_GET_INFO_SUPPORTED.load(Ordering::Relaxed) {
+            match sys::pidfd_info_pid(fd) {
+                Err(e) if login::ioctl_not_supported(e) => PIDFD_GET_INFO_SUPPORTED.store(false, Ordering::Relaxed),
+                r => return r,
+            }
+        }
+        let path = self.proc.join("self/fdinfo").join(fd.raw().to_string());
+        let file = std::fs::read(path).map_err(|e| io_errno(&e));
+        let mounted = !matches!(file, Err(ENOENT)) || self.proc_mounted();
+        login::fdinfo_pid(&file, mounted)
+    }
+
+    /// What `get` reads about the process of a pidfd, if the pidfd names
+    /// the same process afterwards: a process id may have been given to
+    /// another process while its files were read.
+    fn with_pidfd<T>(&self, pidfd: i32, get: impl Fn(&Self, i32) -> Result<T, i32>) -> Result<T, i32> {
+        let fd = Fd::new(pidfd).ok_or(EBADF)?;
+        let pid = self.pidfd_pid(&fd)?;
+        let value = get(self, pid)?;
+        login::pidfd_verify(pid, &self.pidfd_pid(&fd))?;
+        Ok(value)
+    }
+
+    /// `getpeerpidref()`: the process at the other end of a socket and a
+    /// pidfd of it, from `SO_PEERPIDFD`, or where the kernel or the
+    /// socket has none, from `SO_PEERCRED`.
+    // port: src/basic/socket-util.c getpeerpidref tested=login_differential
+    // port: src/basic/pidref.c pidref_set_pidfd_take tested=login_differential
+    // port: src/basic/pidref.c pidref_set_pidfd_consume tested=login_differential
+    // port: src/basic/pidref.c pidref_set_pid_full partial
+    fn peer(&self, fd: i32) -> Result<(i32, Option<OwnedFd>), i32> {
+        let fd = Fd::new(fd).ok_or(EBADF)?;
+        match sys::peer_pidfd(&fd) {
+            Ok(pidfd) => {
+                let pid = self.pidfd_pid(&Fd::from(&pidfd))?;
+                Ok((pid, Some(pidfd)))
+            },
+            Err(e) if !login::not_supported(e) => Err(e),
+            Err(_) => {
+                let pid = sys::peer_cred_pid(&fd)?;
+                let Some(n) = u32::try_from(pid).ok().filter(|n| *n > 0) else {
+                    return Err(ENODATA);
+                };
+                match sys::pidfd_open(n) {
+                    Ok(pidfd) => Ok((pid, Some(pidfd))),
+                    // Out of descriptors: the process id alone.
+                    Err(e) if login::resource(e) => Ok((pid, None)),
+                    Err(e) => Err(e),
+                }
+            },
+        }
+    }
+
+    /// What `get` reads about the peer of a socket, checked afterwards
+    /// as `pidref_verify()` does: pid 1 never goes away, and without a
+    /// pidfd there is nothing to check.
+    // port: src/basic/pidref.c pidref_verify partial
+    fn with_peer<T>(&self, fd: i32, get: impl Fn(&Self, i32) -> Result<T, i32>) -> Result<T, i32> {
+        let (pid, pidfd) = self.peer(fd)?;
+        let value = get(self, pid)?;
+        if pid != 1 {
+            if let Some(pidfd) = &pidfd {
+                login::pidfd_verify(pid, &self.pidfd_pid(&Fd::from(pidfd)))?;
+            }
+        }
+        Ok(value)
+    }
+
+    /// The session a process is in, the process named by a pidfd.
+    // port: src/libsystemd/sd-login/sd-login.c sd_pidfd_get_session tested=login_differential
+    pub fn pidfd_get_session(&self, pidfd: i32) -> Result<Vec<u8>, i32> {
+        self.with_pidfd(pidfd, Self::pid_get_session)
+    }
+
+    /// The unit of the system manager a process is in, the process named by a pidfd.
+    // port: src/libsystemd/sd-login/sd-login.c sd_pidfd_get_unit tested=login_differential
+    pub fn pidfd_get_unit(&self, pidfd: i32) -> Result<Vec<u8>, i32> {
+        self.with_pidfd(pidfd, Self::pid_get_unit)
+    }
+
+    /// The unit of a user manager a process is in, the process named by a pidfd.
+    // port: src/libsystemd/sd-login/sd-login.c sd_pidfd_get_user_unit tested=login_differential
+    pub fn pidfd_get_user_unit(&self, pidfd: i32) -> Result<Vec<u8>, i32> {
+        self.with_pidfd(pidfd, Self::pid_get_user_unit)
+    }
+
+    /// The machine a process is in, the process named by a pidfd.
+    // port: src/libsystemd/sd-login/sd-login.c sd_pidfd_get_machine_name tested=login_differential
+    pub fn pidfd_get_machine_name(&self, pidfd: i32) -> Result<Vec<u8>, i32> {
+        self.with_pidfd(pidfd, Self::pid_get_machine_name)
+    }
+
+    /// The slice of the system manager a process is in, the process named by a pidfd.
+    // port: src/libsystemd/sd-login/sd-login.c sd_pidfd_get_slice tested=login_differential
+    pub fn pidfd_get_slice(&self, pidfd: i32) -> Result<Vec<u8>, i32> {
+        self.with_pidfd(pidfd, Self::pid_get_slice)
+    }
+
+    /// The slice of a user manager a process is in, the process named by a pidfd.
+    // port: src/libsystemd/sd-login/sd-login.c sd_pidfd_get_user_slice tested=login_differential
+    pub fn pidfd_get_user_slice(&self, pidfd: i32) -> Result<Vec<u8>, i32> {
+        self.with_pidfd(pidfd, Self::pid_get_user_slice)
+    }
+
+    /// The user whose slice holds a process, the process named by a pidfd.
+    // port: src/libsystemd/sd-login/sd-login.c sd_pidfd_get_owner_uid tested=login_differential
+    pub fn pidfd_get_owner_uid(&self, pidfd: i32) -> Result<u32, i32> {
+        self.with_pidfd(pidfd, Self::pid_get_owner_uid)
+    }
+
+    /// The control group of a process, the process named by a pidfd.
+    // port: src/libsystemd/sd-login/sd-login.c sd_pidfd_get_cgroup tested=login_differential
+    pub fn pidfd_get_cgroup(&self, pidfd: i32) -> Result<Vec<u8>, i32> {
+        self.with_pidfd(pidfd, Self::pid_get_cgroup)
+    }
+
+    /// The control group of the unit of the system manager a process is in, the process named by a pidfd.
+    // port: src/libsystemd/sd-login/sd-login.c sd_pidfd_get_unit_cgroup tested=login_differential
+    pub fn pidfd_get_unit_cgroup(&self, pidfd: i32) -> Result<Vec<u8>, i32> {
+        self.with_pidfd(pidfd, Self::pid_get_unit_cgroup)
+    }
+
+    /// The control group of the unit of a user manager a process is in, the process named by a pidfd.
+    // port: src/libsystemd/sd-login/sd-login.c sd_pidfd_get_user_unit_cgroup tested=login_differential
+    pub fn pidfd_get_user_unit_cgroup(&self, pidfd: i32) -> Result<Vec<u8>, i32> {
+        self.with_pidfd(pidfd, Self::pid_get_user_unit_cgroup)
+    }
+
+    /// The same for the process at the other end of a socket.
+    // port: src/libsystemd/sd-login/sd-login.c sd_peer_get_session tested=login_differential
+    // port: src/basic/cgroup-util.c cg_pidref_get_session tested=login_differential
+    pub fn peer_get_session(&self, fd: i32) -> Result<Vec<u8>, i32> {
+        self.with_peer(fd, |l, pid| l.pid_string(login::Of::Session, pid, false))
+    }
+
+    /// The same for the process at the other end of a socket.
+    // port: src/libsystemd/sd-login/sd-login.c sd_peer_get_unit tested=login_differential
+    // port: src/basic/cgroup-util.c cg_pidref_get_unit_full partial
+    pub fn peer_get_unit(&self, fd: i32) -> Result<Vec<u8>, i32> {
+        self.with_peer(fd, |l, pid| l.pid_string(login::Of::Unit, pid, false))
+    }
+
+    /// The same for the process at the other end of a socket.
+    // port: src/libsystemd/sd-login/sd-login.c sd_peer_get_user_unit tested=login_differential
+    // port: src/basic/cgroup-util.c cg_pidref_get_user_unit_full partial
+    pub fn peer_get_user_unit(&self, fd: i32) -> Result<Vec<u8>, i32> {
+        self.with_peer(fd, |l, pid| l.pid_string(login::Of::UserUnit, pid, false))
+    }
+
+    /// The same for the process at the other end of a socket.
+    // port: src/libsystemd/sd-login/sd-login.c sd_peer_get_machine_name tested=login_differential
+    // port: src/basic/cgroup-util.c cg_pidref_get_machine_name tested=login_differential
+    pub fn peer_get_machine_name(&self, fd: i32) -> Result<Vec<u8>, i32> {
+        self.with_peer(fd, |l, pid| l.machine_name(pid, false))
+    }
+
+    /// The same for the process at the other end of a socket.
+    // port: src/libsystemd/sd-login/sd-login.c sd_peer_get_slice tested=login_differential
+    // port: src/basic/cgroup-util.c cg_pidref_get_slice tested=login_differential
+    pub fn peer_get_slice(&self, fd: i32) -> Result<Vec<u8>, i32> {
+        self.with_peer(fd, |l, pid| l.pid_string(login::Of::Slice, pid, false))
+    }
+
+    /// The same for the process at the other end of a socket.
+    // port: src/libsystemd/sd-login/sd-login.c sd_peer_get_user_slice tested=login_differential
+    // port: src/basic/cgroup-util.c cg_pidref_get_user_slice tested=login_differential
+    pub fn peer_get_user_slice(&self, fd: i32) -> Result<Vec<u8>, i32> {
+        self.with_peer(fd, |l, pid| l.pid_string(login::Of::UserSlice, pid, false))
+    }
+
+    /// The same for the process at the other end of a socket.
+    // port: src/libsystemd/sd-login/sd-login.c sd_peer_get_owner_uid tested=login_differential
+    // port: src/basic/cgroup-util.c cg_pidref_get_owner_uid tested=login_differential
+    pub fn peer_get_owner_uid(&self, fd: i32) -> Result<u32, i32> {
+        self.with_peer(fd, |l, pid| l.owner_uid(pid, false))
+    }
+
+    /// The same for the process at the other end of a socket.
+    // port: src/libsystemd/sd-login/sd-login.c sd_peer_get_cgroup tested=login_differential
+    // port: src/basic/cgroup-util.c cg_pidref_get_path tested=login_differential
+    pub fn peer_get_cgroup(&self, fd: i32) -> Result<Vec<u8>, i32> {
+        self.with_peer(fd, Self::pid_get_cgroup)
+    }
+
+    /// The same for the process at the other end of a socket.
+    // port: src/libsystemd/sd-login/sd-login.c sd_peer_get_unit_cgroup tested=login_differential
+    // port: src/basic/cgroup-util.c cg_pidref_get_unit_path tested=login_differential
+    pub fn peer_get_unit_cgroup(&self, fd: i32) -> Result<Vec<u8>, i32> {
+        self.with_peer(fd, Self::pid_get_unit_cgroup)
+    }
+
+    /// The same for the process at the other end of a socket.
+    // port: src/libsystemd/sd-login/sd-login.c sd_peer_get_user_unit_cgroup tested=login_differential
+    // port: src/basic/cgroup-util.c cg_pidref_get_user_unit_path tested=login_differential
+    pub fn peer_get_user_unit_cgroup(&self, fd: i32) -> Result<Vec<u8>, i32> {
+        self.with_peer(fd, Self::pid_get_user_unit_cgroup)
     }
 }
 
@@ -923,5 +1163,145 @@ shim! {
     /// `int sd_get_uids(uid_t **ret_users)`
     fn sd_get_uids<'a>(ret_users: OutArr<'a, c_uint>) -> c_int {
         ret_array(Login::system().get_uids(), ret_users)
+    }
+}
+
+shim! {
+    /// `int sd_pidfd_get_session(int pidfd, char **ret)`
+    fn sd_pidfd_get_session<'a>(pidfd: c_int, ret: OutStr<'a>) -> c_int {
+        ret_string(Login::system().pidfd_get_session(pidfd), ret)
+    }
+}
+
+shim! {
+    /// `int sd_pidfd_get_unit(int pidfd, char **ret)`
+    fn sd_pidfd_get_unit<'a>(pidfd: c_int, ret: OutStr<'a>) -> c_int {
+        ret_string(Login::system().pidfd_get_unit(pidfd), ret)
+    }
+}
+
+shim! {
+    /// `int sd_pidfd_get_user_unit(int pidfd, char **ret)`
+    fn sd_pidfd_get_user_unit<'a>(pidfd: c_int, ret: OutStr<'a>) -> c_int {
+        ret_string(Login::system().pidfd_get_user_unit(pidfd), ret)
+    }
+}
+
+shim! {
+    /// `int sd_pidfd_get_machine_name(int pidfd, char **ret)`
+    fn sd_pidfd_get_machine_name<'a>(pidfd: c_int, ret: OutStr<'a>) -> c_int {
+        ret_string(Login::system().pidfd_get_machine_name(pidfd), ret)
+    }
+}
+
+shim! {
+    /// `int sd_pidfd_get_slice(int pidfd, char **ret)`
+    fn sd_pidfd_get_slice<'a>(pidfd: c_int, ret: OutStr<'a>) -> c_int {
+        ret_string(Login::system().pidfd_get_slice(pidfd), ret)
+    }
+}
+
+shim! {
+    /// `int sd_pidfd_get_user_slice(int pidfd, char **ret)`
+    fn sd_pidfd_get_user_slice<'a>(pidfd: c_int, ret: OutStr<'a>) -> c_int {
+        ret_string(Login::system().pidfd_get_user_slice(pidfd), ret)
+    }
+}
+
+shim! {
+    /// `int sd_pidfd_get_owner_uid(int pidfd, uid_t *ret_uid)`
+    fn sd_pidfd_get_owner_uid<'a>(pidfd: c_int, ret_uid: Out<'a, c_uint>) -> c_int {
+        ret_out(0, Login::system().pidfd_get_owner_uid(pidfd), ret_uid)
+    }
+}
+
+shim! {
+    /// `int sd_pidfd_get_cgroup(int pidfd, char **ret)`
+    fn sd_pidfd_get_cgroup<'a>(pidfd: c_int, ret: OutStr<'a>) -> c_int {
+        ret_string(Login::system().pidfd_get_cgroup(pidfd), ret)
+    }
+}
+
+shim! {
+    /// `int sd_pidfd_get_unit_cgroup(int pidfd, char **ret)`
+    fn sd_pidfd_get_unit_cgroup<'a>(pidfd: c_int, ret: OutStr<'a>) -> c_int {
+        ret_string(Login::system().pidfd_get_unit_cgroup(pidfd), ret)
+    }
+}
+
+shim! {
+    /// `int sd_pidfd_get_user_unit_cgroup(int pidfd, char **ret)`
+    fn sd_pidfd_get_user_unit_cgroup<'a>(pidfd: c_int, ret: OutStr<'a>) -> c_int {
+        ret_string(Login::system().pidfd_get_user_unit_cgroup(pidfd), ret)
+    }
+}
+
+shim! {
+    /// `int sd_peer_get_session(int fd, char **ret)`
+    fn sd_peer_get_session<'a>(fd: c_int, ret: OutStr<'a>) -> c_int {
+        ret_string(Login::system().peer_get_session(fd), ret)
+    }
+}
+
+shim! {
+    /// `int sd_peer_get_unit(int fd, char **ret)`
+    fn sd_peer_get_unit<'a>(fd: c_int, ret: OutStr<'a>) -> c_int {
+        ret_string(Login::system().peer_get_unit(fd), ret)
+    }
+}
+
+shim! {
+    /// `int sd_peer_get_user_unit(int fd, char **ret)`
+    fn sd_peer_get_user_unit<'a>(fd: c_int, ret: OutStr<'a>) -> c_int {
+        ret_string(Login::system().peer_get_user_unit(fd), ret)
+    }
+}
+
+shim! {
+    /// `int sd_peer_get_machine_name(int fd, char **ret)`
+    fn sd_peer_get_machine_name<'a>(fd: c_int, ret: OutStr<'a>) -> c_int {
+        ret_string(Login::system().peer_get_machine_name(fd), ret)
+    }
+}
+
+shim! {
+    /// `int sd_peer_get_slice(int fd, char **ret)`
+    fn sd_peer_get_slice<'a>(fd: c_int, ret: OutStr<'a>) -> c_int {
+        ret_string(Login::system().peer_get_slice(fd), ret)
+    }
+}
+
+shim! {
+    /// `int sd_peer_get_user_slice(int fd, char **ret)`
+    fn sd_peer_get_user_slice<'a>(fd: c_int, ret: OutStr<'a>) -> c_int {
+        ret_string(Login::system().peer_get_user_slice(fd), ret)
+    }
+}
+
+shim! {
+    /// `int sd_peer_get_owner_uid(int fd, uid_t *ret_uid)`
+    fn sd_peer_get_owner_uid<'a>(fd: c_int, ret_uid: Out<'a, c_uint>) -> c_int {
+        ret_out(0, Login::system().peer_get_owner_uid(fd), ret_uid)
+    }
+}
+
+shim! {
+    /// `int sd_peer_get_cgroup(int fd, char **ret)`
+    fn sd_peer_get_cgroup<'a>(fd: c_int, ret: OutStr<'a>) -> c_int {
+        ret_string(Login::system().peer_get_cgroup(fd), ret)
+    }
+}
+
+shim! {
+    /// `int sd_peer_get_unit_cgroup(int fd, char **ret)`
+    fn sd_peer_get_unit_cgroup<'a>(fd: c_int, ret: OutStr<'a>) -> c_int {
+        ret_string(Login::system().peer_get_unit_cgroup(fd), ret)
+    }
+}
+
+shim! {
+    /// `int sd_peer_get_user_unit_cgroup(int fd, char **ret)`
+    fn sd_peer_get_user_unit_cgroup<'a>(fd: c_int, ret: OutStr<'a>) -> c_int {
+        ret_string(Login::system().peer_get_user_unit_cgroup(fd), ret)
     }
 }

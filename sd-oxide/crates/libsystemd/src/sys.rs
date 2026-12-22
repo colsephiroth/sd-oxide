@@ -41,7 +41,7 @@
 #![allow(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use core::ffi::{c_char, c_int, c_long, c_uint, c_void, CStr};
+use core::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CStr};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use vstd::prelude::*;
 
@@ -58,6 +58,7 @@ unsafe extern "C" {
     safe fn socket(domain: c_int, ty: c_int, protocol: c_int) -> c_int;
     safe fn shutdown(fd: c_int, how: c_int) -> c_int;
     fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
+    fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
     fn pipe2(fds: *mut [c_int; 2], flags: c_int) -> c_int;
     fn syscall(number: c_long, ...) -> c_long;
     fn statx(dirfd: c_int, path: *const c_char, flags: c_int, mask: c_uint, buf: *mut [u64; 32]) -> c_int;
@@ -574,6 +575,60 @@ pub fn pidfd_open(pid: u32) -> Result<OwnedFd, i32> {
     // SAFETY: the kernel just returned this descriptor, open, to this call
     // alone; nothing else owns it.
     Ok(unsafe { OwnedFd::from_raw_fd(r as c_int) })
+}
+
+/// `ioctl(PIDFD_GET_INFO)` with `PIDFD_INFO_PID`: the process a pidfd
+/// refers to, as the caller's pid namespace numbers it. The errno value
+/// is the kernel's: `ESRCH` for a process that was reaped, `ENOTTY` or
+/// the like for a descriptor or a kernel (before 6.13) without it.
+// port: src/basic/pidfd-util.c pidfd_get_pid_ioctl tested=login_differential
+pub fn pidfd_info_pid(fd: &Fd) -> Result<i32, i32> {
+    // struct pidfd_info as upstream's copy of linux/pidfd.h has it, 88
+    // bytes: mask (u64), cgroupid (u64), pid (u32), ... The request number
+    // carries that size, and the kernel fills no more than it.
+    const PIDFD_GET_INFO: c_ulong = 0xc058_ff0b;
+    const PIDFD_INFO_PID: u64 = 1;
+    let mut info = [0u64; 11];
+    info[0] = PIDFD_INFO_PID;
+    // SAFETY: `info` is writable, aligned storage of the 88 bytes the
+    // request number announces.
+    check(unsafe { ioctl(fd.raw(), PIDFD_GET_INFO, &raw mut info) })?;
+    // The pid is the first 32 bits of the third word in memory order.
+    let b = info[2].to_ne_bytes();
+    Ok(i32::from_ne_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+/// `getpeerpidfd()`: a new pidfd of the process at the other end of a
+/// socket (`SO_PEERPIDFD`).
+// port: src/basic/socket-util.c getpeerpidfd_full partial
+pub fn peer_pidfd(fd: &Fd) -> Result<OwnedFd, i32> {
+    const SO_PEERPIDFD: c_int = 77;
+    let n = getsockopt_int(fd, SOL_SOCKET, SO_PEERPIDFD)?;
+    if n < 0 {
+        // Not a descriptor; the kernel returns none such on success.
+        return Err(EBADF);
+    }
+    // SAFETY: the kernel just returned this descriptor, open, to this call
+    // alone; nothing else owns it.
+    Ok(unsafe { OwnedFd::from_raw_fd(n) })
+}
+
+/// `getpeercred()`: the process id among the credentials of the other
+/// end of a socket (`SO_PEERCRED`), which is 0 where there are none.
+/// `EIO` if the kernel returns another size.
+// port: src/basic/socket-util.c getpeercred partial
+pub fn peer_cred_pid(fd: &Fd) -> Result<i32, i32> {
+    const SO_PEERCRED: c_int = 17;
+    // struct ucred: pid, uid, gid, 4 bytes each.
+    let mut cred = [0u32; 3];
+    let mut len: u32 = 12;
+    // SAFETY: `cred` is writable storage of the 12 bytes `len` announces,
+    // and `len` is writable.
+    check(unsafe { getsockopt(fd.raw(), SOL_SOCKET, SO_PEERCRED, (&raw mut cred).cast::<c_void>(), &mut len) })?;
+    if len != 12 {
+        return Err(EIO);
+    }
+    Ok(cred[0] as i32)
 }
 
 /// `fd_to_handle_u64()`: the first 64 bits of the file handle of `fd`.

@@ -156,7 +156,6 @@ _public_ int sd_pid_get_user_unit_cgroup(pid_t pid, char **ret_cgroup) {
 
         return 0;
 }
-#endif /* SD_OXIDE */
 
 _public_ int sd_pidfd_get_session(int pidfd, char **ret_session) {
         _cleanup_free_ char *session = NULL;
@@ -559,7 +558,6 @@ _public_ int sd_peer_get_user_unit_cgroup(int fd, char **ret_cgroup) {
         return 0;
 }
 
-#ifndef SD_OXIDE /* sd-oxide: with -Dsd-oxide=true these come from sd-oxide/crates/libsystemd */
 static int file_of_uid(uid_t uid, char **ret) {
 
         assert_return(uid_is_valid(uid), -EINVAL);

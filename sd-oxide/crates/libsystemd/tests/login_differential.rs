@@ -726,6 +726,68 @@ impl Drop for Trees {
     }
 }
 
+/// The names of exported functions, as the library has them.
+macro_rules! exported {
+    ($($function:ident),* $(,)?) => { [$(stringify!($function)),*] };
+}
+
+/// The functions that take a pidfd and those that take a socket.
+const BY_DESCRIPTOR: [&str; 20] = exported![
+    sd_pidfd_get_session,
+    sd_pidfd_get_unit,
+    sd_pidfd_get_user_unit,
+    sd_pidfd_get_machine_name,
+    sd_pidfd_get_slice,
+    sd_pidfd_get_user_slice,
+    sd_pidfd_get_cgroup,
+    sd_pidfd_get_unit_cgroup,
+    sd_pidfd_get_user_unit_cgroup,
+    sd_pidfd_get_owner_uid,
+    sd_peer_get_session,
+    sd_peer_get_unit,
+    sd_peer_get_user_unit,
+    sd_peer_get_machine_name,
+    sd_peer_get_slice,
+    sd_peer_get_user_slice,
+    sd_peer_get_cgroup,
+    sd_peer_get_unit_cgroup,
+    sd_peer_get_user_unit_cgroup,
+    sd_peer_get_owner_uid,
+];
+
+/// Commands that have the oracle program make a pidfd or a socket and
+/// call one of those functions on it. The program shows the files of one
+/// of the tree's processes for the descriptor's process. Only the
+/// exported functions can be asked: a tree cannot name the process of a
+/// descriptor of this test.
+fn descriptor_commands(rng: &mut Rng, out: &mut Vec<String>) {
+    let pidfds = ["self", "zombie", "dead", "pipe", "sock", "closed", "-1", "-7"];
+    let peers = ["pair", "dgram", "zombie", "dead", "unconnected", "inet", "pipe", "closed", "-1"];
+    let names = ["2", "3", "4", "5", "2", "3", "4", "5", "self", "1", "99"];
+    for by in ["pidfd", "peer"] {
+        for _ in 0..2 {
+            let kind = match (rng.chance(2), by) {
+                (true, _) => "child",
+                (false, "pidfd") => rng.pick(&pidfds),
+                (false, _) => rng.pick(&peers),
+            };
+            let name = rng.pick(&names);
+            let prefix = format!("sd_{by}_get_");
+            for field in BY_DESCRIPTOR.iter().filter_map(|f| f.strip_prefix(prefix.as_str())) {
+                if rng.chance(3) {
+                    continue;
+                }
+                let null = rng.chance(8);
+                out.push(if field == "owner_uid" {
+                    format!("{by}_get_owner_uid {kind} {name} {}", if null { "-" } else { "u" })
+                } else {
+                    format!("{by}_get_string {field} {kind} {name} {}", if null { "-" } else { "s" })
+                });
+            }
+        }
+    }
+}
+
 fn trees(oracle: &BusOracle, what: &str) -> Trees {
     let top = std::env::temp_dir().join(format!("sd-oxide-login-{}-{what}", std::process::id()));
     let _ = std::fs::remove_dir_all(&top);
@@ -753,6 +815,9 @@ fn trees(oracle: &BusOracle, what: &str) -> Trees {
                 let cut = c.len() - 1;
                 c.replace_range(cut.., "-");
             }
+        }
+        if what == "exported" {
+            descriptor_commands(&mut rng, &mut commands);
         }
         n += commands.len();
         trees.push((tree, commands));
@@ -789,7 +854,13 @@ fn tally(commands: &[String], lines: &[String]) -> String {
             f if f.starts_with("session_") || f.starts_with("seat_") => 1,
             _ => 0,
         };
-        let function = if name > 0 && w[name] == "-" { format!("{} (own)", w[0]) } else { w[0].to_owned() };
+        let function = match w[0] {
+            // By the kind of descriptor.
+            "pidfd_get_string" | "peer_get_string" => format!("{} ({})", w[0], w[2]),
+            "pidfd_get_owner_uid" | "peer_get_owner_uid" => format!("{} ({})", w[0], w[1]),
+            _ if name > 0 && w[name] == "-" => format!("{} (own)", w[0]),
+            _ => w[0].to_owned(),
+        };
         let code = l.split(' ').next().unwrap();
         let result = code.strip_prefix('-').map_or("ok".to_owned(), |errno| format!("E{errno}"));
         *by.entry(function).or_default().entry(result).or_default() += 1;
@@ -817,9 +888,46 @@ fn matches_upstream_on_generated_trees() {
 fn the_exported_functions_match_upstream() {
     let Some(oracle) = BusOracle::login(30000) else { return };
     let trees = trees(&oracle, "exported");
-    let (commands, _) = both(&trees, 0);
+    let mut commands = Vec::new();
+    for (tree, list) in &trees.trees {
+        commands.push(format!("root {}", arg(tree.as_os_str().as_bytes())));
+        commands.extend(list.iter().cloned());
+    }
     let ours = oracle.run_on_ours(&commands.iter().map(|c| format!("{c}\n")).collect::<String>());
+    eprintln!("the exported functions:\n  {}", tally(&commands, &ours));
     oracle.compare("sd-login, the exported functions", &commands, &ours);
+
+    // A process remembers that the kernel refused to say which process a
+    // descriptor names, and asks otherwise from then on, which the
+    // commands above come to early. So once more in processes that are
+    // never refused: pidfds only, and sockets whose peer has one.
+    let mut differences = 0;
+    let mut cases = 0;
+    for (tree, _) in trees.trees.iter().take(40) {
+        let mut script = format!("root {}\n", arg(tree.as_os_str().as_bytes()));
+        for (by, kinds) in [("pidfd", ["closed", "child", "dead", "self"]), ("peer", ["closed", "child", "dead", "pair"])] {
+            for kind in kinds {
+                for name in ["2", "3", "self"] {
+                    script.push_str(&format!("{by}_get_string session {kind} {name} s\n"));
+                    script.push_str(&format!("{by}_get_string unit_cgroup {kind} {name} s\n"));
+                    script.push_str(&format!("{by}_get_owner_uid {kind} {name} u\n"));
+                }
+            }
+        }
+        let (theirs, ours) = (oracle.run(&script), oracle.run_on_ours(&script));
+        assert_eq!(theirs.len(), script.lines().count());
+        cases += theirs.len();
+        for ((command, theirs), ours) in script.lines().zip(&theirs).zip(&ours) {
+            if theirs != ours {
+                differences += 1;
+                eprintln!("command:  {command}\nupstream: {theirs}\nours:     {ours}");
+            }
+        }
+        // A descriptor that is not open is refused as such here.
+        assert!(theirs.contains(&"-9".to_owned()), "{theirs:?}");
+    }
+    eprintln!("sd-login, descriptors in new processes: compared {cases} cases, {differences} differences");
+    assert!(differences == 0 && ours.len() == commands.len());
 }
 
 /// The test of the test: each of these bugs in an answer is noticed.
