@@ -12,16 +12,26 @@
 //! all inputs:
 //!
 //! - nothing here panics;
-//! - [`property_name_is_valid`]: a valid name is not empty;
+//! - [`property_name_is_valid`]: a name is valid exactly when it is not
+//!   empty and has only letters, digits, `_` and `.`;
+//!   [`property_is_valid`]: a value is valid exactly when it is empty, or
+//!   UTF-8 without control characters ([`string_is_safe`]);
+//! - [`lines`]: the lines are in their order, have no line end in them and
+//!   leave out nothing but line ends; [`split_line`] finds the first `=`,
+//!   and only a line without one has none;
 //! - [`mangle_devname`]: a device node's name starts with `/dev/` and has
 //!   more after it;
 //! - [`parse_devnum`]: a device number has a major from 1 to 4095 and a
-//!   minor of at most 1048575; [`parse_devmode`]: a mode has no bits
-//!   above 07777; [`parse_ifindex`]: an interface index is above zero;
+//!   minor of at most 1048575, and a major that is written in decimal
+//!   comes out as it is, or as no device number when it is 0;
+//!   [`parse_devmode`]: a mode has no bits above 07777;
+//!   [`parse_ifindex`]: an interface index is above zero;
 //!   [`parse_diskseq`]: a disk sequence number is above zero;
 //! - [`sysname`]: the digits counted at the end are fewer than the name
 //!   is long;
-//! - [`c_str`] has no NUL and [`stripped`] ends in neither `\n` nor `\r`.
+//! - [`c_str`] is what is in front of the first NUL, all of it;
+//!   [`stripped`] is that without the `\n` and `\r` at its end, and with
+//!   nothing else taken away.
 //!
 //! Not proved: that the values and the choice between the errno values
 //! are upstream's. That is what `device_differential` tests against the
@@ -56,9 +66,15 @@ use sd_unit_file::path::{
     extract_filename, find_first_component, find_last_component, is_normalized, is_valid, simplify, startswith_at,
     Component,
 };
+#[cfg(verus_keep_ghost)]
+use sd_unit_file::parse::plain_decimal;
 use sd_verified::bytes::{append, bytes_eq, ends_with, push_range, to_vec};
+#[cfg(verus_keep_ghost)]
+use sd_verified::num::{digits_value, lemma_digits_value_nonneg};
 use sd_verified::num::number;
 use sd_verified::utf8::utf8_valid;
+#[cfg(verus_keep_ghost)]
+use sd_verified::utf8::utf8_valid_spec;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
@@ -105,12 +121,25 @@ pub const MINOR_MAX: u32 = 0xF_FFFF;
 // ---------------------------------------------------------------------------
 // Strings.
 // ---------------------------------------------------------------------------
+/// Whether C takes the first `n` bytes of `s` for the string in it: none
+/// of them is NUL, and the next one is, if there is one.
+pub open spec fn c_str_ends(s: Seq<u8>, n: int) -> bool {
+    &&& 0 <= n <= s.len()
+    &&& forall|k: int| 0 <= k < n ==> s[k] != 0
+    &&& n < s.len() ==> s[n] == 0
+}
+
+/// `NEWLINE`
+pub open spec fn line_end(c: u8) -> bool {
+    c == b'\n' || c == b'\r'
+}
+
 /// What C takes for the string in a buffer: the bytes in front of the
 /// first NUL.
 pub fn c_str(s: &[u8]) -> (r: &[u8])
     ensures
-        r.len() <= s.len(),
-        forall|k: int| 0 <= k < r.len() ==> r[k] != 0 && r[k] == s[k],
+        r@ == s@.subrange(0, r.len() as int),
+        c_str_ends(s@, r.len() as int),
 {
     let mut i: usize = 0;
     while i < s.len()
@@ -124,6 +153,7 @@ pub fn c_str(s: &[u8]) -> (r: &[u8])
         }
         i += 1;
     }
+    assert(s@ =~= s@.subrange(0, s.len() as int));
     s
 }
 
@@ -133,19 +163,28 @@ pub fn c_str(s: &[u8]) -> (r: &[u8])
 // port: src/basic/string-util.c delete_trailing_chars partial
 pub fn stripped(s: &[u8]) -> (r: &[u8])
     ensures
-        r.len() <= s.len(),
-        r.len() > 0 ==> r[r.len() - 1] != b'\n' && r[r.len() - 1] != b'\r',
+        r@ == s@.subrange(0, r.len() as int),
+        r.len() > 0 ==> !line_end(r[r.len() - 1]),
+        exists|n: int| #[trigger]
+            c_str_ends(s@, n) && r.len() <= n && forall|k: int|
+                r.len() <= k < n ==> #[trigger] line_end(s[k]),
 {
     let c = c_str(s);
     let mut n: usize = c.len();
     while n > 0 && (c[n - 1] == b'\n' || c[n - 1] == b'\r')
         invariant
             n <= c.len(),
+            c@ == s@.subrange(0, c.len() as int),
+            c_str_ends(s@, c.len() as int),
+            forall|k: int| n <= k < c.len() ==> #[trigger] line_end(s[k]),
         decreases n,
     {
+        assert(c@[n - 1] == s@[n - 1]);
         n -= 1;
     }
-    slice_subrange(c, 0, n)
+    let r = slice_subrange(c, 0, n);
+    assert(r@ =~= s@.subrange(0, n as int));
+    r
 }
 
 /// Where `needle` first is in `hay`.
@@ -174,6 +213,11 @@ pub fn find(hay: &[u8], needle: &[u8]) -> (r: Option<usize>)
     None
 }
 
+/// A byte that `string_is_safe()` lets through.
+pub open spec fn safe_char(c: u8, newlines: bool) -> bool {
+    c >= b' ' && c != 0x7f || c == b'\n' && newlines
+}
+
 /// `string_is_safe()` with `STRING_ALLOW_BACKSLASHES`,
 /// `STRING_ALLOW_QUOTES` and `STRING_ALLOW_GLOBS`, which both callers
 /// here pass: valid UTF-8 without control characters. `empty` is
@@ -181,7 +225,11 @@ pub fn find(hay: &[u8], needle: &[u8]) -> (r: Option<usize>)
 // port: src/basic/string-util.c string_is_safe partial
 pub fn string_is_safe(s: &[u8], empty: bool, newlines: bool) -> (r: bool)
     ensures
-        r && !empty ==> s.len() > 0,
+        r == if s.len() == 0 {
+            empty
+        } else {
+            utf8_valid_spec(s@, 0) && forall|k: int| 0 <= k < s.len() ==> #[trigger] safe_char(s[k], newlines)
+        },
 {
     if s.len() == 0 {
         return empty;
@@ -193,13 +241,16 @@ pub fn string_is_safe(s: &[u8], empty: bool, newlines: bool) -> (r: bool)
     while i < s.len()
         invariant
             i <= s.len(),
+            forall|k: int| 0 <= k < i ==> #[trigger] safe_char(s[k], newlines),
         decreases s.len() - i,
     {
         let c = s[i];
         if (c < b' ' && c != b'\n') || c == 0x7f {
+            assert(!safe_char(s[i as int], newlines));
             return false;
         }
         if c == b'\n' && !newlines {
+            assert(!safe_char(s[i as int], newlines));
             return false;
         }
         i += 1;
@@ -207,12 +258,22 @@ pub fn string_is_safe(s: &[u8], empty: bool, newlines: bool) -> (r: bool)
     true
 }
 
+/// A byte that the name of a property may have.
+pub open spec fn name_char(c: u8) -> bool {
+    b'a' <= c <= b'z' || b'A' <= c <= b'Z' || b'0' <= c <= b'9' || c == b'_' || c == b'.'
+}
+
+/// What the name of a property is: not empty, and of [`name_char`]s.
+pub open spec fn property_name_spec(name: Seq<u8>) -> bool {
+    name.len() > 0 && forall|k: int| 0 <= k < name.len() ==> #[trigger] name_char(name[k])
+}
+
 /// `device_property_name_is_valid()`: letters, digits, `_` and `.`, and at
 /// least one.
 // port: src/libsystemd/sd-device/sd-device.c device_property_name_is_valid tested=device_differential
 pub fn property_name_is_valid(name: &[u8]) -> (r: bool)
     ensures
-        r ==> name.len() > 0,
+        r == property_name_spec(name@),
 {
     if name.len() == 0 {
         return false;
@@ -221,12 +282,14 @@ pub fn property_name_is_valid(name: &[u8]) -> (r: bool)
     while i < name.len()
         invariant
             i <= name.len(),
+            forall|k: int| 0 <= k < i ==> #[trigger] name_char(name[k]),
         decreases name.len() - i,
     {
         let c = name[i];
         let ok = (b'a' <= c && c <= b'z') || (b'A' <= c && c <= b'Z') || (b'0' <= c && c <= b'9') || c == b'_' || c
             == b'.';
         if !ok {
+            assert(!name_char(name[i as int]));
             return false;
         }
         i += 1;
@@ -239,7 +302,8 @@ pub fn property_name_is_valid(name: &[u8]) -> (r: bool)
 // port: src/libsystemd/sd-device/sd-device.c property_is_valid tested=device_differential
 pub fn property_is_valid(key: &[u8], value: &[u8]) -> (r: bool)
     ensures
-        r ==> key.len() > 0,
+        r == (property_name_spec(key@) && (value.len() == 0 || utf8_valid_spec(value@, 0) && forall|k: int|
+            0 <= k < value.len() ==> #[trigger] safe_char(value[k], false))),
 {
     if !property_name_is_valid(key) {
         return false;
@@ -469,6 +533,11 @@ pub fn cache_key(path: &[u8]) -> (r: Vec<u8>)
 // ---------------------------------------------------------------------------
 // The values of a uevent file.
 // ---------------------------------------------------------------------------
+/// Whether the byte at `i` is in one of the lines.
+pub open spec fn in_a_line(lines: Seq<(usize, usize)>, i: int) -> bool {
+    exists|k: int| 0 <= k < lines.len() && (#[trigger] lines[k]).0 <= i < lines[k].1
+}
+
 /// The lines of a uevent file: `strv_split_newlines_full()` with
 /// `EXTRACT_RETAIN_ESCAPE`, which is what stands between `\n` and `\r`
 /// characters, empty lines left out. Each is given as where it starts and
@@ -477,6 +546,8 @@ pub fn cache_key(path: &[u8]) -> (r: Vec<u8>)
 pub fn lines(s: &[u8]) -> (r: Vec<(usize, usize)>)
     ensures
         forall|k: int| 0 <= k < r.len() ==> (#[trigger] r[k]).0 < r[k].1 <= s.len(),
+        forall|j: int, k: int| 0 <= j < k < r.len() ==> (#[trigger] r[j]).1 < (#[trigger] r[k]).0,
+        forall|i: int| 0 <= i < s.len() ==> #[trigger] in_a_line(r@, i) == !line_end(s[i]),
 {
     let mut out: Vec<(usize, usize)> = Vec::new();
     let mut i: usize = 0;
@@ -484,21 +555,52 @@ pub fn lines(s: &[u8]) -> (r: Vec<(usize, usize)>)
     while i < s.len()
         invariant
             start <= i <= s.len(),
-            forall|k: int| 0 <= k < out.len() ==> (#[trigger] out[k]).0 < out[k].1 <= s.len(),
+            forall|k: int| 0 <= k < out.len() ==> (#[trigger] out[k]).0 < out[k].1 < start,
+            forall|j: int, k: int| 0 <= j < k < out.len() ==> (#[trigger] out[j]).1 < (#[trigger] out[k]).0,
+            forall|k: int| 0 <= k < start ==> #[trigger] in_a_line(out@, k) == !line_end(s[k]),
+            forall|k: int| start <= k < i ==> !line_end(#[trigger] s[k]),
         decreases s.len() - i,
     {
         if s[i] == b'\n' || s[i] == b'\r' {
             if start < i {
-                out.push((start, i));
+                push_line(&mut out, start, i);
             }
             start = i + 1;
         }
         i += 1;
     }
     if start < s.len() {
-        out.push((start, s.len()));
+        push_line(&mut out, start, s.len());
     }
     out
+}
+
+/// Adds a line after all the others.
+fn push_line(out: &mut Vec<(usize, usize)>, start: usize, end: usize)
+    requires
+        start < end,
+        forall|k: int| 0 <= k < old(out).len() ==> (#[trigger] old(out)[k]).1 < start,
+    ensures
+        final(out)@ == old(out)@.push((start, end)),
+        forall|i: int| #[trigger] in_a_line(final(out)@, i) == (in_a_line(old(out)@, i) || start <= i < end),
+{
+    let ghost before = out@;
+    out.push((start, end));
+    assert forall|i: int| #[trigger] in_a_line(out@, i) == (in_a_line(before, i) || start <= i < end) by {
+        if in_a_line(before, i) {
+            let k = choose|k: int| 0 <= k < before.len() && (#[trigger] before[k]).0 <= i < before[k].1;
+            assert(out@[k] == before[k]);
+        }
+        if start <= i < end {
+            assert(out@[before.len() as int] == (start, end));
+        }
+        if in_a_line(out@, i) {
+            let k = choose|k: int| 0 <= k < out@.len() && (#[trigger] out@[k]).0 <= i < out@[k].1;
+            if k < before.len() {
+                assert(before[k] == out@[k]);
+            }
+        }
+    }
 }
 
 /// What a key of a uevent file is to the device.
@@ -549,15 +651,18 @@ pub fn uevent_key(key: &[u8]) -> (r: Key) {
     }
 }
 
-/// Where the `=` of a uevent line is. A line without one is ignored.
+/// Where the first `=` of a uevent line is. A line without one is ignored.
 pub fn split_line(line: &[u8]) -> (r: Option<usize>)
     ensures
-        r matches Some(i) ==> i < line.len(),
+        r matches Some(i) ==> i < line.len() && line[i as int] == b'=' && forall|k: int|
+            0 <= k < i ==> line[k] != b'=',
+        r is None ==> forall|k: int| 0 <= k < line.len() ==> line[k] != b'=',
 {
     let mut i: usize = 0;
     while i < line.len()
         invariant
             i <= line.len(),
+            forall|k: int| 0 <= k < i ==> line[k] != b'=',
         decreases line.len() - i,
     {
         if line[i] == b'=' {
@@ -629,7 +734,16 @@ pub fn parse_devmode(s: &[u8]) -> (r: Result<u32, i32>)
 pub fn parse_devnum(major: &[u8], minor: Option<&[u8]>) -> (r: Result<Option<(u32, u32)>, i32>)
     ensures
         r matches Ok(Some((maj, min))) ==> 1 <= maj <= MAJOR_MAX && min <= MINOR_MAX,
+        plain_decimal(major@) ==> {
+            let v = digits_value(major@, 0, major.len() as int, 10);
+            &&& v == 0 <==> r == Ok::<Option<(u32, u32)>, i32>(None)
+            &&& r matches Ok(Some((maj, _))) ==> maj == v
+            &&& 1 <= v <= MAJOR_MAX && minor is None ==> r == Ok::<Option<(u32, u32)>, i32>(Some((v as u32, 0u32)))
+        },
 {
+    proof {
+        lemma_digits_value_nonneg(major@, 0, major.len() as int, 10);
+    }
     let maj = match safe_atou(major, 0, &plain(), 0xFFFF_FFFF) {
         Err(e) => return Err(e),
         Ok(v) => v,
