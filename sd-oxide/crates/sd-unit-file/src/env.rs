@@ -413,7 +413,20 @@ pub fn search_path_parse(before: Vec<Vec<u8>>, s: &[u8], scope: Scope, facts: &F
             &&& list.subrange(0, old.len() as int) == old
             &&& forall|i: int|
                 0 <= i < n ==> path_from(#[trigger] words[i], list[old.len() + i], scope, *facts)
-            &&& r.stop is None ==> n == words.len()
+            // The entry it ends at is the first one without a path.
+            &&& match r.stop {
+                Some(Stop::Unresolved { word, .. }) => n < words.len() && word@ == words[n],
+                Some(Stop::Refused { path, .. }) => n < words.len() && specifier::printf_spec(
+                    words[n],
+                    Seq::empty(),
+                    false,
+                    specifier::PATH_PRINTF_MAX as int,
+                    Table::UnitFull,
+                    scope,
+                    *facts,
+                ) == Ok::<Seq<u8>, PrintfError>(path@),
+                Some(Stop::Unreadable) | None => n == words.len(),
+            }
         }),
 {
     let ghost old = views(before@);
