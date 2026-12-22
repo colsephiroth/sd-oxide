@@ -1334,7 +1334,7 @@ pub proof fn lemma_uniq(s: Seq<Seq<u8>>)
     }
 }
 
-fn contains(l: &Vec<Vec<u8>>, x: &[u8]) -> (r: bool)
+pub(crate) fn contains(l: &Vec<Vec<u8>>, x: &[u8]) -> (r: bool)
     ensures
         r == views(l@).contains(x@),
 {

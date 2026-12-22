@@ -13,3 +13,4 @@ The columns and the statuses are explained in [README.md](README.md).
 | A word is never longer than the input it was cut from | code only | | `words::extract` | wanted |
 | Without quoting flags and `RETAIN_SEPARATORS`, no word of a split holds a separator | code only | | `words::split` | wanted |
 | Splitting words joined by one separator gives the words back, for words without separators, quotes and backslashes | code only | | `words::split` | wanted |
+| Taking the words one after the other comes to an end: a call that gives a word moves the cursor, unless `RETAIN_SEPARATORS` leaves it on a separator | code only | `words::lemma_extract_moves` | `words::extract` | proved |
