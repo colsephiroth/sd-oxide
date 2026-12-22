@@ -24,8 +24,9 @@ Paths are relative to `sd-oxide/`.
   follows `src/basic/unit-def.c`), splitting values into words (`words.rs`,
   follows `src/basic/extract-word.c`), merged view (`unit.rs`). Finding
   unit files: the search path of the system and user managers, the map from
-  names to unit files with aliases and template fallback, and drop-ins in
-  the order they apply (`resolve.rs` for the decisions, verified with Verus;
+  names to unit files with aliases and template fallback, drop-ins in
+  the order they apply, and the entries of `.wants`, `.requires` and
+  `.upholds` directories (`resolve.rs` for the decisions, verified with Verus;
   `lookup.rs` for the file system access around them; follows
   `src/libsystemd/sd-path/path-lookup.c`, `src/shared/unit-file.c`,
   `src/shared/dropin.c` and `src/basic/conf-files.c`). Specifier
@@ -36,9 +37,11 @@ Paths are relative to `sd-oxide/`.
   `src/shared/install-printf.c`), with the parser for os-release style
   files that needs (`env_file.rs`, follows `src/basic/env-file.c`). Typed
   settings: what the manager makes of `[Unit]`, `[Install]` and `[Service]`
-  (`settings.rs` for loading a unit with its drop-ins and for each
-  `config_parse_*()` function, with upstream's table of keys converted to
-  `settings_table.rs`; `parse.rs` for booleans, numbers, time spans, sizes
+  (`settings.rs` for loading a unit with its drop-ins and dependency
+  directories and for each `config_parse_*()` function, with upstream's
+  table of keys converted to `settings_table.rs`, and the 20 unit files
+  the system manager carries for when none is on disk to
+  `builtin_units.rs`; `parse.rs` for booleans, numbers, time spans, sizes
   and prefixes, and `command.rs` for `ExecStart=` command lines, both
   verified with Verus; follows `src/core/load-fragment.c`,
   `src/shared/conf-parser.c`, `src/core/unit.c` and `src/core/service.c`).
@@ -92,6 +95,8 @@ Paths are relative to `sd-oxide/`.
   `src/test/test-extract-word.c` into `tests/extract_word_upstream.rs`.
 - `tools/convert-load-fragment-table.py`: turns the build's
   `src/core/load-fragment-gperf.gperf` into `settings_table.rs`.
+- `tools/convert-builtin-units.py`: turns the build's
+  `src/core/builtin-units.inc` into `builtin_units.rs`.
 - `docs/upstream-issues.md`: things in upstream that look like bugs, for
   Cole to verify before anything is reported.
 - `corpus/`: real unit files from distributions, stored by hash, with where

@@ -15,6 +15,12 @@ it, and only as far as it needs, `meson_options.txt`, `meson.build` files and
 changes minimal, never change what the build does with the option off, and
 list every changed upstream file in `sd-oxide/docs/swapping.md`.
 
+Two more files outside `sd-oxide/` are ours: `.github/workflows/sd-oxide-gate.yml`
+and `.github/README.md`. The second is a symlink to `sd-oxide/README.md`: GitHub
+shows it as the repository's front page, and reads relative links from where the symlink
+is. So every link in that README starts at the repository root
+(`/sd-oxide/docs/testing.md`); `tools/readme-status.py --links` checks it.
+
 ## Scope
 
 - Replace the service manager only: `systemd` (PID 1 and `--user`),
@@ -62,9 +68,9 @@ list every changed upstream file in `sd-oxide/docs/swapping.md`.
 
 ## Branches and merging
 
-`sd-oxide` is the main branch. Work is merged into it as it is completed and
-tested as far as this environment allows; there is no long-running work
-branch.
+`sd-oxide` is the main branch and the repository's default. Work is merged
+into it as it is completed and tested as far as this environment allows;
+there is no long-running work branch.
 
 - One short-lived branch per area (`libsystemd/sd-bus-message`,
   `docs/merge-workflow`), branched from `sd-oxide`, with its own pull request
@@ -74,6 +80,7 @@ branch.
   `tools/verus.sh` with no errors, `cargo clippy --all-targets` clean,
   `cargo test --release` passing with every `SD_ORACLE_*` variable set and
   every differential test at 0 differences, `tools/progress.py --check`,
+  `tools/readme-status.py --links`,
   `tools/miri.sh`, and, where the change touches swapped code, upstream's
   tests with `-Dsd-oxide=true` against the option off.
   `sd-oxide/tools/gate.sh` runs all of these and prints one table
@@ -146,6 +153,9 @@ Run from `sd-oxide/`:
 - `tools/convert-load-fragment-table.py BUILD_DIR/src/core/load-fragment-gperf.gperf
   > crates/sd-unit-file/src/settings_table.rs`: regenerates the table of
   settings. Do not run `cargo fmt`; the tree is not formatted with it.
+- `tools/convert-builtin-units.py BUILD_DIR/src/core/builtin-units.inc
+  > crates/sd-unit-file/src/builtin_units.rs`: regenerates the unit files
+  the system manager carries (`builtin_units` in `load-fragment.c`).
 - `tools/progress.py --check`: must pass. A Rust item that ports an upstream
   function carries a `// port: FILE FUNCTION` annotation (with `partial` or
   `tested=TEST` where that holds); after adding or changing one, run
@@ -170,6 +180,7 @@ Run from `sd-oxide/`:
   (`tools/readme-status.py --write`). Only on what `sd-oxide` holds, never
   in a pull request that changes code: after merging one or a batch, run
   `tools/stats.sh --counts` (seconds, needs no tools) on a branch from
-  `sd-oxide` and open a pull request with the result. The full rows come
-  from the gate workflow's run on `sd-oxide`, with `tools/stats.sh --add`
+  `sd-oxide` and open a pull request with the result. The totals of the
+  tests and of Verus come from the gate workflow's run on `sd-oxide` once it
+  has finished, with `tools/stats.sh --from-gate`
   (`sd-oxide/docs/progress.md`, "Keeping the numbers current").

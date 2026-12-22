@@ -18,6 +18,10 @@
 #                             there already, and refresh README.md; runs
 #                             nothing. docs/progress.md ("Keeping the numbers
 #                             current") says where the files come from
+#   tools/stats.sh --from-gate
+#                             the same with the totals of the tests and of
+#                             Verus from the newest finished run of the gate
+#                             workflow on sd-oxide. Needs gh
 #   tools/stats.sh --show     print the history as a table
 #
 # After tools/gate.sh nothing needs to be set: an oracle that is not named
@@ -72,6 +76,22 @@ to=""
 counts_only=""
 file=${2:-}
 case $file in ""|/*) ;; *) file=$called_from/$file ;; esac
+if [ "${1:-}" = --from-gate ]; then
+    # A notice of the run, which GitHub's API serves as an annotation of its
+    # job; the full rows are in the run's artifact.
+    repo=repos/${SD_STATS_REPO:-colsephiroth/systemd}
+    run=$(gh api "$repo/actions/workflows/sd-oxide-gate.yml/runs?branch=sd-oxide&event=push&status=success&per_page=1" \
+        --jq '.workflow_runs[0].id // empty') || exit 1
+    [ -n "$run" ] || { echo "stats.sh: no finished run on sd-oxide" >&2; exit 1; }
+    job=$(gh api "$repo/actions/runs/$run/jobs" --jq '.jobs[0].id') || exit 1
+    file=$(mktemp)
+    trap 'rm -f "$file"' EXIT
+    gh api "$repo/check-runs/$job/annotations" \
+        --jq '.[] | select(.title == "sd-oxide totals") | .message' >"$file" || exit 1
+    [ -s "$file" ] || { echo "stats.sh: run $run has no totals" >&2; exit 1; }
+    tools/stats.sh --add "$file"
+    exit
+fi
 case "${1:-}" in
     "") ;;
     --counts) counts_only=1 ;;
