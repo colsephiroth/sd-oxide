@@ -72,6 +72,11 @@ a log on the volume:
   with the commit in `/work/commit`: the pod's own files are gone, `/work` is
   not. The builds need not be repeated.
 
+How long it takes, on a 32-CPU node with the limits above (2026-12-22):
+setup and both builds from nothing 9 minutes, a smoke boot about 15 seconds,
+the tests from 6 seconds to several minutes each on each variant. The whole
+suite is a matter of hours; see `results/` for the durations measured.
+
 To test a newer commit, run `setup.sh` and both `build.sh` again. They reuse
 the trees. Remove `/work/off` and `/work/on` first for a build from nothing.
 
@@ -93,6 +98,8 @@ one does and 2 when there is nothing to compare.
 - **Not run on both**: no conclusion.
 - **Waited for a job**, in the table of smoke boots: the boot succeeded, but
   the console showed systemd waiting for that job.
+  `dbus-broker.service/stop`, 90 seconds in the initrd, is known and happens
+  on both variants in about one boot of ten. sd-oxide is not the cause.
 
 `--all` adds every test with its duration.
 
