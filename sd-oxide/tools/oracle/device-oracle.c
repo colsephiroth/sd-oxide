@@ -11,6 +11,9 @@
  *                              "other" is /other
  *     dev PATH CALL...         sd_device_new_from_syspath(PATH), then the
  *                              calls in their order
+ *     num b|c|x MAJOR MINOR CALL...   sd_device_new_from_devnum()
+ *     ss SUBSYSTEM SYSNAME CALL...    sd_device_new_from_subsystem_sysname()
+ *     id ID CALL...            sd_device_new_from_device_id()
  *
  * A call is one of: syspath devpath sysname sysnum subsystem drvsub devtype
  * devnum driver devname ifindex diskseq id; "attr:NAME" and
@@ -497,12 +500,31 @@ int main(void) {
                         snprintf(root, sizeof(root), "%s", dir);
                         free(dir);
                         printf("ok");
-                } else if (strcmp(cmd, "dev") == 0 && arg) {
-                        char *path = unhex(arg), *what;
+                } else if ((strcmp(cmd, "dev") == 0 || strcmp(cmd, "id") == 0 || strcmp(cmd, "ss") == 0 || strcmp(cmd, "num") == 0) && arg) {
+                        char *path = NULL, *what;
                         sd_device *device = NULL, *cur;
                         int r;
 
-                        r = sd_device_new_from_syspath(&device, path);
+                        if (strcmp(cmd, "dev") == 0) {
+                                path = unhex(arg);
+                                r = sd_device_new_from_syspath(&device, path);
+                        } else if (strcmp(cmd, "id") == 0) {
+                                path = unhex(arg);
+                                r = sd_device_new_from_device_id(&device, path);
+                        } else if (strcmp(cmd, "ss") == 0) {
+                                char *name = strtok_r(NULL, " ", &save);
+                                if (!name)
+                                        return 2;
+                                path = unhex(arg);
+                                name = unhex(name);
+                                r = sd_device_new_from_subsystem_sysname(&device, path, name);
+                                free(name);
+                        } else {
+                                char *major = strtok_r(NULL, " ", &save), *minor = strtok_r(NULL, " ", &save);
+                                if (!major || !minor)
+                                        return 2;
+                                r = sd_device_new_from_devnum(&device, arg[0], makedev(strtoul(major, NULL, 10), strtoul(minor, NULL, 10)));
+                        }
                         printf("new=%d", r);
                         cur = device;
                         while (r >= 0 && (what = strtok_r(NULL, " ", &save)))
