@@ -1045,6 +1045,36 @@ fn masking_a_symlink_to_the_directory_above() {
     }
 }
 
+/// The tree of `a_link_to_a_link_is_not_another_unit`, with the unit that
+/// is not meant enabled: disabling the link fails and leaves that alone.
+#[test]
+fn disabling_a_link_to_a_link_changes_nothing() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    let scratch = Scratch::new("lnk");
+    let mut said = Vec::new();
+    for which in ["u", "o"] {
+        let world = World::new(scratch.dir.join(which), Scope::System);
+        world.symlink("/etc/systemd/system/l.service", "/opt/x.service");
+        world.symlink("/opt/x.service", "/usr/lib/systemd/system/c.socket");
+        for name in ["x.service", "c.socket"] {
+            world.write(&format!("/usr/lib/systemd/system/{name}"), "[Install]\nWantedBy=d.target\n");
+            world.symlink(&format!("/etc/systemd/system/d.target.wants/{name}"), &format!("/usr/lib/systemd/system/{name}"));
+        }
+        world.assert_contained();
+        let (mut before, mut after) = (Vec::new(), Vec::new());
+        snapshot(&world.root, "", &mut before);
+        let op = Operation { verb: "disable", runtime: false, force: false, names: vec!["l.service".to_owned()] };
+        let result = if which == "u" { world.upstream_change(&systemctl, &op) } else { world.our_change(&op, None) };
+        snapshot(&world.root, "", &mut after);
+        assert_eq!(before, after, "{which}");
+        assert!(!result.1, "{which} {result:?}");
+        said.push(result);
+    }
+    assert_eq!(said[0], said[1]);
+}
+
 /// `matches_upstream_on_changes` once more in processes with another umask,
 /// which `systemctl` and our port then both run with: the directories they
 /// make have one mode whatever it is.

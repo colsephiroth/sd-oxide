@@ -11,13 +11,13 @@
 //! with Verus. It is compared with v263's `systemctl --root=DIR
 //! is-enabled` by `tests/install_differential.rs`.
 //!
-//! After that, what changes the file system: `mask`, `unmask` and `link`,
-//! with the list of changes that `systemctl` prints.
+//! After that, what changes the file system: `mask`, `unmask`, `link` and
+//! `disable`, with the list of changes that `systemctl` prints.
 //!
 //! Not here yet: the user manager's own directories (a root directory
 //! cannot be combined with them, and `is-enabled` asks the running
 //! manager otherwise), the security labels upstream gives what it makes,
-//! and enable, disable, preset and revert.
+//! and enable, preset and revert.
 //!
 //! Errors are `errno` values, as upstream returns them.
 
@@ -1778,9 +1778,7 @@ impl<'a> Context<'a> {
                 continue;
             }
             if !dry_run {
-                if let Ok(parent) = path::extract_directory(&path) {
-                    let _ = fs::create_dir_all(to_path(&parent));
-                }
+                let _ = mkdir_parents(&path);
                 if let Err(e) = symlink_atomic(b"/dev/null", &path) {
                     gather(&mut ret, Err(failure(changes, e, &path, None)));
                     continue;
