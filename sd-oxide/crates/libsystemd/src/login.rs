@@ -24,7 +24,8 @@
 //!   [`parse_ifindex`] returns a number above zero; a pid is above zero;
 //! - [`seat_sessions`]: when user ids are returned there is one for each
 //!   session;
-//! - [`uniq`]: no string is in the result twice.
+//! - [`uid_array`]: the list is exactly the words of the value, each once,
+//!   where it first stands.
 //!
 //! Not proved: that the values, the choice between the errno values, and
 //! the words a value is split into are upstream's. That is what
@@ -63,7 +64,11 @@ use sd_unit_file::command::filename_is_valid_spec;
 use sd_unit_file::env_file::parse;
 use sd_unit_file::parse::{hostname_is_valid, parse_boolean, parse_uid, safe_atoi};
 use sd_unit_file::words::{extract, opts, split, Extracted};
+#[cfg(verus_keep_ghost)]
+use sd_unit_file::words::{extract_spec, lemma_extract, opts_spec, split_spec, words_view, ExtractError, Step};
 use sd_verified::bytes::{bytes_eq, to_vec, uniq};
+#[cfg(verus_keep_ghost)]
+use sd_verified::bytes::{no_dups, uniq_spec, views};
 use sd_verified::num::number;
 #[cfg(verus_keep_ghost)]
 use sd_verified::num::{digit_spec, lemma_digits_round_trip};
@@ -333,6 +338,32 @@ fn required(v: Result<Option<Vec<u8>>, i32>, empty: i32) -> (r: Result<Vec<u8>, 
     }
 }
 
+/// The words of a value that is a list: what stands between white space,
+/// with `EXTRACT_RETAIN_ESCAPE`.
+pub open spec fn split_words(s: Seq<u8>) -> Result<Seq<Seq<u8>>, ExtractError> {
+    split_spec(s, seq![b' ', b'\t', b'\n', b'\r'], opts_spec(0x80))
+}
+
+/// Every value can be split into such words.
+pub proof fn lemma_split_words(s: Seq<u8>)
+    ensures
+        split_words(s) is Ok,
+    decreases s.len(),
+{
+    let seps = seq![b' ', b'\t', b'\n', b'\r'];
+    let o = opts_spec(0x80);
+    assert(0x80u16 & 128 != 0 && 0x80u16 & 16 == 0 && 0x80u16 & 32 == 0) by (bit_vector);
+    lemma_extract(s, seps, o);
+    match extract_spec(s, seps, o) {
+        Step::Done { word: Some(w), next: Some(j) } => {
+            if 0 < j <= s.len() {
+                lemma_split_words(s.skip(j));
+            }
+        },
+        _ => {},
+    }
+}
+
 /// `strv_split()` with the default separators: the words between white
 /// space, a backslash being a character like any other
 /// (`EXTRACT_RETAIN_ESCAPE`). Upstream takes every failure of it for a
@@ -340,13 +371,20 @@ fn required(v: Result<Option<Vec<u8>>, i32>, empty: i32) -> (r: Result<Vec<u8>, 
 // port: src/basic/strv.c strv_split tested=login_differential
 fn words(s: &[u8]) -> (r: Result<Vec<Vec<u8>>, i32>)
     ensures
-        r matches Err(e) ==> e == ENOMEM,
+        r matches Ok(l) && split_words(s@) == Ok::<_, ExtractError>(views(l@)),
 {
+    proof {
+        lemma_split_words(s@);
+    }
     let ws = [b' ', b'\t', b'\n', b'\r'];
     // EXTRACT_RETAIN_ESCAPE = 1 << 7
     let o = opts(0x80);
+    assert(ws@ =~= seq![b' ', b'\t', b'\n', b'\r']);
     match split(s, &ws, &o) {
-        Ok(l) => Ok(l),
+        Ok(l) => {
+            assert(words_view(l@) =~= views(l@));
+            Ok(l)
+        },
         Err(_) => Err(ENOMEM),
     }
 }
@@ -508,7 +546,19 @@ pub fn uid_array(value: Result<Option<Vec<u8>>, i32>) -> (r: Result<Option<Vec<V
     requires
         value matches Err(e) ==> is_errno(e),
     ensures
-        r matches Err(e) ==> is_errno(e),
+        match value {
+            Err(e) => if e == ENOENT {
+                r == Ok::<Option<Vec<Vec<u8>>>, i32>(None)
+            } else {
+                r == Err::<Option<Vec<Vec<u8>>>, i32>(e)
+            },
+            Ok(Some(s)) if s.len() > 0 => {
+                &&& r matches Ok(Some(l))
+                &&& no_dups(views(l@))
+                &&& split_words(s@) matches Ok(w) && views(l@) == uniq_spec(w)
+            },
+            Ok(_) => r == Ok::<Option<Vec<Vec<u8>>>, i32>(None),
+        },
 {
     match value {
         Err(e) => if e == ENOENT {

@@ -16,5 +16,6 @@ amounts to. Reading the files and listing the directories is in
 | The leader of a session is a process id above zero | code only | `login::session_leader` | `login::session_leader` | proved |
 | With the user ids of a seat's sessions asked for and returned, there are as many as sessions ("This value is the same as the return value") | sd_seat_get_active(3), Description | `login::seat_sessions` | `login::seat_sessions` | proved |
 | The active session and its user are returned exactly as asked for: each is there if and only if it was | code only | `login::seat_active` | `login::seat_active` | proved |
+| The list of a user's sessions or seats is the words of the value, each once, where it first stands: no string is twice in it, no word is missing and nothing else is there; there is no list exactly when the user has no file or the value is absent or empty | code only | `login::uid_array` | `login::uid_array` | proved |
 | A value is the last one assigned to its key in the file, as `parse_env_file()` reads it | code only | | `login::lookup` | wanted |
 | The words of a list are the words of the value between white space, in order, with nothing lost | code only | | `login::uid_array`, `login::session_extra_device_access`, `login::seat_sessions`, `login::machine_ifindices` | wanted |
