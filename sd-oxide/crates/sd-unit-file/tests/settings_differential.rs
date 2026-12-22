@@ -374,6 +374,9 @@ const INTERFERENCE: &[(&str, &[&str])] = &[
     // exec_context_has_credentials() makes Type= default to exec.
     ("SetCredential", &["Type"]),
     ("SetCredentialEncrypted", &["Type"]),
+    // exec_context_has_vpicked_extensions() decides what is refreshed by
+    // default.
+    ("ExtensionImages", &["RefreshOnReload"]),
 ];
 
 /// The properties not to compare for `unit`, by `INTERFERENCE`.
@@ -915,7 +918,11 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
               "true", "0", "private:a.b", "private:a..b", "private:%z", ":host", "private:x-"],
         )
         .to_owned(),
-        "config_parse_namespace_path_strv" => several(rng, &["/a", "-/b", "+/c", "-+/d", "+-/e", "rel", "/a/../b", "%t/x", "\"/q q\"", "/x//y/", "-", "+", "%z", "/"]),
+        "config_parse_namespace_path_strv" => several(
+            rng,
+            &["/a", "-/b", "+/c", "-+/d", "+-/e", "rel", "/a/../b", "%t/x", "\"/q q\"", "/x//y/", "-", "+", "%z", "/", "/e.v", "/f.v/", "/g.v/h___i",
+              "/g.v/h", "/j/k___.raw", "/.v", "/l.v/m.v", "/n.vx", "/___"],
+        ),
         "config_parse_exec_directories" => several(
             rng,
             &["foo", "foo/bar", "foo:link", "foo:link:ro", "foo::ro", "foo:link:rw", "/abs", "private", "private/x", "a/../b", "%p", "foo:/abs", "bar baz",
@@ -955,6 +962,46 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
         }
         "config_parse_exec" => pick(rng, EXECS).to_owned(),
         "config_parse_environ" => several(rng, ENVS),
+        "config_parse_pass_environ" | "config_parse_unset_environ" => several(
+            rng,
+            &["A", "B", "A=b", "B=", "\"C D\"", "'E'", "1A", "a-b", "A", "%p", "%n", "%i_x", "%z", "\"open", "A\\x41", "A\\x41=1", "=x", "X=%t",
+              "_", "A=caf\u{e9}", "N\u{e9}", "A_B", "B=c d", "\"B=c d\"", "Z\\", "\\A"],
+        ),
+        "config_parse_colon_separated_paths" => {
+            let n = 1 + rng.below(4);
+            (0..n)
+                .map(|_| {
+                    pick(
+                        rng,
+                        &["/a", "/usr/bin", "/b/../c", "rel", "", "/d/", "/e//f", "/%p", "%t/bin", "%z", "/g\\:h", "/i j", "\"/q\"", "/", "/a",
+                          "/k/.", "%%", "/caf\u{e9}", "/l\\", "/m n ", "~", "-/x"],
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(":")
+        }
+        "config_parse_log_namespace" => pick(
+            rng,
+            &["foo", "a", "%p", "%i", "%n", "a/b", "a*", "a?", "a@b:c", "a b", "\"a\"", "a\\b", ".", "..", "a.b", "-x", "_y", "@", "caf\u{e9}",
+              "x123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789",
+              "y12345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901",
+              "z123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012",
+              "%z", "a,b", "a'b", "a[b"],
+        )
+        .to_owned(),
+        "config_parse_personality" => pick(
+            rng,
+            &["x86-64", "x86", "arm64", "arm", "ppc64-le", "s390x", "riscv64", "X86-64", "x86_64", "native", "i386", "x86 ", "0", "yes", "\"x86\"",
+              "x86-64 x86", "%a"],
+        )
+        .to_owned(),
+        "config_parse_service_refresh_on_reload" => pick(
+            rng,
+            &["yes", "no", "true", "0", "extensions", "credentials", "extensions credentials", "credentials extensions", "~extensions",
+              "~credentials", "~extensions credentials", "~", "~yes", "bogus", "extensions bogus", "\"extensions\"", "credentials\\", "~ credentials",
+              "EXTENSIONS", "on", "credentials  extensions", "~~credentials", "extensions,credentials"],
+        )
+        .to_owned(),
         "config_parse_user_group_compat" => pick(rng, USERS).to_owned(),
         "config_parse_user_group_strv_compat" => several(rng, USERS),
         "config_parse_bus_name" => {
@@ -1028,6 +1075,20 @@ fn covered_items(section: &str) -> Vec<&'static sd_unit_file::settings_table::It
 /// Settings that act on each other, which chance seldom puts into one
 /// unit: (section, lines).
 const COMBINATIONS: &[(&str, &str)] = &[
+    ("Service", "ExtensionDirectories=/e.v\n"),
+    ("Service", "ExtensionDirectories=/e.v\nRefreshOnReload=credentials\nRefreshOnReload=\n"),
+    ("Service", "ExtensionDirectories=/g.v/h___i\nExecStart=\n"),
+    ("Service", "ExtensionDirectories=/g.v/h___i /x\nRefreshOnReload=~credentials\n"),
+    ("Service", "RefreshOnReload=yes\nRefreshOnReload=\nRefreshOnReload=~extensions\n"),
+    ("Service", "RefreshOnReload=credentials\nRefreshOnReload=~credentials\nRefreshOnReload=extensions\n"),
+    ("Service", "RefreshOnReload=credentials\nRefreshOnReload=extensions\n"),
+    ("Service", "RefreshOnReload=no\nRefreshOnReload=credentials\nRefreshOnReload=~extensions\n"),
+    ("Service", "LogNamespace=ns\nBindLogSockets=no\nPrivateMounts=no\n"),
+    ("Service", "LogNamespace=ns\nLogNamespace=\n"),
+    ("Service", "PassEnvironment=A B\nPassEnvironment=B C A\nUnsetEnvironment=A A=1\nUnsetEnvironment=A=1 A\n"),
+    ("Service", "ExecSearchPath=/a:/b\nExecSearchPath=/b:rel:/c\nExecSearchPath=/a\n"),
+    ("Service", "Personality=x86\nPersonality=bogus\n"),
+    ("Service", "Personality=x86-64\nPersonality=\n"),
     ("Service", "CPUSchedulingPriority=50\nCPUSchedulingPolicy=\n"),
     ("Service", "CPUSchedulingPriority=50\nCPUSchedulingPolicy=batch\n"),
     ("Service", "CPUSchedulingPolicy=fifo\nCPUSchedulingPriority=0\n"),
