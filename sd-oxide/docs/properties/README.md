@@ -137,8 +137,9 @@ when it no longer matches the tables.
 | [num](num.md) | 3 | 0 | 1 | 0 | 0 |
 | [parse](parse.md) | 13 | 0 | 7 | 3 | 1 |
 | [path](path.md) | 7 | 0 | 3 | 0 | 0 |
+| [paths](paths.md) | 7 | 0 | 2 | 0 | 0 |
 | [percent](percent.md) | 3 | 0 | 1 | 1 | 0 |
-| [resolve](resolve.md) | 4 | 0 | 3 | 0 | 0 |
+| [resolve](resolve.md) | 5 | 0 | 3 | 0 | 0 |
 | [sha256](sha256.md) | 0 | 0 | 2 | 0 | 0 |
 | [siphash](siphash.md) | 0 | 0 | 1 | 0 | 0 |
 | [specifier](specifier.md) | 2 | 0 | 3 | 0 | 0 |
@@ -149,5 +150,5 @@ when it no longer matches the tables.
 | [utf8](utf8.md) | 3 | 0 | 1 | 0 | 0 |
 | [vercmp](vercmp.md) | 1 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 4 | 0 | 5 | 1 | 0 |
-| all | 228 | 0 | 90 | 26 | 17 |
+| all | 236 | 0 | 92 | 26 | 17 |
 <!-- end of index -->
