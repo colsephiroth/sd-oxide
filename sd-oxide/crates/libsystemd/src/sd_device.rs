@@ -1435,6 +1435,7 @@ enum Kind {
 /// `dirent_ensure_type()`: what an entry is, asked of the file itself
 /// where the directory does not say. `None` if it is gone since it was
 /// listed; `readdir_ensure_type()` goes on with the next one then.
+/// Partial, as the test's directories always say what an entry is.
 // port: src/basic/dirent-util.c dirent_ensure_type partial
 // port: src/basic/dirent-util.c readdir_ensure_type partial
 fn entry_kind(entry: &DirEntry) -> Result<Option<Kind>, i32> {
@@ -1537,8 +1538,9 @@ impl Device {
 
     /// `sd_device_get_sysattr_first()`: the first of the names of the
     /// device's attributes: the files and links in its directory and in
-    /// the directories below that are no devices themselves. `None` if
-    /// there is none or the directory cannot be read.
+    /// the directories below that are no devices themselves, without
+    /// those that their owner may neither read nor write. `None` if there
+    /// is none or a directory cannot be read.
     // port: src/libsystemd/sd-device/sd-device.c sd_device_get_sysattr_first tested=device_differential
     pub fn sysattr_first(&mut self) -> Option<&[u8]> {
         self.sysattrs_read_all().ok()?;

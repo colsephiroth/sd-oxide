@@ -392,8 +392,12 @@ impl World {
                 Node::File(content) => {
                     let name = &path[path.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1)..];
                     if name == b"sock" {
-                        // Neither file, link nor directory.
-                        drop(std::os::unix::net::UnixListener::bind(&real).unwrap());
+                        // Neither file, link nor directory. Made at the
+                        // top, since a socket's address is at most 107
+                        // bytes long.
+                        let short = self.root.join("s");
+                        drop(std::os::unix::net::UnixListener::bind(&short).unwrap());
+                        std::fs::rename(&short, &real).unwrap();
                         continue;
                     }
                     std::fs::write(&real, content).unwrap();
@@ -833,9 +837,9 @@ fn gen_world(rng: &mut Rng, root: PathBuf) -> World {
             world.add(&link, Node::Link(target));
         }
 
-        // Attributes.
         // A directory in it whose uevent decides whether it is listed
-        // with the device: none, a file, a link in a circle, a dangling one.
+        // with the device: a file, a link in a circle, a dangling one,
+        // one further down only, or none.
         if rng.chance(3) {
             let sub = [&path[..], b"/sub"].concat();
             world.add(&sub, Node::Dir);
@@ -849,6 +853,7 @@ fn gen_world(rng: &mut Rng, root: PathBuf) -> World {
                 _ => {},
             }
         }
+        // Attributes.
         for attr in [
             &b"mtu"[..], b"size", b"name with space", b"power/control", b"dev", b"module", b"\xff", b"noperm", b"wonly",
             b"gronly", b"queue/iosched/quantum", b"sock",
@@ -1237,9 +1242,7 @@ fn matches_upstream_on_generated_trees() {
                     ("children in a directory below", result.split(',').any(|i| call == "children" && i.split('>').next().is_some_and(|p| p.contains("2f")))),
                     ("attributes in a directory below", result.split(',').any(|i| call == "sysattrs" && i.contains("2f"))),
                 ] {
-                    if found {
-                        *seen.entry(what).or_default() += 1;
-                    }
+                    *seen.entry(what).or_default() += usize::from(found);
                 }
                 let entry = calls.entry(call.to_owned()).or_default();
                 if result.starts_with('-') {
@@ -1280,4 +1283,8 @@ fn matches_upstream_on_generated_trees() {
     eprintln!("  seen: {}", seen.iter().map(|(k, v)| format!("{v} {k}")).collect::<Vec<_>>().join(", "));
     eprintln!("sd-device, generated trees: compared {cases} cases, {differences} differences");
     assert!(differences == 0, "{differences} differences");
+    // A generator that no longer makes one of these would compare less
+    // without a word.
+    let never: Vec<&str> = seen.iter().filter(|(_, n)| **n == 0).map(|(k, _)| *k).collect();
+    assert!(cases < 6000 || never.is_empty(), "never seen: {}", never.join(", "));
 }
