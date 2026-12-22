@@ -7,6 +7,8 @@ README.md, generated from stats/history.jsonl and docs/upstream-issues.md.
   tools/readme-status.py --write   replace the block between the marker lines
                                    of README.md, and stats/progress-*.svg
   tools/readme-status.py --check   fail if any of them is out of date
+  tools/readme-status.py --links   fail if a link of README.md does not work
+                                   on the repository's front page
   tools/readme-status.py --of FILE print the figures of the rows in FILE,
                                    wherever they were measured
 
@@ -130,15 +132,15 @@ def block():
     rows = latest_rows(every)
     out = figures(rows)
     out += ["", "<picture>",
-            f'  <source media="(prefers-color-scheme: dark)" srcset="{GRAPH.format("dark")}">',
-            f'  <img alt="{progress_graph.summary(graph_rows(every))}" src="{GRAPH.format("light")}" width="480">',
+            f'  <source media="(prefers-color-scheme: dark)" srcset="/sd-oxide/{GRAPH.format("dark")}">',
+            f'  <img alt="{progress_graph.summary(graph_rows(every))}" src="/sd-oxide/{GRAPH.format("light")}" width="480">',
             "</picture>"]
 
     # tools/stats.sh --counts leaves the tests and the proofs out.
     counts = as_of([r for r in rows if r["kind"] in COUNTS])
     checks = as_of([r for r in rows if r["kind"] not in COUNTS])
     when = counts if counts == checks else f"{counts}, Verus and the comparisons as of {checks}"
-    out += ["", f"As of {when}; every run is in [`stats/history.jsonl`](stats/history.jsonl)."]
+    out += ["", f"As of {when}; every run is in [`stats/history.jsonl`](/sd-oxide/stats/history.jsonl)."]
     return [BEGIN] + out + [END]
 
 
@@ -168,11 +170,36 @@ def split_readme():
     return lines[:b], lines[b:e + 1], lines[e + 1:]
 
 
+def broken_links():
+    """The targets in README.md that are neither a URL, nor an anchor,
+    nor an existing path from the root of the repository.
+
+    .github/README.md is a symlink to README.md, and GitHub reads relative
+    links from where the symlink is."""
+    with open(README, encoding="utf-8") as f:
+        text = f.read()
+    targets = re.findall(r'''\]\(\s*([^)\s]+)|^\[[^\]]+\]:\s*(\S+)|\b(?:href|src|srcset)=["']([^"']+)''', text, re.M)
+    bad = []
+    for target in (a or b or c for a, b, c in targets):
+        if re.match(r"#|[a-z][a-z0-9+.-]*:", target):
+            continue
+        path = target.split("#")[0]
+        if not path.startswith("/") or not os.path.exists(os.path.join(ROOT, "..", path[1:])):
+            bad.append(target)
+    return bad
+
+
 def main():
     arg = sys.argv[1] if len(sys.argv) > 1 else ""
     if arg == "--of" and len(sys.argv) == 3:
         print("\n".join(figures(latest_rows(load(sys.argv[2])))))
         return 0
+    if arg == "--links":
+        bad = broken_links()
+        for target in bad:
+            print(f"error: README.md: {target}: not a path from the repository root (/sd-oxide/...) that exists",
+                  file=sys.stderr)
+        return 1 if bad else 0
     new = block()
     if arg == "":
         print("\n".join(new))
