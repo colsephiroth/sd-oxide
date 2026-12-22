@@ -1044,10 +1044,14 @@ fn matches_upstream_on_large_files() {
     oracle.compare("sd-login, large files", &commands, &lines);
 }
 
-/// The test of the test: each of these bugs in an answer is noticed.
+/// The test of the test: each of these bugs in an answer is noticed. Some
+/// are rare: with the default seed the fifth shows in none of the first
+/// 5000 calls, which is what `tools/stats.sh` asks for. So this test always
+/// makes at least 30000.
 #[test]
 fn notices_planted_bugs() {
-    let Some(oracle) = BusOracle::login(30000) else { return };
+    let Some(mut oracle) = BusOracle::login(30000) else { return };
+    oracle.cases = oracle.cases.max(30000);
     let trees = trees(&oracle, "planted");
     let mut found = Vec::new();
     for planted in 1..=7 {
