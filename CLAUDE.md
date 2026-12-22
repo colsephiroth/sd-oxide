@@ -153,6 +153,9 @@ Run from `sd-oxide/`:
 - `tools/convert-load-fragment-table.py BUILD_DIR/src/core/load-fragment-gperf.gperf
   > crates/sd-unit-file/src/settings_table.rs`: regenerates the table of
   settings. Do not run `cargo fmt`; the tree is not formatted with it.
+- `tools/convert-builtin-units.py BUILD_DIR/src/core/builtin-units.inc
+  > crates/sd-unit-file/src/builtin_units.rs`: regenerates the unit files
+  the system manager carries (`builtin_units` in `load-fragment.c`).
 - `tools/progress.py --check`: must pass. A Rust item that ports an upstream
   function carries a `// port: FILE FUNCTION` annotation (with `partial` or
   `tested=TEST` where that holds); after adding or changing one, run

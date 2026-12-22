@@ -259,6 +259,43 @@ pub struct ResolvedUnit {
     pub names: Vec<Vec<u8>>,
     /// The drop-ins that apply, in the order they are read.
     pub dropins: Vec<PathBuf>,
+    /// The entries of the unit's `.wants`, `.requires` and `.upholds`
+    /// directories, found the way drop-ins are, in the order of their
+    /// file names.
+    pub wants: Vec<PathBuf>,
+    pub requires: Vec<PathBuf>,
+    pub upholds: Vec<PathBuf>,
+}
+
+/// What an entry of a `.wants`, `.requires` or `.upholds` directory is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DependencyEntry {
+    /// `/dev/null` or an empty file: the dependency is masked.
+    Mask,
+    NotSymlink,
+    /// A symlink whose own name is not a unit name.
+    InvalidName,
+    Symlink,
+}
+
+/// `unit_file_classify_dependency_entry()` without a root directory, as
+/// the manager calls it: what the entry at `path` is, and its file name.
+/// The name of the symlink is the unit; where it points is not looked at
+/// here. An entry that cannot be examined is an error, and never a mask.
+// port: src/shared/dropin.c unit_file_classify_dependency_entry partial
+pub fn classify_dependency_entry(path: &[u8]) -> io::Result<(DependencyEntry, Vec<u8>)> {
+    let (start, len) = path::extract_filename(path).map_err(io::Error::from_raw_os_error)?;
+    let name = path.get(start..start + len).unwrap_or_default().to_vec();
+    let kind = if null_or_empty(path).unwrap_or(false) {
+        DependencyEntry::Mask
+    } else if !fs::symlink_metadata(to_path(path))?.file_type().is_symlink() {
+        DependencyEntry::NotSymlink
+    } else if resolve::parse(&name).is_none() {
+        DependencyEntry::InvalidName
+    } else {
+        DependencyEntry::Symlink
+    };
+    Ok((kind, name))
 }
 
 /// The unit files in a search path: upstream's `unit_ids_map` and
@@ -385,13 +422,33 @@ impl UnitFiles {
                     masked: true,
                     names,
                     dropins: Vec::new(),
+                    wants: Vec::new(),
+                    requires: Vec::new(),
+                    upholds: Vec::new(),
                 });
             }
         }
 
+        Ok(ResolvedUnit {
+            fragment: fragment.map(|p| PathBuf::from(OsString::from_vec(p))),
+            masked: false,
+            dropins: self.dropin_paths(&names, b".d", resolve::dropin_file_ok),
+            wants: self.dropin_paths(&names, b".wants", resolve::dependency_file_ok),
+            requires: self.dropin_paths(&names, b".requires", resolve::dependency_file_ok),
+            upholds: self.dropin_paths(&names, b".upholds", resolve::dependency_file_ok),
+            names,
+        })
+    }
+
+    /// `unit_file_find_dropin_paths()`: the files in the directories
+    /// `NAME<dir_suffix>` of a unit with these names, for each file name
+    /// the one in the first directory that has it, in the order of the
+    /// file names. `keep` is the test on the file name.
+    // port: src/core/load-dropin.c unit_find_dropin_paths tested=settings_differential
+    fn dropin_paths(&self, names: &Vec<Vec<u8>>, dir_suffix: &[u8], keep: fn(&[u8]) -> bool) -> Vec<PathBuf> {
         let root = self.lookup.root.as_deref();
         let follow = ChaseFlags { nofollow: false, nonexistent: false };
-        let dirs: Vec<Vec<u8>> = resolve::dropin_dirs(&self.lookup.search_path, &names, b".d")
+        let dirs: Vec<Vec<u8>> = resolve::dropin_dirs(&self.lookup.search_path, names, dir_suffix)
             .iter()
             .filter_map(|dir| chase(dir, root, follow).ok())
             .collect();
@@ -400,9 +457,9 @@ impl UnitFiles {
             .map(|dir| {
                 list(dir)
                     .into_iter()
-                    .filter(|(file, _)| resolve::dropin_file_ok(file))
+                    .filter(|(file, _)| keep(file))
                     // Upstream drops a file whose path does not resolve, such
-                    // as a symlink loop.
+                    // as a symlink loop. A symlink to nothing stays.
                     .filter(|(file, file_type)| {
                         !file_type.is_symlink()
                             || chase(
@@ -416,20 +473,13 @@ impl UnitFiles {
                     .collect()
             })
             .collect();
-        let dropins = resolve::merge_dropins(&listings)
+        resolve::merge_dropins(&listings)
             .into_iter()
             .filter_map(|d| {
                 let dir = dirs.get(d.dir)?;
                 Some(PathBuf::from(OsString::from_vec([dir.as_slice(), b"/", &d.name].concat())))
             })
-            .collect();
-
-        Ok(ResolvedUnit {
-            fragment: fragment.map(|p| PathBuf::from(OsString::from_vec(p))),
-            masked: false,
-            names,
-            dropins,
-        })
+            .collect()
     }
 }
 

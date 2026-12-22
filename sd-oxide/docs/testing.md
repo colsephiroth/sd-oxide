@@ -27,8 +27,10 @@ The settings test loads units into the oracle's manager, as the system and
 as the user manager, and compares what 263's `systemctl show` prints for
 them over the manager's private socket, the dependencies and conditions the
 manager holds, and the file and line of every complaint of `systemd-analyze
-verify`, for generated units and for every unit of the corpus. It also
-plants eight kinds of bugs in our result and expects each to be noticed.
+verify` with its warnings about the entries of `.wants`, `.requires` and
+`.upholds` directories, for generated units and for every unit of the
+corpus, the enablement symlinks packages ship included. It also plants ten
+kinds of bugs in our result and expects each to be noticed.
 
 The oracle should be systemd 263. Older versions differ: 255 accepts `\x00`
 in `systemd-escape --unescape`, for example. To build 263 oracles from this
