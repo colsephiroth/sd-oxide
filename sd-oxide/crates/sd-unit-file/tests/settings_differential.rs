@@ -1530,7 +1530,7 @@ fn planted_bugs_are_noticed() {
         return;
     };
     let scratch = Scratch::new("mut");
-    let worlds: Vec<usize> = (0..8).collect();
+    let worlds: Vec<usize> = (0..16).collect();
     let noticed = std::sync::Mutex::new(BTreeMap::<&str, usize>::new());
     common::parallel(&worlds, |&w| {
         let mut rng = Rng(0x00C0_FFEE ^ (w as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
