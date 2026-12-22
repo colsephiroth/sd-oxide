@@ -85,7 +85,7 @@ Ported but not swapped, and why:
 - `unit_name_to_app_id()` and `xdg_app_id_is_valid()` have no port.
 
 Files of upstream's tree that differ from v263 for this, and no other
-file of upstream's does (`.github/` has two new ones, see `CLAUDE.md`):
+file of upstream's does (`.github/` has three new ones, see `CLAUDE.md`):
 
 - `meson_options.txt`: the option `sd-oxide`;
 - `src/basic/meson.build`: the cargo step, the object and `-DSD_OXIDE=1`
