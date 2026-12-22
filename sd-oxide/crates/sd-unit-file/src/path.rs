@@ -199,6 +199,11 @@ pub(crate) fn is_valid(p: &[u8]) -> bool
     is_valid_full(p, true)
 }
 
+/// `path_is_safe()`: valid, and without `..`.
+pub(crate) fn is_safe(p: &[u8]) -> bool {
+    is_valid_full(p, false)
+}
+
 /// `path_is_normalized()`.
 // port: src/basic/path-util.c path_is_normalized tested=escape_differential
 // port: src/basic/path-util.h path_is_safe tested=escape_differential
