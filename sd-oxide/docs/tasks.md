@@ -21,9 +21,10 @@ the start of the issue's title.
    say in a comment on the issue that you want it.
 3. Open a draft pull request against `sd-oxide` early, with a line
    `Task: #NUMBER` in its description, and add its number to the issue's
-   list of pull requests and to the project's Pull requests field. Closing
-   keywords (`Closes #NUMBER`) do nothing here: GitHub follows them only
-   for pull requests into the default branch.
+   list of pull requests and to the project's Pull requests field. Do not
+   write `Closes #NUMBER`: `sd-oxide` is the repository's default branch,
+   so GitHub would close the issue on the merge, also when part of the
+   task is left.
 
 One claim per person at a time unless agreed. A claim with no pushed work
 for two weeks is free again.
@@ -32,7 +33,8 @@ for two weeks is free again.
 
 - Pull request ready for review: **In review**.
 - Merged, and the task is finished: close the issue. The project then sets
-  it to **Done** by itself. The merge does not close it.
+  it to **Done** by itself. The merge does not close it (`Task:` is not a
+  closing keyword).
 - Merged, and part of the task is left: narrow the issue to that part and
   correct its size. If you are not going on with it, unassign yourself and
   set it back to **Ready**.
