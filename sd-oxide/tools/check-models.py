@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 """Check the TLA+ design models under models/ with TLC.
 
-    tools/check-models.py [--mutants]
+    tools/check-models.py [--mutants] [--timeout SECONDS]
 
 For models/job-merge:
 
@@ -17,7 +17,8 @@ For models/job-merge:
               merging to matter there; the step fails if it does not
   table       JobTypesDump.tla against the C functions of a 263 build:
               every value of the model's functions is the one
-              tools/oracle/job-type-oracle.c prints
+              tools/oracle/job-type-oracle.c prints, and there are as
+              many as the types and states make
   mutants     with --mutants: every other value in every entry of the
               table, and changes to the collapsing, one at a time. Each
               must fail `claims` or `table`. Prints how many the claims
@@ -30,9 +31,13 @@ Environment:
                        Without it `table` is skipped, and the script says
                        so: the model is then checked against itself only.
 
-Exit status: 0 if every step that ran passed, 1 otherwise. TLC writes its
-state files into a temporary directory that is removed afterwards.
+Exit status: 0 if every step that ran passed, 1 if one failed or could not
+be run, 2 for an argument it does not know. A run of TLC that takes longer
+than --timeout (600 seconds by default) is stopped and fails its step. TLC
+writes its state files into a temporary directory that is removed
+afterwards.
 """
+import argparse
 import os
 import re
 import shutil
@@ -45,22 +50,48 @@ MODEL_DIR = os.path.join(os.path.dirname(HERE), "models", "job-merge")
 JAR = os.environ.get("TLA2TOOLS", "/opt/tla/tla2tools.jar")
 JAVA = os.environ.get("JAVA", "java")
 ORACLE = os.environ.get("SD_ORACLE_JOB_TYPE")
+ORACLE_TIMEOUT = 60
+
+# What JobTypesDump.tla and the oracle each have to print: a merge for two
+# of 5 types, a collapse for each of 9 types in 8 states, and both for two
+# of 5 types in 8 states. Without the number, two programs that print
+# nothing would agree.
+TABLE_LINES = 5 * 5 + 9 * 8 + 5 * 5 * 8
 
 TABLE_VALUES = ['None', '"start"', '"verify-active"', '"stop"', '"reload"', '"restart"', '"reload-or-start"']
 
 
-def tlc(directory, module, config):
+class CannotRun(Exception):
+    """A program could not be started, failed, or did not finish."""
+
+
+def run(what, argv, timeout, **options):
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, **options)
+    except subprocess.TimeoutExpired:
+        raise CannotRun("%s did not finish in %d seconds" % (what, timeout)) from None
+    except OSError as e:
+        raise CannotRun("%s: %s" % (what, e)) from None
+
+
+def tlc(directory, module, config, timeout):
     """Runs TLC on a copy of the model in `directory`; returns its output."""
     with tempfile.TemporaryDirectory() as meta:
-        r = subprocess.run(
-            [JAVA, "-XX:+UseParallelGC", "-cp", JAR, "tlc2.TLC", "-workers", "1", "-metadir", meta,
-             "-config", config, module],
-            cwd=directory, capture_output=True, text=True)
+        r = run("TLC on " + config,
+                [JAVA, "-XX:+UseParallelGC", "-cp", JAR, "tlc2.TLC", "-workers", "1", "-metadir", meta,
+                 "-config", config, module],
+                timeout, cwd=directory)
     return r.stdout + r.stderr
 
 
 def passed(out):
     return "Model checking completed. No error has been found." in out
+
+
+def error(out):
+    """The line of TLC's output that says what went wrong."""
+    lines = [l for l in out.splitlines() if l.strip()]
+    return next((l for l in lines if l.startswith("Error:")), lines[-1] if lines else "TLC printed nothing")
 
 
 def states(out):
@@ -75,15 +106,19 @@ def dump(out):
 
 
 def oracle_lines():
-    r = subprocess.run([ORACLE], capture_output=True, text=True, check=True)
-    return set(r.stdout.splitlines())
+    r = run("the oracle", [ORACLE], ORACLE_TIMEOUT)
+    if r.returncode != 0:
+        raise CannotRun("the oracle failed with status %d" % r.returncode)
+    lines = set(r.stdout.splitlines())
+    if len(lines) != TABLE_LINES:
+        raise CannotRun("the oracle printed %d values, not %d" % (len(lines), TABLE_LINES))
+    return lines
 
 
-def table_differences(directory, want):
-    """How the model's values differ from the oracle's: a count, and one."""
-    got = dump(tlc(directory, "JobTypesDump.tla", "JobTypesDump.cfg"))
-    diff = sorted(got ^ want)
-    return len(got), diff
+def table_differences(directory, want, timeout):
+    """How many values the model has, and those only one side has."""
+    got = dump(tlc(directory, "JobTypesDump.tla", "JobTypesDump.cfg", timeout))
+    return len(got), sorted(got ^ want)
 
 
 def copy_model():
@@ -137,7 +172,14 @@ def mutants(source):
 
 
 def main():
-    want_mutants = "--mutants" in sys.argv[1:]
+    parser = argparse.ArgumentParser(description="Check the TLA+ design models under models/ with TLC.",
+                                     allow_abbrev=False)
+    parser.add_argument("--mutants", action="store_true", help="plant changes in the model; each must be noticed")
+    parser.add_argument("--timeout", type=int, default=600, metavar="SECONDS",
+                        help="how long one run of TLC may take (default: %(default)s)")
+    args = parser.parse_args()
+    if args.timeout <= 0:
+        parser.error("--timeout must be at least 1")
     if not os.path.exists(JAR):
         sys.exit("check-models.py: no tla2tools.jar at %s (set TLA2TOOLS)" % JAR)
     ok = True
@@ -148,50 +190,78 @@ def main():
         ok = ok and good
         rows.append((step, "pass" if good else "FAIL", detail))
 
+    def step(name, check):
+        try:
+            good, detail = check()
+        except CannotRun as e:
+            good, detail = False, str(e)
+        row(name, good, detail)
+
     d = copy_model()
+    want = None
+
+    def claims():
+        out = tlc(d, "JobTypes.tla", "JobTypes.cfg", args.timeout)
+        if not passed(out):
+            return False, error(out)
+        n = open(os.path.join(d, "JobTypes.tla")).read().count("\nASSUME ")
+        return n > 0, "%d assumptions hold" % n
+
+    def invariants(config):
+        out = tlc(d, "JobMerge.tla", config, args.timeout)
+        if not passed(out):
+            return False, error(out)
+        n = len(open(os.path.join(d, config)).read().split("INVARIANTS")[1].split())
+        return n > 0, "%d invariants, %s" % (n, states(out))
+
+    def order():
+        out = tlc(d, "JobMerge.tla", "JobMergeInstalledOrder.cfg", args.timeout)
+        if "Error: Invariant OrderDoesNotMatter is violated." in out:
+            return True, "TLC finds the counterexample"
+        return False, "no counterexample: the model or TLC changed" if passed(out) else error(out)
+
+    def table():
+        nonlocal want
+        want = oracle_lines()
+        n, diff = table_differences(d, want, args.timeout)
+        detail = "compared %d values, %d differences" % (n, len(diff))
+        return n == TABLE_LINES and not diff, detail + (": " + diff[0] if diff else "")
+
+    def planted():
+        source = open(os.path.join(MODEL_DIR, "JobTypes.tla")).read()
+        total = by_claims = by_table = 0
+        missed = []
+        for name, changed in mutants(source):
+            total += 1
+            with open(os.path.join(d, "JobTypes.tla"), "w") as f:
+                f.write(changed)
+            if not passed(tlc(d, "JobTypes.tla", "JobTypes.cfg", args.timeout)):
+                by_claims += 1
+            elif want is not None and table_differences(d, want, args.timeout)[1]:
+                by_table += 1
+            else:
+                missed.append(name)
+        for name in missed:
+            print("not noticed: " + name)
+        detail = "%d changes: %d fail the claims, %d more differ from the C code" % (total, by_claims, by_table)
+        if missed:
+            detail += ", %d noticed by nothing%s" % (len(missed), "" if want is not None else " (no oracle)")
+        return not missed or not ORACLE, detail
+
     try:
-        out = tlc(d, "JobTypes.tla", "JobTypes.cfg")
-        row("claims", passed(out), "%d assumptions hold" % open(os.path.join(d, "JobTypes.tla")).read().count("\nASSUME ")
-            if passed(out) else out.strip().splitlines()[-2])
-
-        for step, config in (("transaction", "JobMerge.cfg"), ("installed", "JobMergeInstalled.cfg")):
-            out = tlc(d, "JobMerge.tla", config)
-            n = open(os.path.join(d, config)).read().split("INVARIANTS")[1].split()
-            row(step, passed(out), "%d invariants, %s" % (len(n), states(out)) if passed(out)
-                else next((l for l in out.splitlines() if l.startswith("Error:")), "TLC failed"))
-
-        out = tlc(d, "JobMerge.tla", "JobMergeInstalledOrder.cfg")
-        found = "Error: Invariant OrderDoesNotMatter is violated." in out
-        row("order", found, "TLC finds the counterexample" if found else "no counterexample: the model or TLC changed")
-
-        want = None
+        step("claims", claims)
+        step("transaction", lambda: invariants("JobMerge.cfg"))
+        step("installed", lambda: invariants("JobMergeInstalled.cfg"))
+        step("order", order)
         if ORACLE:
-            want = oracle_lines()
-            n, diff = table_differences(d, want)
-            row("table", not diff, "compared %d values, %d differences" % (n, len(diff)) + ("" if not diff else ": " + diff[0]))
+            step("table", table)
         else:
             rows.append(("table", "skip", "SD_ORACLE_JOB_TYPE not set: not compared with the C code"))
-
-        if want_mutants:
-            source = open(os.path.join(MODEL_DIR, "JobTypes.tla")).read()
-            total = by_claims = by_table = 0
-            missed = []
-            for name, changed in mutants(source):
-                total += 1
-                with open(os.path.join(d, "JobTypes.tla"), "w") as f:
-                    f.write(changed)
-                if not passed(tlc(d, "JobTypes.tla", "JobTypes.cfg")):
-                    by_claims += 1
-                elif want is not None and table_differences(d, want)[1]:
-                    by_table += 1
-                else:
-                    missed.append(name)
-            detail = "%d changes: %d fail the claims, %d more differ from the C code" % (total, by_claims, by_table)
-            if missed:
-                detail += ", %d noticed by nothing%s" % (len(missed), "" if want is not None else " (no oracle)")
-            row("mutants", not missed or want is None, detail)
-            for name in missed:
-                print("not noticed: " + name)
+        # A model that fails as it is would have every change "noticed".
+        if args.mutants and not ok:
+            row("mutants", False, "not run: a step before it failed")
+        elif args.mutants:
+            step("mutants", planted)
     finally:
         shutil.rmtree(d, ignore_errors=True)
 

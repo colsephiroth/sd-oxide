@@ -23,8 +23,10 @@ image has it (TLC 2.19, from the TLA+ tools 1.7.4, pinned by SHA-256 in
 `tools/dev/Dockerfile`; it needs a Java runtime). The oracle is built with
 `tools/oracle/build-job-type-oracle.sh BUILD_DIR` from a 263 build, like
 the unit oracle. Without `SD_ORACLE_JOB_TYPE` the comparison with the C
-code is skipped and the table says so. `--mutants` plants changes in the
-model and expects each to be noticed. The script is not a step of
+code is skipped and the table says so; with it, both sides have to have
+all 297 values. `--mutants` plants changes in the model and expects each to
+be noticed. A run of TLC is stopped after ten minutes and its step fails;
+`--timeout SECONDS` changes that. The script is not a step of
 `tools/gate.sh`.
 
 ## `models/job-merge`: two jobs for one unit
