@@ -80,7 +80,7 @@
 )]
 
 use crate::path;
-use sd_verified::bytes::{append, bytes_eq, ends_with, find_first, find_last, tail_eq, to_vec, uniq};
+use sd_verified::bytes::{append, bytes_eq, contains, ends_with, find_first, find_last, tail_eq, to_vec, uniq};
 #[cfg(verus_keep_ghost)]
 use sd_verified::bytes::{index, lemma_views_push, no_dups, opt_int, rindex, views};
 use vstd::prelude::*;
@@ -1273,8 +1273,9 @@ pub struct PathInput {
     /// Search the generator directories: `LOOKUP_PATHS_EXCLUDE_GENERATED`
     /// is not set.
     pub generated: bool,
-    /// The working directory, for relative entries.
-    pub cwd: Vec<u8>,
+    /// The working directory, for relative entries, or the `errno` with
+    /// which it cannot be had; that only counts if there is such an entry.
+    pub cwd: Result<Vec<u8>, i32>,
     /// `$SYSTEMD_UNIT_PATH`.
     pub unit_path: Option<Vec<u8>>,
     /// `$HOME`, as set.
@@ -1297,7 +1298,12 @@ pub enum PathError {
     Invalid,
     /// No home directory to find the user's configuration in.
     NoHome,
+    /// There is a relative entry, and no working directory: the `errno`.
+    NoCwd(i32),
 }
+
+/// `ENOMEM`
+const ENOMEM: i32 = 12;
 
 fn is_absolute(p: &[u8]) -> bool {
     p.len() > 0 && p[0] == b'/'
@@ -1490,8 +1496,12 @@ fn extend(out: &mut Vec<Vec<u8>>, l: &Vec<Vec<u8>>) {
 }
 
 /// `path_strv_make_absolute_cwd()`: every entry absolute and simplified.
+/// The working directory is only asked for at a relative entry.
 // port: src/basic/path-util.c path_strv_make_absolute_cwd tested=resolve_differential
-fn make_absolute(l: &Vec<Vec<u8>>, cwd: &[u8]) -> Vec<Vec<u8>> {
+fn make_absolute(l: &Vec<Vec<u8>>, cwd: &Result<Vec<u8>, i32>) -> (r: Result<Vec<Vec<u8>>, PathError>)
+    ensures
+        cwd is Ok ==> r is Ok,
+{
     let mut out: Vec<Vec<u8>> = Vec::new();
     let mut i = 0;
     while i < l.len()
@@ -1503,11 +1513,14 @@ fn make_absolute(l: &Vec<Vec<u8>>, cwd: &[u8]) -> Vec<Vec<u8>> {
         if is_absolute(p) {
             out.push(path::simplify(p));
         } else {
-            out.push(path::simplify(path::join(cwd, p).as_slice()));
+            match cwd {
+                Ok(d) => out.push(path::simplify(path::join(d.as_slice(), p).as_slice())),
+                Err(e) => return Err(PathError::NoCwd(*e)),
+            }
         }
         i += 1;
     }
-    out
+    Ok(out)
 }
 
 /// The default search path of a scope, before `strv_uniq()`.
@@ -1590,9 +1603,61 @@ fn default_dirs(input: &PathInput) -> Result<Vec<Vec<u8>>, PathError> {
             lit(&mut add, b"/usr/lib/systemd/user");
             lit(&mut add, b"/usr/share/systemd/user");
             lit_opt(&mut add, &d.generator_late);
-            Ok(make_absolute(&add, input.cwd.as_slice()))
+            match make_absolute(&add, &input.cwd) {
+                Ok(l) => Ok(l),
+                // user_unit_search_dirs() returns NULL, whatever went wrong
+                Err(_) => Err(PathError::NoCwd(ENOMEM)),
+            }
         },
     }
+}
+
+/// `generator_binary_paths_internal()`: where the generators of a manager
+/// are looked for. `env` is `$SYSTEMD_GENERATOR_PATH` (or
+/// `$SYSTEMD_ENVIRONMENT_GENERATOR_PATH`), which replaces `defaults`, or
+/// goes in front of them if it ends in a colon; a default that is already
+/// in the list is not added again. `get_paths_from_environ()` is the first
+/// half: a list that starts with a colon or has an empty entry is refused,
+/// and relative entries are made absolute with `cwd` (`safe_getcwd()`'s
+/// error is returned if there is one and it is needed).
+// port: src/libsystemd/sd-path/path-lookup.c get_paths_from_environ tested=path_differential
+// port: src/libsystemd/sd-path/path-lookup.c generator_binary_paths_internal tested=path_differential
+pub fn generator_paths(env: Option<&[u8]>, cwd: &Result<Vec<u8>, i32>, defaults: &Vec<Vec<u8>>) -> (r: Result<
+    Vec<Vec<u8>>,
+    PathError,
+>)
+    ensures
+        env is None ==> r is Ok,
+{
+    let mut paths: Vec<Vec<u8>> = Vec::new();
+    let mut add = true;
+    match env {
+        Some(e) => {
+            if !valid_search_path(e) {
+                return Err(PathError::Invalid);
+            }
+            add = e.len() > 0 && e[e.len() - 1] == b':';
+            paths = match make_absolute(&split_colon(e), cwd) {
+                Ok(l) => l,
+                Err(e) => return Err(e),
+            };
+        },
+        None => {},
+    }
+    if add {
+        let mut i = 0;
+        while i < defaults.len()
+            invariant
+                i <= defaults.len(),
+            decreases defaults.len() - i,
+        {
+            if !contains(&paths, defaults[i].as_slice()) {
+                paths.push(to_vec(defaults[i].as_slice()));
+            }
+            i += 1;
+        }
+    }
+    Ok(paths)
 }
 
 /// `lookup_paths_init()`'s `search_path`: the directories to look for unit
@@ -1622,7 +1687,10 @@ pub fn search_path(input: &PathInput) -> (r: Result<Vec<Vec<u8>>, PathError>)
                 return Err(PathError::Invalid);
             }
             defaults = e.len() > 0 && e[e.len() - 1] == b':';
-            paths = make_absolute(&split_colon(e), input.cwd.as_slice());
+            paths = match make_absolute(&split_colon(e), &input.cwd) {
+                Ok(l) => l,
+                Err(e) => return Err(e),
+            };
         },
         None => {},
     }

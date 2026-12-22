@@ -8,10 +8,10 @@ name, prototype, behaviour and symbol version; and of the 308 functions
 of sd-bus the four that validate a name
 (`sd_bus_interface_name_is_valid()`, `sd_bus_service_name_is_valid()`,
 `sd_bus_member_name_is_valid()`, `sd_bus_object_path_is_valid()`);
-all 71 functions of sd-login; and the 12 functions of sd-journal that
-send. The other 791 symbols
+all 71 functions of sd-login; the two of sd-path; and the 12 functions of
+sd-journal that send. The other 789 symbols
 (the rest of sd-bus, sd-event, sd-journal's reader, sd-device,
-sd-json, sd-varlink, sd-hwdb, sd-path) are not there.
+sd-json, sd-varlink, sd-hwdb) are not there.
 
 **The library is partial.** A program that needs any symbol outside
 these does not start with it, and it must not be
@@ -80,8 +80,14 @@ How it is built up:
   id, the entries of a database file (`docs/properties/device.md`). `sd_device.rs` reads the tree and
   resolves paths as `chase()` does for sd-device, through a `Tree` that
   is the system's `/sys` or, for the tests, a directory that stands for
-  `/`. `sd_device_get_usec_since_initialized()`, listing and writing
-  attributes, the other constructors, the enumerator and the monitor are not there, and no
+  `/`. A device is also made from its device number
+  (`sd_device_new_from_devnum()`), from subsystem and name
+  (`sd_device_new_from_subsystem_sysname()`) and from its id
+  (`sd_device_new_from_device_id()`, but not yet the id of a network
+  interface, `n3`, which needs the kernel's answer for the interface's
+  name). `sd_device_get_usec_since_initialized()`, listing and writing
+  attributes, the constructors from a device node, an interface or a
+  `struct stat`, the enumerator and the monitor are not there, and no
   `sd_device_*` symbol is exported or swapped until the whole of
   sd-device is: udev uses one `sd_device` object through public and
   private functions alike.
@@ -100,6 +106,26 @@ How it is built up:
   `sd_bus_message_read()` and `readv()` (variadic), `read_array()`,
   `read_strv()`, `copy()`, `verify_type()`, and all of building a
   message.
+- `paths.rs` (tables, and the decisions in `verus!`) and `sd_path.rs` are
+  sd-path: `sd_path_lookup()` and `sd_path_lookup_strv()`, which give the
+  directory or the search list of one of the 78 types of `sd-path.h`,
+  with a suffix below it. They follow `sd-path.c` and what it calls:
+  `get_home_dir()` (`$HOME`, else the user database through
+  `getpwuid_r()`), `tmp_dir()`, the parser of `user-dirs.dirs`,
+  `search_from_environment()`, `default_PATH()`,
+  `generator_binary_paths_internal()`, and for the two unit search paths
+  `sd_unit_file::resolve::search_path()`, the port of
+  `lookup_paths_init()`. `path_differential` runs
+  `tools/oracle/path-oracle.c` on both libraries under generated
+  environments, users, working directories and `user-dirs.dirs` files and
+  compares every type. Two answers depend on the distribution's layout:
+  the library directory of the architecture (`LIBDIR`) and whether `sbin`
+  is a directory of its own (`HAVE_SPLIT_BIN`). They come from
+  `SD_OXIDE_LIBDIR` and `SD_OXIDE_SPLIT_BIN` in the environment of cargo,
+  and are Debian's without them: systemd's build passes its own, the test
+  those in the `config.h` of the build it compares with, and whoever runs
+  `build-libsystemd.sh` for a distribution with `/usr/lib64` sets them.
+  `sd_path.rs` lists the differences from upstream;
 - `login.rs` (in `verus!`) and `sd_login.rs` are the 71 sd-login
   functions: the 35 that read the files of logind and machined under
   `/run/systemd` for a user, session, seat or machine the caller names
@@ -283,7 +309,9 @@ another version answers differently):
   the 128 steps a path may take, and in half of the trees directories and
   files without some permissions, and in a quarter files of the database,
   which count when the tests are not run as root), and on
-  each tree paths written every way with random sequences of calls,
+  each tree paths written every way, devices named by their number, by a
+  subsystem and name and by a device id (`b8:1`, `+SUBSYSTEM:NAME`, `nx`),
+  with random sequences of calls,
   through v263's library and through ours. v263's runs in
   `tools/oracle/device-oracle.c` (`build-device-oracle.sh`), which is
   linked against the reference build's `libsystemd.so.0` and redirects
@@ -413,7 +441,11 @@ hangs. What else was looked at, in all of the crate and what it calls of
   allocate, as upstream's do;
 - the sd-login functions of `sd_login.rs` read files, directories and
   links with `std::fs` and allocate, where upstream reads them with
-  stdio and allocates too.
+  stdio and allocates too;
+- the sd-path functions of `sd_path.rs` read the environment with the C
+  library's `secure_getenv()` and `getenv()`, ask the user database
+  with `getpwuid_r()`, which may take locks of the C library as it does
+  under upstream's code, and allocate.
 
 So all 32 functions of sd-daemon and sd-id128 are as safe after `fork()`
 as upstream's with glibc, with the one difference in the use of

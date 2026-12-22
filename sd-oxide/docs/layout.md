@@ -111,18 +111,21 @@ Paths are relative to `sd-oxide/`.
   `src/basic/extract-word.c`). `cmem.rs` is its only module with
   `unsafe` code; see [`c-interface.md`](c-interface.md).
 - `crates/libsystemd`: the start of a replacement for the public library
-  `libsystemd.so.0`: sd-daemon, sd-id128, sd-login, the sending functions
-  of sd-journal and the first four functions of sd-bus, under upstream's names, prototypes and symbol
-  versions.
+  `libsystemd.so.0`: sd-daemon, sd-id128, sd-login, sd-path, the sending
+  functions of sd-journal and the first four functions of sd-bus, under
+  upstream's names, prototypes and symbol versions.
   `daemon.rs` has the decisions, in `verus!`; `sd_daemon.rs`,
   `sd_id128.rs` and `sd_bus.rs` the exported functions; `bus_message.rs`
   is the parser and reader of D-Bus messages, in `verus!`, not exported
   to C yet; `device.rs` (in `verus!`) and `sd_device.rs` are the start of
-  sd-device, a device from its path under `/sys`, not exported either;
+  sd-device, a device from its path under `/sys`, from a device number,
+  from a subsystem and name, or from a device id, not exported either;
   `login.rs` (decisions, in `verus!`) and `sd_login.rs` are the sd-login
   functions, exported at the end of `sd_login.rs`;
   `journal_send.rs` (the message, in `verus!`) and `sd_journal_send.rs`
   are the sending functions of sd-journal;
+  `paths.rs` (tables, and decisions in `verus!`) and `sd_path.rs` are
+  sd-path;
   `cabi.rs` and `sys.rs` are the two modules with `unsafe`, towards the C
   caller and towards the C library; `variadic.c` has the nine
   printf-style functions. See [`libsystemd.md`](libsystemd.md).
@@ -159,6 +162,9 @@ Paths are relative to `sd-oxide/`.
   `login-oracle.c` calls the sd-login functions of v263's or the Rust
   `libsystemd.so.0` with `/run/systemd` and `/proc` redirected to a
   directory of the test (`build-login-oracle.sh BUILD_DIR OUTPUT`);
+  `path-oracle.c` calls the two sd-path functions of either library
+  after setting the environment, the user and the working directory it
+  is told (`build-path-oracle.sh BUILD_DIR OUTPUT`);
   `libsystemd-example.c` is a small socket-activated service for
   `tools/libsystemd-programs.py`. `device-oracle.c` calls sd-device of
   the reference build on a directory that stands for `/sys`

@@ -119,7 +119,7 @@ when it no longer matches the tables.
 | [context](context.md) | 16 | 0 | 4 | 1 | 0 |
 | [cpu_set](cpu_set.md) | 6 | 0 | 2 | 0 | 0 |
 | [daemon](daemon.md) | 7 | 0 | 2 | 1 | 0 |
-| [device](device.md) | 15 | 0 | 2 | 0 | 0 |
+| [device](device.md) | 18 | 0 | 2 | 0 | 0 |
 | [dropin](dropin.md) | 5 | 0 | 2 | 0 | 0 |
 | [env](env.md) | 8 | 0 | 0 | 0 | 0 |
 | [env_file](env_file.md) | 0 | 0 | 2 | 0 | 0 |
@@ -138,8 +138,9 @@ when it no longer matches the tables.
 | [num](num.md) | 3 | 0 | 1 | 0 | 0 |
 | [parse](parse.md) | 13 | 0 | 7 | 3 | 1 |
 | [path](path.md) | 7 | 0 | 3 | 0 | 0 |
+| [paths](paths.md) | 7 | 0 | 2 | 0 | 0 |
 | [percent](percent.md) | 3 | 0 | 1 | 1 | 0 |
-| [resolve](resolve.md) | 4 | 0 | 3 | 0 | 0 |
+| [resolve](resolve.md) | 5 | 0 | 3 | 0 | 0 |
 | [sha256](sha256.md) | 0 | 0 | 2 | 0 | 0 |
 | [siphash](siphash.md) | 0 | 0 | 1 | 0 | 0 |
 | [specifier](specifier.md) | 2 | 0 | 3 | 0 | 0 |
@@ -150,5 +151,5 @@ when it no longer matches the tables.
 | [utf8](utf8.md) | 3 | 0 | 1 | 0 | 0 |
 | [vercmp](vercmp.md) | 1 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 4 | 0 | 5 | 1 | 0 |
-| all | 230 | 0 | 90 | 26 | 18 |
+| all | 241 | 0 | 92 | 26 | 18 |
 <!-- end of index -->

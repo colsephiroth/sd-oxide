@@ -64,6 +64,11 @@ set):
   the end of a test; here valgrind reports it as open. systemd's own
   programs log through `log_internal()`, which has a socket of its own and
   stays C;
+- `src/libsystemd/sd-path/sd-path.c`: both exported functions,
+  `sd_path_lookup()` and `sd_path_lookup_strv()`, and the static helpers.
+  So `systemd-path`, and `lookup_paths_init()` in PID 1 and everything
+  else, which asks them for the user's configuration, data and runtime
+  directories, call the Rust;
 - of sd-bus, the functions that look at a string or a type code and
   nothing else: all 10 of `src/libsystemd/sd-bus/bus-type.c`
   (`bus_type_is_valid()`, `_is_basic()`, `_is_trivial()`,
@@ -114,12 +119,18 @@ file of upstream's does (`.github/` has four new ones, and one more line in
 - `src/libsystemd/meson.build`: a second cargo step
   (`tools/build-ffi-object.sh ... libsystemd`), its object,
   `sd-oxide/crates/libsystemd/src/variadic.c` as a source and
-  `-DSD_OXIDE=1` for `libsystemd_static`, all under the option;
+  `-DSD_OXIDE=1` for `libsystemd_static`, all under the option. The step
+  gets the build's `libdir` and `split-bin`, which sd-path answers with.
+  `-Dextra-exec-search-path` and, but for `libdir`, a prefix other than
+  `/usr` do not reach it: such a build answers with `/usr` and without the
+  extra entries;
 - `src/libsystemd/sd-daemon/sd-daemon.c`: one pair around all of its
   functions;
 - `src/libsystemd/sd-id128/sd-id128.c`: three pairs around its public
   functions and the two static helpers of `sd_id128_get_invocation()`;
 - `src/libsystemd/sd-login/sd-login.c`: one pair, around every function
+  of the file;
+- `src/libsystemd/sd-path/sd-path.c`: one pair, around every function
   of the file;
 - `src/libsystemd/sd-bus/bus-type.c` and
   `src/libsystemd/sd-bus/bus-signature.c`: one pair each around all of

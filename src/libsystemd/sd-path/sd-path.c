@@ -17,6 +17,8 @@
 #include "strv.h"
 #include "user-util.h"
 
+#ifndef SD_OXIDE /* sd-oxide: with -Dsd-oxide=true these come from sd-oxide/crates/libsystemd */
+
 static int from_environment(const char *envname, const char *fallback, const char **ret) {
         assert(ret);
 
@@ -732,3 +734,5 @@ _public_ int sd_path_lookup_strv(uint64_t type, const char *suffix, char ***ret)
         *ret = TAKE_PTR(l);
         return 0;
 }
+
+#endif /* SD_OXIDE */

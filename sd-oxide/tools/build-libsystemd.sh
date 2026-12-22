@@ -13,8 +13,13 @@
 # libsystemd.so.0. The script fails unless the exported symbols are
 # exactly those of tools/libsystemd-symbols.sh --public.
 #
-# The library is PARTIAL: sd-daemon, sd-id128, sd-login, the sending
-# functions of sd-journal and four functions of sd-bus. A program that needs any other symbol of libsystemd does not
+# Two paths in it depend on the distribution's layout. They are Debian's
+# unless the environment names others: SD_OXIDE_LIBDIR (meson's libdir, with
+# the prefix) and SD_OXIDE_SPLIT_BIN (0 where /usr/sbin is a link to
+# /usr/bin). The tests pass those of the build they compare with.
+#
+# The library is PARTIAL: sd-daemon, sd-id128, sd-login, sd-path, the
+# sending functions of sd-journal and four functions of sd-bus. A program that needs any other symbol of libsystemd does not
 # start with it.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
