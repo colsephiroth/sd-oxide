@@ -153,7 +153,7 @@ src/basic/cgroup-util.c	cg_get_keyed_attribute	59	not-started
 src/basic/cgroup-util.c	cg_get_keyed_attribute_uint64	13	not-started
 src/basic/cgroup-util.c	cg_get_owner	16	not-started
 src/basic/cgroup-util.c	cg_get_path	11	tested	sd_unit_file::cgroup::get_path	cgroup_differential
-src/basic/cgroup-util.c	cg_get_root_path	13	not-started
+src/basic/cgroup-util.c	cg_get_root_path	13	partial	sd_unit_file::context::cgroup_root
 src/basic/cgroup-util.c	cg_get_xattr	10	not-started
 src/basic/cgroup-util.c	cg_get_xattr_bool	10	not-started
 src/basic/cgroup-util.c	cg_has_coredump_receive	8	not-started
@@ -167,8 +167,8 @@ src/basic/cgroup-util.c	cg_kill_kernel_sigkill	22	not-started
 src/basic/cgroup-util.c	cg_kill_recursive	44	not-started
 src/basic/cgroup-util.c	cg_kill_supported	12	not-started
 src/basic/cgroup-util.c	cg_mask_from_string	21	tested	sd_unit_file::cgroup::mask_from_string	cgroup_differential
-src/basic/cgroup-util.c	cg_mask_supported	8	not-started
-src/basic/cgroup-util.c	cg_mask_supported_subtree	18	not-started
+src/basic/cgroup-util.c	cg_mask_supported	8	partial	sd_unit_file::settings::memory_controller
+src/basic/cgroup-util.c	cg_mask_supported_subtree	18	partial	sd_unit_file::settings::memory_controller
 src/basic/cgroup-util.c	cg_mask_to_string	30	tested	sd_unit_file::cgroup::mask_to_string	cgroup_differential
 src/basic/cgroup-util.c	cg_needs_escape	19	tested	sd_unit_file::cgroup::needs_escape	cgroup_differential
 src/basic/cgroup-util.c	cg_path_decode_unit	14	tested	sd_unit_file::cgroup::path_decode_unit	cgroup_differential
@@ -186,7 +186,7 @@ src/basic/cgroup-util.c	cg_path_open	8	not-started
 src/basic/cgroup-util.c	cg_path_runtime_scope	3	tested	sd_unit_file::cgroup::path_is_user_scope	cgroup_differential
 src/basic/cgroup-util.c	cg_pid_get_machine_name	8	not-started
 src/basic/cgroup-util.c	cg_pid_get_owner_uid	8	not-started
-src/basic/cgroup-util.c	cg_pid_get_path	38	not-started
+src/basic/cgroup-util.c	cg_pid_get_path	38	partial	sd_unit_file::context::cgroup_root
 src/basic/cgroup-util.c	cg_pid_get_path_shifted	18	not-started
 src/basic/cgroup-util.c	cg_pid_get_session	8	not-started
 src/basic/cgroup-util.c	cg_pid_get_slice	8	not-started

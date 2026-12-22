@@ -39,7 +39,9 @@
 //!   itself prints the first 40). `SD_SETTINGS_KEEP=1` keeps the scratch
 //!   directories.
 //!
-//! The generated units assign a setting again now and then, often with
+//! The generated units are services for the most part, with targets,
+//! slices (some below another one) and devices among them. They assign a
+//! setting again now and then, often with
 //! nothing, and take lines from `COMBINATIONS`, settings that act on each
 //! other. A setting that the table marks as left out of the build
 //! (`SELinuxContext=`, `AppArmorProfile=`) is not generated when the
@@ -643,9 +645,10 @@ fn compare(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>], mutati
         }
         let state = state_of(&theirs);
         *tally.states.entry(state).or_default() += 1;
-        // The units the manager makes itself (-.slice, -.mount, init.scope)
-        // are not what their files say.
-        if theirs.iter().any(|(n, v)| n == "Perpetual" && v == b"yes") {
+        // -.mount and init.scope, which the manager makes itself, are not
+        // what their files say. The slices it makes are, but for what
+        // slice_load() gives them first.
+        if theirs.iter().any(|(n, v)| n == "Perpetual" && v == b"yes") && !name.ends_with(b".slice") {
             *tally.states.entry("perpetual, not compared".to_owned()).or_default() += 1;
             continue;
         }
@@ -656,7 +659,7 @@ fn compare(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>], mutati
             // Whether a unit of these types loads is decided by their own
             // sections, which are not covered. Nor is what they are
             // called without a Description=.
-            if !matches!(ty, b"service" | b"target" | b"scope")
+            if !matches!(ty, b"service" | b"target" | b"scope" | b"slice" | b"device")
                 && (prop == "LoadState" || (prop == "Description" && !ours.values.contains_key("Description")))
             {
                 continue;
@@ -669,8 +672,10 @@ fn compare(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>], mutati
             };
             let (t, o) = (pick(&theirs), pick(&our_lines));
             // Without a setting, these are what the manager itself runs with.
+            // That holds only as long as the unit's files did not set them.
             if o.is_empty()
-                && (matches!(prop.as_str(), "Nice" | "OOMScoreAdjust" | "IOSchedulingClass" | "IOSchedulingPriority" | "TasksMax" | "CoredumpFilter")
+                && ((matches!(prop.as_str(), "Nice" | "OOMScoreAdjust" | "TasksMax" | "CoredumpFilter") && !ours.values.contains_key(prop.as_str()))
+                    || matches!(prop.as_str(), "IOSchedulingClass" | "IOSchedulingPriority")
                     || prop.starts_with("Limit"))
             {
                 continue;
@@ -896,7 +901,8 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
         | "config_parse_service_timeout_abort"
         | "config_parse_job_timeout_sec"
         | "config_parse_job_running_timeout_sec" => pick(rng, SECS).to_owned(),
-        "config_parse_unsigned" | "config_parse_exit_status" | "config_parse_exec_io_priority" | "config_parse_tty_size" => {
+        "config_parse_concurrency_max" if rng.below(3) == 0 => pick(rng, &["infinity", "", "Infinity", " infinity", "-1", "4294967296"]).to_owned(),
+        "config_parse_unsigned" | "config_parse_exit_status" | "config_parse_exec_io_priority" | "config_parse_tty_size" | "config_parse_concurrency_max" => {
             pick(rng, NUMBERS).to_owned()
         }
         "config_parse_exec_nice" | "config_parse_exec_oom_score_adjust" => {
@@ -928,6 +934,14 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
             } else {
                 pick(rng, SECS).to_owned()
             }
+        }
+        // Units that ask for "kill" fail to load on some hosts: a few do.
+        "config_parse_managed_oom_mode" => pick(rng, &["auto", "auto", "auto", "kill", "Kill", "no", "none", "0", "kill x", "x"]).to_owned(),
+        "config_parse_managed_oom_rules" => {
+            if rng.below(2) == 0 {
+                return pick(rng, &["a/b", "*", ".", "\"open", "x\\y", "''"]).to_owned();
+            }
+            several(rng, &["a", "b.c", "a/b", "\"q q\"", "x\\y", "*", "caf\u{e9}", "..", "a", "'b.c'", "d\\", "%n", "\"open"])
         }
         "config_parse_managed_oom_mem_pressure_limit" => pick(
             rng,
@@ -1283,6 +1297,17 @@ const COMBINATIONS: &[(&str, &str)] = &[
     ("Service", "CacheDirectory=x\nCacheDirectoryMode=0700\nCacheDirectory=\n"),
     ("Service", "SyslogFacility=local3\nSyslogLevel=err\nSyslogFacility=mail\n"),
     ("Service", "LogLevelMax=debug\nLogLevelMax=emerg\n"),
+    ("Service", "ManagedOOMMemoryPressure=kill\nManagedOOMMemoryPressure=bogus\nManagedOOMSwap=auto\n"),
+    ("Service", "ManagedOOMMemoryPressure=kill\nManagedOOMMemoryPressure=\nOOMRules=a\nOOMRules=\n"),
+    ("Service", "OOMRules=a b\nOOMRules=b c a/b c\nOOMRules=d \"open\n"),
+    ("Slice", "ManagedOOMSwap=kill\nManagedOOMSwap=auto\nManagedOOMMemoryPressure=Kill\n"),
+    ("Slice", "ManagedOOMSwap=kill\nMemoryMax=1G\n"),
+    ("Slice", "ConcurrencySoftMax=3\nConcurrencySoftMax=infinity\nConcurrencyHardMax=4294967295\nActivatingConcurrencyMax=0\n"),
+    ("Slice", "ConcurrencySoftMax=3\nConcurrencySoftMax=x\nConcurrencyHardMax=7\nConcurrencyHardMax=\n"),
+    ("Slice", "Delegate=yes\nDelegateSubgroup=x\nDelegate=cpu bogus\n"),
+    ("Slice", "MemoryMax=1G\nMemoryMax=\nTasksMax=10\nCPUWeight=50\nAllowedCPUs=0-1\nStartupAllowedCPUs=2\n"),
+    ("Slice", "TasksMax=infinity\nMemoryHigh=50%\nIOWeight=10\nCPUQuota=20%\nManagedOOMPreference=avoid\n"),
+    ("Slice", "TasksMax=5\nTasksMax=\nDevicePolicy=closed\nMemoryAccounting=no\nIPAccounting=yes\n"),
     ("Unit", "OnSuccess=a.service b.service\nOnSuccessJobMode=isolate\n"),
     ("Unit", "OnSuccess=a.service a.service\nOnSuccessJobMode=isolate\n"),
     ("Unit", "OnFailure=a.service\nOnFailure=b.service\nOnFailureJobMode=isolate\n"),
@@ -1326,13 +1351,19 @@ fn gen_section(rng: &mut Rng, section: &str, n: usize, out: &mut String) {
     }
 }
 
-fn gen_file(rng: &mut Rng, service: bool, dropin: bool) -> String {
+fn gen_file(rng: &mut Rng, name: &str, dropin: bool) -> String {
     let mut out = String::new();
-    let sections: &[&str] = if service { &["Unit", "Service", "Install"] } else { &["Unit", "Install"] };
+    let sections: &[&str] = if name.ends_with(".service") {
+        &["Unit", "Service", "Install"]
+    } else if name.ends_with(".slice") {
+        &["Unit", "Slice", "Install"]
+    } else {
+        &["Unit", "Install"]
+    };
     for section in sections {
         let n = match *section {
             "Unit" => rng.below(6),
-            "Service" => rng.below(if dropin { 5 } else { 10 }),
+            "Service" | "Slice" => rng.below(if dropin { 5 } else { 10 }),
             _ => rng.below(3),
         };
         if n == 0 && rng.below(2) == 0 {
@@ -1350,6 +1381,18 @@ fn gen_file(rng: &mut Rng, service: bool, dropin: bool) -> String {
     }
     out
 }
+
+/// What a file may say about a slice that is always there: enough to undo
+/// or to add to what the manager starts it with.
+const SPECIAL_SLICES: &[&str] = &[
+    "[Unit]\nDescription=Mine\nDocumentation=man:mine(1)\n",
+    "[Unit]\nDescription=\n",
+    "[Unit]\nDocumentation=\n",
+    "[Unit]\nDescription=\nDocumentation=\nDocumentation=man:mine(1)\nDefaultDependencies=yes\n",
+    "[Unit]\nDefaultDependencies=yes\n[Slice]\nManagedOOMSwap=kill\n",
+    "[Slice]\nManagedOOMMemoryPressure=kill\nMemoryAccounting=no\n",
+    "[Slice]\nMemoryMax=1G\nbogus\n",
+];
 
 /// Fills `world` with unit files and returns the units to load.
 /// One entry of a `.wants`, `.requires` or `.upholds` directory of the unit
@@ -1400,21 +1443,32 @@ fn gen_dependency_entry(rng: &mut Rng, world: &World, file: &str, name: &str) {
 fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
     let mut names = Vec::new();
     for n in 0..units {
-        let (file, name) = match rng.below(10) {
+        let (file, name) = match rng.below(13) {
+            12 => (format!("d{n}.device"), format!("d{n}.device")),
             0 => (format!("g{n}.target"), format!("g{n}.target")),
+            10 => (format!("s{n}.slice"), format!("s{n}.slice")),
+            // Below a slice that is there, and below one that is not.
+            11 if rng.below(6) == 0 => {
+                // Not the names of slices.
+                let name = pick(rng, &["N-.slice", "-N.slice", "N--c.slice", "N-c-.slice"]).replace('N', &format!("s{n}"));
+                (name.clone(), name)
+            }
+            11 => {
+                let parent = if n > 0 && rng.below(2) == 0 { format!("s{}", rng.below(n)) } else { "sys".to_owned() };
+                (format!("{parent}-c{n}.slice"), format!("{parent}-c{n}.slice"))
+            }
             1 | 2 => (format!("t{n}@.service"), format!("t{n}@in-st\\x2dance.service")),
             3 => (format!("p{n}-q.service"), format!("p{n}-q.service")),
             _ => (format!("g{n}.service"), format!("g{n}.service")),
         };
-        let service = file.ends_with(".service");
         match rng.below(30) {
             0 => world.write(&file, b""),
             1 => {} // No unit file.
-            _ => world.write(&file, gen_file(rng, service, false).as_bytes()),
+            _ => world.write(&file, gen_file(rng, &file, false).as_bytes()),
         }
         for d in 0..rng.below(3).saturating_sub(rng.below(2)) {
             let dir = if rng.below(4) == 0 { format!("{file}.d") } else { format!("{name}.d") };
-            world.write(&format!("{dir}/{}0-x.conf", 5 - d), gen_file(rng, service, true).as_bytes());
+            world.write(&format!("{dir}/{}0-x.conf", 5 - d), gen_file(rng, &file, true).as_bytes());
         }
         for _ in 0..rng.below(4).saturating_sub(1) {
             gen_dependency_entry(rng, world, &file, &name);
@@ -1439,10 +1493,10 @@ fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
     // Units the system manager carries a copy of (builtin_units): as they
     // are, with a drop-in and a dependency directory, and with a file or a
     // mask on disk, which comes first.
-    world.write("sysinit.target.d/50-x.conf", gen_file(rng, false, true).as_bytes());
+    world.write("sysinit.target.d/50-x.conf", gen_file(rng, "sysinit.target", true).as_bytes());
     world.symlink("sysinit.target.wants/a.service", "../a.service");
     match rng.below(4) {
-        0 => world.write("halt.target", gen_file(rng, false, false).as_bytes()),
+        0 => world.write("halt.target", gen_file(rng, "halt.target", false).as_bytes()),
         1 => world.symlink("halt.target", "/dev/null"),
         _ => {}
     }
@@ -1450,6 +1504,36 @@ fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
         names.push(n.as_bytes().to_vec());
     }
     names.push(b"nf.slice".to_vec());
+    // The two slices the manager has whether or not there is a file, and
+    // which a mask does nothing to: with nothing, a mask, a file of their
+    // own, and drop-ins. To a user manager only the first one is special.
+    for file in ["-.slice", "system.slice"] {
+        match rng.below(4) {
+            0 => {}
+            1 => world.write(file, b""),
+            2 => world.write(file, pick(rng, SPECIAL_SLICES).as_bytes()),
+            _ => world.write(file, gen_file(rng, file, false).as_bytes()),
+        }
+        if rng.below(3) == 0 {
+            world.write(&format!("{file}.d/50-x.conf"), pick(rng, SPECIAL_SLICES).as_bytes());
+        }
+        // Their dependency directories count under a mask too.
+        for suffix in ["wants", "requires", "upholds"] {
+            if rng.below(2) == 0 {
+                world.symlink(&format!("{file}.{suffix}/{suffix}.service"), "../a.service");
+            }
+        }
+        names.push(file.as_bytes().to_vec());
+    }
+    // Units that systemd-oomd may kill. Where the host's control group
+    // controllers cannot be read, those with default dependencies fail to
+    // load.
+    world.write("kill.service", b"[Service]\nExecStart=/bin/true\nManagedOOMSwap=kill\n");
+    world.write("kill-nodeps.service", b"[Unit]\nDefaultDependencies=no\n[Service]\nExecStart=/bin/true\nManagedOOMSwap=kill\n");
+    world.write("kill-rules.slice", b"[Slice]\nOOMRules=a\n");
+    names.push(b"kill.service".to_vec());
+    names.push(b"kill-nodeps.service".to_vec());
+    names.push(b"kill-rules.slice".to_vec());
     names.push(b"a.service".to_vec());
     names.push(b"foo@bar.service".to_vec());
     names.push(b"not-there.service".to_vec());
@@ -1517,6 +1601,19 @@ fn matches_upstream_on_generated_units() {
     });
     let total = total.into_inner().unwrap();
     summary("generated", &total);
+    // What is compared for a slice is what the port says it shows: the
+    // list must not shrink unseen. 263 shows these of a slice.
+    let of_slice = Unit::shown_properties(b"x.slice");
+    for name in [
+        "CPUWeight", "StartupCPUWeight", "IOWeight", "StartupIOWeight", "CPUQuotaPerSecUSec", "CPUQuotaPeriodUSec",
+        "ManagedOOMMemoryPressureLimit", "ManagedOOMMemoryPressureDurationUSec", "ManagedOOMPreference", "MemoryPressureWatch",
+        "ManagedOOMSwap", "ManagedOOMMemoryPressure", "OOMRules", "CPUPressureWatch", "IOPressureWatch", "AllowedCPUs", "DevicePolicy", "CoredumpReceive", "IOAccounting", "IPAccounting",
+        "MemoryAccounting", "MemoryZSwapWriteback", "TasksAccounting", "Delegate", "MemoryMin", "MemoryLow", "StartupMemoryLow",
+        "MemoryHigh", "StartupMemoryHigh", "MemoryMax", "StartupMemoryMax", "MemorySwapMax", "StartupMemorySwapMax",
+        "MemoryZSwapMax", "StartupMemoryZSwapMax", "TasksMax", "ConcurrencySoftMax", "ConcurrencyHardMax", "ActivatingConcurrencyMax",
+    ] {
+        assert!(of_slice.iter().any(|n| n == name), "{name} of a slice is not compared");
+    }
     assert!(total.states.get("loaded").copied().unwrap_or(0) > total.units / 4, "too few units that upstream loads");
     assert!(total.states.get("bad-setting").copied().unwrap_or(0) > 0, "no unit that upstream refuses");
     report("cases", total.units, &total.failures, "systemd 263");

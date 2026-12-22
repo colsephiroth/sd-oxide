@@ -27,7 +27,11 @@
 //!   `src/shared/vpick.c`, [`path_uses_vpick`]), whether a name is good for
 //!   a log namespace (`log_namespace_name_valid()` in
 //!   `src/basic/syslog-util.c`, [`log_namespace_name_valid`]), and whether
-//!   the kernel has a personality ([`personality_is_known`]).
+//!   the kernel has a personality ([`personality_is_known`]);
+//! - the limits of a slice ([`concurrency_max_parse`]), the rules of
+//!   `OOMRules=` ([`oom_rules_parse`]), and what `cg_mask_supported()` in
+//!   `src/basic/cgroup-util.c` reads out of `/proc/1/cgroup` and
+//!   `cgroup.controllers` ([`cgroup_root`], [`has_memory_controller`]).
 //!
 //! The code sits in `verus!` and is checked by [Verus]. A plain build erases
 //! the specifications and proofs. Verus proves, for all inputs:
@@ -62,6 +66,9 @@
     clippy::manual_unwrap_or_default
 )]
 
+use crate::cgroup::{mask_from_string, MASK_MEMORY};
+#[cfg(verus_keep_ghost)]
+use crate::cgroup::memory_name;
 use crate::command::{filename_is_valid, NAME_MAX};
 #[cfg(verus_keep_ghost)]
 use crate::command::filename_is_valid_spec;
@@ -73,13 +80,16 @@ use crate::parse::{self, AtoFlags, EINVAL, ERANGE, USEC_INFINITY, USEC_PER_SEC};
 use crate::percent::{parse_permyriad, parse_permyriad_unbounded, scale_from_permyriad};
 #[cfg(verus_keep_ghost)]
 use crate::percent::{percent_text, spelled, INT_MAX};
-use crate::words::{extract_at, NextWord, Opts};
+use crate::words::{extract_at, ExtractError, NextWord, Opts};
 #[cfg(verus_keep_ghost)]
-use crate::words::{cursor, lemma_prepend, prepend, rest_spec, split_spec, ExtractError};
-use sd_verified::bytes::{bytes_eq, find_word, to_vec};
+use crate::words::{cursor, lemma_prepend, prepend, rest_spec, split_spec};
+use sd_verified::ascii::starts_with;
+use sd_verified::bytes::{bytes_eq, ends_with, find_first, find_word, to_vec};
+#[cfg(verus_keep_ghost)]
+use sd_verified::bytes::index;
 use sd_verified::num::{number, push_number};
 #[cfg(verus_keep_ghost)]
-use sd_verified::num::digits_spec;
+use sd_verified::num::{digits_spec, lemma_digits_value_nonneg};
 use sd_verified::utf8::utf8_valid;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
@@ -1345,8 +1355,7 @@ pub fn log_namespace_name_valid(s: &[u8]) -> (r: bool)
             &&& name::instance_valid_spec(s@)
         },
 {
-    utf8_valid(s) && lexer::string_is_safe(s) && filename_is_valid(s) && s.len() <= LOG_NAMESPACE_MAX
-        && name::instance_is_valid_bytes(s)
+    filename_is_safe(s) && s.len() <= LOG_NAMESPACE_MAX && name::instance_is_valid_bytes(s)
 }
 
 /// The names `personality_from_string()` knows: that of the architecture
@@ -1408,6 +1417,202 @@ pub fn personality_is_known(name: &[u8]) -> (r: bool)
 {
     let (native, secondary) = personalities();
     name.len() > 0 && (bytes_eq(name, native) || bytes_eq(name, secondary))
+}
+
+// ---------------------------------------------------------------------------
+// Slices, and the managed OOM settings.
+// ---------------------------------------------------------------------------
+/// What `config_parse_concurrency_max()` takes: a number, or nothing or
+/// `infinity` for no limit, which is kept as the largest number.
+pub fn concurrency_max_parse(s: &[u8]) -> (r: Result<u32, i32>)
+    ensures
+        s.len() == 0 || s@ == seq![b'i', b'n', b'f', b'i', b'n', b'i', b't', b'y'] ==> r == Ok::<u32, i32>(u32::MAX),
+        plain_decimal(s@) ==> r == if spelled(s@) <= u32::MAX {
+            Ok(spelled(s@) as u32)
+        } else {
+            Err(ERANGE)
+        },
+{
+    let infinity = [b'i', b'n', b'f', b'i', b'n', b'i', b't', b'y'];
+    proof {
+        assert(infinity@ =~= seq![b'i', b'n', b'f', b'i', b'n', b'i', b't', b'y']);
+        if plain_decimal(s@) {
+            assert(b'0' <= s@[0] && s@[0] <= b'9');
+            lemma_digits_value_nonneg(s@, 0, s.len() as int, 10);
+        }
+    }
+    if s.len() == 0 || bytes_eq(s, &infinity) {
+        return Ok(u32::MAX);
+    }
+    match parse::safe_atou(s, 0, &NO_FLAGS, u32::MAX as u64) {
+        Ok(u) => Ok(u as u32),
+        Err(e) => Err(e),
+    }
+}
+
+/// `string_is_safe()` with `STRING_FILENAME`: a file name in UTF-8 without
+/// control characters, backslashes, quotes and glob characters.
+fn filename_is_safe(s: &[u8]) -> (r: bool)
+    ensures
+        r ==> filename_is_valid_spec(s@) && lexer::safe_spec(s@),
+{
+    utf8_valid(s) && lexer::string_is_safe(s) && filename_is_valid(s)
+}
+
+/// The names in one `OOMRules=`, and the words that are no such names.
+pub struct OomRules {
+    pub rules: Vec<Vec<u8>>,
+    pub refused: Vec<Vec<u8>>,
+}
+
+/// The words of `config_parse_managed_oom_rules()`. An error means that
+/// nothing of the text is taken.
+pub fn oom_rules_parse(s: &[u8]) -> (r: Result<OomRules, ExtractError>)
+    ensures
+        r matches Ok(o) ==> forall|i: int|
+            0 <= i < o.rules.len() ==> filename_is_valid_spec((#[trigger] o.rules[i])@) && lexer::safe_spec(o.rules[i]@),
+{
+    let seps = [b' ', b'\t', b'\n', b'\r'];
+    let mut o = list_opts(true);
+    o.retain_escape = true;
+    let mut rules: Vec<Vec<u8>> = Vec::new();
+    let mut refused: Vec<Vec<u8>> = Vec::new();
+    let mut p: Option<usize> = Some(0);
+    loop
+        invariant
+            p matches Some(i) ==> i <= s.len(),
+            !o.retain_separators,
+            forall|i: int|
+                0 <= i < rules.len() ==> filename_is_valid_spec((#[trigger] rules[i])@) && lexer::safe_spec(rules[i]@),
+        decreases
+            match p {
+                Some(i) => s.len() - i + 1,
+                None => 0,
+            },
+    {
+        let at = match p {
+            Some(i) => i,
+            None => return Ok(OomRules { rules, refused }),
+        };
+        let found = match extract_at(s, at, &seps, &o) {
+            Err(e) => return Err(e),
+            Ok(None) => return Ok(OomRules { rules, refused }),
+            Ok(Some(w)) => w,
+        };
+        p = found.next;
+        if filename_is_safe(found.word.as_slice()) {
+            rules.push(found.word);
+        } else {
+            refused.push(found.word);
+        }
+    }
+}
+
+/// `ENODATA`
+pub const ENODATA: i32 = 61;
+
+/// `EUNATCH`
+pub const EUNATCH: i32 = 49;
+
+/// What `cg_pid_get_path()` and, on top of it, `cg_get_root_path()` make of
+/// the contents of `/proc/1/cgroup`: where in it the path of the root
+/// control group starts and ends. It is that of the first line for
+/// hierarchy 0, without the scope of the manager itself.
+// port: src/basic/cgroup-util.c cg_pid_get_path partial
+// port: src/basic/cgroup-util.c cg_get_root_path partial
+pub fn cgroup_root(contents: &[u8]) -> (r: Result<(usize, usize), i32>)
+    ensures
+        r matches Ok((from, end)) ==> {
+            &&& 2 < from <= end <= contents.len()
+            &&& contents[from - 1] == b':'
+            &&& forall|i: int| from <= i < end ==> contents[i] != b'\n'
+        },
+{
+    let n = contents.len();
+    let mut line: usize = 0;
+    while line < n
+        invariant
+            line <= n,
+            n == contents.len(),
+        decreases n - line,
+    {
+        let mut end = line;
+        while end < n && contents[end] != b'\n'
+            invariant
+                line <= end <= n,
+                n == contents.len(),
+                forall|i: int| line <= i < end ==> contents[i] != b'\n',
+            decreases n - end,
+        {
+            end += 1;
+        }
+        if end - line >= 2 && contents[line] == b'0' && contents[line + 1] == b':' {
+            let mut colon = line + 2;
+            while colon < end && contents[colon] != b':'
+                invariant
+                    line + 2 <= colon <= end <= n,
+                    n == contents.len(),
+                decreases end - colon,
+            {
+                colon += 1;
+            }
+            if colon < end {
+                let path = slice_subrange(contents, colon + 1, end);
+                assert forall|i: int| colon < i < end implies contents[i] != b'\n' by {}
+                // Outside of our control group namespace.
+                if starts_with(path, 0, &[b'/', b'.', b'.', b'/']) {
+                    return Err(EUNATCH);
+                }
+                let mut len = path.len();
+                // " (deleted)", after a zombie
+                if ends_with(path, &[b' ', b'(', b'd', b'e', b'l', b'e', b't', b'e', b'd', b')']) {
+                    len -= 10;
+                }
+                if ends_with(
+                    slice_subrange(path, 0, len),
+                    &[b'/', b'i', b'n', b'i', b't', b'.', b's', b'c', b'o', b'p', b'e'],
+                ) {
+                    len -= 11;
+                }
+                return Ok((colon + 1, colon + 1 + len));
+            }
+        }
+        if end >= n {
+            break ;
+        }
+        line = end + 1;
+    }
+    Err(ENODATA)
+}
+
+/// `s` up to its first newline: `read_one_line_file()`.
+pub open spec fn first_line(s: Seq<u8>) -> Seq<u8> {
+    let end = index(s, b'\n');
+    if end < 0 {
+        s
+    } else {
+        s.subrange(0, end)
+    }
+}
+
+/// Whether the memory controller is in the list that `file`, the contents
+/// of `cgroup.controllers`, has on its first line.
+pub fn has_memory_controller(file: &[u8]) -> (r: Result<bool, i32>)
+    ensures
+        list_words(first_line(file@), false) matches Ok(words) ==> r == Ok::<bool, i32>(
+            words.contains(memory_name()),
+        ),
+{
+    let end = find_first(file, file.len(), b'\n');
+    assert(file@.subrange(0, file.len() as int) =~= file@);
+    let line = match end {
+        Some(i) => slice_subrange(file, 0, i),
+        None => file,
+    };
+    match mask_from_string(line) {
+        Err(e) => Err(e),
+        Ok(m) => Ok(m & MASK_MEMORY != 0),
+    }
 }
 
 } // verus!

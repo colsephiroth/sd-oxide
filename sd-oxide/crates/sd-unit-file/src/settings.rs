@@ -15,13 +15,14 @@
 //! `settings_table.rs`. [`covers`] says which of those functions are
 //! ported; an assignment of any other key is kept out of the result and
 //! out of the diagnostics. Ported are all of `[Unit]` but `Tags=`, all of
-//! `[Install]`, and 250 of the 304 keys of `[Service]`. Not ported, in the
+//! `[Install]`, 253 of the 304 keys of `[Service]` and 61 of the 80 of
+//! `[Slice]`. Not ported, in the
 //! order of how often distributions use them: `SystemCallFilter=`,
 //! `RestrictAddressFamilies=`, `SystemCallArchitectures=`, `Slice=`,
 //! `DeviceAllow=`, `SystemCallErrorNumber=`, `IPAddressAllow=` and
 //! `IPAddressDeny=`, `BindPaths=` and `BindReadOnlyPaths=`, `SocketBind*=`,
 //! `TimerSlackNSec=`, `SetCredential=`, the images
-//! and their policies, the two managed OOM modes, and the rest of the
+//! and their policies, and the rest of the
 //! cgroup device, I/O and BPF
 //! settings. The sections of the other unit types are not read at all.
 //!
@@ -51,13 +52,16 @@
 //!   process reads it, and with `CPUAffinity=numa` every node of the mask
 //!   that has a `cpulist` there is read. Where one has none, `systemctl
 //!   show` fails for the whole unit upstream; [`Unit::show_error`] says
-//!   so, and [`Unit::show`] leaves `CPUAffinity` out.
+//!   so, and [`Unit::show`] leaves `CPUAffinity` out;
+//! - a unit that systemd-oomd may kill does not load where the control group
+//!   controllers cannot be read, as this process finds them
+//!   (`unit_add_oomd_dependencies()`).
 //!
 //! `WatchdogSec=` is parsed but not shown, since `WatchdogUSec` reads as
 //! infinity before a service has started (docs/upstream-issues.md, 20).
 
 use crate::command::{self, ExecEnd};
-use crate::context::{self, ExecQuota, Refused};
+use crate::context::{self, ExecQuota, OomRules, Refused};
 use crate::cpu_set::{self, CpuSet, ParsedCpuSet, Problem};
 use crate::env::{self, ARG_MAX};
 use crate::facts::{self, FactsError, Getenv, UnitInput};
@@ -295,6 +299,7 @@ const PORTED: &[&str] = &[
     "config_parse_unit_cpu_set",
     "config_parse_exec_cpu_affinity",
     "config_parse_numa_mask",
+    "config_parse_concurrency_max",
     "NULL",
     "config_parse_bool",
     "config_parse_bus_name",
@@ -342,7 +347,9 @@ const PORTED: &[&str] = &[
     "config_parse_log_namespace",
     "config_parse_managed_oom_mem_pressure_duration_sec",
     "config_parse_managed_oom_mem_pressure_limit",
+    "config_parse_managed_oom_mode",
     "config_parse_managed_oom_preference",
+    "config_parse_managed_oom_rules",
     "config_parse_memory_limit",
     "config_parse_mode",
     "config_parse_namespace_flags",
@@ -405,7 +412,7 @@ const PORTED: &[&str] = &[
 /// key upstream does not have.
 pub fn covers(section: &str, key: &str) -> Option<bool> {
     let item = find_item(section, key)?;
-    Some(matches!(section, "Unit" | "Install" | "Service") && PORTED.contains(&item.parser))
+    Some(matches!(section, "Unit" | "Install" | "Service" | "Slice") && PORTED.contains(&item.parser))
 }
 
 // ---------------------------------------------------------------------------
@@ -917,6 +924,26 @@ fn format_value(name: &str, v: &Value) -> Option<Vec<u8>> {
     }
 }
 
+/// `cg_mask_supported()`, as far as the memory controller goes: whether the
+/// root control group has it, or the `errno` for a host where that cannot
+/// be read.
+// port: src/basic/cgroup-util.c cg_mask_supported partial
+// port: src/basic/cgroup-util.c cg_mask_supported_subtree partial
+fn memory_controller() -> Result<bool, i32> {
+    const ENOENT: i32 = 2;
+    const ESRCH: i32 = 3;
+    let errno = |e: std::io::Error| e.raw_os_error().unwrap_or(EINVAL);
+    let groups = std::fs::read("/proc/1/cgroup").map_err(|e| match errno(e) {
+        ENOENT => ESRCH,
+        e => e,
+    })?;
+    let (from, end) = context::cgroup_root(&groups)?;
+    let root = groups.get(from..end).unwrap_or_default();
+    let file = [b"/sys/fs/cgroup/", root, b"/cgroup.controllers"].concat();
+    let controllers = std::fs::read(Path::new(std::ffi::OsStr::from_bytes(&file))).map_err(errno)?;
+    context::has_memory_controller(&controllers)
+}
+
 /// `numa_max_node()`: the highest `nodeN` directory, or 1023 when the
 /// directory cannot be read.
 // port: src/shared/numa-util.c numa_max_node partial
@@ -1273,6 +1300,11 @@ impl Loader<'_> {
             if *kind == "Before" && name.ends_with(b".device") {
                 continue;
             }
+            // "Requested dependency OnFailure=… ignored (… units cannot
+            // fail)", logged without a line: the types without can_fail.
+            if *kind == "OnFailure" && [&b".slice"[..], b".device"].iter().any(|t| self.unit.name.ends_with(t)) {
+                continue;
+            }
             for k in [kind, "References"] {
                 if !self.unit.dependencies.iter().any(|(a, b)| *a == k && *b == name) {
                     self.unit.dependencies.push((k, name.clone()));
@@ -1588,6 +1620,88 @@ impl Loader<'_> {
             };
         }
         self.set(key, Value::Strv(names.list))
+    }
+
+    /// `slice_load()` and `device_load()`: a slice or a device without a
+    /// description is called by its path. A name that has none keeps its
+    /// own. A device gets it masked as well, a slice only when loaded.
+    // port: src/core/slice.c slice_load partial
+    // port: src/core/device.c device_load partial
+    fn describe_by_path(&mut self, suffix: &str) {
+        let prefix: &[u8] = match suffix {
+            "slice" if self.unit.load_state == LoadState::Loaded => b"Slice ",
+            "device" => b"",
+            _ => return,
+        };
+        if !self.get_str("Description").is_empty() {
+            return;
+        }
+        if let Ok(path) = name::to_path_bytes(&self.unit.name) {
+            self.unit.values.insert("Description", Value::Str([prefix, &path].concat()));
+        }
+    }
+
+    /// What `slice_load_root_slice()` and `slice_load_system_slice()` give
+    /// the two slices that are always there before their files are read.
+    /// The files can change it; only a mask has no effect. Whether the
+    /// unit is one of the two.
+    // port: src/core/slice.c slice_load_root_slice tested=settings_differential
+    // port: src/core/slice.c slice_load_system_slice tested=settings_differential
+    fn perpetual_slice(&mut self) -> bool {
+        let description = match self.unit.name.as_slice() {
+            b"-.slice" => "Root Slice",
+            b"system.slice" if self.scope == Scope::System => "System Slice",
+            _ => return false,
+        };
+        self.unit.values.insert("DefaultDependencies", Value::Bool(false));
+        self.unit.values.insert("Description", str_value(description));
+        self.unit.values.insert("Documentation", Value::Strv(vec![b"man:systemd.special(7)".to_vec()]));
+        true
+    }
+
+    /// The error of `unit_add_oomd_dependencies()`: a unit that systemd-oomd
+    /// may kill fails to load on a host whose control group controllers
+    /// cannot be read. The dependency on systemd-oomd.service that it adds
+    /// elsewhere is left out, as all are that no file asks for.
+    // port: src/core/unit.c unit_add_oomd_dependencies partial
+    fn oomd_error(&self) -> Option<i32> {
+        let kill = |p: &str| self.get_str(p) == b"kill";
+        let rules = matches!(self.unit.values.get("OOMRules"), Some(Value::Strv(l)) if !l.is_empty());
+        let default_dependencies = !matches!(self.unit.values.get("DefaultDependencies"), Some(Value::Bool(false)));
+        if !default_dependencies || !(kill("ManagedOOMSwap") || kill("ManagedOOMMemoryPressure") || rules) {
+            return None;
+        }
+        memory_controller().err()
+    }
+
+    /// `config_parse_managed_oom_rules()`: `OOMRules=`, added to what is
+    /// there without duplicates.
+    // port: src/core/load-fragment.c config_parse_managed_oom_rules tested=settings_differential
+    fn oom_rules(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            return self.set(key, Value::Strv(Vec::new()));
+        }
+        let Ok(OomRules { rules, refused }) = context::oom_rules_parse(value) else {
+            return self.parse_error(key, value);
+        };
+        for word in refused {
+            self.warn(format!("Invalid rule name in {key}=, ignoring: {}", String::from_utf8_lossy(&word)));
+        }
+        let mut list = match self.unit.values.remove(key) {
+            Some(Value::Strv(l)) => l,
+            _ => Vec::new(),
+        };
+        for rule in rules {
+            if !list.contains(&rule) {
+                list.push(rule);
+            }
+        }
+        self.set(key, Value::Strv(list))
+    }
+
+    /// `can_delegate` of the unit's type: services and scopes.
+    fn can_delegate(&self) -> bool {
+        self.unit.name.ends_with(b".service") || self.unit.name.ends_with(b".scope")
     }
 
     /// `config_parse_unit_cpu_set()` and, under it, the unit file half of
@@ -1976,6 +2090,8 @@ impl Loader<'_> {
     // port: src/core/load-fragment.c config_parse_exec_coredump_filter tested=settings_differential
     // port: src/core/load-fragment.c config_parse_exec_quota tested=settings_differential
     // port: src/core/load-fragment.c config_parse_delegate_subgroup tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_concurrency_max tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_managed_oom_mode tested=settings_differential
     fn apply(&mut self, item: &'static Item, value: &[u8]) -> Flow {
         let key = item.key;
         match item.parser {
@@ -2087,6 +2203,10 @@ impl Loader<'_> {
                     Err(_) => self.parse_error(key, value),
                 }
             }
+            "config_parse_concurrency_max" => match context::concurrency_max_parse(value) {
+                Ok(u) => self.set(key, Value::U32(u)),
+                Err(_) => self.parse_error(key, value),
+            },
             "config_parse_unsigned" => match atou(value, u64::from(u32::MAX)) {
                 Ok(u) => self.set(
                     key,
@@ -2214,6 +2334,9 @@ impl Loader<'_> {
                 self.unit.values.insert("IOSchedulingClass", Value::I32(self.ioprio.0));
                 self.set("IOSchedulingPriority", Value::I32(self.ioprio.1))
             }
+            "config_parse_delegate" | "config_parse_delegate_subgroup" if !self.can_delegate() => {
+                self.warn(format!("{key}= setting not supported for this unit type, ignoring."))
+            }
             "config_parse_delegate" => self.delegate(value),
             "config_parse_capability_set" => self.capability_set(key, value),
             "config_parse_namespace_flags" => self.namespace_flags(key, value),
@@ -2268,6 +2391,13 @@ impl Loader<'_> {
                     Err(Refused::Syntax) => self.parse_error(key, value),
                 }
             }
+            "config_parse_managed_oom_mode" => {
+                if value.is_empty() {
+                    return self.set(key, str_value("auto"));
+                }
+                self.enumeration(key, key, &["auto", "kill"], None, value)
+            }
+            "config_parse_managed_oom_rules" => self.oom_rules(key, value),
             "config_parse_cpuset_partition" | "config_parse_numa_policy" => {
                 // DEFINE_CONFIG_PARSE_ENUM_WITH_DEFAULT(): nothing is the default.
                 if value.is_empty() {
@@ -3544,7 +3674,7 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
     let suffix = name::to_type(name_str).ok_or(LoadError::InvalidName)?.as_str();
     let sections = sections_for_unit_type(suffix).ok_or(LoadError::InvalidName)?;
 
-    let found = files.find(name).unwrap_or(ResolvedUnit {
+    let mut found = files.find(name).unwrap_or(ResolvedUnit {
         fragment: None,
         masked: false,
         names: Vec::new(),
@@ -3570,9 +3700,13 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
         // exec_context_init()
         l.unit.values.insert("KeyringMode", str_value("inherit"));
     }
+    let perpetual = suffix == "slice" && l.perpetual_slice();
     match &found.fragment {
+        // "don't allow perpetual units to ever be masked"
+        Some(_) if found.masked && perpetual => files.find_dropins(&mut found),
         Some(_) if found.masked => {
             l.unit.load_state = LoadState::Masked;
+            l.describe_by_path(suffix);
             return Ok(l.unit);
         }
         Some(fragment) => {
@@ -3614,6 +3748,23 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
     l.unit.dropins = found.dropins;
     if suffix == "service" {
         l.service_loaded();
+    }
+    if suffix == "slice" && l.unit.load_state == LoadState::Loaded && !name::slice_name_is_valid_bytes(&l.unit.name) {
+        // slice_load(): slice_add_parent_slice() cannot name the parent
+        // of such a slice (slice_build_parent_slice(), -EINVAL), and
+        // that ends the loading before slice_verify() gets to say so.
+        l.unit.load_state = LoadState::Error;
+        l.unit.load_error = EINVAL;
+        return Ok(l.unit);
+    }
+    l.describe_by_path(suffix);
+    if l.unit.load_state == LoadState::Loaded {
+        // unit_load() fails with what unit_add_oomd_dependencies() returns.
+        if let Some(errno) = l.oomd_error() {
+            l.unit.load_state = LoadState::Error;
+            l.unit.load_error = errno;
+            return Ok(l.unit);
+        }
     }
     if l.unit.load_state == LoadState::Loaded && !validate_on_termination_job_modes(&l.unit) {
         // unit_load() fails with what unit_validate() returns.
@@ -3671,6 +3822,31 @@ fn unit_defaults() -> Vec<(&'static str, Value)> {
     ]
 }
 
+/// The properties of the control group context (`bus_cgroup_vtable` in
+/// `dbus-cgroup.c`) among those of [`service_defaults`]: what a slice has
+/// of them.
+const CGROUP_PROPERTIES: &[&str] = &[
+    "CPUWeight", "StartupCPUWeight", "IOWeight", "StartupIOWeight", "CPUQuotaPerSecUSec", "CPUQuotaPeriodUSec",
+    "ManagedOOMMemoryPressureLimit", "ManagedOOMMemoryPressureDurationUSec", "ManagedOOMPreference", "MemoryPressureWatch",
+    "ManagedOOMSwap", "ManagedOOMMemoryPressure", "OOMRules",
+    "CPUPressureWatch", "IOPressureWatch", "CPUSetPartition", "AllowedCPUs", "StartupAllowedCPUs", "AllowedMemoryNodes",
+    "StartupAllowedMemoryNodes", "DelegateSubgroup", "DevicePolicy", "CoredumpReceive", "IOAccounting", "IPAccounting",
+    "MemoryAccounting", "MemoryZSwapWriteback", "TasksAccounting", "Delegate", "MemoryMin", "MemoryLow", "StartupMemoryLow",
+    "MemoryHigh", "StartupMemoryHigh", "MemoryMax", "StartupMemoryMax", "MemorySwapMax", "StartupMemorySwapMax", "MemoryZSwapMax",
+    "StartupMemoryZSwapMax",
+];
+
+/// The defaults of the settings of `[Slice]`: the control group ones,
+/// and the slice's own (`slice_init()`).
+fn slice_defaults() -> Vec<(&'static str, Value)> {
+    let mut d: Vec<(&'static str, Value)> =
+        service_defaults().into_iter().filter(|(n, _)| CGROUP_PROPERTIES.contains(n)).collect();
+    for name in ["ConcurrencySoftMax", "ConcurrencyHardMax", "ActivatingConcurrencyMax"] {
+        d.push((name, Value::U32(u32::MAX)));
+    }
+    d
+}
+
 /// The same for the settings of `[Service]`.
 fn service_defaults() -> Vec<(&'static str, Value)> {
     let b = |n: &'static str, v: bool| (n, Value::Bool(v));
@@ -3687,6 +3863,9 @@ fn service_defaults() -> Vec<(&'static str, Value)> {
         ("ManagedOOMMemoryPressureLimit", Value::U32(0)),
         t("ManagedOOMMemoryPressureDurationUSec", USEC_INFINITY),
         s("ManagedOOMPreference", "none"),
+        s("ManagedOOMSwap", "auto"),
+        s("ManagedOOMMemoryPressure", "auto"),
+        ("OOMRules", Value::Strv(Vec::new())),
         s("MemoryPressureWatch", "auto"),
         s("CPUPressureWatch", "auto"),
         s("IOPressureWatch", "auto"),
@@ -3876,8 +4055,11 @@ impl Unit {
 
         let service = self.name.ends_with(b".service");
         let mut defaults = unit_defaults();
+        let slice = self.name.ends_with(b".slice");
         if service {
             defaults.extend(service_defaults());
+        } else if slice {
+            defaults.extend(slice_defaults());
         }
         // device_init(): a device has the manager's device timeout.
         let device_timeout = Value::Usec(90 * USEC_PER_SEC);
@@ -3905,6 +4087,12 @@ impl Unit {
             }
             if let Some(text) = format_value(name, v) {
                 line(name, text);
+            }
+        }
+        if slice {
+            // What the manager's own default decides unless it is set.
+            if let Some(text) = self.values.get("TasksMax").and_then(|v| format_value("TasksMax", v)) {
+                line("TasksMax", text);
             }
         }
         if !service {
@@ -4027,6 +4215,10 @@ impl Unit {
     pub fn shown_properties(name: &[u8]) -> Vec<String> {
         let mut names: Vec<String> = vec!["LoadState".to_owned(), "Description".to_owned(), "IgnoreOnIsolate".to_owned()];
         names.extend(unit_defaults().iter().map(|(n, _)| (*n).to_owned()));
+        if name.ends_with(b".slice") {
+            names.extend(slice_defaults().iter().map(|(n, _)| (*n).to_owned()));
+            names.push("TasksMax".to_owned());
+        }
         if name.ends_with(b".service") {
             names.extend(service_defaults().iter().map(|(n, _)| (*n).to_owned()));
             for k in [

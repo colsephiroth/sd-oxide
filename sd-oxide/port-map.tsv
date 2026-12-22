@@ -166,7 +166,7 @@ src/basic/cgroup-util.c	cg_get_keyed_attribute	59	not-started
 src/basic/cgroup-util.c	cg_get_keyed_attribute_uint64	13	not-started
 src/basic/cgroup-util.c	cg_get_owner	16	not-started
 src/basic/cgroup-util.c	cg_get_path	11	tested	sd_unit_file::cgroup::get_path	cgroup_differential
-src/basic/cgroup-util.c	cg_get_root_path	13	not-started
+src/basic/cgroup-util.c	cg_get_root_path	13	partial	sd_unit_file::context::cgroup_root
 src/basic/cgroup-util.c	cg_get_xattr	10	not-started
 src/basic/cgroup-util.c	cg_get_xattr_bool	10	not-started
 src/basic/cgroup-util.c	cg_has_coredump_receive	8	not-started
@@ -180,8 +180,8 @@ src/basic/cgroup-util.c	cg_kill_kernel_sigkill	22	not-started
 src/basic/cgroup-util.c	cg_kill_recursive	44	not-started
 src/basic/cgroup-util.c	cg_kill_supported	12	not-started
 src/basic/cgroup-util.c	cg_mask_from_string	21	tested	sd_unit_file::cgroup::mask_from_string	cgroup_differential
-src/basic/cgroup-util.c	cg_mask_supported	8	not-started
-src/basic/cgroup-util.c	cg_mask_supported_subtree	18	not-started
+src/basic/cgroup-util.c	cg_mask_supported	8	partial	sd_unit_file::settings::memory_controller
+src/basic/cgroup-util.c	cg_mask_supported_subtree	18	partial	sd_unit_file::settings::memory_controller
 src/basic/cgroup-util.c	cg_mask_to_string	30	tested	sd_unit_file::cgroup::mask_to_string	cgroup_differential
 src/basic/cgroup-util.c	cg_needs_escape	19	tested	sd_unit_file::cgroup::needs_escape	cgroup_differential
 src/basic/cgroup-util.c	cg_path_decode_unit	14	tested	sd_unit_file::cgroup::path_decode_unit	cgroup_differential
@@ -199,7 +199,7 @@ src/basic/cgroup-util.c	cg_path_open	8	not-started
 src/basic/cgroup-util.c	cg_path_runtime_scope	3	tested	sd_unit_file::cgroup::path_is_user_scope	cgroup_differential
 src/basic/cgroup-util.c	cg_pid_get_machine_name	8	not-started
 src/basic/cgroup-util.c	cg_pid_get_owner_uid	8	not-started
-src/basic/cgroup-util.c	cg_pid_get_path	38	not-started
+src/basic/cgroup-util.c	cg_pid_get_path	38	partial	sd_unit_file::context::cgroup_root
 src/basic/cgroup-util.c	cg_pid_get_path_shifted	18	not-started
 src/basic/cgroup-util.c	cg_pid_get_session	8	not-started
 src/basic/cgroup-util.c	cg_pid_get_slice	8	not-started
@@ -3768,7 +3768,7 @@ src/core/device.c	device_get_busy_flags	36	not-started
 src/core/device.c	device_has_same_syspath	13	not-started
 src/core/device.c	device_init	7	not-started
 src/core/device.c	device_is_bound_by_mounts	10	not-started
-src/core/device.c	device_load	20	not-started
+src/core/device.c	device_load	20	partial	sd_unit_file::settings::Loader::describe_by_path
 src/core/device.c	device_remove_old_on_move	16	not-started
 src/core/device.c	device_serialize	17	not-started
 src/core/device.c	device_set_state	21	not-started
@@ -4265,7 +4265,7 @@ src/core/load-fragment.c	config_parse_cgroup_nft_set	15	not-started
 src/core/load-fragment.c	config_parse_cgroup_socket_bind	39	not-started
 src/core/load-fragment.c	config_parse_collect_mode	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
 src/core/load-fragment.c	config_parse_colon_separated_paths	47	tested	sd_unit_file::env::search_path_parse	settings_differential
-src/core/load-fragment.c	config_parse_concurrency_max	18	not-started
+src/core/load-fragment.c	config_parse_concurrency_max	18	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_cpu_quota	28	tested	sd_unit_file::settings::Loader::cpu_quota	settings_differential
 src/core/load-fragment.c	config_parse_cpuset_partition	1	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_crash_chvt	21	not-started
@@ -4325,9 +4325,9 @@ src/core/load-fragment.c	config_parse_log_namespace	33	tested	sd_unit_file::sett
 src/core/load-fragment.c	config_parse_luo_sessions	44	not-started
 src/core/load-fragment.c	config_parse_managed_oom_mem_pressure_duration_sec	30	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_managed_oom_mem_pressure_limit	28	tested	sd_unit_file::settings::Loader::apply	settings_differential
-src/core/load-fragment.c	config_parse_managed_oom_mode	29	not-started
+src/core/load-fragment.c	config_parse_managed_oom_mode	29	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_managed_oom_preference	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
-src/core/load-fragment.c	config_parse_managed_oom_rules	44	not-started
+src/core/load-fragment.c	config_parse_managed_oom_rules	44	tested	sd_unit_file::settings::Loader::oom_rules	settings_differential
 src/core/load-fragment.c	config_parse_memory_limit	72	tested	sd_unit_file::settings::Loader::memory_limit	settings_differential
 src/core/load-fragment.c	config_parse_mount_images	128	not-started
 src/core/load-fragment.c	config_parse_mount_node	31	not-started
@@ -5195,9 +5195,9 @@ src/core/slice.c	slice_freezer_action	25	not-started
 src/core/slice.c	slice_get_currently_activating	14	not-started
 src/core/slice.c	slice_get_currently_active	15	not-started
 src/core/slice.c	slice_init	8	not-started
-src/core/slice.c	slice_load	40	not-started
-src/core/slice.c	slice_load_root_slice	16	not-started
-src/core/slice.c	slice_load_system_slice	18	not-started
+src/core/slice.c	slice_load	40	partial	sd_unit_file::settings::Loader::describe_by_path
+src/core/slice.c	slice_load_root_slice	16	tested	sd_unit_file::settings::Loader::perpetual_slice	settings_differential
+src/core/slice.c	slice_load_system_slice	18	tested	sd_unit_file::settings::Loader::perpetual_slice	settings_differential
 src/core/slice.c	slice_make_perpetual	19	not-started
 src/core/slice.c	slice_serialize	7	not-started
 src/core/slice.c	slice_set_state	12	not-started
@@ -5550,7 +5550,7 @@ src/core/unit.c	unit_add_mount_dependencies	56	not-started
 src/core/unit.c	unit_add_mounts_for	59	not-started
 src/core/unit.c	unit_add_name	72	not-started
 src/core/unit.c	unit_add_node_dependency	23	not-started
-src/core/unit.c	unit_add_oomd_dependencies	20	not-started
+src/core/unit.c	unit_add_oomd_dependencies	20	partial	sd_unit_file::settings::Loader::oomd_error
 src/core/unit.c	unit_add_slice_dependencies	16	not-started
 src/core/unit.c	unit_add_startup_units	5	not-started
 src/core/unit.c	unit_add_to_cleanup_queue	7	not-started
