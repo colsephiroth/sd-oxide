@@ -749,17 +749,20 @@ pub fn parse_sec(s: &[u8]) -> (r: Result<u64, i32>)
     parse_time(s, USEC_PER_SEC)
 }
 
-/// `parse_sec_def_infinity()`: nothing at all is no limit.
+/// `parse_sec_def_infinity()`: nothing at all, after any leading
+/// whitespace, is no limit. Upstream skips `WHITESPACE` first, so a string
+/// of only blanks is infinity, not an error.
 // port: src/basic/time-util.c parse_sec_def_infinity tested=settings_differential
 pub fn parse_sec_def_infinity(s: &[u8]) -> (r: Result<u64, i32>)
     ensures
-        number_view(r) == if s.len() == 0 {
+        number_view(r) == if skip_blank(s@, 0) == s@.len() {
             Ok(u64::MAX as int)
         } else {
             time_spec(s@, USEC_PER_SEC as int)
         },
 {
-    if s.len() == 0 {
+    let first = skip_blanks(s, 0);
+    if first >= s.len() {
         return Ok(USEC_INFINITY);
     }
     parse_time(s, USEC_PER_SEC)

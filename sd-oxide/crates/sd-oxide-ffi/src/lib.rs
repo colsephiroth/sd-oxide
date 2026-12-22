@@ -10,7 +10,11 @@
 //!   trusted primitives. Its header states the one assumption about what C
 //!   passes in.
 //! - [`unit_name`] has the functions of `src/basic/unit-name.c`,
-//!   [`extract_word`] `extract_first_word()` of `src/basic/extract-word.c`.
+//!   [`extract_word`] `extract_first_word()` of `src/basic/extract-word.c`,
+//!   [`parse_util`] the number and mode parsing of `src/basic/parse-util.c`,
+//!   [`time_util`] the time-span and time-zone parsing of
+//!   `src/basic/time-util.c`, [`percent_util`] the permyriad parsing of
+//!   `src/basic/percent-util.c`.
 //!   Each is a `shim!`: argument conversion by `cmem`, a body in safe Rust
 //!   that calls the verified port in `sd-unit-file`, and a `cmem` function
 //!   for the way out.
@@ -22,4 +26,7 @@
 
 pub mod cmem;
 pub mod extract_word;
+pub mod parse_util;
+pub mod percent_util;
+pub mod time_util;
 pub mod unit_name;

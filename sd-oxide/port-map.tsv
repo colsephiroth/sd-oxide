@@ -1521,7 +1521,7 @@ src/basic/os-util.h	load_os_release_pairs	3	not-started
 src/basic/os-util.h	path_is_os_tree	3	not-started
 src/basic/parse-util.c	mangle_base	18	tested	sd_unit_file::parse::mangle_base	settings_differential
 src/basic/parse-util.c	nft_identifier_valid	9	not-started
-src/basic/parse-util.c	parse_boolean	21	tested	sd_unit_file::parse::parse_boolean	settings_differential
+src/basic/parse-util.c	parse_boolean	21	swapped	sd_unit_file::parse::parse_boolean	settings_differential
 src/basic/parse-util.c	parse_capability_set	27	not-started
 src/basic/parse-util.c	parse_errno	13	not-started
 src/basic/parse-util.c	parse_fd	10	not-started
@@ -1530,25 +1530,25 @@ src/basic/parse-util.c	parse_ifindex	10	tested	libsystemd::device::parse_ifindex
 src/basic/parse-util.c	parse_ip_port	12	not-started
 src/basic/parse-util.c	parse_ip_port_range	18	not-started
 src/basic/parse-util.c	parse_loadavg_fixed_point	21	not-started
-src/basic/parse-util.c	parse_mode	15	tested	sd_unit_file::parse::parse_mode	settings_differential
+src/basic/parse-util.c	parse_mode	15	swapped	sd_unit_file::parse::parse_mode	settings_differential
 src/basic/parse-util.c	parse_mtu	24	not-started
 src/basic/parse-util.c	parse_nice	11	not-started
 src/basic/parse-util.c	parse_oom_score_adjust	12	not-started
 src/basic/parse-util.c	parse_pid	17	tested	libsystemd::daemon::pid_of	daemon_differential
-src/basic/parse-util.c	parse_range	27	tested	sd_unit_file::cpu_set::parse_range	settings_differential
+src/basic/parse-util.c	parse_range	27	swapped	sd_unit_file::cpu_set::parse_range	settings_differential
 src/basic/parse-util.c	parse_sector_size	15	not-started
-src/basic/parse-util.c	parse_size	87	tested	sd_unit_file::parse::parse_size	settings_differential
+src/basic/parse-util.c	parse_size	87	swapped	sd_unit_file::parse::parse_size	settings_differential
 src/basic/parse-util.c	parse_tristate_full	14	not-started
 src/basic/parse-util.c	parse_user_shell	20	not-started
 src/basic/parse-util.c	safe_atod	18	not-started
-src/basic/parse-util.c	safe_atoi	19	tested	sd_unit_file::parse::safe_atoi	settings_differential
+src/basic/parse-util.c	safe_atoi	19	swapped	sd_unit_file::parse::safe_atoi	settings_differential
 src/basic/parse-util.c	safe_atoi16	19	not-started
 src/basic/parse-util.c	safe_atolli	17	not-started
-src/basic/parse-util.c	safe_atollu_full	29	tested	sd_unit_file::parse::safe_atou	settings_differential
+src/basic/parse-util.c	safe_atollu_full	29	swapped	sd_unit_file::parse::safe_atou	settings_differential
 src/basic/parse-util.c	safe_atou16_full	12	not-started
 src/basic/parse-util.c	safe_atou8_full	12	not-started
 src/basic/parse-util.c	safe_atou_bounded	12	not-started
-src/basic/parse-util.c	safe_atou_full	32	tested	sd_unit_file::parse::safe_atou	settings_differential
+src/basic/parse-util.c	safe_atou_full	32	swapped	sd_unit_file::parse::safe_atou	settings_differential
 src/basic/parse-util.c	store_loadavg_fixed_point	9	not-started
 src/basic/parse-util.h	parse_tristate	3	not-started
 src/basic/parse-util.h	safe_atoi32	4	not-started
@@ -1638,8 +1638,8 @@ src/basic/percent-util.c	parse_percent	7	not-started
 src/basic/percent-util.c	parse_percent_unbounded	3	not-started
 src/basic/percent-util.c	parse_permille	7	not-started
 src/basic/percent-util.c	parse_permille_unbounded	7	not-started
-src/basic/percent-util.c	parse_permyriad	7	tested	sd_unit_file::percent::parse_permyriad	settings_differential
-src/basic/percent-util.c	parse_permyriad_unbounded	10	tested	sd_unit_file::percent::parse_permyriad_unbounded	settings_differential
+src/basic/percent-util.c	parse_permyriad	7	swapped	sd_unit_file::percent::parse_permyriad	settings_differential
+src/basic/percent-util.c	parse_permyriad_unbounded	10	swapped	sd_unit_file::percent::parse_permyriad_unbounded	settings_differential
 src/basic/percent-util.h	DOUBLE_SCALE_TO_PERMYRIAD	5	not-started
 src/basic/percent-util.h	UINT32_RATIO_TO_PERMYRIAD	5	not-started
 src/basic/percent-util.h	UINT32_SCALE_FROM_PERCENT	4	not-started
@@ -2490,12 +2490,12 @@ src/basic/time-util.c	mktime_or_timegm_usec	19	tested	sd_unit_file::calendar::mk
 src/basic/time-util.c	now	8	not-started
 src/basic/time-util.c	now_nsec	8	not-started
 src/basic/time-util.c	parse_calendar_date_full	33	not-started
-src/basic/time-util.c	parse_gmtoff	63	tested	sd_unit_file::timestamp::parse_gmtoff	time_differential
+src/basic/time-util.c	parse_gmtoff	63	swapped	sd_unit_file::timestamp::parse_gmtoff	time_differential
 src/basic/time-util.c	parse_nsec	68	not-started
-src/basic/time-util.c	parse_sec	3	tested	sd_unit_file::parse::parse_sec	settings_differential
-src/basic/time-util.c	parse_sec_def_infinity	10	tested	sd_unit_file::parse::parse_sec_def_infinity	settings_differential
-src/basic/time-util.c	parse_sec_fix_0	11	tested	sd_unit_file::parse::parse_sec_fix_0	settings_differential
-src/basic/time-util.c	parse_time	67	tested	sd_unit_file::parse::parse_time	settings_differential
+src/basic/time-util.c	parse_sec	3	swapped	sd_unit_file::parse::parse_sec	settings_differential
+src/basic/time-util.c	parse_sec_def_infinity	10	swapped	sd_unit_file::parse::parse_sec_def_infinity	settings_differential
+src/basic/time-util.c	parse_sec_fix_0	11	swapped	sd_unit_file::parse::parse_sec_fix_0	settings_differential
+src/basic/time-util.c	parse_time	67	swapped	sd_unit_file::parse::parse_time	settings_differential
 src/basic/time-util.c	parse_timestamp	35	tested	sd_unit_file::timestamp::parse_timestamp_in	time_differential
 src/basic/time-util.c	parse_timestamp_impl	231	tested	sd_unit_file::timestamp::parse_timestamp_impl	time_differential
 src/basic/time-util.c	reset_timezonep	6	tested	sd_unit_file::calendar::calendar_spec_next_usec	calendar_differential

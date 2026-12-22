@@ -642,6 +642,7 @@ const char* get_tzname(bool dst) {
         return empty_to_null(tzname[dst]);
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/time_util.rs */
 int parse_gmtoff(const char *t, long *ret) {
         assert(t);
 
@@ -728,6 +729,7 @@ finalize:
         return 0;
 #endif
 }
+#endif /* SD_OXIDE */
 
 static int parse_timestamp_impl(
                 const char *t,
@@ -1177,6 +1179,7 @@ static const char* extract_multiplier(const char *p, usec_t *ret) {
         return p;
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/time_util.rs */
 int parse_time(const char *t, usec_t *ret, usec_t default_unit) {
         const char *p, *s;
 
@@ -1267,11 +1270,15 @@ int parse_time(const char *t, usec_t *ret, usec_t default_unit) {
                 *ret = usec;
         return 0;
 }
+#endif /* SD_OXIDE */
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/time_util.rs */
 int parse_sec(const char *t, usec_t *ret) {
         return parse_time(t, ret, USEC_PER_SEC);
 }
+#endif /* SD_OXIDE */
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/time_util.rs */
 int parse_sec_fix_0(const char *t, usec_t *ret) {
         usec_t k;
         int r;
@@ -1286,7 +1293,9 @@ int parse_sec_fix_0(const char *t, usec_t *ret) {
         *ret = k == 0 ? USEC_INFINITY : k;
         return r;
 }
+#endif /* SD_OXIDE */
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/time_util.rs */
 int parse_sec_def_infinity(const char *t, usec_t *ret) {
         assert(t);
         assert(ret);
@@ -1298,6 +1307,7 @@ int parse_sec_def_infinity(const char *t, usec_t *ret) {
         }
         return parse_sec(t, ret);
 }
+#endif /* SD_OXIDE */
 
 static const char* extract_nsec_multiplier(const char *p, nsec_t *ret) {
         static const struct {
