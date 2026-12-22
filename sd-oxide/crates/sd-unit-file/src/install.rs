@@ -12,8 +12,8 @@
 //! is-enabled` by `tests/install_differential.rs`.
 //!
 //! After that, what changes the file system: `mask`, `unmask`, `link`,
-//! `disable`, `enable` and `reenable`, with the list of changes that
-//! `systemctl` prints.
+//! `disable`, `enable`, `reenable`, `add-wants`, `add-requires` and
+//! `set-default`, with the list of changes that `systemctl` prints.
 //!
 //! Not here yet: the user manager's own directories (a root directory
 //! cannot be combined with them, and `is-enabled` asks the running
