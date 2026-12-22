@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: LGPL-2.1-or-later
 #
-# upstream-issues.md #44: an event loop that is told to exit flushes its bus
+# upstream-issues.md #48: an event loop that is told to exit flushes its bus
 # connection first, and sd_bus_flush() waits for a connection that is still
 # authenticating. If the peer never accepts, SIGTERM has no effect for 90 s.
 #
-#   44-bus-exit-flush.sh BUILD_DIR      (takes a minute and a half)
+#   48-bus-exit-flush.sh BUILD_DIR      (takes a minute and a half)
 #
 # Route: a harness (harness/bus-exit-flush.c) that uses the public interface
 # of the build's libsystemd.so.0.

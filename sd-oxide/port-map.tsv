@@ -154,18 +154,18 @@ src/basic/capability-util.h	capability_is_set	3	not-started
 src/basic/capability-util.h	capability_quintet_equal	7	not-started
 src/basic/capability-util.h	capability_quintet_is_fully_set	7	not-started
 src/basic/capability-util.h	capability_quintet_is_set	7	not-started
-src/basic/capsule-util.c	capsule_name_is_valid	8	not-started
+src/basic/capsule-util.c	capsule_name_is_valid	8	tested	sd_unit_file::cgroup::capsule_name_is_valid	cgroup_differential
 src/basic/cgroup-util.c	cg_cgroupid_open	18	not-started
 src/basic/cgroup-util.c	cg_enumerate_processes	14	not-started
 src/basic/cgroup-util.c	cg_enumerate_subgroups	14	not-started
-src/basic/cgroup-util.c	cg_escape	17	ported	sd_unit_file::facts::cg_escape
+src/basic/cgroup-util.c	cg_escape	17	tested	sd_unit_file::cgroup::escape	cgroup_differential
 src/basic/cgroup-util.c	cg_get_attribute	9	not-started
 src/basic/cgroup-util.c	cg_get_attribute_as_bool	10	not-started
 src/basic/cgroup-util.c	cg_get_attribute_as_uint64	20	not-started
 src/basic/cgroup-util.c	cg_get_keyed_attribute	59	not-started
 src/basic/cgroup-util.c	cg_get_keyed_attribute_uint64	13	not-started
 src/basic/cgroup-util.c	cg_get_owner	16	not-started
-src/basic/cgroup-util.c	cg_get_path	11	not-started
+src/basic/cgroup-util.c	cg_get_path	11	tested	sd_unit_file::cgroup::get_path	cgroup_differential
 src/basic/cgroup-util.c	cg_get_root_path	13	not-started
 src/basic/cgroup-util.c	cg_get_xattr	10	not-started
 src/basic/cgroup-util.c	cg_get_xattr_bool	10	not-started
@@ -179,24 +179,24 @@ src/basic/cgroup-util.c	cg_kill	70	not-started
 src/basic/cgroup-util.c	cg_kill_kernel_sigkill	22	not-started
 src/basic/cgroup-util.c	cg_kill_recursive	44	not-started
 src/basic/cgroup-util.c	cg_kill_supported	12	not-started
-src/basic/cgroup-util.c	cg_mask_from_string	21	not-started
+src/basic/cgroup-util.c	cg_mask_from_string	21	tested	sd_unit_file::cgroup::mask_from_string	cgroup_differential
 src/basic/cgroup-util.c	cg_mask_supported	8	not-started
 src/basic/cgroup-util.c	cg_mask_supported_subtree	18	not-started
-src/basic/cgroup-util.c	cg_mask_to_string	30	not-started
-src/basic/cgroup-util.c	cg_needs_escape	19	ported	sd_unit_file::facts::cg_escape
-src/basic/cgroup-util.c	cg_path_decode_unit	14	not-started
+src/basic/cgroup-util.c	cg_mask_to_string	30	tested	sd_unit_file::cgroup::mask_to_string	cgroup_differential
+src/basic/cgroup-util.c	cg_needs_escape	19	tested	sd_unit_file::cgroup::needs_escape	cgroup_differential
+src/basic/cgroup-util.c	cg_path_decode_unit	14	tested	sd_unit_file::cgroup::path_decode_unit	cgroup_differential
 src/basic/cgroup-util.c	cg_path_from_cgroupid	16	not-started
 src/basic/cgroup-util.c	cg_path_get_machine_name	10	not-started
-src/basic/cgroup-util.c	cg_path_get_owner_uid	19	not-started
-src/basic/cgroup-util.c	cg_path_get_session	21	not-started
-src/basic/cgroup-util.c	cg_path_get_slice	19	not-started
-src/basic/cgroup-util.c	cg_path_get_unit_full	28	not-started
-src/basic/cgroup-util.c	cg_path_get_unit_path	12	not-started
-src/basic/cgroup-util.c	cg_path_get_user_slice	8	not-started
-src/basic/cgroup-util.c	cg_path_get_user_unit_full	8	not-started
-src/basic/cgroup-util.c	cg_path_get_user_unit_path	12	not-started
+src/basic/cgroup-util.c	cg_path_get_owner_uid	19	tested	sd_unit_file::cgroup::path_get_owner_uid	cgroup_differential
+src/basic/cgroup-util.c	cg_path_get_session	21	tested	sd_unit_file::cgroup::path_get_session	cgroup_differential
+src/basic/cgroup-util.c	cg_path_get_slice	19	tested	sd_unit_file::cgroup::path_get_slice	cgroup_differential
+src/basic/cgroup-util.c	cg_path_get_unit_full	28	tested	sd_unit_file::cgroup::path_get_unit_full	cgroup_differential
+src/basic/cgroup-util.c	cg_path_get_unit_path	12	tested	sd_unit_file::cgroup::path_get_unit_path	cgroup_differential
+src/basic/cgroup-util.c	cg_path_get_user_slice	8	tested	sd_unit_file::cgroup::path_get_user_slice	cgroup_differential
+src/basic/cgroup-util.c	cg_path_get_user_unit_full	8	tested	sd_unit_file::cgroup::path_get_user_unit_full	cgroup_differential
+src/basic/cgroup-util.c	cg_path_get_user_unit_path	12	tested	sd_unit_file::cgroup::path_get_user_unit_path	cgroup_differential
 src/basic/cgroup-util.c	cg_path_open	8	not-started
-src/basic/cgroup-util.c	cg_path_runtime_scope	3	not-started
+src/basic/cgroup-util.c	cg_path_runtime_scope	3	tested	sd_unit_file::cgroup::path_is_user_scope	cgroup_differential
 src/basic/cgroup-util.c	cg_pid_get_machine_name	8	not-started
 src/basic/cgroup-util.c	cg_pid_get_owner_uid	8	not-started
 src/basic/cgroup-util.c	cg_pid_get_path	38	not-started
@@ -226,31 +226,31 @@ src/basic/cgroup-util.c	cg_read_subgroup	13	not-started
 src/basic/cgroup-util.c	cg_remove_xattr	10	not-started
 src/basic/cgroup-util.c	cg_set_attribute	9	not-started
 src/basic/cgroup-util.c	cg_set_xattr	11	not-started
-src/basic/cgroup-util.c	cg_shift_path	14	not-started
-src/basic/cgroup-util.c	cg_slice_to_path	44	ported	sd_unit_file::facts::cg_slice_to_path
-src/basic/cgroup-util.c	cg_split_spec	42	not-started
-src/basic/cgroup-util.c	cg_unescape	6	not-started
-src/basic/cgroup-util.c	cgroup_controller_from_string	1	not-started
-src/basic/cgroup-util.c	cgroup_controller_to_string	1	not-started
-src/basic/cgroup-util.c	cgroup_io_limit_type_from_string	1	not-started
-src/basic/cgroup-util.c	cgroup_io_limit_type_to_string	1	not-started
+src/basic/cgroup-util.c	cg_shift_path	14	partial	sd_unit_file::cgroup::shift_path
+src/basic/cgroup-util.c	cg_slice_to_path	44	tested	sd_unit_file::cgroup::slice_to_path	cgroup_differential
+src/basic/cgroup-util.c	cg_split_spec	42	tested	sd_unit_file::cgroup::split_spec	cgroup_differential
+src/basic/cgroup-util.c	cg_unescape	6	tested	sd_unit_file::cgroup::unescape	cgroup_differential
+src/basic/cgroup-util.c	cgroup_controller_from_string	1	tested	sd_unit_file::cgroup::controller_from_string	cgroup_differential
+src/basic/cgroup-util.c	cgroup_controller_to_string	1	tested	sd_unit_file::cgroup::controller_to_string	cgroup_differential
+src/basic/cgroup-util.c	cgroup_io_limit_type_from_string	1	tested	sd_unit_file::cgroup::io_limit_type_from_string	cgroup_differential
+src/basic/cgroup-util.c	cgroup_io_limit_type_to_string	1	tested	sd_unit_file::cgroup::io_limit_type_to_string	cgroup_differential
 src/basic/cgroup-util.c	cgroup_io_limits_list	3	not-started
-src/basic/cgroup-util.c	managed_oom_mode_from_string	1	not-started
-src/basic/cgroup-util.c	managed_oom_mode_to_string	1	not-started
-src/basic/cgroup-util.c	managed_oom_preference_from_string	1	not-started
-src/basic/cgroup-util.c	managed_oom_preference_to_string	1	not-started
-src/basic/cgroup-util.c	skip_session	20	not-started
-src/basic/cgroup-util.c	skip_slices	11	not-started
-src/basic/cgroup-util.c	skip_unit	11	not-started
-src/basic/cgroup-util.c	skip_unit_path	4	not-started
-src/basic/cgroup-util.c	skip_user_manager	20	not-started
-src/basic/cgroup-util.c	skip_user_prefix	9	not-started
-src/basic/cgroup-util.c	skip_user_unit_path	6	not-started
-src/basic/cgroup-util.c	valid_slice_name	9	not-started
+src/basic/cgroup-util.c	managed_oom_mode_from_string	1	tested	sd_unit_file::cgroup::managed_oom_mode_from_string	cgroup_differential
+src/basic/cgroup-util.c	managed_oom_mode_to_string	1	tested	sd_unit_file::cgroup::managed_oom_mode_to_string	cgroup_differential
+src/basic/cgroup-util.c	managed_oom_preference_from_string	1	tested	sd_unit_file::cgroup::managed_oom_preference_from_string	cgroup_differential
+src/basic/cgroup-util.c	managed_oom_preference_to_string	1	tested	sd_unit_file::cgroup::managed_oom_preference_to_string	cgroup_differential
+src/basic/cgroup-util.c	skip_session	20	tested	sd_unit_file::cgroup::skip_session	cgroup_differential
+src/basic/cgroup-util.c	skip_slices	11	tested	sd_unit_file::cgroup::skip_slices	cgroup_differential
+src/basic/cgroup-util.c	skip_unit	11	tested	sd_unit_file::cgroup::skip_unit	cgroup_differential
+src/basic/cgroup-util.c	skip_unit_path	4	tested	sd_unit_file::cgroup::skip_unit_path	cgroup_differential
+src/basic/cgroup-util.c	skip_user_manager	20	tested	sd_unit_file::cgroup::skip_user_manager	cgroup_differential
+src/basic/cgroup-util.c	skip_user_prefix	9	tested	sd_unit_file::cgroup::skip_user_prefix	cgroup_differential
+src/basic/cgroup-util.c	skip_user_unit_path	6	tested	sd_unit_file::cgroup::skip_user_unit_path	cgroup_differential
+src/basic/cgroup-util.c	valid_slice_name	9	tested	sd_unit_file::cgroup::valid_slice_name	cgroup_differential
 src/basic/cgroup-util.h	BFQ_WEIGHT	6	not-started
 src/basic/cgroup-util.h	CGROUP_WEIGHT_IS_OK	5	not-started
-src/basic/cgroup-util.h	cg_path_get_unit	3	not-started
-src/basic/cgroup-util.h	cg_path_get_user_unit	3	not-started
+src/basic/cgroup-util.h	cg_path_get_unit	3	tested	sd_unit_file::cgroup::path_get_unit_full	cgroup_differential
+src/basic/cgroup-util.h	cg_path_get_user_unit	3	tested	sd_unit_file::cgroup::path_get_user_unit_full	cgroup_differential
 src/basic/cgroup-util.h	cg_pid_get_unit	3	not-started
 src/basic/cgroup-util.h	cg_pid_get_user_unit	3	not-started
 src/basic/cgroup-util.h	cg_pidref_get_unit	3	not-started
@@ -638,7 +638,7 @@ src/basic/fd-util.c	is_literal_root	6	not-started
 src/basic/fd-util.c	move_fd	28	not-started
 src/basic/fd-util.c	nonblock_resetp	6	not-started
 src/basic/fd-util.c	pack_fds	25	not-started
-src/basic/fd-util.c	path_is_root_at	17	not-started
+src/basic/fd-util.c	path_is_root_at	17	partial	sd_unit_file::rm_rf::is_root
 src/basic/fd-util.c	proc_fd_enoent_errno	9	not-started
 src/basic/fd-util.c	read_nr_open	10	not-started
 src/basic/fd-util.c	rearrange_stdio	61	not-started
@@ -752,7 +752,7 @@ src/basic/fs-util.c	fchmod_and_chown_with_fallback	43	not-started
 src/basic/fs-util.c	fchmod_opath	15	not-started
 src/basic/fs-util.c	fchmod_umask	4	not-started
 src/basic/fs-util.c	futimens_opath	4	not-started
-src/basic/fs-util.c	get_files_in_directory	25	not-started
+src/basic/fs-util.c	get_files_in_directory	25	partial	sd_unit_file::install::revert
 src/basic/fs-util.c	getenv_tmp_dir	34	tested	sd_unit_file::facts::tmp_dir	specifier_differential
 src/basic/fs-util.c	link_fd	13	not-started
 src/basic/fs-util.c	linkat_replace	54	not-started
@@ -769,9 +769,9 @@ src/basic/fs-util.c	readlink_value	16	not-started
 src/basic/fs-util.c	readlinkat_malloc	25	not-started
 src/basic/fs-util.c	rename_noreplace	26	not-started
 src/basic/fs-util.c	rmdir_and_free	7	not-started
-src/basic/fs-util.c	rmdir_parents	25	not-started
+src/basic/fs-util.c	rmdir_parents	25	partial	sd_unit_file::install::rmdir_parents
 src/basic/fs-util.c	stat_warn_permissions	13	not-started
-src/basic/fs-util.c	symlinkat_atomic_full_label	34	not-started
+src/basic/fs-util.c	symlinkat_atomic_full_label	34	partial	sd_unit_file::install::symlink_atomic
 src/basic/fs-util.c	symlinkat_idempotent	25	not-started
 src/basic/fs-util.c	tmp_dir	4	not-started
 src/basic/fs-util.c	tmp_dir_internal	18	tested	sd_unit_file::facts::tmp_dir	specifier_differential
@@ -1097,7 +1097,7 @@ src/basic/in-addr-util.h	in_addr_is_set	3	not-started
 src/basic/in-addr-util.h	in_addr_port_to_string	3	not-started
 src/basic/in-addr-util.h	in_addr_prefix_covers	3	not-started
 src/basic/in-addr-util.h	in_addr_prefix_from_string_auto	3	not-started
-src/basic/initrd-util.c	in_first_boot	17	not-started
+src/basic/initrd-util.c	in_first_boot	17	tested	sd_unit_file::condition::in_first_boot	condition_differential
 src/basic/initrd-util.c	in_initrd	17	not-started
 src/basic/initrd-util.c	in_initrd_force	3	not-started
 src/basic/inotify-util.c	inotify_add_watch_and_warn	10	not-started
@@ -1345,7 +1345,7 @@ src/basic/log.c	write_to_syslog	50	not-started
 src/basic/log.h	_log_unset_prefixp	5	not-started
 src/basic/log.h	clear_log_syntax_callback	3	not-started
 src/basic/login-util.c	logind_running	3	not-started
-src/basic/login-util.c	session_id_valid	5	not-started
+src/basic/login-util.c	session_id_valid	5	tested	sd_unit_file::cgroup::session_id_valid	cgroup_differential
 src/basic/macro.h	ALIGN_POWER2	9	not-started
 src/basic/macro.h	size_add	3	not-started
 src/basic/macro.h	u64_multiply_safe	5	not-started
@@ -1393,9 +1393,9 @@ src/basic/mkdir.c	mkdir_parents_internal	16	not-started
 src/basic/mkdir.c	mkdir_parents_safe	3	not-started
 src/basic/mkdir.c	mkdirat_errno_wrapper	3	not-started
 src/basic/mkdir.c	mkdirat_parents	3	not-started
-src/basic/mkdir.c	mkdirat_parents_internal	38	not-started
+src/basic/mkdir.c	mkdirat_parents_internal	38	partial	sd_unit_file::install::mkdir_parents
 src/basic/mkdir.c	mkdirat_safe	3	not-started
-src/basic/mkdir.c	mkdirat_safe_internal	50	not-started
+src/basic/mkdir.c	mkdirat_safe_internal	50	partial	sd_unit_file::install::mkdir_exact
 src/basic/mkdir.h	mkdir_p_root	3	not-started
 src/basic/mkdir.h	mkdir_parents	3	not-started
 src/basic/mkdir.h	mkdir_safe	3	not-started
@@ -1414,7 +1414,7 @@ src/basic/mountpoint-util.c	fstype_is_network	13	not-started
 src/basic/mountpoint-util.c	fstype_is_ro	8	not-started
 src/basic/mountpoint-util.c	fstype_needs_quota	9	not-started
 src/basic/mountpoint-util.c	fstype_norecovery_option	18	not-started
-src/basic/mountpoint-util.c	is_mount_point_at	32	not-started
+src/basic/mountpoint-util.c	is_mount_point_at	32	partial	sd_unit_file::rm_rf::OpenDir::remove_entry
 src/basic/mountpoint-util.c	is_name_to_handle_at_fatal_error	8	ported	libsystemd::sd_daemon::handle_error_is_fatal
 src/basic/mountpoint-util.c	mount_fd	16	not-started
 src/basic/mountpoint-util.c	mount_new_api_supported	10	not-started
@@ -1525,7 +1525,7 @@ src/basic/parse-util.c	parse_boolean	21	tested	sd_unit_file::parse::parse_boolea
 src/basic/parse-util.c	parse_capability_set	27	not-started
 src/basic/parse-util.c	parse_errno	13	not-started
 src/basic/parse-util.c	parse_fd	10	not-started
-src/basic/parse-util.c	parse_fractional_part_u	24	not-started
+src/basic/parse-util.c	parse_fractional_part_u	24	partial	sd_unit_file::calendar::parse_fractional_part
 src/basic/parse-util.c	parse_ifindex	10	not-started
 src/basic/parse-util.c	parse_ip_port	12	not-started
 src/basic/parse-util.c	parse_ip_port_range	18	not-started
@@ -1575,20 +1575,20 @@ src/basic/path-util.c	empty_or_root_harder_to_null	14	not-started
 src/basic/path-util.c	empty_to_root	3	not-started
 src/basic/path-util.c	executable_is_good	18	not-started
 src/basic/path-util.c	file_in_same_dir	23	not-started
-src/basic/path-util.c	filename_is_valid	7	tested	sd_unit_file::command::filename_is_valid,sd_unit_file::facts::filename_is_valid	settings_differential
+src/basic/path-util.c	filename_is_valid	7	tested	sd_unit_file::command::filename_is_valid	settings_differential
 src/basic/path-util.c	filename_part_is_valid	11	not-started
 src/basic/path-util.c	find_executable_full	55	not-started
 src/basic/path-util.c	fsck_exists	3	not-started
 src/basic/path-util.c	fsck_exists_for_fstype	12	not-started
-src/basic/path-util.c	hidden_or_backup_file	32	tested	sd_unit_file::path::hidden_or_backup_file	settings_differential
+src/basic/path-util.c	hidden_or_backup_file	32	tested	sd_unit_file::condition::hidden_or_backup_file,sd_unit_file::path::hidden_or_backup_file	condition_differential,settings_differential
 src/basic/path-util.c	is_device_path	4	tested	sd_unit_file::path::is_device_path	name_differential
 src/basic/path-util.c	is_path	5	not-started
 src/basic/path-util.c	last_path_component	15	not-started
 src/basic/path-util.c	open_and_check_executable	37	not-started
-src/basic/path-util.c	path_compare	34	partial	sd_unit_file::settings::path_compare
-src/basic/path-util.c	path_compare_filename	18	not-started
+src/basic/path-util.c	path_compare	34	partial	sd_unit_file::path::equal,sd_unit_file::settings::path_compare
+src/basic/path-util.c	path_compare_filename	18	tested	sd_unit_file::path::equal_filename	install_differential
 src/basic/path-util.c	path_equal_or_inode_same_full	7	not-started
-src/basic/path-util.c	path_extend_internal	45	partial	sd_unit_file::resolve::join
+src/basic/path-util.c	path_extend_internal	45	partial	sd_unit_file::cgroup::path_extend,sd_unit_file::resolve::join
 src/basic/path-util.c	path_find_first_component	30	tested	sd_unit_file::path::find_first_component	escape_differential
 src/basic/path-util.c	path_find_last_component	50	partial	sd_unit_file::path::find_last_component
 src/basic/path-util.c	path_glob_can_match	45	not-started
@@ -1603,7 +1603,7 @@ src/basic/path-util.c	path_simplify_alloc	12	not-started
 src/basic/path-util.c	path_simplify_full	34	partial	sd_unit_file::path::simplify
 src/basic/path-util.c	path_split_and_make_absolute	14	not-started
 src/basic/path-util.c	path_split_prefix_filename	42	partial	sd_unit_file::path::extract_filename
-src/basic/path-util.c	path_startswith_full	33	partial	sd_unit_file::path::startswith_at
+src/basic/path-util.c	path_startswith_full	33	tested	sd_unit_file::path::startswith_full_at	cgroup_differential
 src/basic/path-util.c	path_startswith_strv	10	not-started
 src/basic/path-util.c	path_strv_contains	7	not-started
 src/basic/path-util.c	path_strv_make_absolute_cwd	12	tested	sd_unit_file::resolve::make_absolute	resolve_differential
@@ -1622,10 +1622,10 @@ src/basic/path-util.h	find_executable	3	not-started
 src/basic/path-util.h	path_equal	3	not-started
 src/basic/path-util.h	path_equal_filename	3	not-started
 src/basic/path-util.h	path_equal_or_inode_same	3	not-started
-src/basic/path-util.h	path_extract_directory	4	not-started
+src/basic/path-util.h	path_extract_directory	4	tested	sd_unit_file::path::extract_directory	install_differential
 src/basic/path-util.h	path_extract_filename	3	tested	sd_unit_file::path::extract_filename	settings_differential
 src/basic/path-util.h	path_is_absolute	5	not-started
-src/basic/path-util.h	path_is_safe	3	tested	sd_unit_file::path::is_normalized	escape_differential
+src/basic/path-util.h	path_is_safe	3	tested	sd_unit_file::path::is_safe	cgroup_differential
 src/basic/path-util.h	path_is_valid	3	ported	sd_unit_file::path::is_valid
 src/basic/path-util.h	path_simplify	3	tested	sd_unit_file::path::simplify	escape_differential
 src/basic/path-util.h	path_startswith	3	tested	sd_unit_file::path::startswith_at	resolve_differential
@@ -1729,8 +1729,8 @@ src/basic/proc-cmdline.c	proc_cmdline_key_startswith	8	not-started
 src/basic/proc-cmdline.c	proc_cmdline_key_streq	8	not-started
 src/basic/proc-cmdline.c	proc_cmdline_parse	10	not-started
 src/basic/proc-cmdline.c	proc_cmdline_parse_strv	17	not-started
-src/basic/proc-cmdline.c	proc_cmdline_strv	3	not-started
-src/basic/proc-cmdline.c	proc_cmdline_strv_internal	23	not-started
+src/basic/proc-cmdline.c	proc_cmdline_strv	3	tested	sd_unit_file::condition::proc_cmdline_strv	condition_differential
+src/basic/proc-cmdline.c	proc_cmdline_strv_internal	23	partial	sd_unit_file::condition::proc_cmdline_strv
 src/basic/proc-cmdline.c	proc_cmdline_value_missing	8	not-started
 src/basic/proc-cmdline.c	relaxed_equal_char	5	not-started
 src/basic/process-util.c	clone_with_nested_stack	19	not-started
@@ -2112,7 +2112,7 @@ src/basic/stat-util.c	is_temporary_fs	3	not-started
 src/basic/stat-util.c	mode_verify_directory	7	not-started
 src/basic/stat-util.c	mode_verify_regular	9	not-started
 src/basic/stat-util.c	mode_verify_socket	9	not-started
-src/basic/stat-util.c	null_or_empty_path_with_root	24	not-started
+src/basic/stat-util.c	null_or_empty_path_with_root	24	tested	sd_unit_file::install::null_or_empty_path_with_root	install_differential
 src/basic/stat-util.c	path_is_read_only_fs	8	not-started
 src/basic/stat-util.c	path_is_temporary_fs	6	not-started
 src/basic/stat-util.c	proc_mounted	8	ported	libsystemd::sd_id128::proc_mounted
@@ -2225,7 +2225,7 @@ src/basic/string-util.c	strrep	17	not-started
 src/basic/string-util.c	strreplace	33	not-started
 src/basic/string-util.c	strrstr_internal	14	not-started
 src/basic/string-util.c	strrstr_no_case_internal	8	not-started
-src/basic/string-util.c	strshorten	8	not-started
+src/basic/string-util.c	strshorten	8	partial	sd_unit_file::install_rules::temporary_name
 src/basic/string-util.c	strspn_from_end	10	not-started
 src/basic/string-util.c	strstrip	5	tested	sd_verified::ascii::strip	settings_differential
 src/basic/string-util.c	truncate_nl_full	9	not-started
@@ -2470,36 +2470,36 @@ src/basic/time-util.c	dual_timestamp_now	6	not-started
 src/basic/time-util.c	etc_localtime	6	not-started
 src/basic/time-util.c	extract_multiplier	47	tested	sd_unit_file::parse::multiplier	settings_differential
 src/basic/time-util.c	extract_nsec_multiplier	50	not-started
-src/basic/time-util.c	format_timespan	79	partial	sd_unit_file::settings::format_timespan
-src/basic/time-util.c	format_timestamp_relative_full	74	not-started
-src/basic/time-util.c	format_timestamp_style	76	not-started
+src/basic/time-util.c	format_timespan	79	tested	sd_unit_file::timestamp::format_timespan_buf	time_differential
+src/basic/time-util.c	format_timestamp_relative_full	74	partial	sd_unit_file::timestamp::format_timestamp_relative
+src/basic/time-util.c	format_timestamp_style	76	tested	sd_unit_file::timestamp::format_timestamp_style	time_differential
 src/basic/time-util.c	get_timezone	16	not-started
 src/basic/time-util.c	get_timezone_prefer_env	7	not-started
 src/basic/time-util.c	get_timezones	20	not-started
 src/basic/time-util.c	get_timezones_from_tzdata_zi	35	not-started
 src/basic/time-util.c	get_timezones_from_zone1970_tab	30	not-started
-src/basic/time-util.c	get_tzname	5	not-started
+src/basic/time-util.c	get_tzname	5	tested	sd_unit_file::localtime::Clock::tzname	time_differential
 src/basic/time-util.c	in_utc_timezone	4	not-started
 src/basic/time-util.c	jiffies_to_usec	4	not-started
 src/basic/time-util.c	kernel_timespec_store	7	not-started
-src/basic/time-util.c	localtime_or_gmtime_usec	15	not-started
+src/basic/time-util.c	localtime_or_gmtime_usec	15	tested	sd_unit_file::calendar::localtime_or_gmtime_usec	calendar_differential
 src/basic/time-util.c	map_clock_id	10	not-started
 src/basic/time-util.c	map_clock_usec	7	not-started
 src/basic/time-util.c	map_clock_usec_raw	13	not-started
-src/basic/time-util.c	mktime_or_timegm_usec	19	not-started
+src/basic/time-util.c	mktime_or_timegm_usec	19	tested	sd_unit_file::calendar::mktime_or_timegm_usec	calendar_differential
 src/basic/time-util.c	now	8	not-started
 src/basic/time-util.c	now_nsec	8	not-started
 src/basic/time-util.c	parse_calendar_date_full	33	not-started
-src/basic/time-util.c	parse_gmtoff	63	not-started
+src/basic/time-util.c	parse_gmtoff	63	tested	sd_unit_file::timestamp::parse_gmtoff	time_differential
 src/basic/time-util.c	parse_nsec	68	not-started
 src/basic/time-util.c	parse_sec	3	tested	sd_unit_file::parse::parse_sec	settings_differential
 src/basic/time-util.c	parse_sec_def_infinity	10	not-started
 src/basic/time-util.c	parse_sec_fix_0	11	tested	sd_unit_file::parse::parse_sec_fix_0	settings_differential
 src/basic/time-util.c	parse_time	67	tested	sd_unit_file::parse::parse_time	settings_differential
-src/basic/time-util.c	parse_timestamp	35	not-started
-src/basic/time-util.c	parse_timestamp_impl	231	not-started
-src/basic/time-util.c	reset_timezonep	6	not-started
-src/basic/time-util.c	save_timezone	9	not-started
+src/basic/time-util.c	parse_timestamp	35	tested	sd_unit_file::timestamp::parse_timestamp_in	time_differential
+src/basic/time-util.c	parse_timestamp_impl	231	tested	sd_unit_file::timestamp::parse_timestamp_impl	time_differential
+src/basic/time-util.c	reset_timezonep	6	tested	sd_unit_file::calendar::calendar_spec_next_usec	calendar_differential
+src/basic/time-util.c	save_timezone	9	tested	sd_unit_file::calendar::calendar_spec_next_usec	calendar_differential
 src/basic/time-util.c	sysconf_clock_ticks_cached	9	not-started
 src/basic/time-util.c	time_change_fd	21	not-started
 src/basic/time-util.c	timespec_load	10	not-started
@@ -2516,8 +2516,8 @@ src/basic/time-util.c	triple_timestamp_now	7	not-started
 src/basic/time-util.c	usec_shift_clock	13	not-started
 src/basic/time-util.c	usec_to_jiffies	4	not-started
 src/basic/time-util.c	usleep_safe	18	not-started
-src/basic/time-util.c	verify_timezone	43	not-started
-src/basic/time-util.c	weekday_to_string	1	not-started
+src/basic/time-util.c	verify_timezone	43	tested	sd_unit_file::calendar::timezone_is_valid	calendar_differential
+src/basic/time-util.c	weekday_to_string	1	tested	sd_unit_file::calendar::push_weekday	calendar_differential
 src/basic/time-util.h	dual_timestamp_is_set	4	not-started
 src/basic/time-util.h	format_timestamp	4	not-started
 src/basic/time-util.h	format_timestamp_relative	4	not-started
@@ -2525,7 +2525,7 @@ src/basic/time-util.h	format_timestamp_relative_monotonic	4	not-started
 src/basic/time-util.h	parse_birth_date	3	not-started
 src/basic/time-util.h	parse_calendar_date	3	not-started
 src/basic/time-util.h	timestamp_is_set	3	not-started
-src/basic/time-util.h	timezone_is_valid	3	not-started
+src/basic/time-util.h	timezone_is_valid	3	tested	sd_unit_file::calendar::timezone_is_valid	calendar_differential
 src/basic/time-util.h	triple_timestamp_is_set	5	not-started
 src/basic/time-util.h	usec_add	3	not-started
 src/basic/time-util.h	usec_sub_signed	10	not-started
@@ -2543,8 +2543,8 @@ src/basic/tmpfile-util.c	mkdtemp_open	15	not-started
 src/basic/tmpfile-util.c	mkostemp_safe	5	not-started
 src/basic/tmpfile-util.c	open_tmpfile_linkable_at_full	22	not-started
 src/basic/tmpfile-util.c	open_tmpfile_unlinkable	20	not-started
-src/basic/tmpfile-util.c	tempfn_build	40	not-started
-src/basic/tmpfile-util.c	tempfn_random	8	not-started
+src/basic/tmpfile-util.c	tempfn_build	40	partial	sd_unit_file::install_rules::temporary_name
+src/basic/tmpfile-util.c	tempfn_random	8	partial	sd_unit_file::install_rules::temporary_name
 src/basic/tmpfile-util.c	tempfn_random_child	13	not-started
 src/basic/tmpfile-util.c	tempfn_xxxxxx	3	not-started
 src/basic/tmpfile-util.c	unlink_tempfilep	5	not-started
@@ -2738,7 +2738,7 @@ src/basic/user-util.c	lookup_pwent_in_files	30	not-started
 src/basic/user-util.c	mangle_gecos	20	not-started
 src/basic/user-util.c	maybe_setgroups	26	not-started
 src/basic/user-util.c	merge_gid_lists	19	not-started
-src/basic/user-util.c	parse_uid	17	tested	libsystemd::daemon::id_of,sd_unit_file::settings::parse_uid	settings_differential
+src/basic/user-util.c	parse_uid	17	tested	libsystemd::daemon::id_of,sd_unit_file::condition::parse_uid,sd_unit_file::parse::parse_uid	condition_differential,settings_differential
 src/basic/user-util.c	parse_uid_range	30	not-started
 src/basic/user-util.c	putgrent_sane	8	not-started
 src/basic/user-util.c	putpwent_sane	8	not-started
@@ -2756,7 +2756,7 @@ src/basic/user-util.c	uid_to_name	17	not-started
 src/basic/user-util.c	valid_gecos	11	not-started
 src/basic/user-util.c	valid_home	15	not-started
 src/basic/user-util.c	valid_shell	5	not-started
-src/basic/user-util.c	valid_user_group_name	49	partial	sd_unit_file::settings::valid_user_group_name
+src/basic/user-util.c	valid_user_group_name	49	tested	sd_unit_file::parse::valid_user_group_name	settings_differential
 src/basic/user-util.h	ERRNO_IS_BAD_ACCOUNT	1	not-started
 src/basic/user-util.h	ERRNO_IS_NEG_BAD_ACCOUNT	5	not-started
 src/basic/user-util.h	gid_is_valid	3	not-started
@@ -2796,7 +2796,7 @@ src/basic/utf8.h	utf8_escape_non_printable	3	not-started
 src/basic/utf8.h	utf8_is_valid	3	ported	sd_verified::utf8::utf8_valid
 src/basic/virt.c	container_from_string	1	not-started
 src/basic/virt.c	cpu_known_features	40	not-started
-src/basic/virt.c	detect_container	105	not-started
+src/basic/virt.c	detect_container	105	partial	sd_unit_file::condition::in_container
 src/basic/virt.c	detect_container_files	18	not-started
 src/basic/virt.c	detect_virtualization	7	not-started
 src/basic/virt.c	detect_vm	84	not-started
@@ -6123,7 +6123,7 @@ src/fundamental/string-util.c	endswith_no_case_internal	14	not-started
 src/fundamental/string-util.c	is_valid_version_char	3	not-started
 src/fundamental/string-util.c	startswith_internal	9	not-started
 src/fundamental/string-util.c	startswith_no_case_internal	9	not-started
-src/fundamental/string-util.c	strverscmp_improved	74	not-started
+src/fundamental/string-util.c	strverscmp_improved	74	tested	sd_verified::vercmp::strverscmp_improved	condition_differential
 src/fundamental/string-util.h	ascii_isalpha	3	not-started
 src/fundamental/string-util.h	ascii_isdigit	3	not-started
 src/fundamental/string-util.h	ascii_ishex	3	not-started
@@ -8265,9 +8265,9 @@ src/libsystemd/sd-netlink/sd-netlink.c	sd_netlink_wait	11	not-started
 src/libsystemd/sd-netlink/sd-netlink.c	time_callback	8	not-started
 src/libsystemd/sd-netlink/sd-netlink.c	timeout_compare	4	not-started
 src/libsystemd/sd-netlink/sd-netlink.c	timespan_to_timestamp	17	not-started
-src/libsystemd/sd-path/path-lookup.c	acquire_generator_dirs	39	not-started
-src/libsystemd/sd-path/path-lookup.c	acquire_lookup_dirs	60	not-started
-src/libsystemd/sd-path/path-lookup.c	acquire_transient_dir	17	not-started
+src/libsystemd/sd-path/path-lookup.c	acquire_generator_dirs	39	partial	sd_unit_file::install::InstallPaths::new
+src/libsystemd/sd-path/path-lookup.c	acquire_lookup_dirs	60	partial	sd_unit_file::install::InstallPaths::new
+src/libsystemd/sd-path/path-lookup.c	acquire_transient_dir	17	partial	sd_unit_file::install::InstallPaths::new
 src/libsystemd/sd-path/path-lookup.c	config_directory_generic	16	not-started
 src/libsystemd/sd-path/path-lookup.c	generator_binary_paths_internal	34	not-started
 src/libsystemd/sd-path/path-lookup.c	get_paths_from_environ	18	not-started
@@ -9184,40 +9184,40 @@ src/shared/bus-wait-for-units.c	wait_for_item_parse_properties	50	not-started
 src/shared/bus-wait-for-units.c	wait_for_item_query	23	not-started
 src/shared/bus-wait-for-units.c	wait_for_item_resolve_alias	45	not-started
 src/shared/bus-wait-for-units.h	bus_wait_for_units_freep	1	not-started
-src/shared/calendarspec.c	_format_chain	24	not-started
+src/shared/calendarspec.c	_format_chain	24	tested	sd_unit_file::calendar::format_chain	calendar_differential
 src/shared/calendarspec.c	calendar_spec_free	13	not-started
-src/shared/calendarspec.c	calendar_spec_from_string_full	198	not-started
-src/shared/calendarspec.c	calendar_spec_next_usec	12	not-started
-src/shared/calendarspec.c	calendar_spec_next_usec_impl	23	not-started
-src/shared/calendarspec.c	calendar_spec_normalize	18	not-started
-src/shared/calendarspec.c	calendar_spec_to_string	38	not-started
-src/shared/calendarspec.c	calendar_spec_valid	18	not-started
-src/shared/calendarspec.c	calendar_spec_weekday_conflicts	28	not-started
-src/shared/calendarspec.c	calendarspec_from_time_t	41	not-started
+src/shared/calendarspec.c	calendar_spec_from_string_full	198	tested	sd_unit_file::calendar::calendar_spec_from_string	calendar_differential
+src/shared/calendarspec.c	calendar_spec_next_usec	12	tested	sd_unit_file::calendar::calendar_spec_next_usec	calendar_differential
+src/shared/calendarspec.c	calendar_spec_next_usec_impl	23	tested	sd_unit_file::calendar::calendar_spec_next_usec_impl	calendar_differential
+src/shared/calendarspec.c	calendar_spec_normalize	18	tested	sd_unit_file::calendar::calendar_spec_normalize	calendar_differential
+src/shared/calendarspec.c	calendar_spec_to_string	38	tested	sd_unit_file::calendar::calendar_spec_to_string	calendar_differential
+src/shared/calendarspec.c	calendar_spec_valid	18	tested	sd_unit_file::calendar::calendar_spec_valid	calendar_differential
+src/shared/calendarspec.c	calendar_spec_weekday_conflicts	28	tested	sd_unit_file::calendar::calendar_spec_weekday_conflicts	calendar_differential
+src/shared/calendarspec.c	calendarspec_from_time_t	41	tested	sd_unit_file::calendar::parse_date	calendar_differential
 src/shared/calendarspec.c	chain_free	7	not-started
 src/shared/calendarspec.c	chain_freep	1	not-started
-src/shared/calendarspec.c	chain_is_star	9	not-started
-src/shared/calendarspec.c	chain_valid	25	not-started
-src/shared/calendarspec.c	component_compare	12	not-started
-src/shared/calendarspec.c	component_is_single_fixed	3	not-started
-src/shared/calendarspec.c	const_chain	15	not-started
-src/shared/calendarspec.c	find_end_of_month	9	not-started
-src/shared/calendarspec.c	find_matching_component	43	not-started
-src/shared/calendarspec.c	find_next	109	not-started
-src/shared/calendarspec.c	fix_year	13	not-started
-src/shared/calendarspec.c	format_chain	3	not-started
-src/shared/calendarspec.c	format_weekdays	29	not-started
-src/shared/calendarspec.c	matches_weekday	15	not-started
-src/shared/calendarspec.c	normalize_chain	32	not-started
-src/shared/calendarspec.c	parse_calendar_time	48	not-started
-src/shared/calendarspec.c	parse_chain	25	not-started
-src/shared/calendarspec.c	parse_component_decimal	32	not-started
-src/shared/calendarspec.c	parse_date	61	not-started
-src/shared/calendarspec.c	parse_one_number	16	not-started
-src/shared/calendarspec.c	parse_weekdays	75	not-started
-src/shared/calendarspec.c	prepend_component	49	not-started
-src/shared/calendarspec.c	tm_compare	21	not-started
-src/shared/calendarspec.c	tm_within_bounds	33	not-started
+src/shared/calendarspec.c	chain_is_star	9	tested	sd_unit_file::calendar::chain_is_star	calendar_differential
+src/shared/calendarspec.c	chain_valid	25	tested	sd_unit_file::calendar::chain_valid	calendar_differential
+src/shared/calendarspec.c	component_compare	12	tested	sd_unit_file::calendar::normalize_chain	calendar_differential
+src/shared/calendarspec.c	component_is_single_fixed	3	tested	sd_unit_file::calendar::component_is_single_fixed	calendar_differential
+src/shared/calendarspec.c	const_chain	15	tested	sd_unit_file::calendar::const_chain	calendar_differential
+src/shared/calendarspec.c	find_end_of_month	9	tested	sd_unit_file::calendar::find_end_of_month	calendar_differential
+src/shared/calendarspec.c	find_matching_component	43	tested	sd_unit_file::calendar::find_matching_component	calendar_differential
+src/shared/calendarspec.c	find_next	109	tested	sd_unit_file::calendar::find_next	calendar_differential
+src/shared/calendarspec.c	fix_year	13	tested	sd_unit_file::calendar::fix_year	calendar_differential
+src/shared/calendarspec.c	format_chain	3	tested	sd_unit_file::calendar::format_chain	calendar_differential
+src/shared/calendarspec.c	format_weekdays	29	tested	sd_unit_file::calendar::format_weekdays	calendar_differential
+src/shared/calendarspec.c	matches_weekday	15	tested	sd_unit_file::calendar::matches_weekday	calendar_differential
+src/shared/calendarspec.c	normalize_chain	32	tested	sd_unit_file::calendar::normalize_chain	calendar_differential
+src/shared/calendarspec.c	parse_calendar_time	48	tested	sd_unit_file::calendar::parse_calendar_time	calendar_differential
+src/shared/calendarspec.c	parse_chain	25	tested	sd_unit_file::calendar::parse_chain	calendar_differential
+src/shared/calendarspec.c	parse_component_decimal	32	tested	sd_unit_file::calendar::parse_component_decimal	calendar_differential
+src/shared/calendarspec.c	parse_date	61	tested	sd_unit_file::calendar::parse_date	calendar_differential
+src/shared/calendarspec.c	parse_one_number	16	tested	sd_unit_file::calendar::parse_component_decimal	calendar_differential
+src/shared/calendarspec.c	parse_weekdays	75	tested	sd_unit_file::calendar::parse_weekdays	calendar_differential
+src/shared/calendarspec.c	prepend_component	49	tested	sd_unit_file::calendar::parse_components	calendar_differential
+src/shared/calendarspec.c	tm_compare	21	tested	sd_unit_file::calendar::tm_compare	calendar_differential
+src/shared/calendarspec.c	tm_within_bounds	33	tested	sd_unit_file::calendar::tm_within_bounds	calendar_differential
 src/shared/calendarspec.h	calendar_spec_freep	1	not-started
 src/shared/calendarspec.h	calendar_spec_from_string	3	not-started
 src/shared/cgroup-setup.c	access_callback	17	not-started
@@ -9264,9 +9264,9 @@ src/shared/clock-util.c	clock_set_timezone	17	not-started
 src/shared/color-util.c	hsv_to_rgb	27	not-started
 src/shared/color-util.c	rgb_to_hsv	33	not-started
 src/shared/common-signal.c	sigrtmin18_handler	64	not-started
-src/shared/compare-operator.c	parse_compare_operator	43	not-started
-src/shared/compare-operator.c	test_order	18	not-started
-src/shared/compare-operator.c	version_or_fnmatch_compare	24	not-started
+src/shared/compare-operator.c	parse_compare_operator	43	tested	sd_unit_file::condition::parse_compare_operator	condition_differential
+src/shared/compare-operator.c	test_order	18	tested	sd_unit_file::condition::test_order	condition_differential
+src/shared/compare-operator.c	version_or_fnmatch_compare	24	tested	sd_unit_file::condition::version_or_fnmatch_compare	condition_differential
 src/shared/condition.c	_assert_type_from_string	1	not-started
 src/shared/condition.c	_assert_type_to_string	1	not-started
 src/shared/condition.c	_condition_type_from_string	1	not-started
@@ -9276,56 +9276,56 @@ src/shared/condition.c	assert_type_to_string	3	not-started
 src/shared/condition.c	assert_types_list	3	not-started
 src/shared/condition.c	condition_dump	14	not-started
 src/shared/condition.c	condition_dump_list	4	not-started
-src/shared/condition.c	condition_fraction_value	6	not-started
+src/shared/condition.c	condition_fraction_value	6	tested	sd_unit_file::condition::condition_fraction_value	condition_differential
 src/shared/condition.c	condition_free	5	not-started
 src/shared/condition.c	condition_free_list_type	9	not-started
 src/shared/condition.c	condition_new	18	not-started
 src/shared/condition.c	condition_result_from_string	1	not-started
 src/shared/condition.c	condition_result_to_string	1	not-started
-src/shared/condition.c	condition_test	42	not-started
+src/shared/condition.c	condition_test	42	partial	sd_unit_file::condition::condition_test
 src/shared/condition.c	condition_test_ac_power	10	not-started
 src/shared/condition.c	condition_test_architecture	6	not-started
 src/shared/condition.c	condition_test_architecture_parameter	15	not-started
 src/shared/condition.c	condition_test_capability	14	not-started
 src/shared/condition.c	condition_test_control_group_controller	20	not-started
 src/shared/condition.c	condition_test_cpufeature	19	not-started
-src/shared/condition.c	condition_test_cpus	20	not-started
+src/shared/condition.c	condition_test_cpus	20	partial	sd_unit_file::condition::test_cpus
 src/shared/condition.c	condition_test_credential	53	not-started
-src/shared/condition.c	condition_test_directory_not_empty	8	not-started
-src/shared/condition.c	condition_test_environment	20	not-started
-src/shared/condition.c	condition_test_file_is_executable	9	not-started
-src/shared/condition.c	condition_test_file_not_empty	9	not-started
+src/shared/condition.c	condition_test_directory_not_empty	8	tested	sd_unit_file::condition::test_directory_not_empty	condition_differential
+src/shared/condition.c	condition_test_environment	20	tested	sd_unit_file::condition::assignment_matches	condition_differential
+src/shared/condition.c	condition_test_file_is_executable	9	tested	sd_unit_file::condition::condition_test	condition_differential
+src/shared/condition.c	condition_test_file_not_empty	9	tested	sd_unit_file::condition::condition_test	condition_differential
 src/shared/condition.c	condition_test_firmware	45	not-started
 src/shared/condition.c	condition_test_firmware_devicetree_compatible	24	not-started
 src/shared/condition.c	condition_test_firmware_smbios_field	32	not-started
-src/shared/condition.c	condition_test_first_boot	10	not-started
-src/shared/condition.c	condition_test_fraction	41	not-started
-src/shared/condition.c	condition_test_group	13	not-started
-src/shared/condition.c	condition_test_host	35	not-started
-src/shared/condition.c	condition_test_impl	16	not-started
-src/shared/condition.c	condition_test_kernel_command_line	24	not-started
-src/shared/condition.c	condition_test_kernel_module_loaded	39	not-started
-src/shared/condition.c	condition_test_list	9	not-started
-src/shared/condition.c	condition_test_list_impl	49	not-started
+src/shared/condition.c	condition_test_first_boot	10	tested	sd_unit_file::condition::test_first_boot	condition_differential
+src/shared/condition.c	condition_test_fraction	41	tested	sd_unit_file::condition::test_fraction	condition_differential
+src/shared/condition.c	condition_test_group	13	partial	sd_unit_file::condition::test_group
+src/shared/condition.c	condition_test_host	35	partial	sd_unit_file::condition::test_host
+src/shared/condition.c	condition_test_impl	16	tested	sd_unit_file::condition::apply_negate	condition_differential
+src/shared/condition.c	condition_test_kernel_command_line	24	tested	sd_unit_file::condition::assignment_matches	condition_differential
+src/shared/condition.c	condition_test_kernel_module_loaded	39	tested	sd_unit_file::condition::test_kernel_module_loaded	condition_differential
+src/shared/condition.c	condition_test_list	9	tested	sd_unit_file::condition::condition_test_list	condition_differential
+src/shared/condition.c	condition_test_list_impl	49	tested	sd_unit_file::condition::combine	condition_differential
 src/shared/condition.c	condition_test_list_net	8	not-started
-src/shared/condition.c	condition_test_machine_tag	24	not-started
+src/shared/condition.c	condition_test_machine_tag	24	tested	sd_unit_file::condition::test_machine_tag	condition_differential
 src/shared/condition.c	condition_test_memory	18	not-started
 src/shared/condition.c	condition_test_needs_update	58	not-started
 src/shared/condition.c	condition_test_net	13	not-started
-src/shared/condition.c	condition_test_osrelease	35	not-started
-src/shared/condition.c	condition_test_path_exists	6	not-started
+src/shared/condition.c	condition_test_osrelease	35	tested	sd_unit_file::condition::test_osrelease	condition_differential
+src/shared/condition.c	condition_test_path_exists	6	partial	sd_unit_file::condition::condition_test
 src/shared/condition.c	condition_test_path_exists_glob	6	not-started
-src/shared/condition.c	condition_test_path_is_directory	6	not-started
+src/shared/condition.c	condition_test_path_is_directory	6	tested	sd_unit_file::condition::condition_test	condition_differential
 src/shared/condition.c	condition_test_path_is_encrypted	10	not-started
 src/shared/condition.c	condition_test_path_is_mount_point	6	not-started
 src/shared/condition.c	condition_test_path_is_read_write	8	not-started
-src/shared/condition.c	condition_test_path_is_socket	6	not-started
-src/shared/condition.c	condition_test_path_is_symbolic_link	6	not-started
+src/shared/condition.c	condition_test_path_is_socket	6	tested	sd_unit_file::condition::condition_test	condition_differential
+src/shared/condition.c	condition_test_path_is_symbolic_link	6	tested	sd_unit_file::condition::condition_test	condition_differential
 src/shared/condition.c	condition_test_psi	106	not-started
 src/shared/condition.c	condition_test_security	28	not-started
-src/shared/condition.c	condition_test_user	27	not-started
-src/shared/condition.c	condition_test_version	24	not-started
-src/shared/condition.c	condition_test_version_cmp	39	not-started
+src/shared/condition.c	condition_test_user	27	partial	sd_unit_file::condition::test_user
+src/shared/condition.c	condition_test_version	24	partial	sd_unit_file::condition::test_version
+src/shared/condition.c	condition_test_version_cmp	39	tested	sd_unit_file::condition::test_version_cmp	condition_differential
 src/shared/condition.c	condition_test_virtualization	20	not-started
 src/shared/condition.c	condition_type_from_string	5	not-started
 src/shared/condition.c	condition_type_to_string	3	not-started
@@ -10185,11 +10185,11 @@ src/shared/dns-type.c	tlsa_selector_to_string	13	not-started
 src/shared/dropin.c	drop_in_file	34	not-started
 src/shared/dropin.c	unit_file_add_dir	22	not-started
 src/shared/dropin.c	unit_file_add_dir_if_exists	19	not-started
-src/shared/dropin.c	unit_file_classify_dependency_entry	31	partial	sd_unit_file::lookup::classify_dependency_entry
+src/shared/dropin.c	unit_file_classify_dependency_entry	31	tested	sd_unit_file::install::dependency_entry_is_symlink	install_differential
 src/shared/dropin.c	unit_file_expand_dropin_names	59	tested	sd_unit_file::resolve::dropin_names	resolve_differential
 src/shared/dropin.c	unit_file_find_dirs	21	not-started
 src/shared/dropin.c	unit_file_find_dropin_dirs	34	tested	sd_unit_file::resolve::dropin_dirs	resolve_differential
-src/shared/dropin.c	unit_file_find_dropin_entry	59	not-started
+src/shared/dropin.c	unit_file_find_dropin_entry	59	tested	sd_unit_file::install::InstallPaths::find_dropin_entry	install_differential
 src/shared/dropin.c	unit_file_find_dropin_paths	25	tested	sd_unit_file::lookup::UnitFiles::find	resolve_differential
 src/shared/dropin.c	write_drop_in	17	not-started
 src/shared/dropin.c	write_drop_in_format	20	not-started
@@ -10789,107 +10789,107 @@ src/shared/install-printf.c	specifier_prefix_and_instance	18	tested	sd_unit_file
 src/shared/install.c	ERRNO_IS_NEG_UNIT_ISSUE	15	not-started
 src/shared/install.c	alias_provided_below	61	not-started
 src/shared/install.c	cached_search_path_done	5	not-started
-src/shared/install.c	cached_search_path_scan	74	not-started
+src/shared/install.c	cached_search_path_scan	74	partial	sd_unit_file::install::scan
 src/shared/install.c	cached_symlink_list_free	10	not-started
 src/shared/install.c	cached_symlink_list_freep	1	not-started
-src/shared/install.c	cached_symlink_map_add	43	not-started
-src/shared/install.c	chroot_unit_symlinks_equivalent	35	not-started
-src/shared/install.c	config_parse_alias	24	not-started
-src/shared/install.c	config_parse_also	39	not-started
-src/shared/install.c	config_parse_default_instance	35	not-started
-src/shared/install.c	config_path_from_flags	26	not-started
-src/shared/install.c	create_symlink	55	not-started
-src/shared/install.c	dependency_dir_is_named	24	not-started
-src/shared/install.c	dependency_dir_suffix	4	not-started
-src/shared/install.c	dependency_entry_is_symlink	13	not-started
-src/shared/install.c	dependency_entry_is_used	34	not-started
-src/shared/install.c	dependency_is_enablement	43	not-started
-src/shared/install.c	dependency_name_matches	14	not-started
+src/shared/install.c	cached_symlink_map_add	43	partial	sd_unit_file::install::scan
+src/shared/install.c	chroot_unit_symlinks_equivalent	35	tested	sd_unit_file::install::InstallPaths::symlinks_equivalent	install_differential
+src/shared/install.c	config_parse_alias	24	tested	sd_unit_file::install::Context::load	install_differential
+src/shared/install.c	config_parse_also	39	tested	sd_unit_file::install::Context::load	install_differential
+src/shared/install.c	config_parse_default_instance	35	tested	sd_unit_file::install::Context::load	install_differential
+src/shared/install.c	config_path_from_flags	26	partial	sd_unit_file::install::InstallPaths::config_path
+src/shared/install.c	create_symlink	55	tested	sd_unit_file::install::InstallPaths::create_symlink	install_differential
+src/shared/install.c	dependency_dir_is_named	24	tested	sd_unit_file::install::Context::dependency_dir_is_named	install_differential
+src/shared/install.c	dependency_dir_suffix	4	tested	sd_unit_file::install_rules::dependency_dir_suffix	install_differential
+src/shared/install.c	dependency_entry_is_symlink	13	tested	sd_unit_file::install::InstallPaths::dependency_entry_is_used	install_differential
+src/shared/install.c	dependency_entry_is_used	34	tested	sd_unit_file::install::InstallPaths::dependency_entry_is_used	install_differential
+src/shared/install.c	dependency_is_enablement	43	tested	sd_unit_file::install::Context::dependency_is_enablement	install_differential
+src/shared/install.c	dependency_name_matches	14	tested	sd_unit_file::install::dependency_name_matches	install_differential
 src/shared/install.c	dependency_provided_below	54	not-started
-src/shared/install.c	dependency_symlink_matches	25	not-started
-src/shared/install.c	dependency_symlinks_list	54	not-started
-src/shared/install.c	direct_symlink_matches	20	not-started
-src/shared/install.c	do_unit_file_disable	41	not-started
-src/shared/install.c	do_unit_file_enable	28	not-started
+src/shared/install.c	dependency_symlink_matches	25	tested	sd_unit_file::install::Context::find_symlinks	install_differential
+src/shared/install.c	dependency_symlinks_list	54	partial	sd_unit_file::install::dependency_symlinks_list,sd_unit_file::install::dependency_symlinks_list_following
+src/shared/install.c	direct_symlink_matches	20	tested	sd_unit_file::install_rules::direct_symlink	install_differential
+src/shared/install.c	do_unit_file_disable	41	tested	sd_unit_file::install::disable	install_differential
+src/shared/install.c	do_unit_file_enable	28	tested	sd_unit_file::install::do_enable	install_differential
 src/shared/install.c	execute_preset	43	not-started
-src/shared/install.c	find_symlinks	48	not-started
-src/shared/install.c	find_symlinks_in_scope	74	not-started
-src/shared/install.c	in_search_path	10	not-started
+src/shared/install.c	find_symlinks	48	tested	sd_unit_file::install::Context::find_symlinks	install_differential
+src/shared/install.c	find_symlinks_in_scope	74	partial	sd_unit_file::install::Context::find_symlinks_in_scope,sd_unit_file::install_rules::ScopeFindings::add
+src/shared/install.c	in_search_path	10	tested	sd_unit_file::install::InstallPaths::in_search_path,sd_unit_file::install::link	install_differential
 src/shared/install.c	install_change_done	5	not-started
-src/shared/install.c	install_change_dump_error	71	not-started
-src/shared/install.c	install_change_dump_success	28	not-started
+src/shared/install.c	install_change_dump_error	71	partial	sd_unit_file::install::Change::error_message
+src/shared/install.c	install_change_dump_success	28	tested	sd_unit_file::install::Change::success	install_differential
 src/shared/install.c	install_change_type_from_string	1	not-started
 src/shared/install.c	install_change_type_to_string	1	not-started
-src/shared/install.c	install_changes_add	28	not-started
-src/shared/install.c	install_changes_dump	32	not-started
+src/shared/install.c	install_changes_add	28	tested	sd_unit_file::install::change	install_differential
+src/shared/install.c	install_changes_dump	32	tested	sd_unit_file::install::changes_dump	install_differential
 src/shared/install.c	install_changes_free	1	not-started
-src/shared/install.c	install_context_apply	54	not-started
+src/shared/install.c	install_context_apply	54	tested	sd_unit_file::install::Context::apply	install_differential
 src/shared/install.c	install_context_done	5	not-started
-src/shared/install.c	install_context_mark_for_removal	66	not-started
-src/shared/install.c	install_context_mask_dependencies	33	not-started
-src/shared/install.c	install_context_unmask_dependencies	63	not-started
-src/shared/install.c	install_info_add	54	not-started
-src/shared/install.c	install_info_add_auto	15	not-started
-src/shared/install.c	install_info_apply	30	not-started
+src/shared/install.c	install_context_mark_for_removal	66	partial	sd_unit_file::install::Context::mark_for_removal
+src/shared/install.c	install_context_mask_dependencies	33	tested	sd_unit_file::install::Context::mask_dependencies	install_differential
+src/shared/install.c	install_context_unmask_dependencies	63	tested	sd_unit_file::install::Context::unmask_dependencies	install_differential
+src/shared/install.c	install_info_add	54	tested	sd_unit_file::install::Context::add	install_differential
+src/shared/install.c	install_info_add_auto	15	tested	sd_unit_file::install::Context::discover_and_check	install_differential
+src/shared/install.c	install_info_apply	30	tested	sd_unit_file::install::Context::apply_info	install_differential
 src/shared/install.c	install_info_clear	14	not-started
 src/shared/install.c	install_info_collect_vendor_symlinks	51	not-started
-src/shared/install.c	install_info_discover	20	not-started
-src/shared/install.c	install_info_discover_and_check	15	not-started
-src/shared/install.c	install_info_find	7	not-started
-src/shared/install.c	install_info_follow	18	not-started
+src/shared/install.c	install_info_discover	20	partial	sd_unit_file::install::Context::discover
+src/shared/install.c	install_info_discover_and_check	15	tested	sd_unit_file::install::Context::discover_and_check	install_differential
+src/shared/install.c	install_info_find	7	tested	sd_unit_file::install::Context::find	install_differential
+src/shared/install.c	install_info_follow	18	tested	sd_unit_file::install::Context::follow	install_differential
 src/shared/install.c	install_info_free	4	not-started
 src/shared/install.c	install_info_freep	1	not-started
-src/shared/install.c	install_info_has_also	4	not-started
-src/shared/install.c	install_info_has_rules	7	not-started
-src/shared/install.c	install_info_mask_dependencies	80	not-started
-src/shared/install.c	install_info_may_process	14	not-started
-src/shared/install.c	install_info_symlink_alias	64	not-started
-src/shared/install.c	install_info_symlink_link	23	not-started
-src/shared/install.c	install_info_symlink_wants	83	not-started
-src/shared/install.c	install_info_traverse	66	not-started
+src/shared/install.c	install_info_has_also	4	tested	sd_unit_file::install::InstallInfo::has_also	install_differential
+src/shared/install.c	install_info_has_rules	7	tested	sd_unit_file::install::InstallInfo::has_rules	install_differential
+src/shared/install.c	install_info_mask_dependencies	80	tested	sd_unit_file::install::Context::mask_info_dependencies	install_differential
+src/shared/install.c	install_info_may_process	14	tested	sd_unit_file::install::Context::discover_and_check	install_differential
+src/shared/install.c	install_info_symlink_alias	64	partial	sd_unit_file::install::Context::symlink_alias
+src/shared/install.c	install_info_symlink_link	23	tested	sd_unit_file::install::Context::symlink_link	install_differential
+src/shared/install.c	install_info_symlink_wants	83	partial	sd_unit_file::install::Context::symlink_wants
+src/shared/install.c	install_info_traverse	66	tested	sd_unit_file::install::Context::traverse	install_differential
 src/shared/install.c	install_mode_to_string	1	not-started
-src/shared/install.c	is_symlink_with_known_name	19	not-started
-src/shared/install.c	mark_symlink_for_removal	20	not-started
-src/shared/install.c	normalize_linked_files	40	not-started
-src/shared/install.c	path_is_config	15	not-started
-src/shared/install.c	path_is_control	12	not-started
-src/shared/install.c	path_is_generator	13	not-started
-src/shared/install.c	path_is_mask	9	not-started
-src/shared/install.c	path_is_runtime	23	not-started
-src/shared/install.c	path_is_transient	10	not-started
+src/shared/install.c	is_symlink_with_known_name	19	tested	sd_unit_file::install_rules::known_name	install_differential
+src/shared/install.c	mark_symlink_for_removal	20	tested	sd_unit_file::install::PathSet::mark	install_differential
+src/shared/install.c	normalize_linked_files	40	tested	sd_unit_file::install::reenable	install_differential
+src/shared/install.c	path_is_config	15	tested	sd_unit_file::install::InstallPaths::is_config	install_differential
+src/shared/install.c	path_is_control	12	tested	sd_unit_file::install::InstallPaths::is_control	install_differential
+src/shared/install.c	path_is_generator	13	tested	sd_unit_file::install::InstallPaths::is_generator	install_differential
+src/shared/install.c	path_is_mask	9	tested	sd_unit_file::install::InstallPaths::path_is_mask	install_differential
+src/shared/install.c	path_is_runtime	23	tested	sd_unit_file::install::InstallPaths::is_runtime	install_differential
+src/shared/install.c	path_is_transient	10	tested	sd_unit_file::install::InstallPaths::is_transient	install_differential
 src/shared/install.c	path_is_usr_local	9	not-started
-src/shared/install.c	path_is_vendor	11	not-started
-src/shared/install.c	path_is_vendor_or_generator	9	not-started
-src/shared/install.c	path_shall_revert	12	not-started
+src/shared/install.c	path_is_vendor	11	tested	sd_unit_file::install::InstallPaths::is_vendor	install_differential
+src/shared/install.c	path_is_vendor_or_generator	9	tested	sd_unit_file::install::InstallPaths::is_vendor_or_generator	install_differential
+src/shared/install.c	path_shall_revert	12	tested	sd_unit_file::install::InstallPaths::shall_revert	install_differential
 src/shared/install.c	pattern_match_multiple_instances	37	not-started
 src/shared/install.c	preset_action_past_tense_to_string	1	not-started
 src/shared/install.c	preset_prepare_one	45	not-started
 src/shared/install.c	presets_find_config	27	not-started
 src/shared/install.c	query_presets	34	not-started
 src/shared/install.c	read_presets	78	not-started
-src/shared/install.c	remove_marked_symlinks	36	not-started
-src/shared/install.c	remove_marked_symlinks_fd	130	not-started
-src/shared/install.c	set_contains_symlink	12	not-started
-src/shared/install.c	skip_root	14	not-started
+src/shared/install.c	remove_marked_symlinks	36	partial	sd_unit_file::install::InstallPaths::remove_marked
+src/shared/install.c	remove_marked_symlinks_fd	130	partial	sd_unit_file::install::InstallPaths::remove_marked_in
+src/shared/install.c	set_contains_symlink	12	tested	sd_unit_file::install::PathSet::contains_symlink	install_differential
+src/shared/install.c	skip_root	14	tested	sd_unit_file::install_rules::skip_root	install_differential
 src/shared/install.c	split_pattern_into_name_and_instances	21	not-started
 src/shared/install.c	symlink_cache_build	19	not-started
 src/shared/install.c	symlink_cache_done	7	not-started
-src/shared/install.c	underneath_search_path	5	not-started
-src/shared/install.c	unit_file_add_dependency	55	not-started
-src/shared/install.c	unit_file_disable	20	not-started
-src/shared/install.c	unit_file_enable	20	not-started
-src/shared/install.c	unit_file_exists_full	38	not-started
-src/shared/install.c	unit_file_get_default	20	not-started
+src/shared/install.c	underneath_search_path	5	tested	sd_unit_file::install::link	install_differential
+src/shared/install.c	unit_file_add_dependency	55	partial	sd_unit_file::install::add_dependency
+src/shared/install.c	unit_file_disable	20	partial	sd_unit_file::install::disable
+src/shared/install.c	unit_file_enable	20	partial	sd_unit_file::install::enable
+src/shared/install.c	unit_file_exists_full	38	partial	sd_unit_file::install::Context::symlink_wants
+src/shared/install.c	unit_file_get_default	20	tested	sd_unit_file::install::get_default	install_differential
 src/shared/install.c	unit_file_get_list	70	not-started
-src/shared/install.c	unit_file_get_state	15	not-started
-src/shared/install.c	unit_file_link	68	not-started
+src/shared/install.c	unit_file_get_state	15	partial	sd_unit_file::install::unit_file_state
+src/shared/install.c	unit_file_link	68	tested	sd_unit_file::install::link	install_differential
 src/shared/install.c	unit_file_list_free	6	not-started
 src/shared/install.c	unit_file_list_freep	1	not-started
-src/shared/install.c	unit_file_load	95	partial	sd_unit_file::settings::Loader::install
-src/shared/install.c	unit_file_load_or_readlink	27	not-started
-src/shared/install.c	unit_file_lookup_state	7	not-started
-src/shared/install.c	unit_file_lookup_state_cached	74	not-started
-src/shared/install.c	unit_file_mask	34	not-started
+src/shared/install.c	unit_file_load	95	tested	sd_unit_file::install::Context::load	install_differential
+src/shared/install.c	unit_file_load_or_readlink	27	tested	sd_unit_file::install::Context::load_or_readlink	install_differential
+src/shared/install.c	unit_file_lookup_state	7	partial	sd_unit_file::install::unit_file_state
+src/shared/install.c	unit_file_lookup_state_cached	74	partial	sd_unit_file::install::unit_file_state
+src/shared/install.c	unit_file_mask	34	tested	sd_unit_file::install::mask	install_differential
 src/shared/install.c	unit_file_preset	34	not-started
 src/shared/install.c	unit_file_preset_all	47	not-started
 src/shared/install.c	unit_file_preset_mode_from_string	1	not-started
@@ -10897,18 +10897,18 @@ src/shared/install.c	unit_file_preset_mode_to_string	1	not-started
 src/shared/install.c	unit_file_preset_rule_done	5	not-started
 src/shared/install.c	unit_file_presets_done	8	not-started
 src/shared/install.c	unit_file_query_preset	12	not-started
-src/shared/install.c	unit_file_reenable	27	not-started
-src/shared/install.c	unit_file_revert	115	not-started
-src/shared/install.c	unit_file_search	82	not-started
-src/shared/install.c	unit_file_set_default	30	not-started
+src/shared/install.c	unit_file_reenable	27	partial	sd_unit_file::install::reenable
+src/shared/install.c	unit_file_revert	115	tested	sd_unit_file::install::revert	install_differential
+src/shared/install.c	unit_file_search	82	tested	sd_unit_file::install::Context::search	install_differential
+src/shared/install.c	unit_file_set_default	30	partial	sd_unit_file::install::set_default
 src/shared/install.c	unit_file_state_from_string	1	not-started
-src/shared/install.c	unit_file_state_to_string	1	not-started
-src/shared/install.c	unit_file_unmask	89	not-started
-src/shared/install.c	unit_file_verify_alias	76	not-started
+src/shared/install.c	unit_file_state_to_string	1	tested	sd_unit_file::install_rules::UnitFileState::as_str	install_differential
+src/shared/install.c	unit_file_unmask	89	tested	sd_unit_file::install::unmask	install_differential
+src/shared/install.c	unit_file_verify_alias	76	tested	sd_unit_file::install::Context::verify_alias	install_differential
 src/shared/install.c	vendor_symlinks_done	6	not-started
 src/shared/install.c	vendor_symlinks_find_unit	15	not-started
 src/shared/install.h	INSTALL_CHANGE_TYPE_VALID	3	not-started
-src/shared/install.h	install_changes_have_modification	10	not-started
+src/shared/install.h	install_changes_have_modification	10	tested	sd_unit_file::install::ChangeKind::is_modification	install_differential
 src/shared/install.h	unit_file_exists	3	not-started
 src/shared/io-uring-filter.c	io_uring_bpf_filter_supported	35	not-started
 src/shared/io-uring-filter.c	io_uring_op_from_string	1	not-started
@@ -11376,7 +11376,7 @@ src/shared/mkdir.c	mkdirat_parents_label	3	not-started
 src/shared/mkdir.c	mkdirat_safe_label	3	not-started
 src/shared/mkdir.h	mkdir_label	3	not-started
 src/shared/mkdir.h	mkdir_p_label	3	not-started
-src/shared/mkdir.h	mkdir_parents_label	3	not-started
+src/shared/mkdir.h	mkdir_parents_label	3	partial	sd_unit_file::install::mkdir_parents
 src/shared/mkdir.h	mkdir_parents_safe_label	3	not-started
 src/shared/mkdir.h	mkdir_safe_label	3	not-started
 src/shared/mkfs-util.c	make_filesystem	285	not-started
@@ -11584,7 +11584,7 @@ src/shared/object-tags.c	apply_conf_file	49	not-started
 src/shared/object-tags.c	json_dispatch_object_tags	20	not-started
 src/shared/object-tags.c	machine_tags_apply_config	22	not-started
 src/shared/object-tags.c	machine_tags_config_files	15	not-started
-src/shared/object-tags.c	object_tag_is_valid	17	not-started
+src/shared/object-tags.c	object_tag_is_valid	17	tested	sd_unit_file::condition::object_tag_is_valid	condition_differential
 src/shared/object-tags.c	object_tag_key	10	not-started
 src/shared/object-tags.c	object_tag_list_is_valid	30	not-started
 src/shared/object-tags.c	object_tag_split	23	not-started
@@ -12092,11 +12092,11 @@ src/shared/rm-rf.c	fstatat_harder	23	not-started
 src/shared/rm-rf.c	is_physical_fs	3	not-started
 src/shared/rm-rf.c	openat_harder	40	not-started
 src/shared/rm-rf.c	patch_dirfd_mode	27	not-started
-src/shared/rm-rf.c	rm_rf_at	65	not-started
+src/shared/rm-rf.c	rm_rf_at	65	partial	sd_unit_file::rm_rf::remove_tree
 src/shared/rm-rf.c	rm_rf_child	11	not-started
-src/shared/rm-rf.c	rm_rf_children	13	not-started
-src/shared/rm-rf.c	rm_rf_children_impl	93	not-started
-src/shared/rm-rf.c	rm_rf_inner_child	53	not-started
+src/shared/rm-rf.c	rm_rf_children	13	partial	sd_unit_file::rm_rf::remove_children
+src/shared/rm-rf.c	rm_rf_children_impl	93	partial	sd_unit_file::rm_rf::remove_children
+src/shared/rm-rf.c	rm_rf_inner_child	53	partial	sd_unit_file::rm_rf::OpenDir::remove_entry
 src/shared/rm-rf.c	rm_rf_physical_and_free	7	not-started
 src/shared/rm-rf.c	rm_rf_safe	7	not-started
 src/shared/rm-rf.c	rm_rf_subvolume_and_free	7	not-started
@@ -12912,7 +12912,7 @@ src/shared/unit-file.c	unit_file_remove_from_name_map	26	not-started
 src/shared/unit-file.c	unit_file_resolve_symlink	66	tested	sd_unit_file::resolve::symlink_target	resolve_differential
 src/shared/unit-file.c	unit_ids_map_get	30	tested	sd_unit_file::resolve::ids_get	resolve_differential
 src/shared/unit-file.c	unit_symlink_name_compatible	24	tested	sd_unit_file::resolve::symlink_name_compatible	settings_differential
-src/shared/unit-file.c	unit_validate_alias_symlink_or_warn	56	tested	sd_unit_file::resolve::validate_alias	resolve_differential
+src/shared/unit-file.c	unit_validate_alias_symlink_or_warn	56	tested	sd_unit_file::resolve::validate_alias_errno	resolve_differential
 src/shared/unit-file.h	unit_type_may_alias	9	tested	sd_unit_file::resolve::may_alias	resolve_differential
 src/shared/unit-file.h	unit_type_may_template	8	tested	sd_unit_file::resolve::may_template	resolve_differential
 src/shared/unit-result.c	unit_result_done	6	not-started

@@ -10,13 +10,29 @@ tests below with them, as part of the gate (see "The gate" in
     SD_ORACLE_NAMES=names.txt cargo test --test name_differential
                                                 # also compare a list of unit names
     SD_ORACLE_EXTRACT=build/sd-oxide-extract-word-oracle cargo test --test words_differential
+    SD_ORACLE_CGROUP=build/sd-oxide-cgroup-oracle cargo test --test cgroup_differential
+                                                # or SD_ORACLE_LIBSYSTEMD=build: the test builds its oracle
     SD_ORACLE_ANALYZE=build/systemd-analyze SD_ORACLE_SYSTEMCTL=build/systemctl \
         cargo test --test resolve_differential
+    SD_ORACLE_ANALYZE=build/systemd-analyze cargo test --test calendar_differential
+                                                # systemd-analyze calendar, under 23 values of TZ
+    SD_ORACLE_TIME=build/sd-oxide-time-oracle cargo test --test time_differential
+                                                # time spans and timestamps, under 14 values of TZ
+    SD_ORACLE_TIME=build/sd-oxide-time-oracle cargo test --test tz_differential
+                                                # localtime_r(), mktime() and the like against
+                                                # glibc, in sequences of calls: the zones of
+                                                # /usr/share/zoneinfo, TZ strings, generated
+                                                # and damaged zone files
+                                                # (both build the oracle from the build in
+                                                # SD_ORACLE_LIBSYSTEMD if SD_ORACLE_TIME is unset)
+    cargo test --test local_zone_changes        # when a new /etc/localtime is seen; no oracle
     SD_ORACLE_UNIT=build/sd-oxide-unit-oracle cargo test --test specifier_differential
                                                 # SD_CORPUS=/path names another corpus
     SD_ORACLE_UNIT=build/sd-oxide-unit-oracle SD_ORACLE_ANALYZE=build/systemd-analyze \
         SD_ORACLE_SYSTEMCTL=build/systemctl cargo test --test settings_differential
                                                 # needs all three
+    SD_ORACLE_ANALYZE=build/systemd-analyze cargo test --test condition_differential
+    SD_ORACLE_SYSTEMCTL=build/systemctl cargo test --test install_differential
     tools/stats.sh && tools/stats.sh --show
 
 The corpus of real unit files is `corpus/` (see its README); the corpus
@@ -32,6 +48,15 @@ verify` with its warnings about the entries of `.wants`, `.requires` and
 corpus, the enablement symlinks packages ship included. It also plants ten
 kinds of bugs in our result and expects each to be noticed.
 
+The condition test gives `systemd-analyze condition` and `sd-unit
+condition` the same `Condition…=` and `Assert…=` lines, generated over a
+scratch directory of files, links and sockets, os-release and machine-info
+files named by `SYSTEMD_OS_RELEASE` and `SYSTEMD_ETC_MACHINE_INFO`, and
+what this host is (its users, kernel, command line, CPUs), and compares
+what each condition came to, the verdict and the exit status. It fails
+unless every ported type came out both true and false, and it plants five
+kinds of bugs and expects each to be noticed.
+
 The oracle should be systemd 263. Older versions differ: 255 accepts `\x00`
 in `systemd-escape --unescape`, for example. To build 263 oracles from this
 tree:
@@ -39,6 +64,8 @@ tree:
     meson setup build -Dmode=release -Dtests=false
     ninja -C build systemd-escape systemd-analyze systemctl
     sd-oxide/tools/oracle/build-extract-word-oracle.sh build
+    sd-oxide/tools/oracle/build-cgroup-oracle.sh build
+    sd-oxide/tools/oracle/build-time-oracle.sh build
     sd-oxide/tools/oracle/build-unit-oracle.sh build
 
 ## In a virtual machine

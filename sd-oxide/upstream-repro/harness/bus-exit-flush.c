@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 
-/* For 44-bus-exit-flush.sh: a D-Bus client whose peer listens and never
+/* For 48-bus-exit-flush.sh: a D-Bus client whose peer listens and never
  * accepts, attached to an event loop that a pending SIGTERM ends. Prints
  * how long sd_event_loop(3) took. With the argument "no-flush" it calls
  * sd_bus_set_close_on_exit(bus, false) first. Uses the public interface of
