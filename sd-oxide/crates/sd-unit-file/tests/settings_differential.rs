@@ -1514,6 +1514,12 @@ fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
         if rng.below(3) == 0 {
             world.write(&format!("{file}.d/50-x.conf"), pick(rng, SPECIAL_SLICES).as_bytes());
         }
+        // Their dependency directories count under a mask too.
+        for suffix in ["wants", "requires", "upholds"] {
+            if rng.below(2) == 0 {
+                world.symlink(&format!("{file}.{suffix}/{suffix}.service"), "../a.service");
+            }
+        }
         names.push(file.as_bytes().to_vec());
     }
     // Units that systemd-oomd may kill. Where the host's control group
