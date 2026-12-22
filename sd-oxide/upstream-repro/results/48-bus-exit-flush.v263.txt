@@ -1,0 +1,14 @@
+# 48-bus-exit-flush.sh
+# build under test: /home/claude/systemd/build-ref
+# systemd-analyze --version: systemd 263 (263-gaba5811)
+# scratch directory: /tmp/sd-repro.0C0iHp (printed as $S below)
+# building harness/bus-exit-flush.c against libsystemd.so.0
+# control: the same with sd_bus_set_close_on_exit(bus, false)
+$ $S/bus-exit-flush no-flush
+sd_event_loop() = 0 after 0 s
+[exit status 0]
+# the case: SIGTERM is pending when the loop starts, the peer listens and does not accept
+$ timeout 200 $S/bus-exit-flush
+sd_event_loop() = 0 after 90 s
+[exit status 0]
+RESULT: present

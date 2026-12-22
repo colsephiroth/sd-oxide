@@ -15,11 +15,15 @@ it, and only as far as it needs, `meson_options.txt`, `meson.build` files and
 changes minimal, never change what the build does with the option off, and
 list every changed upstream file in `sd-oxide/docs/swapping.md`.
 
-Two more files outside `sd-oxide/` are ours: `.github/workflows/sd-oxide-gate.yml`
-and `.github/README.md`. The second is a symlink to `sd-oxide/README.md`: GitHub
-shows it as the repository's front page, and reads relative links from where the symlink
-is. So every link in that README starts at the repository root
-(`/sd-oxide/docs/testing.md`); `tools/readme-status.py --links` checks it.
+Three more files outside `sd-oxide/` are ours: `.github/workflows/sd-oxide-gate.yml`,
+`.github/README.md` and `.github/CONTRIBUTING.md`. GitHub shows the last two as
+the repository's front page and contributing guide. The first of them is a symlink
+to `sd-oxide/README.md`. The second is a copy of `sd-oxide/CONTRIBUTING.md`, because
+the page GitHub links on new issues and pull requests does not follow symlinks:
+edit the one in `sd-oxide/`, then copy it (`cp sd-oxide/CONTRIBUTING.md .github/`).
+GitHub reads relative links from `.github/`, so every link in the two files starts
+at the repository root (`/sd-oxide/docs/testing.md`). `tools/readme-status.py
+--links` checks all of this.
 
 ## Scope
 
@@ -65,6 +69,27 @@ is. So every link in that README starts at the repository root
   no pointer or length to the caller.
 - Manager code must not panic. Return errors, log, and carry on. The workspace
   lints deny `unwrap`, `expect` and `panic!` outside tests.
+
+## Bugs that stay private
+
+This repository is public, and what is pushed stays readable even after it is
+removed. A bug in upstream's code that could be used to do harm is never
+written down or hinted at here: memory corruption, a crash or hang that
+somebody else can cause, writing or deleting outside the directory a command
+was given, gaining privileges or leaving a sandbox, and anything you are not
+sure about. That covers code, comments, tests, commit messages, branch names,
+pull requests, reviews, issues, `docs/upstream-issues.md` and
+`upstream-repro/`.
+
+- When you find one, stop before you push, and tell the person you work for.
+- With their yes, record it in the private place Cole gave them, if there is
+  one, or else send Cole a private vulnerability report on
+  `colsephiroth/systemd`, never on `systemd/systemd`. If GitHub refuses the
+  report, they tell Cole outside GitHub; open no issue about it.
+- Leave out code or a test that would show it, and say so in the private
+  report, not in the pull request.
+- If one is already public, report that privately and change nothing.
+- `sd-oxide/CONTRIBUTING.md`, "Bugs that stay private", has the details.
 
 ## Branches and merging
 
@@ -136,9 +161,9 @@ Run from `sd-oxide/`:
   and numbers go there, not into `sd-unit-file`), then `sd-unit-file`
   (`escape.rs`, `path.rs`, `resolve.rs`, `specifier.rs`, `env_file.rs`,
   `name.rs`, `words.rs`, `lexer.rs`, `siphash.rs`, `parse.rs`,
-  `command.rs`, `cgroup.rs`, `condition.rs`, `install_rules.rs`,
-  `calendar.rs`, `timestamp.rs`, `dropin.rs`). Must pass when that code
-  changes.
+  `percent.rs`, `context.rs`, `env.rs`, `cpu_set.rs`, `command.rs`,
+  `cgroup.rs`, `condition.rs`, `install_rules.rs`, `calendar.rs`,
+  `timestamp.rs`, `dropin.rs`). Must pass when that code changes.
   Then `sd-oxide-ffi` (`cmem.rs` and the verified ends of the shims).
   `VERUS` names the `verus` binary; see `docs/verified-code.md` for the version.
   Then `libsystemd` (`daemon.rs`, the verified ends of `cabi.rs`).
