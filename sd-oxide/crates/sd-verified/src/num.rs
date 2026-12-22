@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! `strtoull()` as glibc 2.38 and later give it to a program built with
 //! `_GNU_SOURCE`: white space, a sign, `0x`, `0b` and `0` prefixes, digits,
-//! and overflow.
+//! and overflow. And the way back, a number written in digits.
 //!
 //! The code sits in `verus!` and is checked by [Verus]. Verus proves, for
 //! all inputs:
@@ -16,7 +16,10 @@
 //!   the start when there are no digits (its own postcondition);
 //! - the value of digits is never negative, a zero in front changes
 //!   nothing, and one more digit is "times the base, plus the digit"
-//!   (`lemma_digits_value_nonneg`, `lemma_digits_value_leading_zero`).
+//!   (`lemma_digits_value_nonneg`, `lemma_digits_value_leading_zero`);
+//! - [`push_number`] and [`number`] write `digits_spec()`, which spells the
+//!   number it was made from, without zeros in front
+//!   (`lemma_digits_round_trip`).
 //!
 //! Not proved: that `scan_spec()` is glibc's reading of the prefixes; the
 //! differential test of the settings compares the numbers with v263.
@@ -285,6 +288,149 @@ pub proof fn lemma_digits_value_leading_zero(s: Seq<u8>, i: int, j: int, base: i
         assert(digits_value(s, i, i, base) == 0);
         assert(digits_value(s, i + 1, i, base) == 0);
         assert(digits_value(s, i + 1, i + 1, base) == 0);
+    }
+}
+
+/// The digit for a value below 36, in lower case.
+pub open spec fn digit_char_spec(n: int) -> u8 {
+    if n < 10 {
+        (b'0' + n) as u8
+    } else {
+        (b'a' + n - 10) as u8
+    }
+}
+
+/// `v` written in `base` without zeros in front: `printf()`'s `%u`, and
+/// `%x` for a base of 16.
+pub open spec fn digits_spec(v: int, base: int) -> Seq<u8>
+    decreases v,
+    via digits_spec_ends
+{
+    if base < 2 || v < base {
+        seq![digit_char_spec(v)]
+    } else {
+        digits_spec(v / base, base).push(digit_char_spec(v % base))
+    }
+}
+
+#[via_fn]
+proof fn digits_spec_ends(v: int, base: int) {
+    if base >= 2 && v >= base {
+        assert(0 <= v / base < v) by (nonlinear_arith)
+            requires
+                base >= 2,
+                v >= base,
+        ;
+    }
+}
+
+/// Appends `v`, written in `base`, to `out`.
+pub fn push_number(out: &mut Vec<u8>, v: u64, base: u64)
+    requires
+        2 <= base <= 36,
+    ensures
+        final(out)@ == old(out)@ + digits_spec(v as int, base as int),
+    decreases v,
+{
+    let ghost before = out@;
+    if v >= base {
+        assert((v as int / base as int) < v) by (nonlinear_arith)
+            requires
+                v >= base,
+                base >= 2,
+        ;
+        push_number(out, v / base, base);
+    }
+    let d = (v % base) as u8;
+    let c = if d < 10 {
+        b'0' + d
+    } else {
+        b'a' + (d - 10)
+    };
+    proof {
+        if v < base {
+            assert(v as int % base as int == v) by (nonlinear_arith)
+                requires
+                    0 <= v < base,
+            ;
+        }
+    }
+    out.push(c);
+    assert(out@ =~= before + digits_spec(v as int, base as int));
+}
+
+/// `v` written in `base`, on its own.
+pub fn number(v: u64, base: u64) -> (r: Vec<u8>)
+    requires
+        2 <= base <= 36,
+    ensures
+        r@ == digits_spec(v as int, base as int),
+{
+    let mut out = Vec::new();
+    push_number(&mut out, v, base);
+    assert(out@ =~= digits_spec(v as int, base as int));
+    out
+}
+
+/// The value of digits does not depend on what stands around them.
+pub proof fn lemma_digits_value_part(s: Seq<u8>, i: int, j: int, t: Seq<u8>, base: int)
+    requires
+        0 <= i <= j <= s.len(),
+        t == s.subrange(i, j),
+    ensures
+        digits_value(s, i, j, base) == digits_value(t, 0, j - i, base),
+    decreases j - i,
+{
+    if i < j {
+        assert(s.subrange(i, j).subrange(0, j - i - 1) =~= s.subrange(i, j - 1));
+        lemma_digits_value_part(s, i, j - 1, s.subrange(i, j - 1), base);
+        lemma_digits_value_part(t, 0, j - i - 1, s.subrange(i, j - 1), base);
+    }
+}
+
+/// A number that is written reads back as itself: there is at least one
+/// digit, every one is a digit of the base, there is no zero in front
+/// other than for zero itself, and the digits spell the number.
+pub proof fn lemma_digits_round_trip(v: int, base: int)
+    requires
+        2 <= base <= 36,
+        0 <= v,
+    ensures
+        ({
+            let d = digits_spec(v, base);
+            &&& d.len() >= 1
+            &&& forall|i: int| 0 <= i < d.len() ==> digit_spec(#[trigger] d[i]) < base
+            &&& digits_value(d, 0, d.len() as int, base) == v
+            &&& d[0] == b'0' <==> v == 0
+            &&& v < base ==> d.len() == 1
+        }),
+    decreases v,
+{
+    let d = digits_spec(v, base);
+    if v < base {
+        assert(digits_value(d, 0, 0, base) == 0);
+        assert(digits_value(d, 0, 1, base) == digits_value(d, 0, 0, base) * base + digit_spec(d[0]));
+    } else {
+        let q = v / base;
+        let r = v % base;
+        assert(0 < q < v && 0 <= r < base && q * base + r == v) by (nonlinear_arith)
+            requires
+                v >= base,
+                base >= 2,
+                q == v / base,
+                r == v % base,
+        ;
+        lemma_digits_round_trip(q, base);
+        let p = digits_spec(q, base);
+        assert(d.subrange(0, p.len() as int) =~= p);
+        lemma_digits_value_part(d, 0, p.len() as int, p, base);
+        assert(digit_spec(d.last()) == r);
+        assert forall|i: int| 0 <= i < d.len() implies digit_spec(#[trigger] d[i]) < base by {
+            if i < p.len() {
+                assert(d[i] == p[i]);
+            }
+        }
+        assert(d[0] == p[0]);
     }
 }
 

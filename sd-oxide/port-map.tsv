@@ -183,7 +183,7 @@ src/basic/cgroup-util.c	cg_mask_from_string	21	not-started
 src/basic/cgroup-util.c	cg_mask_supported	8	not-started
 src/basic/cgroup-util.c	cg_mask_supported_subtree	18	not-started
 src/basic/cgroup-util.c	cg_mask_to_string	30	not-started
-src/basic/cgroup-util.c	cg_needs_escape	19	tested	sd_unit_file::facts::cg_escape,sd_unit_file::settings::cg_needs_escape	settings_differential
+src/basic/cgroup-util.c	cg_needs_escape	19	tested	sd_unit_file::context::cg_needs_escape,sd_unit_file::facts::cg_escape	settings_differential
 src/basic/cgroup-util.c	cg_path_decode_unit	14	not-started
 src/basic/cgroup-util.c	cg_path_from_cgroupid	16	not-started
 src/basic/cgroup-util.c	cg_path_get_machine_name	10	not-started
@@ -1420,7 +1420,7 @@ src/basic/mountpoint-util.c	mount_fd	16	not-started
 src/basic/mountpoint-util.c	mount_new_api_supported	10	not-started
 src/basic/mountpoint-util.c	mount_nofollow	13	not-started
 src/basic/mountpoint-util.c	mount_option_supported	30	not-started
-src/basic/mountpoint-util.c	mount_propagation_flag_from_string	15	tested	sd_unit_file::settings::Loader::apply	settings_differential
+src/basic/mountpoint-util.c	mount_propagation_flag_from_string	15	tested	sd_unit_file::context::mount_propagation_flag_is_valid	settings_differential
 src/basic/mountpoint-util.c	mount_propagation_flag_is_valid	3	not-started
 src/basic/mountpoint-util.c	mount_propagation_flag_to_string	13	not-started
 src/basic/mountpoint-util.c	name_to_handle_at_loop	73	not-started
@@ -1630,22 +1630,22 @@ src/basic/path-util.h	path_is_valid	3	ported	sd_unit_file::path::is_valid
 src/basic/path-util.h	path_simplify	3	tested	sd_unit_file::path::simplify	escape_differential
 src/basic/path-util.h	path_startswith	3	tested	sd_unit_file::path::startswith_at	resolve_differential
 src/basic/path-util.h	skip_dev_prefix	5	not-started
-src/basic/percent-util.c	parse_parts_integer	10	not-started
-src/basic/percent-util.c	parse_parts_value_whole	8	not-started
-src/basic/percent-util.c	parse_parts_value_with_hundredths_place	31	not-started
-src/basic/percent-util.c	parse_parts_value_with_tenths_place	26	not-started
+src/basic/percent-util.c	parse_parts_integer	10	tested	sd_unit_file::percent::parse_parts_integer	settings_differential
+src/basic/percent-util.c	parse_parts_value_whole	8	tested	sd_unit_file::percent::parse_permyriad_unbounded	settings_differential
+src/basic/percent-util.c	parse_parts_value_with_hundredths_place	31	tested	sd_unit_file::percent::parse_parts_with_places	settings_differential
+src/basic/percent-util.c	parse_parts_value_with_tenths_place	26	tested	sd_unit_file::percent::parse_parts_with_places	settings_differential
 src/basic/percent-util.c	parse_percent	7	not-started
 src/basic/percent-util.c	parse_percent_unbounded	3	not-started
 src/basic/percent-util.c	parse_permille	7	not-started
 src/basic/percent-util.c	parse_permille_unbounded	7	not-started
-src/basic/percent-util.c	parse_permyriad	7	tested	sd_unit_file::settings::parse_permyriad	settings_differential
-src/basic/percent-util.c	parse_permyriad_unbounded	10	tested	sd_unit_file::settings::parse_permyriad_unbounded	settings_differential
+src/basic/percent-util.c	parse_permyriad	7	tested	sd_unit_file::percent::parse_permyriad	settings_differential
+src/basic/percent-util.c	parse_permyriad_unbounded	10	tested	sd_unit_file::percent::parse_permyriad_unbounded	settings_differential
 src/basic/percent-util.h	DOUBLE_SCALE_TO_PERMYRIAD	5	not-started
 src/basic/percent-util.h	UINT32_RATIO_TO_PERMYRIAD	5	not-started
 src/basic/percent-util.h	UINT32_SCALE_FROM_PERCENT	4	not-started
 src/basic/percent-util.h	UINT32_SCALE_FROM_PERMILLE	3	not-started
-src/basic/percent-util.h	UINT32_SCALE_FROM_PERMYRIAD	3	not-started
-src/basic/percent-util.h	UINT32_SCALE_TO_PERCENT	7	not-started
+src/basic/percent-util.h	UINT32_SCALE_FROM_PERMYRIAD	3	tested	sd_unit_file::percent::scale_from_permyriad	settings_differential
+src/basic/percent-util.h	UINT32_SCALE_TO_PERCENT	7	tested	sd_unit_file::percent::scale_to_percent	settings_differential
 src/basic/percent-util.h	UINT32_SCALE_TO_PERMILLE	7	not-started
 src/basic/percent-util.h	UINT32_SCALE_TO_PERMYRIAD	7	not-started
 src/basic/pidfd-util.c	pidfd_check_pidfs	12	partial	libsystemd::sd_daemon::own_pidfd_id
@@ -2168,9 +2168,9 @@ src/basic/strbuf.c	strbuf_new	15	not-started
 src/basic/strbuf.c	strbuf_node_cleanup	7	not-started
 src/basic/strbuf.h	strbuf_add_string	3	not-started
 src/basic/strbuf.h	strbuf_freep	1	not-started
-src/basic/string-table.c	string_table_lookup_from_string	9	not-started
-src/basic/string-table.c	string_table_lookup_from_string_fallback	13	tested	sd_unit_file::settings::lookup_with_fallback	settings_differential
-src/basic/string-table.c	string_table_lookup_from_string_with_boolean	10	not-started
+src/basic/string-table.c	string_table_lookup_from_string	9	tested	sd_verified::bytes::find_word	settings_differential
+src/basic/string-table.c	string_table_lookup_from_string_fallback	13	tested	sd_unit_file::context::lookup_with_fallback	settings_differential
+src/basic/string-table.c	string_table_lookup_from_string_with_boolean	10	tested	sd_unit_file::context::lookup_with_boolean	settings_differential
 src/basic/string-table.c	string_table_lookup_to_string	6	not-started
 src/basic/string-table.c	string_table_lookup_to_string_fallback	15	not-started
 src/basic/string-util.c	advance_offsets	13	not-started
@@ -2493,7 +2493,7 @@ src/basic/time-util.c	parse_calendar_date_full	33	not-started
 src/basic/time-util.c	parse_gmtoff	63	not-started
 src/basic/time-util.c	parse_nsec	68	not-started
 src/basic/time-util.c	parse_sec	3	tested	sd_unit_file::parse::parse_sec	settings_differential
-src/basic/time-util.c	parse_sec_def_infinity	10	tested	sd_unit_file::settings::Loader::apply	settings_differential
+src/basic/time-util.c	parse_sec_def_infinity	10	tested	sd_unit_file::parse::parse_sec_def_infinity	settings_differential
 src/basic/time-util.c	parse_sec_fix_0	11	tested	sd_unit_file::parse::parse_sec_fix_0	settings_differential
 src/basic/time-util.c	parse_time	67	tested	sd_unit_file::parse::parse_time	settings_differential
 src/basic/time-util.c	parse_timestamp	35	not-started
@@ -4389,7 +4389,7 @@ src/core/load-fragment.c	config_parse_temporary_filesystems	60	not-started
 src/core/load-fragment.c	config_parse_timeout_abort	25	not-started
 src/core/load-fragment.c	config_parse_timer	61	not-started
 src/core/load-fragment.c	config_parse_trigger_unit	43	not-started
-src/core/load-fragment.c	config_parse_tty_size	21	tested	sd_unit_file::settings::Loader::apply	settings_differential
+src/core/load-fragment.c	config_parse_tty_size	21	ported	sd_unit_file::settings::Loader::apply
 src/core/load-fragment.c	config_parse_unit_condition_path	44	tested	sd_unit_file::settings::Loader::condition	settings_differential
 src/core/load-fragment.c	config_parse_unit_condition_string	42	tested	sd_unit_file::settings::Loader::condition	settings_differential
 src/core/load-fragment.c	config_parse_unit_cpu_set	26	not-started
@@ -6329,11 +6329,11 @@ src/libsystemd/sd-bus/bus-message.c	adjust_pointer	11	not-started
 src/libsystemd/sd-bus/bus-message.c	bus_body_part_map	31	not-started
 src/libsystemd/sd-bus/bus-message.c	bus_body_part_unmap	14	not-started
 src/libsystemd/sd-bus/bus-message.c	bus_message_close_header	7	not-started
-src/libsystemd/sd-bus/bus-message.c	bus_message_enter_array	38	not-started
-src/libsystemd/sd-bus/bus-message.c	bus_message_enter_dict_entry	27	not-started
-src/libsystemd/sd-bus/bus-message.c	bus_message_enter_struct	25	not-started
-src/libsystemd/sd-bus/bus-message.c	bus_message_enter_variant	38	not-started
-src/libsystemd/sd-bus/bus-message.c	bus_message_from_malloc	40	not-started
+src/libsystemd/sd-bus/bus-message.c	bus_message_enter_array	38	tested	libsystemd::bus_message::Message::enter_container	bus_message_differential
+src/libsystemd/sd-bus/bus-message.c	bus_message_enter_dict_entry	27	tested	libsystemd::bus_message::Message::enter_container	bus_message_differential
+src/libsystemd/sd-bus/bus-message.c	bus_message_enter_struct	25	tested	libsystemd::bus_message::Message::enter_container	bus_message_differential
+src/libsystemd/sd-bus/bus-message.c	bus_message_enter_variant	38	tested	libsystemd::bus_message::Message::enter_container	bus_message_differential
+src/libsystemd/sd-bus/bus-message.c	bus_message_from_malloc	40	tested	libsystemd::bus_message::parse	bus_message_differential
 src/libsystemd/sd-bus/bus-message.c	bus_message_get_arg	12	not-started
 src/libsystemd/sd-bus/bus-message.c	bus_message_get_arg_skip	33	not-started
 src/libsystemd/sd-bus/bus-message.c	bus_message_get_arg_strv	15	not-started
@@ -6356,28 +6356,28 @@ src/libsystemd/sd-bus/bus-message.c	message_append_field_string	27	not-started
 src/libsystemd/sd-bus/bus-message.c	message_append_field_uint32	15	not-started
 src/libsystemd/sd-bus/bus-message.c	message_append_part	22	not-started
 src/libsystemd/sd-bus/bus-message.c	message_append_reply_cookie	6	not-started
-src/libsystemd/sd-bus/bus-message.c	message_end_of_array	9	not-started
-src/libsystemd/sd-bus/bus-message.c	message_end_of_signature	6	not-started
+src/libsystemd/sd-bus/bus-message.c	message_end_of_array	9	tested	libsystemd::bus_message::Message::end_of_array	bus_message_differential
+src/libsystemd/sd-bus/bus-message.c	message_end_of_signature	6	tested	libsystemd::bus_message::Message::end_of_signature	bus_message_differential
 src/libsystemd/sd-bus/bus-message.c	message_extend_body	66	not-started
 src/libsystemd/sd-bus/bus-message.c	message_extend_containers	10	not-started
 src/libsystemd/sd-bus/bus-message.c	message_extend_fields	40	not-started
 src/libsystemd/sd-bus/bus-message.c	message_free	17	not-started
 src/libsystemd/sd-bus/bus-message.c	message_free_last_container	8	not-started
 src/libsystemd/sd-bus/bus-message.c	message_free_part	18	not-started
-src/libsystemd/sd-bus/bus-message.c	message_from_header	56	not-started
+src/libsystemd/sd-bus/bus-message.c	message_from_header	56	tested	libsystemd::bus_message::parse_header	bus_message_differential
 src/libsystemd/sd-bus/bus-message.c	message_get_last_container	7	not-started
 src/libsystemd/sd-bus/bus-message.c	message_new_reply	35	not-started
-src/libsystemd/sd-bus/bus-message.c	message_parse_fields	162	not-started
+src/libsystemd/sd-bus/bus-message.c	message_parse_fields	162	tested	libsystemd::bus_message::parse_header	bus_message_differential
 src/libsystemd/sd-bus/bus-message.c	message_peek_body	37	ported	sd_verified::bus_wire::peek
 src/libsystemd/sd-bus/bus-message.c	message_peek_field_signature	25	ported	sd_verified::bus_wire::signature_at
 src/libsystemd/sd-bus/bus-message.c	message_peek_field_string	32	ported	sd_verified::bus_wire::string_at
-src/libsystemd/sd-bus/bus-message.c	message_peek_field_uint32	16	not-started
+src/libsystemd/sd-bus/bus-message.c	message_peek_field_uint32	16	tested	libsystemd::bus_message::field_u32	bus_message_differential
 src/libsystemd/sd-bus/bus-message.c	message_peek_fields	27	ported	sd_verified::bus_wire::peek
 src/libsystemd/sd-bus/bus-message.c	message_push_fd	19	not-started
 src/libsystemd/sd-bus/bus-message.c	message_quit_container	12	not-started
 src/libsystemd/sd-bus/bus-message.c	message_reset_containers	7	not-started
 src/libsystemd/sd-bus/bus-message.c	message_reset_parts	14	not-started
-src/libsystemd/sd-bus/bus-message.c	message_skip_fields	86	not-started
+src/libsystemd/sd-bus/bus-message.c	message_skip_fields	86	tested	libsystemd::bus_message::skip_fields	bus_message_differential
 src/libsystemd/sd-bus/bus-message.c	part_make_space	28	not-started
 src/libsystemd/sd-bus/bus-message.c	part_zero	10	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_append	8	not-started
@@ -6391,11 +6391,11 @@ src/libsystemd/sd-bus/bus-message.c	sd_bus_message_append_string_memfd	66	not-st
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_append_string_space	34	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_append_strv	15	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_appendv	156	not-started
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_at_end	11	not-started
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_at_end	11	partial	libsystemd::bus_message::Message::at_end
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_close_container	14	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_copy	59	not-started
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_enter_container	61	not-started
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_exit_container	19	not-started
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_enter_container	61	partial	libsystemd::bus_message::Message::enter_container
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_exit_container	19	partial	libsystemd::bus_message::Message::exit_container
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_get_allow_interactive_authorization	5	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_get_auto_start	4	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_get_bus	4	not-started
@@ -6414,7 +6414,7 @@ src/libsystemd/sd-bus/bus-message.c	sd_bus_message_get_realtime_usec	8	not-start
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_get_reply_cookie	8	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_get_sender	4	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_get_seqnum	8	not-started
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_get_signature	6	not-started
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_get_signature	6	partial	libsystemd::bus_message::Message::signature
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_get_type	6	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_has_signature	4	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_is_empty	4	not-started
@@ -6431,15 +6431,15 @@ src/libsystemd/sd-bus/bus-message.c	sd_bus_message_new_method_return	5	not-start
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_new_signal	8	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_new_signal_to	39	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_open_container	45	not-started
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_peek_type	79	not-started
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_peek_type	79	partial	libsystemd::bus_message::Message::peek_type
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_read	8	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_read_array	46	not-started
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_read_basic	103	not-started
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_read_basic	103	partial	libsystemd::bus_message::Message::read_basic
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_read_strv	12	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_read_strv_extend	28	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_readv	153	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_ref	8	not-started
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_rewind	15	not-started
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_rewind	15	partial	libsystemd::bus_message::Message::rewind
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_seal	57	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_sensitive	5	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_set_allow_interactive_authorization	6	not-started
@@ -6448,7 +6448,7 @@ src/libsystemd/sd-bus/bus-message.c	sd_bus_message_set_destination	8	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_set_expect_reply	7	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_set_priority	10	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_set_sender	8	not-started
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_skip	122	not-started
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_skip	122	partial	libsystemd::bus_message::Message::skip
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_unref	10	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_verify_type	19	not-started
 src/libsystemd/sd-bus/bus-message.c	type_stack_pop	21	not-started
@@ -9222,7 +9222,7 @@ src/shared/calendarspec.h	calendar_spec_freep	1	not-started
 src/shared/calendarspec.h	calendar_spec_from_string	3	not-started
 src/shared/cgroup-setup.c	access_callback	17	not-started
 src/shared/cgroup-setup.c	cg_attach	19	not-started
-src/shared/cgroup-setup.c	cg_cpu_weight_parse	7	tested	sd_unit_file::settings::cg_weight_parse	settings_differential
+src/shared/cgroup-setup.c	cg_cpu_weight_parse	7	tested	sd_unit_file::context::cg_weight_parse	settings_differential
 src/shared/cgroup-setup.c	cg_create	16	not-started
 src/shared/cgroup-setup.c	cg_create_and_attach	11	not-started
 src/shared/cgroup-setup.c	cg_enable	53	not-started
@@ -9233,7 +9233,7 @@ src/shared/cgroup-setup.c	cg_pin_attribute	22	not-started
 src/shared/cgroup-setup.c	cg_set_access	38	not-started
 src/shared/cgroup-setup.c	cg_set_access_recursive	32	not-started
 src/shared/cgroup-setup.c	cg_trim	26	not-started
-src/shared/cgroup-setup.c	cg_weight_parse	17	tested	sd_unit_file::settings::cg_weight_parse	settings_differential
+src/shared/cgroup-setup.c	cg_weight_parse	17	tested	sd_unit_file::context::cg_weight_parse	settings_differential
 src/shared/cgroup-setup.c	trim_cb	15	not-started
 src/shared/cgroup-show.c	show_cgroup	12	not-started
 src/shared/cgroup-show.c	show_cgroup_and_extra	14	not-started
@@ -9469,7 +9469,7 @@ src/shared/copy.h	copy_times	3	not-started
 src/shared/copy.h	copy_tree	16	not-started
 src/shared/copy.h	copy_tree_at	16	not-started
 src/shared/coredump-util.c	coredump_filter_from_string	1	not-started
-src/shared/coredump-util.c	coredump_filter_mask_from_string	35	tested	sd_unit_file::settings::coredump_filter_mask_from_string	settings_differential
+src/shared/coredump-util.c	coredump_filter_mask_from_string	35	tested	sd_unit_file::context::coredump_filter_mask_from_string	settings_differential
 src/shared/coredump-util.c	coredump_filter_to_string	1	not-started
 src/shared/coredump-util.c	disable_coredumps	8	not-started
 src/shared/coredump-util.c	parse_auxv	19	not-started
@@ -12152,7 +12152,7 @@ src/shared/seccomp-util.h	seccomp_restrict_ptrace	3	not-started
 src/shared/seccomp-util.h	seccomp_restrict_read_implies_exec	3	not-started
 src/shared/seccomp-util.h	seccomp_restrict_realtime	3	not-started
 src/shared/securebits-util.c	secure_bit_to_string	30	not-started
-src/shared/securebits-util.c	secure_bits_from_string	38	tested	sd_unit_file::settings::secure_bits_from_string	settings_differential
+src/shared/securebits-util.c	secure_bits_from_string	38	tested	sd_unit_file::context::secure_bits_from_string	settings_differential
 src/shared/securebits-util.c	secure_bits_to_string_alloc	14	not-started
 src/shared/securebits-util.c	secure_bits_to_strv	28	not-started
 src/shared/securebits-util.h	secure_bits_is_valid	3	not-started

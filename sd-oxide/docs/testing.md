@@ -1,0 +1,40 @@
+# Testing against upstream
+
+`tools/gate.sh` builds the 263 oracles into `build-gate/` and runs all the
+tests below with them, as part of the gate (see "The gate" in
+[`CONTRIBUTING.md`](../CONTRIBUTING.md)). To run them one by one:
+
+    cargo test                                  # uses systemd-escape from $PATH
+    SD_ORACLE_ESCAPE=/path/to/systemd-escape cargo test
+    SD_ORACLE_SKIP=1 cargo test                 # no systemd on this machine
+    SD_ORACLE_NAMES=names.txt cargo test --test name_differential
+                                                # also compare a list of unit names
+    SD_ORACLE_EXTRACT=build/sd-oxide-extract-word-oracle cargo test --test words_differential
+    SD_ORACLE_ANALYZE=build/systemd-analyze SD_ORACLE_SYSTEMCTL=build/systemctl \
+        cargo test --test resolve_differential
+    SD_ORACLE_UNIT=build/sd-oxide-unit-oracle cargo test --test specifier_differential
+                                                # SD_CORPUS=/path names another corpus
+    SD_ORACLE_UNIT=build/sd-oxide-unit-oracle SD_ORACLE_ANALYZE=build/systemd-analyze \
+        SD_ORACLE_SYSTEMCTL=build/systemctl cargo test --test settings_differential
+                                                # needs all three
+    tools/stats.sh && tools/stats.sh --show
+
+The corpus of real unit files is `corpus/` (see its README); the corpus
+halves of the specifier and settings tests and `tools/stats.sh` use it
+unless `SD_CORPUS` names another directory of the same layout.
+
+The settings test loads units into the oracle's manager, as the system and
+as the user manager, and compares what 263's `systemctl show` prints for
+them over the manager's private socket, the dependencies and conditions the
+manager holds, and the file and line of every complaint of `systemd-analyze
+verify`, for generated units and for every unit of the corpus. It also
+plants eight kinds of bugs in our result and expects each to be noticed.
+
+The oracle should be systemd 263. Older versions differ: 255 accepts `\x00`
+in `systemd-escape --unescape`, for example. To build 263 oracles from this
+tree:
+
+    meson setup build -Dmode=release -Dtests=false
+    ninja -C build systemd-escape systemd-analyze systemctl
+    sd-oxide/tools/oracle/build-extract-word-oracle.sh build
+    sd-oxide/tools/oracle/build-unit-oracle.sh build

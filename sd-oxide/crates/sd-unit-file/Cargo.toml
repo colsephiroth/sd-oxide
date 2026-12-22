@@ -8,7 +8,7 @@ publish.workspace = true
 
 [dependencies]
 # Erases the specs and proofs in `verus!` blocks for a plain build. Pinned to
-# the Verus release the proofs are checked with (see README).
+# the Verus release the proofs are checked with (see docs/verified-code.md).
 vstd = "=0.0.0-2026-12-13-1030"
 sd-verified = { path = "../sd-verified" }
 

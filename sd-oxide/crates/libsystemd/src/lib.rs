@@ -9,6 +9,8 @@
 //! - [`daemon`] holds the decisions of sd-daemon as verified functions of
 //!   values; the ID logic is `sd_verified::id128`, with `sha256` and
 //!   `hmac` under it.
+//! - [`bus_message`] is the parser and reader of D-Bus messages, verified
+//!   and not exported to C yet.
 //! - [`cabi`] is the edge to the C caller and [`sys`] the edge to the
 //!   kernel: the only two modules with `unsafe`. Their headers say what
 //!   is trusted.
@@ -30,6 +32,7 @@
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod bus_message;
 pub mod cabi;
 pub mod daemon;
 pub mod sd_bus;
