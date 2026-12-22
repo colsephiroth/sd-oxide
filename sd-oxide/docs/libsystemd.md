@@ -237,10 +237,14 @@ another version answers differently):
   socket functions the program makes the descriptor itself (of a child
   that waits, has exited or was reaped, of itself, or one that is no
   pidfd, not connected or not open) and shows the files of one of the
-  tree's processes for that process. Not reached on the kernel the tests
-  run on: the `SO_PEERCRED` path, the `fdinfo` path for a real pidfd
-  (unit tests cover its parsing), and a process id that changes hands
-  during a call.
+  tree's processes for that process. A third test asks these functions
+  again on kernels the program stands in for with its own `getsockopt()`
+  and `ioctl()`: without `SO_PEERPIDFD`, so that `SO_PEERCRED` is asked,
+  without `PIDFD_GET_INFO`, so that the `fdinfo` of the pidfd is read,
+  and with a descriptor that names another process, or one that is gone,
+  after the files were read. Each must give answers, and none where the
+  process changed. Not reached: a process that has no descriptor left
+  for the pidfd of a peer.
 - `tests/cabi.rs`: the argument types and the functions that make no
   system call, from Rust. `tools/miri.sh` runs it under Miri. Miri cannot
   run `sys.rs` (calls into the C library), so the system call wrappers

@@ -892,38 +892,71 @@ fn the_exported_functions_match_upstream() {
     let ours = oracle.run_on_ours(&commands.iter().map(|c| format!("{c}\n")).collect::<String>());
     eprintln!("the exported functions:\n  {}", tally(&commands, &ours));
     oracle.compare("sd-login, the exported functions", &commands, &ours);
+}
 
-    // A process remembers that the kernel refused to say which process a
-    // descriptor names, and asks otherwise from then on, which the
-    // commands above come to early. So once more in processes that are
-    // never refused: pidfds only, and sockets whose peer has one.
-    let mut differences = 0;
-    let mut cases = 0;
-    for (tree, _) in trees.trees.iter().take(40) {
-        let mut script = format!("root {}\n", arg(tree.as_os_str().as_bytes()));
-        for (by, kinds) in [("pidfd", ["closed", "child", "dead", "self"]), ("peer", ["closed", "child", "dead", "pair"])] {
-            for kind in kinds {
-                for name in ["2", "3", "self"] {
-                    script.push_str(&format!("{by}_get_string session {kind} {name} s\n"));
-                    script.push_str(&format!("{by}_get_string unit_cgroup {kind} {name} s\n"));
-                    script.push_str(&format!("{by}_get_owner_uid {kind} {name} u\n"));
+/// The process of a pidfd and of the peer of a socket on kernels that
+/// answer in different ways, which `login-oracle` stands in for: without
+/// `SO_PEERPIDFD` (`SO_PEERCRED` is asked), without `PIDFD_GET_INFO` (the
+/// `fdinfo` file is read), with an error that is no reason to ask
+/// otherwise, and with a descriptor that names another process, or none,
+/// once the files were read.
+///
+/// Each kernel and tree is a process of its own: the library remembers
+/// that the kernel refused `PIDFD_GET_INFO` and does not ask again.
+#[test]
+fn descriptors_on_different_kernels() {
+    let Some(oracle) = BusOracle::login(30000) else { return };
+    let trees = trees(&oracle, "kernels");
+    let refused = ["- -", "92 -", "- 25", "92 25", "95 22", "1 -", "- 1"];
+    let again = ["-", "other", "gone", "foreign"];
+    let (mut cases, mut differences) = (0, 0);
+    for refused in refused {
+        for again in again {
+            let mut ours_all = Vec::new();
+            for (tree, _) in trees.trees.iter().take(8) {
+                let mut script = format!("root {}\nkernel {refused} {again}\n", arg(tree.as_os_str().as_bytes()));
+                // Only descriptors that have a process, or are none: any
+                // other makes the kernel refuse PIDFD_GET_INFO.
+                for (by, kinds) in [
+                    ("pidfd", ["closed", "child", "zombie", "dead", "self"].as_slice()),
+                    ("peer", &["closed", "child", "zombie", "dead", "pair", "unconnected"]),
+                ] {
+                    for kind in kinds {
+                        for name in ["2", "3", "self"] {
+                            for field in ["session", "cgroup", "unit_cgroup"] {
+                                script.push_str(&format!("{by}_get_string {field} {kind} {name} s\n"));
+                            }
+                            script.push_str(&format!("{by}_get_owner_uid {kind} {name} u\n"));
+                        }
+                    }
                 }
+                let (theirs, ours) = (oracle.run(&script), oracle.run_on_ours(&script));
+                assert_eq!((theirs.len(), ours.len()), (script.lines().count(), script.lines().count()));
+                cases += theirs.len();
+                for ((command, theirs), ours) in script.lines().zip(&theirs).zip(&ours) {
+                    if theirs != ours {
+                        differences += 1;
+                        eprintln!("kernel {refused} {again}, command: {command}\nupstream: {theirs}\nours:     {ours}");
+                    }
+                }
+                ours_all.extend(ours.into_iter().skip(2));
+            }
+            let count = |what: &str| ours_all.iter().filter(|l| l.split(' ').next() == Some(what)).count();
+            let (ok, changed) = (count("0"), count("-3") + count("-66"));
+            eprintln!("kernel {refused} {again}: {ok} answers, {changed} ESRCH or EREMOTE, of {}", ours_all.len());
+            assert!(count("-9") > 0, "no descriptor was refused as not open");
+            // Every kind of kernel but the one that lets no pidfd be
+            // read has answers, and none is given once the process of
+            // the descriptor has changed.
+            match (refused, again) {
+                ("- 1", _) => assert_eq!(ok, 0),
+                (_, "-") => assert!(ok >= 20, "only {ok} answers"),
+                _ => assert!(ok == 0 && changed >= 20, "{ok} answers, {changed} refusals"),
             }
         }
-        let (theirs, ours) = (oracle.run(&script), oracle.run_on_ours(&script));
-        assert_eq!(theirs.len(), script.lines().count());
-        cases += theirs.len();
-        for ((command, theirs), ours) in script.lines().zip(&theirs).zip(&ours) {
-            if theirs != ours {
-                differences += 1;
-                eprintln!("command:  {command}\nupstream: {theirs}\nours:     {ours}");
-            }
-        }
-        // A descriptor that is not open is refused as such here.
-        assert!(theirs.contains(&"-9".to_owned()), "{theirs:?}");
     }
-    eprintln!("sd-login, descriptors in new processes: compared {cases} cases, {differences} differences");
-    assert!(differences == 0 && ours.len() == commands.len());
+    eprintln!("sd-login, descriptors: compared {cases} cases, {differences} differences");
+    assert_eq!(differences, 0);
 }
 
 /// Files about as large as upstream reads. They are holes, so one that is
