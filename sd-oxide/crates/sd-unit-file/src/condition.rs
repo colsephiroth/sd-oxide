@@ -11,8 +11,7 @@
 //! ([`parse_compare_operator`], [`test_order`],
 //! [`version_or_fnmatch_compare`]), how a list of results becomes one
 //! ([`combine`]), how a word of the environment or of the kernel command
-//! line answers a parameter ([`assignment_matches`]), which directory
-//! entries do not count ([`hidden_or_backup_file`]), and the arithmetic of
+//! line answers a parameter ([`assignment_matches`]), and the arithmetic of
 //! `ConditionFraction=`. Verus proves that none of it panics, and about
 //! [`combine`] that a list only holds if every plain condition held and, if
 //! there are triggering ones (`|`), one of them held; see
@@ -80,8 +79,8 @@ use crate::facts::{self, Getenv};
 use crate::resolve::Scope;
 use crate::settings::Condition;
 use crate::words::{self, ExtractFlags, WHITESPACE};
-use crate::{env_file, parse, percent};
-use sd_verified::bytes::{bytes_eq, ends_with};
+use crate::{env, env_file, parse, path, percent};
+use sd_verified::bytes::bytes_eq;
 use sd_verified::fnmatch::fnmatch;
 use sd_verified::hmac::hmac_sha256;
 use sd_verified::vercmp::strverscmp_improved;
@@ -416,51 +415,6 @@ pub fn assignment_matches(word: &[u8], parameter: &[u8]) -> bool {
     word.len() == parameter.len() || word[parameter.len()] == 61
 }
 
-/// `hidden_or_backup_file()`: the names `ConditionDirectoryNotEmpty=` does
-/// not count.
-// port: src/basic/path-util.c hidden_or_backup_file tested=condition_differential
-#[allow(clippy::len_zero)] // `is_empty()` of a slice has no Verus specification
-pub fn hidden_or_backup_file(name: &[u8]) -> bool {
-    if name.len() == 0 {
-        return false;
-    }
-    if name[0] == 46 || name[name.len() - 1] == 126 {
-        return true;
-    }
-    let lost_found = [b'l', b'o', b's', b't', b'+', b'f', b'o', b'u', b'n', b'd'];
-    let aquota_user = [b'a', b'q', b'u', b'o', b't', b'a', b'.', b'u', b's', b'e', b'r'];
-    let aquota_group = [b'a', b'q', b'u', b'o', b't', b'a', b'.', b'g', b'r', b'o', b'u', b'p'];
-    if bytes_eq(name, &lost_found) || bytes_eq(name, &aquota_user) || bytes_eq(name, &aquota_group) {
-        return true;
-    }
-    // The suffixes, each with its dot: the name must end in one of them
-    // from its last dot on, which is the case when it ends in one, as none
-    // of them has a second dot.
-    let s1 = [b'.', b'i', b'g', b'n', b'o', b'r', b'e'];
-    let s2 = [b'.', b'r', b'p', b'm', b'n', b'e', b'w'];
-    let s3 = [b'.', b'r', b'p', b'm', b's', b'a', b'v', b'e'];
-    let s4 = [b'.', b'r', b'p', b'm', b'o', b'r', b'i', b'g'];
-    let s5 = [b'.', b'd', b'p', b'k', b'g', b'-', b'o', b'l', b'd'];
-    let s6 = [b'.', b'd', b'p', b'k', b'g', b'-', b'n', b'e', b'w'];
-    let s7 = [b'.', b'd', b'p', b'k', b'g', b'-', b't', b'm', b'p'];
-    let s8 = [b'.', b'd', b'p', b'k', b'g', b'-', b'd', b'i', b's', b't'];
-    let s9 = [b'.', b'd', b'p', b'k', b'g', b'-', b'b', b'a', b'k'];
-    let s10 = [b'.', b'd', b'p', b'k', b'g', b'-', b'b', b'a', b'c', b'k', b'u', b'p'];
-    let s11 = [b'.', b'd', b'p', b'k', b'g', b'-', b'r', b'e', b'm', b'o', b'v', b'e'];
-    let s12 = [b'.', b'u', b'c', b'f', b'-', b'n', b'e', b'w'];
-    let s13 = [b'.', b'u', b'c', b'f', b'-', b'o', b'l', b'd'];
-    let s14 = [b'.', b'u', b'c', b'f', b'-', b'd', b'i', b's', b't'];
-    let s15 = [b'.', b's', b'w', b'p'];
-    let s16 = [b'.', b'b', b'a', b'k'];
-    let s17 = [b'.', b'o', b'l', b'd'];
-    let s18 = [b'.', b'n', b'e', b'w'];
-    ends_with(name, &s1) || ends_with(name, &s2) || ends_with(name, &s3) || ends_with(name, &s4)
-        || ends_with(name, &s5) || ends_with(name, &s6) || ends_with(name, &s7) || ends_with(name, &s8)
-        || ends_with(name, &s9) || ends_with(name, &s10) || ends_with(name, &s11) || ends_with(name, &s12)
-        || ends_with(name, &s13) || ends_with(name, &s14) || ends_with(name, &s15) || ends_with(name, &s16)
-        || ends_with(name, &s17) || ends_with(name, &s18)
-}
-
 /// `condition_fraction_value()`: where the machine `machine_id` falls for
 /// the text `text`, evenly spread over the `u32` values: the first four
 /// bytes, little endian, of HMAC-SHA256 with the machine ID as the key.
@@ -745,13 +699,6 @@ fn test_version(parameter: &[u8]) -> Result<bool, TestError> {
     test_version_cmp(p, &release)
 }
 
-/// `env_name_is_valid()`, without the limit of `ARG_MAX`.
-fn env_name_is_valid(e: &[u8]) -> bool {
-    !e.is_empty()
-        && !e.first().is_some_and(u8::is_ascii_digit)
-        && e.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_')
-}
-
 // port: src/shared/condition.c condition_test_osrelease tested=condition_differential
 fn test_osrelease(parameter: &[u8], host: &Host) -> Result<bool, TestError> {
     let mut rest = Some(parameter);
@@ -766,7 +713,7 @@ fn test_osrelease(parameter: &[u8], host: &Host) -> Result<bool, TestError> {
         let (Some(key), Some(word)) = (key, word.filter(|w| !w.is_empty())) else {
             return Err(TestError::Errno(EINVAL));
         };
-        if !env_name_is_valid(&key) {
+        if !env::name_is_valid(&key) {
             return Err(TestError::Errno(EINVAL));
         }
         // Do not allow whitespace after the separator, as that's not a valid os-release format
@@ -841,20 +788,11 @@ fn test_machine_tag(parameter: &[u8], host: &Host) -> bool {
     by_key.values().any(|tag| fnmatch(parameter, tag, false))
 }
 
-/// `parse_uid()`: a number that looks like a UID and is one.
-// port: src/basic/user-util.c parse_uid tested=condition_differential
-fn parse_uid(s: &[u8]) -> Option<u32> {
-    let flags = parse::AtoFlags { refuse_plus_minus: true, refuse_leading_zero: true, refuse_leading_whitespace: true };
-    let uid = parse::safe_atou(s, 10, &flags, u64::from(u32::MAX)).ok()? as u32;
-    // uid_is_valid()
-    (uid != u32::MAX && uid != 0xFFFF).then_some(uid)
-}
-
 /// The ID a name has in `/etc/passwd` or `/etc/group`.
 fn database_id(file: &str, name: &[u8]) -> Option<u32> {
     fs::read(file).ok()?.split(|&c| c == b'\n').find_map(|line| {
         let mut fields = line.split(|&c| c == b':');
-        (fields.next() == Some(name)).then(|| fields.nth(1).and_then(parse_uid))
+        (fields.next() == Some(name)).then(|| fields.nth(1).and_then(|id| parse::parse_uid(id).ok()))
     })?
 }
 
@@ -872,7 +810,7 @@ fn test_user(parameter: &[u8], host: &Host) -> Result<bool, TestError> {
     if parameter == b"@system" {
         return Ok(uid <= SYSTEM_UID_MAX || euid <= SYSTEM_UID_MAX);
     }
-    if let Some(id) = parse_uid(parameter) {
+    if let Ok(id) = parse::parse_uid(parameter) {
         return Ok(either(id));
     }
     if std::process::id() == 1 {
@@ -895,7 +833,7 @@ fn test_group(parameter: &[u8]) -> Result<bool, TestError> {
         let (gid, egid) = status_real_and_effective("Gid")?;
         Ok(gid == id || egid == id || status_ids("Groups")?.contains(&id))
     };
-    if let Some(id) = parse_uid(parameter) {
+    if let Ok(id) = parse::parse_uid(parameter) {
         return in_gid(id);
     }
     // Avoid any NSS lookups if we are PID1
@@ -1042,7 +980,7 @@ fn test_directory_not_empty(parameter: &[u8]) -> bool {
     };
     for entry in entries {
         match entry {
-            Ok(e) if !hidden_or_backup_file(e.file_name().as_bytes()) => return true,
+            Ok(e) if !path::hidden_or_backup_file(e.file_name().as_bytes()) => return true,
             Ok(_) => {}
             Err(e) => return !gone(&e),
         }
@@ -1222,19 +1160,12 @@ mod tests {
     }
 
     #[test]
-    fn words_and_names() {
+    fn words() {
         assert!(assignment_matches(b"quiet", b"quiet"));
         assert!(assignment_matches(b"root=/dev/sda", b"root"));
         assert!(!assignment_matches(b"rootfs=/dev/sda", b"root"));
         assert!(assignment_matches(b"root=/dev/sda", b"root=/dev/sda"));
         assert!(!assignment_matches(b"root=/dev/sdb", b"root=/dev/sda"));
-        assert!(hidden_or_backup_file(b".hidden"));
-        assert!(hidden_or_backup_file(b"file~"));
-        assert!(hidden_or_backup_file(b"lost+found"));
-        assert!(hidden_or_backup_file(b"a.b.dpkg-old"));
-        assert!(!hidden_or_backup_file(b"dpkg-old"));
-        assert!(!hidden_or_backup_file(b"a.dpkg-old.x"));
-        assert!(!hidden_or_backup_file(b"file"));
     }
 
     #[test]

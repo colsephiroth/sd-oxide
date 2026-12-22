@@ -15,20 +15,19 @@
 //! `settings_table.rs`. [`covers`] says which of those functions are
 //! ported; an assignment of any other key is kept out of the result and
 //! out of the diagnostics. Ported are all of `[Unit]` but `Tags=`, all of
-//! `[Install]`, and 238 of the 304 keys of `[Service]`. Not ported, in the
+//! `[Install]`, 253 of the 304 keys of `[Service]` and 61 of the 80 of
+//! `[Slice]`. Not ported, in the
 //! order of how often distributions use them: `SystemCallFilter=`,
 //! `RestrictAddressFamilies=`, `SystemCallArchitectures=`, `Slice=`,
 //! `DeviceAllow=`, `SystemCallErrorNumber=`, `IPAddressAllow=` and
-//! `IPAddressDeny=`, `BindPaths=` and `BindReadOnlyPaths=`, the CPU
-//! affinity and the allowed CPUs and memory nodes, `SocketBind*=`,
-//! `UnsetEnvironment=` and `PassEnvironment=`, `TimerSlackNSec=`,
-//! `Personality=`, `LogNamespace=`, `SetCredential=`, the images
-//! and their policies, the two managed OOM modes, and the rest of the
+//! `IPAddressDeny=`, `BindPaths=` and `BindReadOnlyPaths=`, `SocketBind*=`,
+//! `TimerSlackNSec=`, `SetCredential=`, the images
+//! and their policies, and the rest of the
 //! cgroup device, I/O and BPF
 //! settings. The sections of the other unit types are not read at all.
 //!
-//! The values of single settings are parsed by `parse.rs`, `percent.rs`
-//! and `context.rs`, command lines
+//! The values of single settings are parsed by `parse.rs`, `percent.rs`,
+//! `context.rs` and `cpu_set.rs`, command lines
 //! by `command.rs`, words split by `words.rs` and specifiers expanded by
 //! `specifier.rs`; those are verified with Verus. This file is the glue,
 //! and is not: it is plain Rust that is compared with v263 by
@@ -48,32 +47,41 @@
 //! - `exec_needs_mount_namespace()` is followed only for the settings
 //!   ported here;
 //! - the kernel has the scheduling policies of Linux 6.12 and later
-//!   (`SCHED_EXT` from that version on; see `context::sched_priority_range()`).
+//!   (`SCHED_EXT` from that version on; see `context::sched_priority_range()`);
+//! - `NUMAMask=all` is the nodes `/sys/devices/system/node` has as this
+//!   process reads it, and with `CPUAffinity=numa` every node of the mask
+//!   that has a `cpulist` there is read. Where one has none, `systemctl
+//!   show` fails for the whole unit upstream; [`Unit::show_error`] says
+//!   so, and [`Unit::show`] leaves `CPUAffinity` out;
+//! - a unit that systemd-oomd may kill does not load where the control group
+//!   controllers cannot be read, as this process finds them
+//!   (`unit_add_oomd_dependencies()`).
 //!
 //! `WatchdogSec=` is parsed but not shown, since `WatchdogUSec` reads as
 //! infinity before a service has started (docs/upstream-issues.md, 20).
 
 use crate::command::{self, ExecEnd};
-use crate::context::{self, ExecQuota, Refused};
+use crate::context::{self, ExecQuota, OomRules, Refused};
+use crate::cpu_set::{self, CpuSet, ParsedCpuSet, Problem};
+use crate::env::{self, ARG_MAX};
 use crate::facts::{self, FactsError, Getenv, UnitInput};
 use crate::lexer::{lex, Sections};
 use crate::lookup::{self, DependencyEntry, ResolvedUnit, UnitFiles};
 use crate::name;
 use crate::parse::{self, AtoFlags, EINVAL, ERANGE, USEC_INFINITY, USEC_PER_MSEC, USEC_PER_SEC};
-use crate::path;
+use crate::path::{self, PathProblem};
 use crate::percent;
 use crate::resolve::{self, Scope};
 use crate::settings_table::{Item, ITEMS};
 use crate::specifier::{self, Facts, PrintfError, Table};
 use crate::unit::sections_for_unit_type;
 use crate::words::{extract_first_word, ExtractError, ExtractFlags};
+use sd_verified::hex::hexmem;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-/// `sysconf(_SC_ARG_MAX)` with the usual 8M stack limit.
-const ARG_MAX: usize = 2 * 1024 * 1024;
 /// `SD_BUS_MAXIMUM_NAME_LENGTH`
 const BUS_NAME_MAX: usize = 255;
 const ENOEXEC: i32 = 8;
@@ -111,6 +119,9 @@ pub enum Value {
     Usec(u64),
     Str(Vec<u8>),
     Strv(Vec<Vec<u8>>),
+    /// A set of CPUs or NUMA nodes: a bit for each number below what is
+    /// allocated (`crate::cpu_set::CpuSet`).
+    CpuSet(Vec<bool>),
 }
 
 /// One command of `ExecStart=` and its relatives.
@@ -285,6 +296,10 @@ fn find_item(section: &str, key: &str) -> Option<&'static Item> {
 
 /// The `config_parse_*()` functions that are ported. `NULL` is `[Install]`.
 const PORTED: &[&str] = &[
+    "config_parse_unit_cpu_set",
+    "config_parse_exec_cpu_affinity",
+    "config_parse_numa_mask",
+    "config_parse_concurrency_max",
     "NULL",
     "config_parse_bool",
     "config_parse_bus_name",
@@ -292,6 +307,7 @@ const PORTED: &[&str] = &[
     "config_parse_cg_cpu_weight",
     "config_parse_cg_weight",
     "config_parse_collect_mode",
+    "config_parse_colon_separated_paths",
     "config_parse_cpu_quota",
     "config_parse_cpuset_partition",
     "config_parse_delegate",
@@ -328,9 +344,12 @@ const PORTED: &[&str] = &[
     "config_parse_load_credential",
     "config_parse_log_facility",
     "config_parse_log_level",
+    "config_parse_log_namespace",
     "config_parse_managed_oom_mem_pressure_duration_sec",
     "config_parse_managed_oom_mem_pressure_limit",
+    "config_parse_managed_oom_mode",
     "config_parse_managed_oom_preference",
+    "config_parse_managed_oom_rules",
     "config_parse_memory_limit",
     "config_parse_mode",
     "config_parse_namespace_flags",
@@ -339,6 +358,8 @@ const PORTED: &[&str] = &[
     "config_parse_numa_policy",
     "config_parse_obsolete_unit_deps",
     "config_parse_oom_policy",
+    "config_parse_pass_environ",
+    "config_parse_personality",
     "config_parse_pid_file",
     "config_parse_pressure_watch",
     "config_parse_private_bpf",
@@ -357,6 +378,7 @@ const PORTED: &[&str] = &[
     "config_parse_sec_def_infinity",
     "config_parse_sec_fix_0",
     "config_parse_service_exit_type",
+    "config_parse_service_refresh_on_reload",
     "config_parse_service_restart",
     "config_parse_service_restart_mode",
     "config_parse_service_sockets",
@@ -377,6 +399,7 @@ const PORTED: &[&str] = &[
     "config_parse_unit_mounts_for",
     "config_parse_unit_path_printf",
     "config_parse_unit_string_printf",
+    "config_parse_unset_environ",
     "config_parse_unsigned",
     "config_parse_user_group_compat",
     "config_parse_user_group_strv_compat",
@@ -389,7 +412,7 @@ const PORTED: &[&str] = &[
 /// key upstream does not have.
 pub fn covers(section: &str, key: &str) -> Option<bool> {
     let item = find_item(section, key)?;
-    Some(matches!(section, "Unit" | "Install" | "Service") && PORTED.contains(&item.parser))
+    Some(matches!(section, "Unit" | "Install" | "Service" | "Slice") && PORTED.contains(&item.parser))
 }
 
 // ---------------------------------------------------------------------------
@@ -722,26 +745,6 @@ fn documentation_url_is_valid(url: &[u8]) -> bool {
     matches!(rest, Some(r) if !r.is_empty() && ascii_is_valid(r))
 }
 
-/// `env_assignment_is_valid()`
-// port: src/basic/env-util.c env_assignment_is_valid tested=settings_differential
-// port: src/basic/env-util.c env_value_is_valid tested=settings_differential
-fn env_assignment_is_valid(e: &[u8]) -> bool {
-    let Some(eq) = e.iter().position(|&c| c == b'=') else {
-        return false;
-    };
-    let (name, value) = (e.get(..eq).unwrap_or_default(), e.get(eq + 1..).unwrap_or_default());
-    env_name_is_valid(name) && sd_verified::utf8::utf8_valid(value) && e.len() < ARG_MAX
-}
-
-/// `env_name_is_valid()`
-// port: src/basic/env-util.c env_name_is_valid tested=settings_differential
-// port: src/basic/env-util.c env_name_is_valid_n tested=settings_differential
-fn env_name_is_valid(name: &[u8]) -> bool {
-    !name.is_empty()
-        && !name.first().is_some_and(u8::is_ascii_digit)
-        && name.len() <= ARG_MAX - 2
-        && name.iter().all(|&c| c.is_ascii_alphanumeric() || c == b'_')
-}
 
 /// `valid_user_group_name()` with `VALID_USER_ALLOW_NUMERIC|VALID_USER_RELAX`.
 fn valid_user_group_name(u: &[u8]) -> bool {
@@ -913,7 +916,67 @@ fn format_value(name: &str, v: &Value) -> Option<Vec<u8>> {
         Value::Str(s) => Some(s.clone()),
         Value::Strv(l) if l.is_empty() => None,
         Value::Strv(l) => Some(l.iter().map(|s| shell_maybe_quote(s)).collect::<Vec<_>>().join(&b' ')),
+        // systemctl knows these four as sets; the others are bytes to it.
+        Value::CpuSet(bits) if matches!(name, "CPUAffinity" | "NUMAMask" | "AllowedCPUs" | "AllowedMemoryNodes") => {
+            Some(CpuSet { bits: bits.clone() }.to_range_string()).filter(|t| !t.is_empty())
+        }
+        Value::CpuSet(bits) => Some(hexmem(&CpuSet { bits: bits.clone() }.to_bytes())).filter(|t| !t.is_empty()),
     }
+}
+
+/// `cg_mask_supported()`, as far as the memory controller goes: whether the
+/// root control group has it, or the `errno` for a host where that cannot
+/// be read.
+// port: src/basic/cgroup-util.c cg_mask_supported partial
+// port: src/basic/cgroup-util.c cg_mask_supported_subtree partial
+fn memory_controller() -> Result<bool, i32> {
+    const ENOENT: i32 = 2;
+    const ESRCH: i32 = 3;
+    let errno = |e: std::io::Error| e.raw_os_error().unwrap_or(EINVAL);
+    let groups = std::fs::read("/proc/1/cgroup").map_err(|e| match errno(e) {
+        ENOENT => ESRCH,
+        e => e,
+    })?;
+    let (from, end) = context::cgroup_root(&groups)?;
+    let root = groups.get(from..end).unwrap_or_default();
+    let file = [b"/sys/fs/cgroup/", root, b"/cgroup.controllers"].concat();
+    let controllers = std::fs::read(Path::new(std::ffi::OsStr::from_bytes(&file))).map_err(errno)?;
+    context::has_memory_controller(&controllers)
+}
+
+/// `numa_max_node()`: the highest `nodeN` directory, or 1023 when the
+/// directory cannot be read.
+// port: src/shared/numa-util.c numa_max_node partial
+fn numa_max_node() -> usize {
+    let Ok(dir) = std::fs::read_dir("/sys/devices/system/node") else {
+        return 1023;
+    };
+    let mut max = 0;
+    for entry in dir.flatten() {
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        max = max.max(cpu_set::node_number(entry.file_name().as_bytes()).unwrap_or(0));
+    }
+    max
+}
+
+/// `numa_to_cpu_set()`: the CPUs of the nodes in `nodes`, as
+/// `/sys/devices/system/node/nodeN/cpulist` lists them, or the `errno`
+/// of the first one that cannot be read.
+// port: src/shared/numa-util.c numa_to_cpu_set partial
+// port: src/shared/numa-util.c numa_node_get_cpus partial
+fn numa_to_cpu_set(nodes: &[bool]) -> Result<CpuSet, i32> {
+    let mut all = CpuSet::new();
+    for (node, _) in nodes.iter().enumerate().filter(|(_, set)| **set) {
+        let list = std::fs::read(format!("/sys/devices/system/node/node{node}/cpulist")).map_err(|e| e.raw_os_error().unwrap_or(EINVAL))?;
+        // parse_cpu_set(): a word that will not do fails the whole text.
+        match cpu_set::parse_cpu_set(&list) {
+            Ok(part) if part.refused.is_empty() => all.add_set(&part.set),
+            _ => return Err(EINVAL),
+        }
+    }
+    Ok(all)
 }
 
 // ---------------------------------------------------------------------------
@@ -944,6 +1007,9 @@ struct Loader<'a> {
     /// The directory settings (`StateDirectory=` and its like) with an
     /// entry marked `:ro`.
     read_only_directories: std::collections::BTreeSet<&'static str>,
+    /// `Service.refresh_on_reload_flags` and `refresh_on_reload_set`.
+    refresh_on_reload_flags: u8,
+    refresh_on_reload_set: bool,
     /// The exit statuses and signals of `SuccessExitStatus=` and its like.
     status_sets: BTreeMap<&'static str, (std::collections::BTreeSet<u8>, std::collections::BTreeSet<i32>)>,
 }
@@ -982,6 +1048,8 @@ impl<'a> Loader<'a> {
             job_running_timeout_set: false,
             ioprio: (2, 4),
             read_only_directories: std::collections::BTreeSet::new(),
+            refresh_on_reload_flags: 0,
+            refresh_on_reload_set: false,
             status_sets: BTreeMap::new(),
         }
     }
@@ -1047,31 +1115,26 @@ impl Loader<'_> {
 
     /// The same, with `PATH_CHECK_RELATIVE` in place of
     /// `PATH_CHECK_ABSOLUTE` if `relative`.
-    // port: src/shared/parse-helpers.c path_simplify_and_warn partial
     fn simplify_path_as(&mut self, p: &[u8], key: &str, fatal: bool, non_api_vfs: bool, relative: bool) -> Option<Vec<u8>> {
-        let severity = if fatal { Severity::Error } else { Severity::Warning };
-        let complaint = if !sd_verified::utf8::utf8_valid(p) {
-            // log_syntax_invalid_utf8() is always an error.
-            self.log(Severity::Error, format!("{key}= path is not valid UTF-8"));
-            return None;
-        } else if !relative && p.first() != Some(&b'/') {
-            "is not absolute"
-        } else if relative && p.first() == Some(&b'/') {
-            "is not relative"
-        } else {
-            let s = path::simplify(p);
-            if !path::is_valid(&s) {
-                "has invalid length"
-            } else if !path::is_normalized(&s) {
-                "is not normalized"
-            } else if non_api_vfs && below_api_vfs(&s) {
-                "is below API VFS"
-            } else {
-                return Some(s);
+        match path::check_setting(p, non_api_vfs, relative) {
+            Ok(s) => Some(s),
+            Err(problem) => {
+                self.refused_path(p, key, fatal, problem);
+                None
             }
-        };
-        self.log(severity, format!("{key}= path {complaint}: {}", String::from_utf8_lossy(p)));
-        None
+        }
+    }
+
+    /// The log message of `path_simplify_and_warn()`.
+    fn refused_path(&mut self, p: &[u8], key: &str, fatal: bool, problem: PathProblem) {
+        let what = problem.describe();
+        if problem == PathProblem::InvalidUtf8 {
+            // log_syntax_invalid_utf8() is always an error.
+            self.log(Severity::Error, format!("{key}= path {what}"));
+        } else {
+            let severity = if fatal { Severity::Error } else { Severity::Warning };
+            self.log(severity, format!("{key}= path {what}: {}", String::from_utf8_lossy(p)));
+        }
     }
 
     /// The next word of `p`, or `None` at the end or after logging that
@@ -1235,6 +1298,11 @@ impl Loader<'_> {
         for kind in kinds {
             // UNIT_ATOM_BEFORE on a device: ".device units cannot be delayed".
             if *kind == "Before" && name.ends_with(b".device") {
+                continue;
+            }
+            // "Requested dependency OnFailure=… ignored (… units cannot
+            // fail)", logged without a line: the types without can_fail.
+            if *kind == "OnFailure" && [&b".slice"[..], b".device"].iter().any(|t| self.unit.name.ends_with(t)) {
                 continue;
             }
             for k in [kind, "References"] {
@@ -1509,7 +1577,7 @@ impl Loader<'_> {
                     continue;
                 }
             };
-            if !env_assignment_is_valid(&resolved) {
+            if !env::assignment_is_valid(&resolved) {
                 self.warn("Invalid environment assignment, ignoring".to_owned());
                 continue;
             }
@@ -1522,6 +1590,240 @@ impl Loader<'_> {
             }
         }
         self.set("Environment", Value::Strv(env))
+    }
+
+    /// The list of strings `key` has now, to be set again.
+    fn take_strv(&mut self, key: &str) -> Vec<Vec<u8>> {
+        match self.unit.values.remove(key) {
+            Some(Value::Strv(l)) => l,
+            _ => Vec::new(),
+        }
+    }
+
+    /// `PassEnvironment=` and, with `assignments`, `UnsetEnvironment=`: see
+    /// [`env::names_parse`].
+    fn environment_names(&mut self, key: &'static str, assignments: bool, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            return self.set(key, Value::Strv(Vec::new()));
+        }
+        let before = self.take_strv(key);
+        let names = env::names_parse(before, value, assignments, self.scope, &self.facts);
+        for c in names.complaints {
+            match c {
+                env::Complaint::Unreadable => {
+                    self.warn(format!("Trailing garbage in {key}, ignoring: {}", String::from_utf8_lossy(value)))
+                }
+                env::Complaint::Unresolved { word, error } => self.unresolved(&word, error),
+                env::Complaint::Invalid(k) => {
+                    self.warn(format!("Invalid environment name for {key}, ignoring: {}", String::from_utf8_lossy(&k)))
+                }
+            };
+        }
+        self.set(key, Value::Strv(names.list))
+    }
+
+    /// `slice_load()` and `device_load()`: a slice or a device without a
+    /// description is called by its path. A name that has none keeps its
+    /// own. A device gets it masked as well, a slice only when loaded.
+    // port: src/core/slice.c slice_load partial
+    // port: src/core/device.c device_load partial
+    fn describe_by_path(&mut self, suffix: &str) {
+        let prefix: &[u8] = match suffix {
+            "slice" if self.unit.load_state == LoadState::Loaded => b"Slice ",
+            "device" => b"",
+            _ => return,
+        };
+        if !self.get_str("Description").is_empty() {
+            return;
+        }
+        if let Ok(path) = name::to_path_bytes(&self.unit.name) {
+            self.unit.values.insert("Description", Value::Str([prefix, &path].concat()));
+        }
+    }
+
+    /// What `slice_load_root_slice()` and `slice_load_system_slice()` give
+    /// the two slices that are always there before their files are read.
+    /// The files can change it; only a mask has no effect. Whether the
+    /// unit is one of the two.
+    // port: src/core/slice.c slice_load_root_slice tested=settings_differential
+    // port: src/core/slice.c slice_load_system_slice tested=settings_differential
+    fn perpetual_slice(&mut self) -> bool {
+        let description = match self.unit.name.as_slice() {
+            b"-.slice" => "Root Slice",
+            b"system.slice" if self.scope == Scope::System => "System Slice",
+            _ => return false,
+        };
+        self.unit.values.insert("DefaultDependencies", Value::Bool(false));
+        self.unit.values.insert("Description", str_value(description));
+        self.unit.values.insert("Documentation", Value::Strv(vec![b"man:systemd.special(7)".to_vec()]));
+        true
+    }
+
+    /// The error of `unit_add_oomd_dependencies()`: a unit that systemd-oomd
+    /// may kill fails to load on a host whose control group controllers
+    /// cannot be read. The dependency on systemd-oomd.service that it adds
+    /// elsewhere is left out, as all are that no file asks for.
+    // port: src/core/unit.c unit_add_oomd_dependencies partial
+    fn oomd_error(&self) -> Option<i32> {
+        let kill = |p: &str| self.get_str(p) == b"kill";
+        let rules = matches!(self.unit.values.get("OOMRules"), Some(Value::Strv(l)) if !l.is_empty());
+        let default_dependencies = !matches!(self.unit.values.get("DefaultDependencies"), Some(Value::Bool(false)));
+        if !default_dependencies || !(kill("ManagedOOMSwap") || kill("ManagedOOMMemoryPressure") || rules) {
+            return None;
+        }
+        memory_controller().err()
+    }
+
+    /// `config_parse_managed_oom_rules()`: `OOMRules=`, added to what is
+    /// there without duplicates.
+    // port: src/core/load-fragment.c config_parse_managed_oom_rules tested=settings_differential
+    fn oom_rules(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            return self.set(key, Value::Strv(Vec::new()));
+        }
+        let Ok(OomRules { rules, refused }) = context::oom_rules_parse(value) else {
+            return self.parse_error(key, value);
+        };
+        for word in refused {
+            self.warn(format!("Invalid rule name in {key}=, ignoring: {}", String::from_utf8_lossy(&word)));
+        }
+        let mut list = match self.unit.values.remove(key) {
+            Some(Value::Strv(l)) => l,
+            _ => Vec::new(),
+        };
+        for rule in rules {
+            if !list.contains(&rule) {
+                list.push(rule);
+            }
+        }
+        self.set(key, Value::Strv(list))
+    }
+
+    /// `can_delegate` of the unit's type: services and scopes.
+    fn can_delegate(&self) -> bool {
+        self.unit.name.ends_with(b".service") || self.unit.name.ends_with(b".scope")
+    }
+
+    /// `config_parse_unit_cpu_set()` and, under it, the unit file half of
+    /// `config_parse_cpu_set()`: the set is added to what `key` has, and
+    /// an empty value takes everything away. The second value is whether
+    /// the line was taken (upstream's return value above 0).
+    // port: src/core/load-fragment.c config_parse_unit_cpu_set tested=settings_differential
+    fn cpu_set(&mut self, key: &'static str, value: &[u8]) -> (Flow, bool) {
+        let k = match self.full(value) {
+            Ok(k) => k,
+            Err(e) => return (self.unresolved(value, e), false),
+        };
+        if k.is_empty() {
+            return (self.set(key, Value::CpuSet(Vec::new())), true);
+        }
+        let Ok(ParsedCpuSet { set, refused }) = cpu_set::parse_cpu_set(&k) else {
+            return (self.parse_error(key, &k), false);
+        };
+        for (word, problem) in refused {
+            let word = String::from_utf8_lossy(&word);
+            self.warn(match problem {
+                Problem::Syntax => format!("Failed to parse CPU range, ignoring assignment: {word}"),
+                Problem::Backwards(lower, upper) => format!("Invalid CPU range ({lower} > {upper}), ignoring assignment: {word}"),
+                Problem::TooLarge => format!("Failed to set CPU(s), ignoring assignment: {word}"),
+            });
+        }
+        let merged = match self.unit.values.remove(key) {
+            // "if (!c->set)": nothing allocated is not a set yet.
+            Some(Value::CpuSet(bits)) if !bits.is_empty() => {
+                let mut c = CpuSet { bits };
+                c.add_set(&set);
+                c
+            }
+            _ => set,
+        };
+        (self.set(key, Value::CpuSet(merged.bits)), true)
+    }
+
+    /// `config_parse_exec_cpu_affinity()`: `CPUAffinity=`, a set or the
+    /// word `numa`, which takes the CPUs of the nodes of `NUMAMask=`.
+    // port: src/core/load-fragment.c config_parse_exec_cpu_affinity tested=settings_differential
+    fn cpu_affinity(&mut self, value: &[u8]) -> Flow {
+        if value == b"numa" {
+            self.set("CPUAffinityFromNUMA", Value::Bool(true));
+            return self.set("CPUAffinity", Value::CpuSet(Vec::new()));
+        }
+        let (flow, taken) = self.cpu_set("CPUAffinity", value);
+        if taken {
+            self.set("CPUAffinityFromNUMA", Value::Bool(false));
+        }
+        flow
+    }
+
+    /// `config_parse_numa_mask()`: `NUMAMask=`, a set of nodes or `all`,
+    /// which replaces what is there with every node up to the highest one
+    /// the host has.
+    // port: src/core/load-fragment.c config_parse_numa_mask tested=settings_differential
+    // port: src/shared/numa-util.c numa_mask_add_all tested=settings_differential
+    fn numa_mask(&mut self, value: &[u8]) -> Flow {
+        if value == b"all" {
+            let mut c = CpuSet::new();
+            if c.add_range(0, numa_max_node()).is_err() {
+                self.warn("Failed to create NUMA mask representing \"all\" NUMA nodes, ignoring".to_owned());
+            }
+            return self.set("NUMAMask", Value::CpuSet(c.bits));
+        }
+        self.cpu_set("NUMAMask", value).0
+    }
+
+    /// `ExecSearchPath=`: see [`env::search_path_parse`].
+    fn colon_separated_paths(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            return self.set(key, Value::Strv(Vec::new()));
+        }
+        let before = self.take_strv(key);
+        let paths = env::search_path_parse(before, value, self.scope, &self.facts);
+        match paths.stop {
+            None => {}
+            Some(env::Stop::Unreadable) => {
+                self.warn(format!("Failed to extract first word, ignoring: {}", String::from_utf8_lossy(value)));
+            }
+            Some(env::Stop::Unresolved { word, error }) => {
+                self.unresolved(&word, error);
+            }
+            Some(env::Stop::Refused { path, problem }) => self.refused_path(&path, key, false, problem),
+        }
+        self.set(key, Value::Strv(paths.list))
+    }
+
+    /// `config_parse_log_namespace()`
+    // port: src/core/load-fragment.c config_parse_log_namespace tested=settings_differential
+    fn log_namespace(&mut self, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            return self.set("LogNamespace", Value::Str(Vec::new()));
+        }
+        let k = match self.printf(value, command::NAME_MAX, Table::UnitFull) {
+            Ok(k) => k,
+            Err(e) => return self.unresolved(value, e),
+        };
+        if !context::log_namespace_name_valid(&k) {
+            return self.warn(format!("Specified log namespace name is not valid, ignoring: {}", String::from_utf8_lossy(&k)));
+        }
+        self.set("LogNamespace", Value::Str(k))
+    }
+
+    /// `config_parse_service_refresh_on_reload()`. The flags are kept in
+    /// the loader until `service_add_extras()` has had its say.
+    // port: src/core/load-fragment.c config_parse_service_refresh_on_reload tested=settings_differential
+    fn refresh_on_reload(&mut self, key: &str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            // The flags stay; only "set" goes.
+            self.refresh_on_reload_set = false;
+            return Flow::Continue;
+        }
+        let current = self.refresh_on_reload_set.then_some(self.refresh_on_reload_flags);
+        let Some(flags) = context::refresh_on_reload_parse(current, value) else {
+            return self.parse_error(key, value.strip_prefix(b"~").unwrap_or(value));
+        };
+        self.refresh_on_reload_flags = flags;
+        self.refresh_on_reload_set = true;
+        // A unit that fails to load shows the flags as they were read.
+        self.set("RefreshOnReload", Value::Strv(context::refresh_on_reload_to_strv(self.refresh_on_reload_flags)))
     }
 
     /// `config_parse_unit_env_file()`
@@ -1788,6 +2090,8 @@ impl Loader<'_> {
     // port: src/core/load-fragment.c config_parse_exec_coredump_filter tested=settings_differential
     // port: src/core/load-fragment.c config_parse_exec_quota tested=settings_differential
     // port: src/core/load-fragment.c config_parse_delegate_subgroup tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_concurrency_max tested=settings_differential
+    // port: src/core/load-fragment.c config_parse_managed_oom_mode tested=settings_differential
     fn apply(&mut self, item: &'static Item, value: &[u8]) -> Flow {
         let key = item.key;
         match item.parser {
@@ -1899,6 +2203,10 @@ impl Loader<'_> {
                     Err(_) => self.parse_error(key, value),
                 }
             }
+            "config_parse_concurrency_max" => match context::concurrency_max_parse(value) {
+                Ok(u) => self.set(key, Value::U32(u)),
+                Err(_) => self.parse_error(key, value),
+            },
             "config_parse_unsigned" => match atou(value, u64::from(u32::MAX)) {
                 Ok(u) => self.set(
                     key,
@@ -1945,6 +2253,25 @@ impl Loader<'_> {
                 None => Flow::Continue,
             },
             "config_parse_environ" => self.environment(value),
+            "config_parse_pass_environ" => self.environment_names(key, false, value),
+            "config_parse_unit_cpu_set" => self.cpu_set(key, value).0,
+            "config_parse_exec_cpu_affinity" => self.cpu_affinity(value),
+            "config_parse_numa_mask" => self.numa_mask(value),
+            "config_parse_unset_environ" => self.environment_names(key, true, value),
+            "config_parse_colon_separated_paths" => self.colon_separated_paths(key, value),
+            "config_parse_log_namespace" => self.log_namespace(value),
+            "config_parse_personality" => {
+                // personality_from_string(): the architecture this was
+                // built for, or its 32-bit one.
+                if value.is_empty() {
+                    self.set(key, Value::Str(Vec::new()))
+                } else if context::personality_is_known(value) {
+                    self.set(key, Value::Str(value.to_vec()))
+                } else {
+                    self.parse_error(key, value)
+                }
+            }
+            "config_parse_service_refresh_on_reload" => self.refresh_on_reload(key, value),
             "config_parse_unit_env_file" => self.environment_file(key, value),
             "config_parse_user_group_compat" => self.user_group(key, value),
             "config_parse_user_group_strv_compat" => self.user_group_list(key, value),
@@ -2007,6 +2334,9 @@ impl Loader<'_> {
                 self.unit.values.insert("IOSchedulingClass", Value::I32(self.ioprio.0));
                 self.set("IOSchedulingPriority", Value::I32(self.ioprio.1))
             }
+            "config_parse_delegate" | "config_parse_delegate_subgroup" if !self.can_delegate() => {
+                self.warn(format!("{key}= setting not supported for this unit type, ignoring."))
+            }
             "config_parse_delegate" => self.delegate(value),
             "config_parse_capability_set" => self.capability_set(key, value),
             "config_parse_namespace_flags" => self.namespace_flags(key, value),
@@ -2061,6 +2391,13 @@ impl Loader<'_> {
                     Err(Refused::Syntax) => self.parse_error(key, value),
                 }
             }
+            "config_parse_managed_oom_mode" => {
+                if value.is_empty() {
+                    return self.set(key, str_value("auto"));
+                }
+                self.enumeration(key, key, &["auto", "kill"], None, value)
+            }
+            "config_parse_managed_oom_rules" => self.oom_rules(key, value),
             "config_parse_cpuset_partition" | "config_parse_numa_policy" => {
                 // DEFINE_CONFIG_PARSE_ENUM_WITH_DEFAULT(): nothing is the default.
                 if value.is_empty() {
@@ -2829,6 +3166,14 @@ impl Loader<'_> {
             let needed = ty == b"notify" || ty == b"notify-reload" || watchdog || fd_store;
             self.unit.values.insert("NotifyAccess", str_value(if needed { "main" } else { "none" }));
         }
+        // service_add_extras(): unless set, extensions are refreshed where
+        // service_can_reload_extensions() says they can be.
+        if !self.refresh_on_reload_set {
+            let vpicked = matches!(self.unit.values.get("ExtensionDirectories"), Some(Value::Strv(l)) if l.iter().any(|d| context::path_uses_vpick(d)));
+            let can = vpicked && self.unit.commands.get("ExecStart").is_some_and(|l| !l.is_empty()) && self.scope == Scope::System;
+            self.refresh_on_reload_flags = if can { context::REFRESH_DEFAULT } else { 0 };
+            self.unit.values.insert("RefreshOnReload", Value::Strv(context::refresh_on_reload_to_strv(self.refresh_on_reload_flags)));
+        }
         if !self.unit.values.contains_key("OOMPolicy") {
             self.unit.values.insert("OOMPolicy", str_value(if self.flag("Delegate") { "continue" } else { "stop" }));
         }
@@ -2983,7 +3328,7 @@ impl Loader<'_> {
         let working_directory = working_directory.strip_prefix(b"!").unwrap_or(working_directory);
         let refused = (self.scope != Scope::System && dynamic)
             || (dynamic && home)
-            || (below_api_vfs(working_directory) && self.needs_mount_namespace())
+            || (path::below_api_vfs(working_directory) && self.needs_mount_namespace())
             || (!self.unit.name.ends_with(b".service") && private_pids)
             || ((has(self, "User") || dynamic || has(self, "Group") || pam) && private_users == "managed")
             || (has(self, "UserNamespacePath") && private_users != "no")
@@ -3000,7 +3345,7 @@ impl Loader<'_> {
     /// covered settings decide it.
     // port: src/core/execute.c exec_needs_mount_namespace partial
     // port: src/core/execute.c exec_context_get_effective_mount_apivfs tested=settings_differential
-    // port: src/core/execute.c exec_context_get_effective_bind_log_sockets partial
+    // port: src/core/execute.c exec_context_get_effective_bind_log_sockets tested=settings_differential
     fn needs_mount_namespace(&self) -> bool {
         let has = |p: &str| !self.get_str(p).is_empty();
         let private_network = self.flag("PrivateNetwork") || has("NetworkNamespacePath");
@@ -3014,9 +3359,10 @@ impl Loader<'_> {
         // exec_context_get_effective_mount_apivfs(): with a root of its
         // own the API file systems are mounted unless MountAPIVFS= says no.
         let mount_apivfs = tristate("MountAPIVFS").unwrap_or(rootfs);
-        // exec_context_get_effective_bind_log_sockets(), but for
-        // LogNamespace=, which is not read.
-        let bind_log_sockets = tristate("BindLogSockets").unwrap_or(mount_apivfs || (rootfs && self.flag("PrivateDevices")));
+        // exec_context_get_effective_bind_log_sockets(): a log namespace
+        // is bound in place of the journal's directory.
+        let bind_log_sockets =
+            has("LogNamespace") || tristate("BindLogSockets").unwrap_or(mount_apivfs || (rootfs && self.flag("PrivateDevices")));
         has("RootImage")
             || ["ReadWritePaths", "ReadOnlyPaths", "InaccessiblePaths", "ExecPaths", "NoExecPaths", "ExtensionDirectories"]
                 .iter()
@@ -3272,12 +3618,6 @@ fn contains_instance_specifier_superset(s: &[u8]) -> bool {
     false
 }
 
-/// `path_below_api_vfs()`
-// port: src/basic/mountpoint-util.c path_below_api_vfs tested=settings_differential
-fn below_api_vfs(p: &[u8]) -> bool {
-    [&b"/dev"[..], b"/proc", b"/sys"].iter().any(|d| path::startswith(p, d).is_some())
-}
-
 /// `parse_condition()` of `systemd-analyze condition`: the conditions and
 /// asserts that `lines` (`ConditionPathExists=/etc`, as in a unit file)
 /// give the unit `test.service`, which has no unit file. The unit comes
@@ -3334,7 +3674,7 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
     let suffix = name::to_type(name_str).ok_or(LoadError::InvalidName)?.as_str();
     let sections = sections_for_unit_type(suffix).ok_or(LoadError::InvalidName)?;
 
-    let found = files.find(name).unwrap_or(ResolvedUnit {
+    let mut found = files.find(name).unwrap_or(ResolvedUnit {
         fragment: None,
         masked: false,
         names: Vec::new(),
@@ -3360,9 +3700,13 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
         // exec_context_init()
         l.unit.values.insert("KeyringMode", str_value("inherit"));
     }
+    let perpetual = suffix == "slice" && l.perpetual_slice();
     match &found.fragment {
+        // "don't allow perpetual units to ever be masked"
+        Some(_) if found.masked && perpetual => files.find_dropins(&mut found),
         Some(_) if found.masked => {
             l.unit.load_state = LoadState::Masked;
+            l.describe_by_path(suffix);
             return Ok(l.unit);
         }
         Some(fragment) => {
@@ -3404,6 +3748,23 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
     l.unit.dropins = found.dropins;
     if suffix == "service" {
         l.service_loaded();
+    }
+    if suffix == "slice" && l.unit.load_state == LoadState::Loaded && !name::slice_name_is_valid_bytes(&l.unit.name) {
+        // slice_load(): slice_add_parent_slice() cannot name the parent
+        // of such a slice (slice_build_parent_slice(), -EINVAL), and
+        // that ends the loading before slice_verify() gets to say so.
+        l.unit.load_state = LoadState::Error;
+        l.unit.load_error = EINVAL;
+        return Ok(l.unit);
+    }
+    l.describe_by_path(suffix);
+    if l.unit.load_state == LoadState::Loaded {
+        // unit_load() fails with what unit_add_oomd_dependencies() returns.
+        if let Some(errno) = l.oomd_error() {
+            l.unit.load_state = LoadState::Error;
+            l.unit.load_error = errno;
+            return Ok(l.unit);
+        }
     }
     if l.unit.load_state == LoadState::Loaded && !validate_on_termination_job_modes(&l.unit) {
         // unit_load() fails with what unit_validate() returns.
@@ -3461,6 +3822,31 @@ fn unit_defaults() -> Vec<(&'static str, Value)> {
     ]
 }
 
+/// The properties of the control group context (`bus_cgroup_vtable` in
+/// `dbus-cgroup.c`) among those of [`service_defaults`]: what a slice has
+/// of them.
+const CGROUP_PROPERTIES: &[&str] = &[
+    "CPUWeight", "StartupCPUWeight", "IOWeight", "StartupIOWeight", "CPUQuotaPerSecUSec", "CPUQuotaPeriodUSec",
+    "ManagedOOMMemoryPressureLimit", "ManagedOOMMemoryPressureDurationUSec", "ManagedOOMPreference", "MemoryPressureWatch",
+    "ManagedOOMSwap", "ManagedOOMMemoryPressure", "OOMRules",
+    "CPUPressureWatch", "IOPressureWatch", "CPUSetPartition", "AllowedCPUs", "StartupAllowedCPUs", "AllowedMemoryNodes",
+    "StartupAllowedMemoryNodes", "DelegateSubgroup", "DevicePolicy", "CoredumpReceive", "IOAccounting", "IPAccounting",
+    "MemoryAccounting", "MemoryZSwapWriteback", "TasksAccounting", "Delegate", "MemoryMin", "MemoryLow", "StartupMemoryLow",
+    "MemoryHigh", "StartupMemoryHigh", "MemoryMax", "StartupMemoryMax", "MemorySwapMax", "StartupMemorySwapMax", "MemoryZSwapMax",
+    "StartupMemoryZSwapMax",
+];
+
+/// The defaults of the settings of `[Slice]`: the control group ones,
+/// and the slice's own (`slice_init()`).
+fn slice_defaults() -> Vec<(&'static str, Value)> {
+    let mut d: Vec<(&'static str, Value)> =
+        service_defaults().into_iter().filter(|(n, _)| CGROUP_PROPERTIES.contains(n)).collect();
+    for name in ["ConcurrencySoftMax", "ConcurrencyHardMax", "ActivatingConcurrencyMax"] {
+        d.push((name, Value::U32(u32::MAX)));
+    }
+    d
+}
+
 /// The same for the settings of `[Service]`.
 fn service_defaults() -> Vec<(&'static str, Value)> {
     let b = |n: &'static str, v: bool| (n, Value::Bool(v));
@@ -3477,12 +3863,22 @@ fn service_defaults() -> Vec<(&'static str, Value)> {
         ("ManagedOOMMemoryPressureLimit", Value::U32(0)),
         t("ManagedOOMMemoryPressureDurationUSec", USEC_INFINITY),
         s("ManagedOOMPreference", "none"),
+        s("ManagedOOMSwap", "auto"),
+        s("ManagedOOMMemoryPressure", "auto"),
+        ("OOMRules", Value::Strv(Vec::new())),
         s("MemoryPressureWatch", "auto"),
         s("CPUPressureWatch", "auto"),
         s("IOPressureWatch", "auto"),
         s("MemoryTHP", "inherit"),
         s("CPUSetPartition", ""),
         s("NUMAPolicy", "n/a"),
+        ("NUMAMask", Value::CpuSet(Vec::new())),
+        ("CPUAffinity", Value::CpuSet(Vec::new())),
+        ("CPUAffinityFromNUMA", Value::Bool(false)),
+        ("AllowedCPUs", Value::CpuSet(Vec::new())),
+        ("StartupAllowedCPUs", Value::CpuSet(Vec::new())),
+        ("AllowedMemoryNodes", Value::CpuSet(Vec::new())),
+        ("StartupAllowedMemoryNodes", Value::CpuSet(Vec::new())),
         ("CPUSchedulingPolicy", Value::I32(0)),
         ("CPUSchedulingPriority", Value::I32(0)),
         ("SecureBits", Value::I32(0)),
@@ -3601,6 +3997,12 @@ fn service_defaults() -> Vec<(&'static str, Value)> {
         ("ExecPaths", Value::Strv(Vec::new())),
         ("NoExecPaths", Value::Strv(Vec::new())),
         ("ExtensionDirectories", Value::Strv(Vec::new())),
+        ("PassEnvironment", Value::Strv(Vec::new())),
+        ("UnsetEnvironment", Value::Strv(Vec::new())),
+        ("ExecSearchPath", Value::Strv(Vec::new())),
+        ("RefreshOnReload", Value::Strv(Vec::new())),
+        s("LogNamespace", ""),
+        s("Personality", ""),
         ("RuntimeDirectory", Value::Strv(Vec::new())),
         ("StateDirectory", Value::Strv(Vec::new())),
         ("CacheDirectory", Value::Strv(Vec::new())),
@@ -3653,16 +4055,44 @@ impl Unit {
 
         let service = self.name.ends_with(b".service");
         let mut defaults = unit_defaults();
+        let slice = self.name.ends_with(b".slice");
         if service {
             defaults.extend(service_defaults());
+        } else if slice {
+            defaults.extend(slice_defaults());
         }
         // device_init(): a device has the manager's device timeout.
         let device_timeout = Value::Usec(90 * USEC_PER_SEC);
         for (name, default) in &defaults {
             let default = if *name == "JobRunningTimeoutUSec" && self.name.ends_with(b".device") { &device_timeout } else { default };
             let v = self.values.get(name).unwrap_or(default);
+            if *name == "CPUAffinity" && matches!(self.values.get("CPUAffinityFromNUMA"), Some(Value::Bool(true))) {
+                // property_get_cpu_affinity()
+                let nodes = match self.values.get("NUMAMask") {
+                    Some(Value::CpuSet(bits)) => bits.as_slice(),
+                    _ => &[],
+                };
+                if let Some(text) = numa_to_cpu_set(nodes).ok().and_then(|c| format_value(name, &Value::CpuSet(c.bits))) {
+                    line(name, text);
+                }
+                continue;
+            }
+            // numa_policy_get_type(): nodes without a policy are preferred.
+            if *name == "NUMAPolicy"
+                && !self.values.contains_key(name)
+                && matches!(self.values.get("NUMAMask"), Some(Value::CpuSet(bits)) if !bits.is_empty())
+            {
+                line(name, b"preferred".to_vec());
+                continue;
+            }
             if let Some(text) = format_value(name, v) {
                 line(name, text);
+            }
+        }
+        if slice {
+            // What the manager's own default decides unless it is set.
+            if let Some(text) = self.values.get("TasksMax").and_then(|v| format_value("TasksMax", v)) {
+                line("TasksMax", text);
             }
         }
         if !service {
@@ -3764,11 +4194,31 @@ impl Unit {
         out
     }
 
+    /// The `errno` `systemctl show` fails with for this unit, when a
+    /// property cannot be read: upstream then prints no property at all.
+    /// The one case covered is `CPUAffinity=numa` with a node in
+    /// `NUMAMask=` whose `cpulist` the host does not have
+    /// (`property_get_cpu_affinity()`; docs/upstream-issues.md, entry 42).
+    pub fn show_error(&self) -> Option<i32> {
+        if !matches!(self.values.get("CPUAffinityFromNUMA"), Some(Value::Bool(true))) {
+            return None;
+        }
+        let nodes = match self.values.get("NUMAMask") {
+            Some(Value::CpuSet(bits)) => bits.as_slice(),
+            _ => &[],
+        };
+        numa_to_cpu_set(nodes).err()
+    }
+
     /// The names [`Unit::show`] may print for a unit called `name`. A
     /// comparison with `systemctl show` is about these lines.
     pub fn shown_properties(name: &[u8]) -> Vec<String> {
         let mut names: Vec<String> = vec!["LoadState".to_owned(), "Description".to_owned(), "IgnoreOnIsolate".to_owned()];
         names.extend(unit_defaults().iter().map(|(n, _)| (*n).to_owned()));
+        if name.ends_with(b".slice") {
+            names.extend(slice_defaults().iter().map(|(n, _)| (*n).to_owned()));
+            names.push("TasksMax".to_owned());
+        }
         if name.ends_with(b".service") {
             names.extend(service_defaults().iter().map(|(n, _)| (*n).to_owned()));
             for k in [

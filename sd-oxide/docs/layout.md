@@ -46,18 +46,20 @@ Paths are relative to `sd-oxide/`.
   follows `src/shared/specifier.c`, `src/core/unit-printf.c` and
   `src/shared/install-printf.c`), with the parser for os-release style
   files that needs (`env_file.rs`, follows `src/basic/env-file.c`). Typed
-  settings: what the manager makes of `[Unit]`, `[Install]` and `[Service]`
-  (`settings.rs` for loading a unit with its drop-ins and dependency
-  directories and for each `config_parse_*()` function, with upstream's
-  table of keys converted to `settings_table.rs`, and the 20 unit files
-  the system manager carries for when none is on disk to
+  settings: what the manager makes of `[Unit]`, `[Install]`, `[Service]`
+  and `[Slice]` (`settings.rs` for loading a unit with its drop-ins and
+  dependency directories and for each `config_parse_*()` function, with
+  upstream's table of keys converted to `settings_table.rs`, and the 20 unit
+  files the system manager carries for when none is on disk to
   `builtin_units.rs`; `parse.rs` for booleans, numbers, time spans, sizes
   and prefixes, `percent.rs` for percentages, `context.rs` for the values of
   the execution and control group context (weights, quotas, secure bits,
-  coredump filters, syslog priorities, scheduling), and `command.rs` for
-  `ExecStart=` command lines, all verified with Verus; follows
-  `src/core/load-fragment.c`,
-  `src/shared/conf-parser.c`, `src/core/unit.c` and `src/core/service.c`).
+  coredump filters, syslog priorities, scheduling, log namespaces),
+  `cpu_set.rs` for sets of CPUs, `env.rs` for the names of environment
+  variables and the lists made of them, and `command.rs` for `ExecStart=`
+  command lines, all verified with Verus; follows `src/core/load-fragment.c`,
+  `src/shared/conf-parser.c`, `src/core/unit.c`, `src/core/service.c` and
+  `src/core/slice.c`).
   The header of `settings.rs` says which keys are read and which are not.
   Control group paths: escaping of names, the path of a slice, and the
   unit, slice, session and owner a path belongs to (`cgroup.rs`, verified

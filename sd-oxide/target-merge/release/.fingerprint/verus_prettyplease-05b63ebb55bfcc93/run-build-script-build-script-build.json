@@ -1,0 +1,1 @@
+{"rustc":18169182855791486453,"features":"","declared_features":"","target":0,"profile":0,"path":0,"deps":[[5001344272063845094,"build_script_build",false,17752553584383507024]],"local":[{"RerunIfChanged":{"output":"release/build/verus_prettyplease-05b63ebb55bfcc93/output","paths":["build.rs"]}}],"rustflags":[],"config":0,"compile_kind":0}

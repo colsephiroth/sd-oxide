@@ -19,6 +19,7 @@
 #   test         cargo test --release with every SD_ORACLE_* variable set:
 #                all pass, every differential test ran, 0 differences
 #   progress     tools/progress.py --check, and the links of README.md
+#                and CONTRIBUTING.md and their twins in .github/
 #                (tools/readme-status.py --links)
 #   miri         tools/miri.sh
 #   swap-build   builds the whole tree twice with -Dtests=true, in

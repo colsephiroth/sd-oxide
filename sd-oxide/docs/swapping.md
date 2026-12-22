@@ -85,7 +85,8 @@ Ported but not swapped, and why:
 - `unit_name_to_app_id()` and `xdg_app_id_is_valid()` have no port.
 
 Files of upstream's tree that differ from v263 for this, and no other
-file of upstream's does (`.github/` has two new ones, see `CLAUDE.md`):
+file of upstream's does (`.github/` has three new ones, and one more line in
+`CODEOWNERS`, see `CLAUDE.md`):
 
 - `meson_options.txt`: the option `sd-oxide`;
 - `src/basic/meson.build`: the cargo step, the object and `-DSD_OXIDE=1`
@@ -131,7 +132,8 @@ lines for comparison. It needs root in a container and nothing else;
 `pod.yaml` is the pod it was run in. `expected.txt` is the outcome on
 v263, the same with the option on and off. This is not upstream's
 `test/integration-tests`: those need mkosi with privileges this setup
-does not have.
+does not have, and are run by the scripts in
+[`tools/vm-test/mkosi/`](../tools/vm-test/mkosi/README.md).
 
 Limits to know: the Rust object carries the parts of Rust's `std` it
 needs, about 17 MB before the final link drops unused sections; a failed
