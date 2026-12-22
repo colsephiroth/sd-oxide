@@ -60,21 +60,25 @@ when it no longer matches the tables.
 | [bytes](bytes.md) | 4 | 0 | 1 | 0 | 0 |
 | [cabi](cabi.md) | 2 | 0 | 1 | 0 | 4 |
 | [calendar](calendar.md) | 4 | 0 | 4 | 1 | 0 |
+| [cgroup](cgroup.md) | 5 | 0 | 4 | 0 | 0 |
 | [civil](civil.md) | 4 | 0 | 3 | 0 | 0 |
 | [cmem](cmem.md) | 3 | 0 | 1 | 0 | 7 |
 | [command](command.md) | 1 | 0 | 3 | 0 | 0 |
+| [condition](condition.md) | 4 | 0 | 1 | 0 | 0 |
 | [daemon](daemon.md) | 7 | 0 | 2 | 1 | 0 |
 | [env_file](env_file.md) | 0 | 0 | 2 | 0 | 0 |
 | [escape](escape.md) | 7 | 0 | 1 | 2 | 0 |
 | [extract_word](extract_word.md) | 1 | 0 | 1 | 0 | 0 |
+| [fnmatch](fnmatch.md) | 0 | 0 | 2 | 0 | 0 |
 | [hex](hex.md) | 1 | 0 | 0 | 0 | 0 |
 | [hmac](hmac.md) | 0 | 0 | 1 | 0 | 0 |
 | [id128](id128.md) | 6 | 0 | 1 | 1 | 0 |
+| [install_rules](install_rules.md) | 6 | 0 | 1 | 0 | 0 |
 | [lexer](lexer.md) | 3 | 0 | 2 | 1 | 0 |
 | [name](name.md) | 8 | 0 | 4 | 0 | 0 |
 | [num](num.md) | 2 | 0 | 1 | 0 | 0 |
 | [parse](parse.md) | 11 | 0 | 6 | 3 | 1 |
-| [path](path.md) | 1 | 0 | 3 | 0 | 0 |
+| [path](path.md) | 4 | 0 | 3 | 0 | 0 |
 | [resolve](resolve.md) | 6 | 0 | 3 | 0 | 0 |
 | [sha256](sha256.md) | 0 | 0 | 2 | 0 | 0 |
 | [siphash](siphash.md) | 0 | 0 | 1 | 0 | 0 |
@@ -83,6 +87,7 @@ when it no longer matches the tables.
 | [timestamp](timestamp.md) | 1 | 0 | 3 | 0 | 0 |
 | [unit_name](unit_name.md) | 2 | 0 | 1 | 0 | 0 |
 | [utf8](utf8.md) | 2 | 0 | 1 | 0 | 0 |
+| [vercmp](vercmp.md) | 1 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 3 | 0 | 5 | 1 | 0 |
-| all | 112 | 0 | 61 | 21 | 14 |
+| all | 131 | 0 | 70 | 21 | 14 |
 <!-- end of index -->

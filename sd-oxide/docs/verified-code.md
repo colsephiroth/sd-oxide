@@ -42,6 +42,25 @@ commands, is proved not to panic; what it returns is compared with 263.
 `settings.rs`, which applies them key by key, is plain Rust and only
 compared.
 
+`cgroup.rs` holds the cgroup path helpers. Proved: `cg_escape()` gives the
+name or `_` and the name, always a valid file name, and `cg_unescape()`
+gives the name back; the path up to a unit is a prefix of the path it was
+read from. Which unit, slice or session a path gives is compared with 263
+(`cgroup_differential`).
+
+`install_rules.rs` holds the decisions behind the state of a unit file:
+each turn of upstream's loop over the search path and its order of
+precedence match written specifications, and so does the reading of a
+symlink in a unit directory. `install.rs`, the file system access around
+them, is plain Rust and compared with 263's `systemctl --root=DIR
+is-enabled` on generated trees; for `mask`, `unmask`, `link`, `disable`,
+`enable`, `reenable`, `add-wants`, `add-requires`, `set-default` and
+`revert` the trees after each operation and the lines that report a
+change are compared (not the warnings `systemctl` logs while it reads a
+unit file). `rm_rf.rs`, which removes the directories for `revert`, is
+plain Rust too, with unit tests and a comparison of its own for what is
+mounted in them.
+
 `calendar.rs` is in `verus!` except for the look at the time zone database.
 Proved: no panics and no overflow anywhere, the search for the next elapse
 included; a normalized chain is sorted and holds the values that were

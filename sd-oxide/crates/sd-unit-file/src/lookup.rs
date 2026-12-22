@@ -33,6 +33,9 @@ use std::path::{Path, PathBuf};
 /// `CHASE_MAX`: how many symlinks a path may go through.
 const CHASE_MAX: usize = 32;
 
+/// What [`chase`] returns for a path outside of the root directory.
+const ECHRNG: i32 = 44;
+
 /// How [`chase`] treats the end of a path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChaseFlags {
@@ -43,7 +46,7 @@ pub struct ChaseFlags {
     pub nonexistent: bool,
 }
 
-fn to_path(bytes: &[u8]) -> &Path {
+pub(crate) fn to_path(bytes: &[u8]) -> &Path {
     Path::new(OsStr::from_bytes(bytes))
 }
 
@@ -65,13 +68,12 @@ fn join_under(root: &[u8], done: &[Vec<u8>], extra: Option<&[u8]>) -> Vec<u8> {
 
 /// `chase()`: resolve the absolute `path` below `root`, component by
 /// component: `.` and `..` are taken out, `..` never leaves the root, and a
-/// symlink is followed inside the root. `path` may or may not start with
-/// the root; the result always does.
+/// symlink is followed inside the root. `path` has to start with the root as
+/// it is written, and the result does too: `ECHRNG` when it does not.
 // port: src/basic/chase.c chase partial
 pub fn chase(path: &[u8], root: Option<&[u8]>, flags: ChaseFlags) -> io::Result<Vec<u8>> {
     let root = root.unwrap_or(b"/");
-    let rest = path::startswith(path, root)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path is outside of the root directory"))?;
+    let rest = path::startswith(path, root).ok_or_else(|| io::Error::from_raw_os_error(ECHRNG))?;
     let mut todo: VecDeque<Vec<u8>> = components(rest).map(<[u8]>::to_vec).collect();
     let mut done: Vec<Vec<u8>> = Vec::new();
     let mut hops = 0;
@@ -259,6 +261,78 @@ pub struct ResolvedUnit {
     pub names: Vec<Vec<u8>>,
     /// The drop-ins that apply, in the order they are read.
     pub dropins: Vec<PathBuf>,
+    /// The entries of the unit's `.wants`, `.requires` and `.upholds`
+    /// directories, found the way drop-ins are, in the order of their
+    /// file names.
+    pub wants: Vec<PathBuf>,
+    pub requires: Vec<PathBuf>,
+    pub upholds: Vec<PathBuf>,
+}
+
+/// What an entry of a `.wants`, `.requires` or `.upholds` directory is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DependencyEntry {
+    /// `/dev/null` or an empty file: the dependency is masked.
+    Mask,
+    NotSymlink,
+    /// A symlink whose own name is not a unit name.
+    InvalidName,
+    Symlink,
+}
+
+/// `unit_file_classify_dependency_entry()` without a root directory, as
+/// the manager calls it: what the entry at `path` is, and its file name.
+/// The name of the symlink is the unit; where it points is not looked at
+/// here. An entry that cannot be examined is an error, and never a mask.
+// port: src/shared/dropin.c unit_file_classify_dependency_entry partial
+pub fn classify_dependency_entry(path: &[u8]) -> io::Result<(DependencyEntry, Vec<u8>)> {
+    let (start, len) = path::extract_filename(path).map_err(io::Error::from_raw_os_error)?;
+    let name = path.get(start..start + len).unwrap_or_default().to_vec();
+    let kind = if null_or_empty(path).unwrap_or(false) {
+        DependencyEntry::Mask
+    } else if !fs::symlink_metadata(to_path(path))?.file_type().is_symlink() {
+        DependencyEntry::NotSymlink
+    } else if resolve::parse(&name).is_none() {
+        DependencyEntry::InvalidName
+    } else {
+        DependencyEntry::Symlink
+    };
+    Ok((kind, name))
+}
+
+/// `conf_files_list_strv()` without a root and with no flags: the files
+/// in `dirs` whose names pass `keep`, for each file name the one in the
+/// first directory that has it, in the order of the file names. The path of
+/// a file is that of its directory with all symlinks and `..` resolved, and
+/// its name as it is there. A directory that cannot be resolved is passed
+/// over.
+pub(crate) fn conf_files(dirs: &[Vec<u8>], keep: fn(&[u8]) -> bool) -> Vec<Vec<u8>> {
+    let dirs: Vec<Vec<u8>> =
+        dirs.iter().filter_map(|dir| chase(dir, None, ChaseFlags { nofollow: false, nonexistent: false }).ok()).collect();
+    let listings: Vec<Vec<Vec<u8>>> = dirs
+        .iter()
+        .map(|dir| {
+            list(dir)
+                .into_iter()
+                .filter(|(file, _)| keep(file))
+                // Upstream drops a file whose path does not resolve, such
+                // as a symlink loop, or a file in a directory that may be
+                // read and not searched. A symlink to nothing stays.
+                .filter(|(file, _)| {
+                    let path = [dir.as_slice(), b"/", file].concat();
+                    chase(&path, None, ChaseFlags { nofollow: false, nonexistent: true }).is_ok()
+                })
+                .map(|(file, _)| file)
+                .collect()
+        })
+        .collect();
+    resolve::merge_dropins(&listings)
+        .into_iter()
+        .filter_map(|d| {
+            let dir = dirs.get(d.dir)?;
+            Some([dir.as_slice(), b"/", &d.name].concat())
+        })
+        .collect()
 }
 
 /// The unit files in a search path: upstream's `unit_ids_map` and
@@ -271,7 +345,7 @@ pub struct UnitFiles {
 
 /// The names in a directory with their file types, sorted, so that results
 /// don't depend on the order the file system gives them in.
-fn list(dir: &[u8]) -> Vec<(Vec<u8>, fs::FileType)> {
+pub(crate) fn list(dir: &[u8]) -> Vec<(Vec<u8>, fs::FileType)> {
     let Ok(entries) = fs::read_dir(to_path(dir)) else {
         return Vec::new();
     };
@@ -385,51 +459,37 @@ impl UnitFiles {
                     masked: true,
                     names,
                     dropins: Vec::new(),
+                    wants: Vec::new(),
+                    requires: Vec::new(),
+                    upholds: Vec::new(),
                 });
             }
         }
 
-        let root = self.lookup.root.as_deref();
-        let follow = ChaseFlags { nofollow: false, nonexistent: false };
-        let dirs: Vec<Vec<u8>> = resolve::dropin_dirs(&self.lookup.search_path, &names, b".d")
-            .iter()
-            .filter_map(|dir| chase(dir, root, follow).ok())
-            .collect();
-        let listings: Vec<Vec<Vec<u8>>> = dirs
-            .iter()
-            .map(|dir| {
-                list(dir)
-                    .into_iter()
-                    .filter(|(file, _)| resolve::dropin_file_ok(file))
-                    // Upstream drops a file whose path does not resolve, such
-                    // as a symlink loop.
-                    .filter(|(file, file_type)| {
-                        !file_type.is_symlink()
-                            || chase(
-                                &[dir.as_slice(), b"/", file].concat(),
-                                None,
-                                ChaseFlags { nofollow: false, nonexistent: true },
-                            )
-                            .is_ok()
-                    })
-                    .map(|(file, _)| file)
-                    .collect()
-            })
-            .collect();
-        let dropins = resolve::merge_dropins(&listings)
-            .into_iter()
-            .filter_map(|d| {
-                let dir = dirs.get(d.dir)?;
-                Some(PathBuf::from(OsString::from_vec([dir.as_slice(), b"/", &d.name].concat())))
-            })
-            .collect();
-
         Ok(ResolvedUnit {
             fragment: fragment.map(|p| PathBuf::from(OsString::from_vec(p))),
             masked: false,
+            dropins: self.dropin_paths(&names, b".d", resolve::dropin_file_ok),
+            wants: self.dropin_paths(&names, b".wants", resolve::dependency_file_ok),
+            requires: self.dropin_paths(&names, b".requires", resolve::dependency_file_ok),
+            upholds: self.dropin_paths(&names, b".upholds", resolve::dependency_file_ok),
             names,
-            dropins,
         })
+    }
+
+    /// `unit_file_find_dropin_paths()`: the files in the directories
+    /// `NAME<dir_suffix>` of a unit with these names, for each file name
+    /// the one in the first directory that has it, in the order of the
+    /// file names. `keep` is the test on the file name.
+    // port: src/core/load-dropin.c unit_find_dropin_paths tested=settings_differential
+    fn dropin_paths(&self, names: &Vec<Vec<u8>>, dir_suffix: &[u8], keep: fn(&[u8]) -> bool) -> Vec<PathBuf> {
+        let root = self.lookup.root.as_deref();
+        let follow = ChaseFlags { nofollow: false, nonexistent: false };
+        let dirs: Vec<Vec<u8>> = resolve::dropin_dirs(&self.lookup.search_path, names, dir_suffix)
+            .iter()
+            .filter_map(|dir| chase(dir, root, follow).ok())
+            .collect();
+        conf_files(&dirs, keep).into_iter().map(|p| PathBuf::from(OsString::from_vec(p))).collect()
     }
 }
 
@@ -465,7 +525,7 @@ mod tests {
         assert_eq!(chase(&p("/abs/missing/x"), Some(r), lax).unwrap(), p("/a/b/missing/x"));
         assert_eq!(chase(&p("/abs"), Some(r), lax).unwrap(), p("/abs"));
         assert!(chase(&p("/loop/x"), Some(r), follow).is_err());
-        assert!(chase(b"/elsewhere", Some(r), follow).is_err());
+        assert_eq!(chase(b"/elsewhere", Some(r), follow).unwrap_err().raw_os_error(), Some(ECHRNG));
         let _ = fs::remove_dir_all(&root);
     }
 

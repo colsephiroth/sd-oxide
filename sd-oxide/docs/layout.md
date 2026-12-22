@@ -5,9 +5,13 @@ Paths are relative to `sd-oxide/`.
 - `crates/sd-verified`: verified primitives that the other crates share,
   and nothing about unit files: byte strings (`bytes.rs`: compare, copy,
   append, search), ASCII classes, case and stripping (`ascii.rs`), hex
-  digits (`hex.rs`), `strtoull()` (`num.rs`), UTF-8 (`utf8.rs`) and UTC
+  digits (`hex.rs`), `strtoull()` (`num.rs`), UTF-8 (`utf8.rs`), UTC
   broken-down time, `timegm()` and `gmtime()` with the days-from-civil
-  arithmetic proved to round-trip (`civil.rs`); and
+  arithmetic proved to round-trip (`civil.rs`),
+  glibc's `fnmatch()` for the "C" locale (`fnmatch.rs`, follows glibc
+  2.39 `posix/fnmatch_loop.c`) and the order of version strings
+  (`vercmp.rs`, follows `strverscmp_improved()` of
+  `src/fundamental/string-util.c`); and
   for the public library SHA-256 (`sha256.rs`, follows
   `src/fundamental/sha256.c`), HMAC-SHA256 (`hmac.rs`, follows
   `src/basic/hmac.c`) and the pure part of sd-id128 (`id128.rs`); and of
@@ -26,8 +30,9 @@ Paths are relative to `sd-oxide/`.
   follows `src/basic/unit-def.c`), splitting values into words (`words.rs`,
   follows `src/basic/extract-word.c`), merged view (`unit.rs`). Finding
   unit files: the search path of the system and user managers, the map from
-  names to unit files with aliases and template fallback, and drop-ins in
-  the order they apply (`resolve.rs` for the decisions, verified with Verus;
+  names to unit files with aliases and template fallback, drop-ins in
+  the order they apply, and the entries of `.wants`, `.requires` and
+  `.upholds` directories (`resolve.rs` for the decisions, verified with Verus;
   `lookup.rs` for the file system access around them; follows
   `src/libsystemd/sd-path/path-lookup.c`, `src/shared/unit-file.c`,
   `src/shared/dropin.c` and `src/basic/conf-files.c`). Specifier
@@ -38,13 +43,34 @@ Paths are relative to `sd-oxide/`.
   `src/shared/install-printf.c`), with the parser for os-release style
   files that needs (`env_file.rs`, follows `src/basic/env-file.c`). Typed
   settings: what the manager makes of `[Unit]`, `[Install]` and `[Service]`
-  (`settings.rs` for loading a unit with its drop-ins and for each
-  `config_parse_*()` function, with upstream's table of keys converted to
-  `settings_table.rs`; `parse.rs` for booleans, numbers, time spans, sizes
+  (`settings.rs` for loading a unit with its drop-ins and dependency
+  directories and for each `config_parse_*()` function, with upstream's
+  table of keys converted to `settings_table.rs`, and the 20 unit files
+  the system manager carries for when none is on disk to
+  `builtin_units.rs`; `parse.rs` for booleans, numbers, time spans, sizes
   and prefixes, and `command.rs` for `ExecStart=` command lines, both
   verified with Verus; follows `src/core/load-fragment.c`,
   `src/shared/conf-parser.c`, `src/core/unit.c` and `src/core/service.c`).
   The header of `settings.rs` says which keys are read and which are not.
+  Control group paths: escaping of names, the path of a slice, and the
+  unit, slice, session and owner a path belongs to (`cgroup.rs`, verified
+  with Verus; follows the string functions of `src/basic/cgroup-util.c`;
+  nothing in it reads the cgroup tree).
+  The state of a unit file, what `systemctl is-enabled` prints
+  (`install.rs` for finding the unit file, reading `[Install]` and looking
+  for the symlinks that enable it, `install_rules.rs`, verified with
+  Verus, for what they add up to; follows `src/shared/install.c`; system
+  and `--global` scope). Of what changes the file system, `mask`, `unmask`,
+  `link`, `disable`, `enable`, `reenable`, `add-wants`, `add-requires`,
+  `set-default` and `revert` are there, with the list of changes
+  `systemctl` reports, and `get-default`. `rm_rf.rs` is the removal of a
+  directory that `revert` needs (`src/shared/rm-rf.c`).
+  Conditions and asserts: testing `Condition…=` and `Assert…=` (`condition.rs`,
+  follows `src/shared/condition.c`; the operators, the comparisons and
+  what a list of results comes to are verified with Verus). 19 of the 37
+  types are tested, the ones that read only files, the environment and
+  the user database; the header says which, and where the reading
+  differs from upstream's. The others report that they are not ported.
   Calendar expressions, the values of `OnCalendar=`: parsing,
   normalisation, printing and the next elapse in UTC (`calendar.rs`,
   verified with Verus; follows `src/shared/calendarspec.c`). The next
@@ -77,14 +103,18 @@ Paths are relative to `sd-oxide/`.
   `sd-unit unit-paths`, `sd-unit unit-files`, `sd-unit resolve NAME...`
   `sd-unit printf UNIT STRING...` and `sd-unit settings UNIT...` (the
   loaded unit as `Key=value` lines, the way `systemctl show` prints them),
-  each with `[--user|--global] [--root DIR]`; and `sd-unit calendar
+  each with `[--user|--global] [--root DIR]`; `sd-unit condition LINE...`,
+  the stand-in for `systemd-analyze condition`; and `sd-unit calendar
   [--base-time USEC] [--iterations N] SPEC...` (normalized form and next
   elapses, with `TZ=UTC`).
 - `tools/oracle/`: small C programs linked against a v263 build.
   `extract-word-oracle.c` runs upstream's `extract_first_word()` for the
   word splitting differential test; `build-extract-word-oracle.sh BUILD_DIR`
-  builds it. `time-oracle.c` runs upstream's functions for time spans and
-  timestamps (`build-time-oracle.sh BUILD_DIR`). `unit-oracle.c` is a v263 manager in test mode, as the system
+  builds it. `cgroup-oracle.c` does the same for the string functions of
+  `src/basic/cgroup-util.c`, built by `build-cgroup-oracle.sh BUILD_DIR`.
+  `time-oracle.c` runs upstream's functions for time spans and timestamps
+  (`build-time-oracle.sh BUILD_DIR`).
+  `unit-oracle.c` is a v263 manager in test mode, as the system
   or the user manager, that takes commands on stdin: make or load a unit,
   expand a string for it (`unit_full_printf()`, `unit_name_printf()`,
   `install_name_printf()`, `specifier_printf()`), dump it (`unit_dump()`),
@@ -106,6 +136,8 @@ Paths are relative to `sd-oxide/`.
   `src/test/test-extract-word.c` into `tests/extract_word_upstream.rs`.
 - `tools/convert-load-fragment-table.py`: turns the build's
   `src/core/load-fragment-gperf.gperf` into `settings_table.rs`.
+- `tools/convert-builtin-units.py`: turns the build's
+  `src/core/builtin-units.inc` into `builtin_units.rs`.
 - `docs/upstream-issues.md`: things in upstream that look like bugs, for
   Cole to verify before anything is reported.
 - `corpus/`: real unit files from distributions, stored by hash, with where
@@ -120,4 +152,6 @@ Paths are relative to `sd-oxide/`.
 - `tools/stats.sh`: runs the differential tests, the lexer and the unit name
   comparison over each corpus, and appends the numbers to
   `stats/history.jsonl`, then refreshes the
-  "Status" figures above (`tools/readme-status.py`).
+  "Status" figures and graph of `README.md` (`tools/readme-status.py`,
+  `tools/progress_graph.py`). When to run it is in
+  [`progress.md`](progress.md).
