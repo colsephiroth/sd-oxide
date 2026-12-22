@@ -27,7 +27,7 @@ and checked is in [`CONTRIBUTING.md`](CONTRIBUTING.md) and
 - Compared with systemd 263: 0 differences in 244,774 cases.
 - Ported: 2.54% of the service manager's C (337 of 13,302 functions).
 - `libsystemd.so.0`: 36 of 910 exported symbols (partial).
-- Upstream findings: 40.
+- Upstream findings: 41.
 
 As of 2026-12-22 (commit `199e5e4adc70`); every run is in [`stats/history.jsonl`](stats/history.jsonl).
 <!-- status: end -->

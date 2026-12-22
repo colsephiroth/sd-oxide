@@ -33,6 +33,9 @@ use std::path::{Path, PathBuf};
 /// `CHASE_MAX`: how many symlinks a path may go through.
 const CHASE_MAX: usize = 32;
 
+/// What [`chase`] returns for a path outside of the root directory.
+const ECHRNG: i32 = 44;
+
 /// How [`chase`] treats the end of a path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChaseFlags {
@@ -65,13 +68,12 @@ fn join_under(root: &[u8], done: &[Vec<u8>], extra: Option<&[u8]>) -> Vec<u8> {
 
 /// `chase()`: resolve the absolute `path` below `root`, component by
 /// component: `.` and `..` are taken out, `..` never leaves the root, and a
-/// symlink is followed inside the root. `path` may or may not start with
-/// the root; the result always does.
+/// symlink is followed inside the root. `path` has to start with the root as
+/// it is written, and the result does too: `ECHRNG` when it does not.
 // port: src/basic/chase.c chase partial
 pub fn chase(path: &[u8], root: Option<&[u8]>, flags: ChaseFlags) -> io::Result<Vec<u8>> {
     let root = root.unwrap_or(b"/");
-    let rest = path::startswith(path, root)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path is outside of the root directory"))?;
+    let rest = path::startswith(path, root).ok_or_else(|| io::Error::from_raw_os_error(ECHRNG))?;
     let mut todo: VecDeque<Vec<u8>> = components(rest).map(<[u8]>::to_vec).collect();
     let mut done: Vec<Vec<u8>> = Vec::new();
     let mut hops = 0;
@@ -300,8 +302,13 @@ pub fn classify_dependency_entry(path: &[u8]) -> io::Result<(DependencyEntry, Ve
 
 /// `conf_files_list_strv()` without a root and with no flags: the files
 /// in `dirs` whose names pass `keep`, for each file name the one in the
-/// first directory that has it, in the order of the file names.
+/// first directory that has it, in the order of the file names. The path of
+/// a file is that of its directory with all symlinks and `..` resolved, and
+/// its name as it is there. A directory that cannot be resolved is passed
+/// over.
 pub(crate) fn conf_files(dirs: &[Vec<u8>], keep: fn(&[u8]) -> bool) -> Vec<Vec<u8>> {
+    let dirs: Vec<Vec<u8>> =
+        dirs.iter().filter_map(|dir| chase(dir, None, ChaseFlags { nofollow: false, nonexistent: false }).ok()).collect();
     let listings: Vec<Vec<Vec<u8>>> = dirs
         .iter()
         .map(|dir| {
@@ -518,7 +525,7 @@ mod tests {
         assert_eq!(chase(&p("/abs/missing/x"), Some(r), lax).unwrap(), p("/a/b/missing/x"));
         assert_eq!(chase(&p("/abs"), Some(r), lax).unwrap(), p("/abs"));
         assert!(chase(&p("/loop/x"), Some(r), follow).is_err());
-        assert!(chase(b"/elsewhere", Some(r), follow).is_err());
+        assert_eq!(chase(b"/elsewhere", Some(r), follow).unwrap_err().raw_os_error(), Some(ECHRNG));
         let _ = fs::remove_dir_all(&root);
     }
 
