@@ -2022,7 +2022,7 @@ src/basic/string-util.c	string_extract_line	24	not-started
 src/basic/string-util.c	string_has_ansi_sequence	9	not-started
 src/basic/string-util.c	string_has_cc	10	not-started
 src/basic/string-util.c	string_is_safe	29	partial	libsystemd::device::string_is_safe,sd_unit_file::lexer::string_is_safe
-src/basic/string-util.c	string_replace_char	9	not-started
+src/basic/string-util.c	string_replace_char	9	tested	libsystemd::device::replace_char	device_differential
 src/basic/string-util.c	string_truncate_lines	38	not-started
 src/basic/string-util.c	strip_tab_ansi	81	not-started
 src/basic/string-util.c	strlevenshtein	44	not-started

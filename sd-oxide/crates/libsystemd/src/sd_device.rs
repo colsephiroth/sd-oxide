@@ -510,8 +510,10 @@ impl Device {
     /// `+SUBSYSTEM:NAME`.
     ///
     /// Not there yet: `n3`, the id of a network interface, which is
-    /// resolved by asking the kernel for the interface's name. It gives
-    /// `EOPNOTSUPP` here.
+    /// resolved by asking the kernel for the interface's name. A
+    /// well-formed, in-range index gives `EOPNOTSUPP` here; a malformed
+    /// or out-of-range one is `EINVAL` or `ERANGE`, as in 263, because
+    /// `parse_ifindex()` runs before the kernel would be asked.
     // port: src/libsystemd/sd-device/sd-device.c sd_device_new_from_device_id partial
     pub fn new_from_device_id(tree: &Tree, id: &[u8]) -> Result<Device, i32> {
         let rest = id.get(1..).unwrap_or_default();
@@ -520,7 +522,14 @@ impl Device {
                 let devnum = device::parse_devnum_pair(rest)?;
                 Device::new_from_devnum(tree, kind, devnum)
             },
-            Some(b'n') => Err(EOPNOTSUPP),
+            Some(b'n') => {
+                // 263 parses the index, then resolves it with
+                // sd_device_new_from_ifindex(). The resolve is not ported,
+                // so reject a bad index here and give EOPNOTSUPP for a good
+                // one.
+                device::parse_ifindex(rest)?;
+                Err(EOPNOTSUPP)
+            },
             Some(b'+') => {
                 let (colon, name) = device::split_colon(rest).ok_or(EINVAL)?;
                 let subsystem = rest.get(..colon).unwrap_or_default();

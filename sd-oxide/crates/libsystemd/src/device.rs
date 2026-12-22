@@ -1193,6 +1193,7 @@ pub fn parse_devnum_pair(s: &[u8]) -> (r: Result<(u32, u32), i32>)
 }
 
 /// `string_replace_char()`
+// port: src/basic/string-util.c string_replace_char tested=device_differential
 pub fn replace_char(s: &[u8], from: u8, to: u8) -> (r: Vec<u8>)
     ensures
         r.len() == s.len(),

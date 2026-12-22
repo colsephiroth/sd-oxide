@@ -249,7 +249,9 @@ another version answers differently):
   the 128 steps a path may take, and in half of the trees directories and
   files without some permissions, which count when the tests are not run
   as root), and on
-  each tree paths written every way with random sequences of calls,
+  each tree paths written every way, devices named by their number, by a
+  subsystem and name and by a device id (`b8:1`, `+SUBSYSTEM:NAME`, `n3`),
+  with random sequences of calls,
   through v263's library and through ours. v263's runs in
   `tools/oracle/device-oracle.c` (`build-device-oracle.sh`), which is
   linked against the reference build's `libsystemd.so.0` and redirects
