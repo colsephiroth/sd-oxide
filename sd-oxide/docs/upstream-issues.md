@@ -1370,3 +1370,36 @@ nothing either way. sd-oxide follows the code in all of them; the
 - **In sd-oxide:** replaced, as upstream does.
 - **Status:** confirmed against 263 by the differential test (2026-12-22).
   No reproducer script, not run against main.
+
+## 48. An event loop told to exit waits up to 90 s for a bus connection that is still authenticating
+
+- **Where:** `src/libsystemd/sd-bus/sd-bus.c:3776`, `quit_callback()`, the
+  exit source that `sd_bus_attach_event()` adds (line 3912): it calls
+  `sd_bus_flush()`, whose first step is `bus_ensure_running()`, a loop of
+  `sd_bus_process()` and `sd_bus_wait(bus, UINT64_MAX)` until the
+  connection is authenticated. Only `BUS_AUTH_TIMEOUT` (90 s,
+  `bus-internal.h:331`) ends it.
+- **Input:** a program with a bus connection attached to its event loop and
+  a SIGTERM source, told to stop while the peer of the connection listens
+  but does not accept.
+- **Upstream:** `sd_event_loop()` returns after 90 s. With
+  `sd_bus_set_close_on_exit(bus, false)` it returns at once.
+- **Why it is a bug:** `sd_bus_flush()` has a comment on the neighbouring
+  case, "We never were connected? Don't hang in inotify for good", and
+  returns early for it. The default stop timeout of a service is also 90 s,
+  so such a service is killed.
+- **Impact:** a service that is stopped while it connects to a bus that is
+  going away as well hangs until it is killed.
+- **Might be intended?** Possibly: sd_bus_set_close_on_exit(3) documents the
+  flush, and sd_bus_flush(3) is a call that blocks.
+- **Known upstream:** not found in a short search of issues and pull
+  requests of systemd/systemd (2026-12-22; `sd_bus_flush exit hang`,
+  `close_on_exit flush`, `quit_callback sd_bus_flush`).
+- **Reproducer:** `upstream-repro/48-bus-exit-flush.sh`, transcript
+  `results/48-bus-exit-flush.v263.txt`. The same program gave the same 90 s
+  with a 263 library built with `-Dsd-oxide=true`.
+- **In sd-oxide:** none of this code is ported. It was found looking for the
+  reason why some smoke boots of `tools/vm-test/mkosi/` wait 90 s for
+  `dbus-broker.service` to stop in the initrd. That dbus-broker hangs at
+  this point is likely from its source, and not shown.
+- **Status:** reproduced on 263; not run against main.
