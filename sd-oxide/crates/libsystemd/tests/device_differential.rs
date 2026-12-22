@@ -509,7 +509,9 @@ const DEVNUMS: &[&[u8]] = &[b"8:1", b"259:131072", b"4:64", b"180:7", b"13:0", b
 
 /// Subsystems with something that is no directory where a directory of
 /// theirs should be: a file, or a link that leads to itself.
-const BROKEN: &[&[u8]] = &[b"file", b"loop", b"file-in", b"loop-in"];
+/// `mixed` is one under `/sys/bus` and leads through a file under
+/// `/sys/class`, or the other way round: the first of the two is reported.
+const BROKEN: &[&[u8]] = &[b"file", b"loop", b"file-in", b"loop-in", b"mixed", b"mixed"];
 
 /// Ids of a network interface that no kernel has to be asked about.
 const BAD_IFINDEX: &[&[u8]] = &[b"n", b"nx", b"n0", b"n-1", b"n00", b"n-0", b"n2147483648", b"n-2147483649", b"n1x", b"n 0"];
@@ -519,7 +521,7 @@ fn gen_broken(rng: &mut Rng) -> (&'static [u8], Vec<u8>) {
     let broken = BROKEN[rng.below(BROKEN.len())];
     match rng.below(3) {
         0 => (broken, [&b"sda"[..], b"ahci", b"drivers"][rng.below(3)].to_vec()),
-        1 => ([&b"subsystem"[..], b"module"][rng.below(2)], broken.to_vec()),
+        1 => ([&b"subsystem"[..], b"subsystem", b"module"][rng.below(3)], broken.to_vec()),
         _ => (b"drivers", [broken, [&b":"[..], b":ahci", b":drivers", b""][rng.below(4)]].concat()),
     }
 }
@@ -533,12 +535,16 @@ fn gen_other(rng: &mut Rng, world: &World) -> String {
     ];
     const PAIRS: &[&[u8]] = &[
         b"8:1", b"259:131072", b"4:64", b"180:7", b"13:0", b"4095:1048575", b"1:0", b"7:1048576", b"0:5", b"4096:1",
-        b"8", b"8:", b":1", b"x", b"", b"010:1", b"8: 1", b"8:0x1", b"8:+1", b"8:-1", b"08:1", b"8:1x",
+        b"8", b"8:", b":1", b"x", b"", b"010:1", b"8: 1", b"8:0x1", b"8:+1", b"8:-1", b"08:1", b"8:1x", b"4096:x", b"4096:1048576",
         b"9999999999999999999999:1", b"4294967296:1", b"8:4294967296", b"00000000000000000001:0",
         b"000000000000000000001:0", b"0000000000000000000001:0", b"8:2", b"4:65", b"0:5",
     ];
     // Subsystem and name of what the tree has links or directories for.
-    let mut pairs: Vec<(Vec<u8>, Vec<u8>)> = vec![(b"module".to_vec(), b"loop".to_vec())];
+    let mut pairs: Vec<(Vec<u8>, Vec<u8>)> = vec![
+        (b"module".to_vec(), b"loop".to_vec()),
+        (b"drivers".to_vec(), b"pci:a!b".to_vec()),
+        (b"drivers".to_vec(), b"pci:a!b".to_vec()),
+    ];
     for s in SUBSYSTEMS {
         pairs.push((b"subsystem".to_vec(), s.to_vec()));
         pairs.push((b"drivers".to_vec(), [*s, b":ahci"].concat()));
@@ -880,6 +886,23 @@ fn gen_world(rng: &mut Rng, root: PathBuf) -> World {
     for below in [&b"drivers"[..], b"devices"] {
         world.add(&[b"sys/bus/file-in/", below].concat(), Node::File(Vec::new()));
         world.add(&[b"sys/bus/loop-in/", below].concat(), Node::Link(below.to_vec()));
+    }
+    let (itself, through): (&[u8], &[u8]) = (b"mixed", b"../../other/file/x");
+    let (first, second) = if rng.chance(2) { (itself, through) } else { (through, itself) };
+    world.add(b"sys/bus/mixed", Node::Link(first.to_vec()));
+    world.add(b"sys/class/mixed", Node::Link(second.to_vec()));
+    if rng.chance(2) {
+        // A driver whose directory has another name than the driver.
+        world.add(b"sys/bus/pci/drivers/a!b", Node::Dir);
+    }
+    // A module and a subsystem that are found, and a second device of the
+    // same name in a directory looked into later.
+    if rng.chance(3) {
+        world.add(b"sys/firmware/module/loop/uevent", Node::File(b"DRIVER=other\n".to_vec()));
+    }
+    if rng.chance(3) {
+        let s = SUBSYSTEMS[rng.below(3)];
+        world.add(&[b"sys/firmware/subsystem/", s, b"/uevent"].concat(), Node::File(b"DRIVER=other\n".to_vec()));
     }
     // A driver, listed where devices are.
     if rng.chance(2) {

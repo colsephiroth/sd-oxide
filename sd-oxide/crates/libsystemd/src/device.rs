@@ -1165,7 +1165,8 @@ pub fn join(items: &[Vec<u8>], separator: u8, wrap: bool) -> (r: Vec<u8>)
 pub fn parse_devnum_pair(s: &[u8]) -> (r: Result<(u32, u32), i32>)
     ensures
         r matches Ok((maj, min)) ==> maj <= MAJOR_MAX && min <= MINOR_MAX,
-        // Two decimals with a colon between them are those two numbers.
+        // Two decimals without leading zeros, with a colon between them, are
+        // those two numbers.
         forall|k: int|
             0 < k <= 21 && k < s.len() && #[trigger] s[k] == b':' && plain_decimal(s@.subrange(0, k))
                 && plain_decimal(s@.subrange(k + 1, s.len() as int)) ==> r == {
