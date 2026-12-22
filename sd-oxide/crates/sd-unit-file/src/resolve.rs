@@ -33,11 +33,7 @@
 //! - [`parse`] returns exactly `parse_spec()`, the definition of a valid
 //!   unit name and its parts, and [`name_template`] exactly
 //!   `template_spec()`;
-//! - [`uniq`] returns exactly `uniq_spec()`, which has each distinct entry
-//!   once, in the order of first occurrence (`lemma_uniq`), is never longer
-//!   than the list and leaves a list without duplicates as it is
-//!   (`lemma_uniq_len`), and every search
-//!   path [`search_path`] returns has no two equal entries;
+//! - every search path [`search_path`] returns has no two equal entries;
 //! - [`find`] returns the first entry with the name asked for, so a name
 //!   found in an earlier search directory wins, and [`wanted`] takes a
 //!   directory entry exactly when it is a valid unit name not yet found;
@@ -84,9 +80,9 @@
 )]
 
 use crate::path;
-use sd_verified::bytes::{append, bytes_eq, ends_with, find_first, find_last, tail_eq, to_vec};
+use sd_verified::bytes::{append, bytes_eq, ends_with, find_first, find_last, tail_eq, to_vec, uniq};
 #[cfg(verus_keep_ghost)]
-use sd_verified::bytes::{index, lemma_views_push, opt_int, rindex, views};
+use sd_verified::bytes::{index, lemma_views_push, no_dups, opt_int, rindex, views};
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
@@ -1252,142 +1248,6 @@ verus! {
 // The search path. Follows `lookup_paths_init()` in
 // `src/libsystemd/sd-path/path-lookup.c`.
 // ---------------------------------------------------------------------------
-
-pub open spec fn no_dups(s: Seq<Seq<u8>>) -> bool {
-    forall|i: int, j: int| 0 <= i < j < s.len() ==> s[i] != s[j]
-}
-
-/// `strv_uniq()`: each distinct entry once, where it first occurs.
-pub open spec fn uniq_spec(s: Seq<Seq<u8>>) -> Seq<Seq<u8>>
-    decreases s.len(),
-{
-    if s.len() == 0 {
-        Seq::empty()
-    } else {
-        let r = uniq_spec(s.drop_last());
-        if r.contains(s.last()) {
-            r
-        } else {
-            r.push(s.last())
-        }
-    }
-}
-
-/// Removing duplicates never makes a list longer, and leaves a list
-/// without duplicates as it is.
-pub proof fn lemma_uniq_len(s: Seq<Seq<u8>>)
-    ensures
-        uniq_spec(s).len() <= s.len(),
-        no_dups(s) ==> uniq_spec(s) == s,
-    decreases s.len(),
-{
-    if s.len() > 0 {
-        let head = s.drop_last();
-        lemma_uniq_len(head);
-        lemma_uniq(head);
-        if no_dups(s) {
-            assert(no_dups(head));
-            if head.contains(s.last()) {
-                let k = choose|k: int| 0 <= k < head.len() && head[k] == s.last();
-                assert(s[k] == s[s.len() - 1]);
-            }
-            assert(head.push(s.last()) =~= s);
-        }
-    }
-}
-
-/// `uniq_spec()` has no entry twice, and has exactly the entries of its
-/// input.
-pub proof fn lemma_uniq(s: Seq<Seq<u8>>)
-    ensures
-        no_dups(uniq_spec(s)),
-        forall|x: Seq<u8>| uniq_spec(s).contains(x) <==> s.contains(x),
-    decreases s.len(),
-{
-    if s.len() > 0 {
-        let t = s.drop_last();
-        let r = uniq_spec(t);
-        lemma_uniq(t);
-        assert forall|x: Seq<u8>| uniq_spec(s).contains(x) <==> s.contains(x) by {
-            if s.contains(x) {
-                let i = choose|i: int| 0 <= i < s.len() && s[i] == x;
-                if i < s.len() - 1 {
-                    assert(t[i] == x);
-                    assert(t.contains(x));
-                }
-            }
-            if t.contains(x) {
-                let i = choose|i: int| 0 <= i < t.len() && t[i] == x;
-                assert(s[i] == x);
-            }
-            if !r.contains(s.last()) {
-                let u = r.push(s.last());
-                assert(u[r.len() as int] == s.last());
-                if r.contains(x) {
-                    let i = choose|i: int| 0 <= i < r.len() && r[i] == x;
-                    assert(u[i] == x);
-                }
-            } else {
-                assert(s[s.len() - 1] == s.last());
-            }
-        }
-    }
-}
-
-pub(crate) fn contains(l: &Vec<Vec<u8>>, x: &[u8]) -> (r: bool)
-    ensures
-        r == views(l@).contains(x@),
-{
-    let mut i = 0;
-    while i < l.len()
-        invariant
-            i <= l.len(),
-            forall|j: int| 0 <= j < i ==> views(l@)[j] != x@,
-        decreases l.len() - i,
-    {
-        if bytes_eq(l[i].as_slice(), x) {
-            assert(views(l@)[i as int] == x@);
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
-/// `strv_uniq()`.
-// port: src/basic/strv.c strv_uniq tested=resolve_differential
-pub fn uniq(l: &Vec<Vec<u8>>) -> (r: Vec<Vec<u8>>)
-    ensures
-        views(r@) == uniq_spec(views(l@)),
-        no_dups(views(r@)),
-{
-    let mut out: Vec<Vec<u8>> = Vec::new();
-    let mut i = 0;
-    assert(views(l@).subrange(0, 0) =~= Seq::<Seq<u8>>::empty());
-    assert(views(out@) =~= Seq::<Seq<u8>>::empty());
-    while i < l.len()
-        invariant
-            i <= l.len(),
-            views(out@) == uniq_spec(views(l@).subrange(0, i as int)),
-        decreases l.len() - i,
-    {
-        assert(views(l@).subrange(0, i + 1).drop_last() =~= views(l@).subrange(0, i as int));
-        assert(views(l@).subrange(0, i + 1).last() == l[i as int]@);
-        if !contains(&out, l[i].as_slice()) {
-            let x = to_vec(l[i].as_slice());
-            proof {
-                lemma_views_push(out@, x);
-            }
-            out.push(x);
-        }
-        i += 1;
-    }
-    assert(views(l@).subrange(0, l.len() as int) =~= views(l@));
-    proof {
-        lemma_uniq(views(l@));
-    }
-    out
-}
 
 /// `RuntimeScope`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

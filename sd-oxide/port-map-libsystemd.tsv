@@ -933,11 +933,11 @@ src/basic/hostname-util.c	etc_machine_info	6	not-started
 src/basic/hostname-util.c	get_default_hostname_raw	19	not-started
 src/basic/hostname-util.c	get_pretty_hostname	12	not-started
 src/basic/hostname-util.c	hostname_cleanup	27	not-started
-src/basic/hostname-util.c	hostname_is_valid	36	tested	libsystemd::login::hostname_is_valid	login_differential
+src/basic/hostname-util.c	hostname_is_valid	36	partial	sd_unit_file::parse::hostname_is_valid
 src/basic/hostname-util.c	is_localhost	13	not-started
 src/basic/hostname-util.c	machine_spec_valid	15	not-started
 src/basic/hostname-util.c	split_user_at_host	30	not-started
-src/basic/hostname-util.c	valid_ldh_char	5	tested	libsystemd::login::hostname_is_valid	login_differential
+src/basic/hostname-util.c	valid_ldh_char	5	tested	sd_unit_file::parse::hostname_is_valid	login_differential
 src/basic/hostname-util.h	is_dns_proxy_stub_hostname	3	not-started
 src/basic/hostname-util.h	is_dns_stub_hostname	3	not-started
 src/basic/hostname-util.h	is_gateway_hostname	3	not-started
@@ -1218,7 +1218,7 @@ src/basic/log.c	write_to_syslog	50	not-started
 src/basic/log.h	_log_unset_prefixp	5	not-started
 src/basic/log.h	clear_log_syntax_callback	3	not-started
 src/basic/login-util.c	logind_running	3	not-started
-src/basic/login-util.c	session_id_valid	5	tested	libsystemd::login::session_id_valid,sd_unit_file::cgroup::session_id_valid	cgroup_differential,login_differential
+src/basic/login-util.c	session_id_valid	5	tested	sd_unit_file::cgroup::session_id_valid	cgroup_differential
 src/basic/math-util.c	xexp10i	14	tested	sd_verified::json::xexp10i	json_differential
 src/basic/memfd-util.c	memfd_add_seals	4	not-started
 src/basic/memfd-util.c	memfd_create_wrapper	13	not-started
@@ -2123,7 +2123,7 @@ src/basic/strv.c	strv_split_colon_pairs	39	not-started
 src/basic/strv.c	strv_split_full	26	partial	libsystemd::daemon::split_names
 src/basic/strv.c	strv_split_newlines	6	not-started
 src/basic/strv.c	strv_split_newlines_full	17	not-started
-src/basic/strv.c	strv_uniq	5	tested	libsystemd::login::uniq,sd_unit_file::resolve::uniq	login_differential,resolve_differential
+src/basic/strv.c	strv_uniq	5	tested	sd_verified::bytes::uniq	resolve_differential
 src/basic/strv.h	STRV_IFNOTNULL	3	not-started
 src/basic/strv.h	strv_consume	3	not-started
 src/basic/strv.h	strv_copy	3	not-started
@@ -2531,7 +2531,7 @@ src/basic/user-util.c	lookup_pwent_in_files	30	not-started
 src/basic/user-util.c	mangle_gecos	20	not-started
 src/basic/user-util.c	maybe_setgroups	26	not-started
 src/basic/user-util.c	merge_gid_lists	19	not-started
-src/basic/user-util.c	parse_uid	17	tested	libsystemd::daemon::id_of,libsystemd::login::parse_uid,sd_unit_file::parse::parse_uid	login_differential,settings_differential
+src/basic/user-util.c	parse_uid	17	tested	sd_unit_file::parse::parse_uid	settings_differential
 src/basic/user-util.c	parse_uid_range	30	not-started
 src/basic/user-util.c	putgrent_sane	8	not-started
 src/basic/user-util.c	putpwent_sane	8	not-started

@@ -23,6 +23,7 @@
 //! - nothing is logged (upstream warns about a file that is not UTF-8).
 
 use crate::login::{self, SeatActive, SeatSessions, EIO, ENODATA, ENOENT};
+use sd_unit_file::parse::parse_uid;
 use std::ffi::OsStr;
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
@@ -305,7 +306,7 @@ impl Login {
     // port: src/libsystemd/sd-login/sd-login.c sd_get_uids partial
     pub fn get_uids(&self) -> Result<Option<Vec<u32>>, i32> {
         let uids: Vec<u32> =
-            self.list("users")?.unwrap_or_default().iter().filter_map(|name| login::parse_uid(name).ok()).collect();
+            self.list("users")?.unwrap_or_default().iter().filter_map(|name| parse_uid(name).ok()).collect();
         Ok(if uids.is_empty() { None } else { Some(uids) })
     }
 

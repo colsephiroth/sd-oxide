@@ -2751,11 +2751,11 @@ impl Loader<'_> {
         let mut hostname = false;
         if let Some(at) = colon {
             let rest = value.get(at + 1..).unwrap_or_default();
-            let h = match self.printf(rest, HOST_NAME_MAX, Table::UnitFull) {
+            let h = match self.printf(rest, parse::HOST_NAME_MAX, Table::UnitFull) {
                 Ok(h) => h,
                 Err(e) => return self.unresolved(rest, e),
             };
-            if !hostname_is_valid(&h) {
+            if !parse::hostname_is_valid(&h) {
                 return self.warn(format!("Invalid hostname is specified to {key}=, ignoring"));
             }
             hostname = true;
@@ -3417,39 +3417,8 @@ fn sec_property(key: &'static str) -> &'static str {
     }
 }
 
-/// `LINUX_HOST_NAME_MAX`
-const HOST_NAME_MAX: usize = 64;
 const EILSEQ: i32 = 84;
 const PAGE_SIZE: u64 = 4096;
-
-/// `hostname_is_valid()` without flags.
-// port: src/basic/hostname-util.c hostname_is_valid partial
-fn hostname_is_valid(s: &[u8]) -> bool {
-    if s.is_empty() || s.len() > HOST_NAME_MAX {
-        return false;
-    }
-    let (mut dot, mut hyphen) = (true, true);
-    for &c in s {
-        if c == b'.' {
-            if dot || hyphen {
-                return false;
-            }
-            (dot, hyphen) = (true, false);
-        } else if c == b'-' {
-            if dot {
-                return false;
-            }
-            (dot, hyphen) = (false, true);
-        } else {
-            // valid_ldh_char() without the hyphen.
-            if !c.is_ascii_alphanumeric() {
-                return false;
-            }
-            (dot, hyphen) = (false, false);
-        }
-    }
-    !dot && !hyphen
-}
 
 /// `physical_memory_scale()` and `system_tasks_max_scale()` for parts of
 /// ten thousand: `None` on overflow.
