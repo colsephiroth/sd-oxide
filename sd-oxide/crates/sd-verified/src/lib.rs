@@ -19,6 +19,7 @@ pub mod bytes;
 pub mod hex;
 pub mod hmac;
 pub mod id128;
+pub mod json;
 pub mod num;
 pub mod sha256;
 pub mod utf8;

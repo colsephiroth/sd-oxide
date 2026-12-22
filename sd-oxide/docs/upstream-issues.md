@@ -915,3 +915,66 @@ entries at the end.
   differential test generates such names.
 - **Status:** reproduced; still present on main `d478e6a6fd` (2026-12-20).
   Awaits Cole's review.
+
+## 32. A real number does not survive `sd_json_variant_format()` and `sd_json_parse()`
+
+- **Where:** `src/libsystemd/sd-json/sd-json.c`, `json_parse_number()`:
+  the digits before the point, the digits after it and the exponent are
+  each summed up in a `double` and combined as
+  `(x + (y / shift)) * xexp10i(exponent)`; and `json_format()`, which
+  writes a real with `"%.*e"` and `DECIMAL_DIG` digits. v263.
+- **Input:** `0.3`, parsed, formatted, and the result parsed and
+  formatted again.
+- **Upstream:** the first text is `2.999999999999999888978e-01` (the
+  `double` nearest to 0.3, in full). Reading that back gives
+  `3.000000000000000444089e-01`, the next `double` up: 22 digits go
+  through `10.0 * x + digit` and a division, and each step rounds.
+  `2136771246065e-142` moves down by a few units in the last place on
+  every pass: `2.136771246064998776408e-130`, then `…7575158e-130`, then
+  `…6774325e-130`.
+- **Expected:** the formatter prints more digits than are needed to tell
+  two `double`s apart (17), which only serves to get the same value back;
+  the parser does not give it back. A value that is exact in a few
+  digits (`1.5`, `0.1` as first read, `1e23`) is stable.
+- **Impact:** a real that is relayed or stored and re-read through
+  sd-json (Varlink messages, JSON records rewritten by a tool) can change
+  in its last bits each time. Small, and silent.
+- **Might be intended?** The parser's comment and history were not read
+  for this; a correctly rounding parser (`strtod()` in the C locale) is
+  more code, and the imprecision may be a known trade.
+- **In sd-oxide:** `json::real_value()` follows the code, operation by
+  operation; `json_differential.rs` compares it with v263 and its
+  round-trip test allows the last bits of a real to differ.
+- **Status:** confirmed against 263, by hand through
+  `tools/oracle/json-oracle.c` (2026-12-22). No reproducer script, not run
+  against main, upstream's tracker not searched.
+
+## 33. sd-json writes a DEL character raw in a string and refuses to read it back
+
+- **Where:** `src/libsystemd/sd-json/sd-json.c`: `json_parse_string()`
+  refuses a raw byte 0x7f along with the control characters below 0x20
+  ("Refuse control characters and DEL"), while `json_format_string()`
+  escapes only those below 0x20 and writes 0x7f as it is. v263.
+- **Input:** `"a\u007fb"`: parsed (the escape is accepted), formatted,
+  and the result parsed again.
+- **Upstream:** the first `sd_json_parse()` returns 0; the text of
+  `sd_json_variant_format()` is the five bytes `22 61 7f 62 22`; a second
+  `sd_json_parse()` of that text returns `-EINVAL`.
+- **Expected:** what sd-json writes, sd-json reads. RFC 8259 does not
+  require DEL to be escaped, so the writer is within the grammar and the
+  reader is stricter than it; either the reader accepts a raw DEL or the
+  writer writes `\u007f`.
+- **Impact:** a value with a DEL in a string (a file name, a field of a
+  log record) that passes through sd-json twice, such as a Varlink reply
+  that is re-read or a JSON file rewritten by a tool, fails the second
+  time with `-EINVAL` for the whole document. Rare: DEL is unusual in
+  text.
+- **Might be intended?** The reader's strictness is deliberate (the
+  comment says so); that the writer does not match looks like an
+  oversight.
+- **In sd-oxide:** `json::parse_string()` and `json::format_string()`
+  follow the code; `docs/properties/json.md` has the row as contradicted,
+  and the round-trip test of `json_differential.rs` expects the failure.
+- **Status:** confirmed against 263, by hand through
+  `tools/oracle/json-oracle.c` (2026-12-22). No reproducer script, not run
+  against main, upstream's tracker not searched.
