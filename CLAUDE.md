@@ -80,9 +80,12 @@ pull requests, reviews, issues, `docs/upstream-issues.md` and
 - When you find one, stop before you push, and tell the person you work for.
 - With their yes, record it in the private place Cole gave them, if there is
   one, or else send Cole a private vulnerability report on
-  `colsephiroth/systemd`, never on `systemd/systemd`.
-- `sd-oxide/CONTRIBUTING.md`, "Bugs that stay private", says how, and what to
-  do when code or a test would show it.
+  `colsephiroth/systemd`, never on `systemd/systemd`. If GitHub refuses the
+  report, they tell Cole outside GitHub; open no issue about it.
+- Leave out code or a test that would show it, and say so in the private
+  report, not in the pull request.
+- If one is already public, report that privately and change nothing.
+- `sd-oxide/CONTRIBUTING.md`, "Bugs that stay private", has the details.
 
 ## Branches and merging
 

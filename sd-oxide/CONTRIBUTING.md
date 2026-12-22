@@ -77,19 +77,21 @@ tests, commit messages, branch names, pull requests, reviews, issues,
 `docs/upstream-issues.md` or `upstream-repro/`. Instead:
 
 1. **Report it to Cole privately.** If Cole gave you a private place for these
-   bugs, add it there. Otherwise, on
-   [`colsephiroth/systemd`](https://github.com/colsephiroth/systemd/security),
-   press **Report a vulnerability**, or run `gh api --method POST
+   bugs, add it there. Otherwise send a
+   [private report on `colsephiroth/systemd`](https://github.com/colsephiroth/systemd/security/advisories/new),
+   or run `gh api --method POST
    repos/colsephiroth/systemd/security-advisories/reports -f summary=TEXT
    -F description=@FILE`. Give the upstream file and function, the input, what
-   happens and how you ran it. If GitHub does not offer or accept the report,
-   tell Cole directly, and do not open an issue to ask where to send it. A
-   coding agent tells the person it works for first and sends the report with
-   their yes.
+   happens and how you ran it. The security policy GitHub shows beside the form
+   is upstream's: do not follow its links to systemd/systemd. If GitHub does
+   not offer or accept the report, tell Cole outside GitHub, and do not open an
+   issue to ask where to send it. A coding agent tells the person it works for
+   first and sends the report with their yes.
 2. **Keep it out of the change.** If code or a test would show the bug, do not
    push that part. Port the safe behaviour, leave out the case that shows the
    difference, and say what you left out in the private report, not in the
-   pull request. If the rest makes no sense without it, keep the branch on
+   pull request; here this comes before the rule that a pull request lists what
+   was not tested. If the rest makes no sense without it, keep the branch on
    your machine until Cole has answered.
 3. **If it is already public,** report that privately too and change nothing
    until Cole has answered. Editing or deleting it draws attention, and the
