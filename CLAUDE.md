@@ -66,6 +66,27 @@ is. So every link in that README starts at the repository root
 - Manager code must not panic. Return errors, log, and carry on. The workspace
   lints deny `unwrap`, `expect` and `panic!` outside tests.
 
+## Bugs that stay private
+
+This repository is public, and what is pushed stays readable even after it is
+removed. A bug in upstream's code that could be used to do harm is never
+written down or hinted at here: memory corruption, a crash or hang that
+somebody else can cause, writing or deleting outside the directory a command
+was given, gaining privileges or leaving a sandbox, and anything you are not
+sure about. That covers code, comments, tests, commit messages, branch names,
+pull requests, reviews, issues, `docs/upstream-issues.md` and
+`upstream-repro/`.
+
+- When you find one, stop before you push, and tell the person you work for.
+- With their yes, record it in the private place Cole gave them, if there is
+  one, or else send Cole a private vulnerability report on
+  `colsephiroth/systemd`, never on `systemd/systemd`. If GitHub refuses the
+  report, they tell Cole outside GitHub; open no issue about it.
+- Leave out code or a test that would show it, and say so in the private
+  report, not in the pull request.
+- If one is already public, report that privately and change nothing.
+- `sd-oxide/CONTRIBUTING.md`, "Bugs that stay private", has the details.
+
 ## Branches and merging
 
 `sd-oxide` is the main branch and the repository's default. Work is merged
