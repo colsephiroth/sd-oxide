@@ -9,7 +9,8 @@
 //! units of all users (`--global`). A third test asks about the unit
 //! files this machine has, without a root directory, where no systemd
 //! runs. In every other pair of trees `--root=` names the root directory
-//! by a symlink or by a path with ".." in it.
+//! by a symlink or by a path with ".." in it. `states_without_permission`
+//! does something only when it is not run as root.
 //!
 //! Environment:
 //! - `SD_ORACLE_SYSTEMCTL`: v263's `systemctl`. Skipped when unset.
@@ -648,6 +649,43 @@ fn dropins_below_a_root_that_is_named_otherwise() {
             assert_eq!(answers, (state.to_owned(), state.to_owned()), "{name} below {}", world.given.display());
         }
     }
+}
+
+/// Directories that the user may not read or search. Root may do both, so
+/// this needs another user.
+#[test]
+fn states_without_permission() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    let scratch = Scratch::new("state");
+    if std::fs::metadata(&scratch.dir).unwrap().uid() == 0 {
+        eprintln!("root may read every directory, not comparing states without permission");
+        return;
+    }
+    let (etc, vendor) = ("/etc/systemd/system", "/usr/lib/systemd/system");
+    let mut total = Tally::default();
+    for dir in ["etc/systemd/system", "etc/systemd/system/a.service.d", "etc/systemd/system/d.target.wants", "usr/lib/systemd/system", "usr/lib/systemd/system/d.target.wants"] {
+        for mode in [0o000, 0o100, 0o200, 0o300, 0o400, 0o500, 0o600] {
+            let world = World::new(scratch.dir.join("w"), Scope::System);
+            for name in ["a.service", "b.service", "t@.service"] {
+                world.write(&format!("{vendor}/{name}"), "[Install]\nWantedBy=d.target\n");
+            }
+            world.write(&format!("{etc}/a.service.d/10-x.conf"), "[Install]\nAlias=al.service\n");
+            world.symlink(&format!("{etc}/d.target.wants/a.service"), &format!("{vendor}/a.service"));
+            world.symlink(&format!("{etc}/al.service"), &format!("{vendor}/b.service"));
+            world.symlink(&format!("{etc}/c.socket"), "/dev/null");
+            world.symlink(&format!("{vendor}/d.target.wants/t@i.service"), "../t@.service");
+            std::fs::set_permissions(world.root.join(dir), std::fs::Permissions::from_mode(mode)).unwrap();
+            let mut tally = compare(&systemctl, &world, None);
+            std::fs::set_permissions(world.root.join(dir), std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::remove_dir_all(&world.root).unwrap();
+            tally.failures.iter_mut().for_each(|f| f.push_str(&format!(" with {dir} at mode {mode:03o}")));
+            total.add(tally);
+        }
+    }
+    eprintln!("states without permission: {:?}", total.answers);
+    report("cases", total.names, &total.failures, "systemd 263");
 }
 
 /// The names of this machine's own unit files, for both scopes.
