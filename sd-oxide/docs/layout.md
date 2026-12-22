@@ -107,7 +107,8 @@ Paths are relative to `sd-oxide/`.
   `daemon.rs` has the decisions, in `verus!`; `sd_daemon.rs`,
   `sd_id128.rs` and `sd_bus.rs` the exported functions; `bus_message.rs`
   is the parser and reader of D-Bus messages, in `verus!`, not exported
-  to C yet;
+  to C yet; `device.rs` (in `verus!`) and `sd_device.rs` are the start of
+  sd-device, a device from its path under `/sys`, not exported either;
   `cabi.rs` and `sys.rs` are the two modules with `unsafe`, towards the C
   caller and towards the C library; `variadic.c` has the three
   printf-style functions. See [`libsystemd.md`](libsystemd.md).
@@ -142,7 +143,9 @@ Paths are relative to `sd-oxide/`.
   told on stdin, with whichever `libsystemd.so.0` the dynamic linker
   finds, for the differential tests of the library;
   `libsystemd-example.c` is a small socket-activated service for
-  `tools/libsystemd-programs.py`.
+  `tools/libsystemd-programs.py`. `device-oracle.c` calls sd-device of
+  the reference build on a directory that stands for `/sys`
+  (`build-device-oracle.sh`).
 - `tools/build-libsystemd.sh`, `tools/check-libsystemd-abi.sh`,
   `tools/libsystemd-programs.py`: build the Rust `libsystemd.so.0`,
   compare its ELF interface with upstream's, and run real programs on

@@ -14,7 +14,7 @@ use vstd::slice::slice_subrange;
 
 verus! {
 
-pub(crate) const NAME_MAX: usize = 255;
+pub const NAME_MAX: usize = 255;
 
 const PATH_MAX: usize = 4096;
 
@@ -39,7 +39,7 @@ fn skip_slash_or_dot(p: &[u8], from: usize) -> (i: usize)
     i
 }
 
-pub(crate) enum Component {
+pub enum Component {
     /// No more components. `next` is where upstream leaves the cursor.
     End { next: usize },
     Found { start: usize, len: usize, next: usize },
@@ -48,7 +48,7 @@ pub(crate) enum Component {
 
 /// `path_find_first_component()`.
 // port: src/basic/path-util.c path_find_first_component tested=escape_differential
-pub(crate) fn find_first_component(p: &[u8], from: usize, accept_dot_dot: bool) -> (r: Component)
+pub fn find_first_component(p: &[u8], from: usize, accept_dot_dot: bool) -> (r: Component)
     ensures
         match r {
             Component::End { next } => from <= next && (from <= p.len() ==> next == p.len()),
@@ -97,7 +97,7 @@ pub(crate) fn find_first_component(p: &[u8], from: usize, accept_dot_dot: bool) 
 /// path also loses leading `..` components.
 // port: src/basic/path-util.h path_simplify tested=escape_differential
 // port: src/basic/path-util.c path_simplify_full partial
-pub(crate) fn simplify(path: &[u8]) -> (out: Vec<u8>)
+pub fn simplify(path: &[u8]) -> (out: Vec<u8>)
 {
     let mut out = Vec::new();
     if path.is_empty() {
@@ -194,21 +194,21 @@ fn contains_pair(p: &[u8], a: u8, b: u8) -> bool
 
 /// `path_is_valid()`.
 // port: src/basic/path-util.h path_is_valid
-pub(crate) fn is_valid(p: &[u8]) -> bool
+pub fn is_valid(p: &[u8]) -> bool
 {
     is_valid_full(p, true)
 }
 
 /// `path_is_safe()`: a valid path without a `..` component.
 // port: src/basic/path-util.h path_is_safe tested=cgroup_differential
-pub(crate) fn is_safe(p: &[u8]) -> bool
+pub fn is_safe(p: &[u8]) -> bool
 {
     is_valid_full(p, false)
 }
 
 /// `path_is_normalized()`.
 // port: src/basic/path-util.c path_is_normalized tested=escape_differential
-pub(crate) fn is_normalized(p: &[u8]) -> bool
+pub fn is_normalized(p: &[u8]) -> bool
 {
     let n = p.len();
     if !is_valid_full(p, false) {
@@ -242,7 +242,7 @@ pub(crate) fn is_normalized(p: &[u8]) -> bool
 /// component. Both must be absolute or both relative. The rest is empty
 /// when the two are equivalent.
 // port: src/basic/path-util.h path_startswith tested=resolve_differential
-pub(crate) fn startswith_at(path: &[u8], prefix: &[u8]) -> (r: Option<usize>)
+pub fn startswith_at(path: &[u8], prefix: &[u8]) -> (r: Option<usize>)
     ensures
         r matches Some(i) ==> i <= path.len(),
 {
@@ -385,7 +385,8 @@ fn skip_slash_or_dot_backward(p: &[u8], q: usize) -> (r: Option<usize>)
 /// component starts and how long it is. `Ok(None)` for the root directory,
 /// `.` and the empty path.
 // port: src/basic/path-util.c path_find_last_component partial
-pub(crate) fn find_last_component(p: &[u8], accept_dot_dot: bool) -> (r: Result<Option<(usize, usize)>, ()>)
+#[allow(clippy::result_unit_err)]
+pub fn find_last_component(p: &[u8], accept_dot_dot: bool) -> (r: Result<Option<(usize, usize)>, ()>)
     ensures
         r matches Ok(Some((start, len))) ==> 1 <= len <= NAME_MAX && start + len <= p.len(),
 {
@@ -421,7 +422,7 @@ pub(crate) fn find_last_component(p: &[u8], accept_dot_dot: bool) -> (r: Result<
 /// `EADDRNOTAVAIL` (99) for the root directory and `.`, `EINVAL` (22) for
 /// a path that is not valid, `EDESTADDRREQ` (89) for a bare file name.
 // port: src/basic/path-util.h path_extract_directory tested=install_differential
-pub(crate) fn extract_directory(p: &[u8]) -> (r: Result<Vec<u8>, i32>)
+pub fn extract_directory(p: &[u8]) -> (r: Result<Vec<u8>, i32>)
     ensures
         r matches Err(e) ==> e == 22 || e == 99 || e == 89,
 {
@@ -465,7 +466,7 @@ pub(crate) fn equal_filename(a: &[u8], b: &[u8]) -> bool {
 /// for a path that is not valid or ends in `..`.
 // port: src/basic/path-util.h path_extract_filename tested=settings_differential
 // port: src/basic/path-util.c path_split_prefix_filename partial
-pub(crate) fn extract_filename(p: &[u8]) -> (r: Result<(usize, usize), i32>)
+pub fn extract_filename(p: &[u8]) -> (r: Result<(usize, usize), i32>)
     ensures
         r matches Ok((start, len)) ==> 1 <= len <= NAME_MAX && start + len <= p.len(),
 {

@@ -67,6 +67,7 @@ when it no longer matches the tables.
 | [condition](condition.md) | 4 | 0 | 1 | 0 | 0 |
 | [context](context.md) | 9 | 0 | 2 | 1 | 0 |
 | [daemon](daemon.md) | 7 | 0 | 2 | 1 | 0 |
+| [device](device.md) | 9 | 0 | 2 | 0 | 0 |
 | [env_file](env_file.md) | 0 | 0 | 2 | 0 | 0 |
 | [escape](escape.md) | 7 | 0 | 1 | 2 | 0 |
 | [extract_word](extract_word.md) | 1 | 0 | 1 | 0 | 0 |
@@ -92,5 +93,5 @@ when it no longer matches the tables.
 | [utf8](utf8.md) | 2 | 0 | 1 | 0 | 0 |
 | [vercmp](vercmp.md) | 1 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 4 | 0 | 5 | 1 | 0 |
-| all | 148 | 0 | 78 | 23 | 14 |
+| all | 157 | 0 | 80 | 23 | 14 |
 <!-- end of index -->
