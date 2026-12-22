@@ -997,7 +997,7 @@ src/basic/hexdecoct.c	base64char	4	not-started
 src/basic/hexdecoct.c	base64mem_full	54	not-started
 src/basic/hexdecoct.c	decchar	3	not-started
 src/basic/hexdecoct.c	hexchar	4	tested	sd_verified::hex::hexchar	escape_differential
-src/basic/hexdecoct.c	hexmem	14	not-started
+src/basic/hexdecoct.c	hexmem	14	tested	sd_verified::hex::hexmem	settings_differential
 src/basic/hexdecoct.c	maybe_line_break	12	not-started
 src/basic/hexdecoct.c	octchar	3	not-started
 src/basic/hexdecoct.c	unbase32hexchar	9	not-started
@@ -1535,7 +1535,7 @@ src/basic/parse-util.c	parse_mtu	24	not-started
 src/basic/parse-util.c	parse_nice	11	not-started
 src/basic/parse-util.c	parse_oom_score_adjust	12	not-started
 src/basic/parse-util.c	parse_pid	17	tested	libsystemd::daemon::pid_of	daemon_differential
-src/basic/parse-util.c	parse_range	27	tested	sd_unit_file::settings::parse_range	settings_differential
+src/basic/parse-util.c	parse_range	27	tested	sd_unit_file::cpu_set::parse_range	settings_differential
 src/basic/parse-util.c	parse_sector_size	15	not-started
 src/basic/parse-util.c	parse_size	87	tested	sd_unit_file::parse::parse_size	settings_differential
 src/basic/parse-util.c	parse_tristate_full	14	not-started
@@ -9476,23 +9476,23 @@ src/shared/coredump-util.c	parse_auxv	19	not-started
 src/shared/coredump-util.c	set_coredump_filter	6	not-started
 src/shared/coredump-util.c	set_dumpable	3	not-started
 src/shared/counters-file.c	counters_file_map	36	not-started
-src/shared/cpu-set-util.c	add_range	7	not-started
+src/shared/cpu-set-util.c	add_range	7	tested	sd_unit_file::cpu_set::CpuSet::to_range_string	settings_differential
 src/shared/cpu-set-util.c	cgroup_cpus_effective	18	not-started
-src/shared/cpu-set-util.c	config_parse_cpu_set	71	tested	sd_unit_file::settings::parse_cpu_set	settings_differential
-src/shared/cpu-set-util.c	cpu_set_add	12	tested	sd_verified::cpu_set::CpuSet::add_range	settings_differential
+src/shared/cpu-set-util.c	config_parse_cpu_set	71	tested	sd_unit_file::cpu_set::parse_cpu_set	settings_differential
+src/shared/cpu-set-util.c	cpu_set_add	12	tested	sd_unit_file::cpu_set::CpuSet::add_range	settings_differential
 src/shared/cpu-set-util.c	cpu_set_add_all	9	not-started
-src/shared/cpu-set-util.c	cpu_set_add_range	14	tested	sd_verified::cpu_set::CpuSet::add_range	settings_differential
-src/shared/cpu-set-util.c	cpu_set_add_set	12	tested	sd_verified::cpu_set::CpuSet::add_set	settings_differential
+src/shared/cpu-set-util.c	cpu_set_add_range	14	tested	sd_unit_file::cpu_set::CpuSet::add_range	settings_differential
+src/shared/cpu-set-util.c	cpu_set_add_set	12	tested	sd_unit_file::cpu_set::CpuSet::add_set	settings_differential
 src/shared/cpu-set-util.c	cpu_set_done	6	not-started
 src/shared/cpu-set-util.c	cpu_set_from_dbus	14	not-started
-src/shared/cpu-set-util.c	cpu_set_realloc	14	tested	sd_verified::cpu_set::CpuSet::realloc	settings_differential
-src/shared/cpu-set-util.c	cpu_set_to_dbus	14	tested	sd_verified::cpu_set::CpuSet::to_bytes	settings_differential
+src/shared/cpu-set-util.c	cpu_set_realloc	14	tested	sd_unit_file::cpu_set::CpuSet::realloc	settings_differential
+src/shared/cpu-set-util.c	cpu_set_to_dbus	14	tested	sd_unit_file::cpu_set::CpuSet::to_bytes	settings_differential
 src/shared/cpu-set-util.c	cpu_set_to_mask_string	24	not-started
-src/shared/cpu-set-util.c	cpu_set_to_range_string	23	tested	sd_unit_file::settings::cpu_set_to_range_string,sd_verified::cpu_set::CpuSet::ranges	settings_differential
+src/shared/cpu-set-util.c	cpu_set_to_range_string	23	tested	sd_unit_file::cpu_set::CpuSet::to_range_string	settings_differential
 src/shared/cpu-set-util.c	cpu_set_to_string	11	not-started
 src/shared/cpu-set-util.c	cpus_in_affinity_mask	25	not-started
 src/shared/cpu-set-util.c	cpus_online	14	not-started
-src/shared/cpu-set-util.c	parse_cpu_set	21	partial	sd_unit_file::settings::parse_cpu_set
+src/shared/cpu-set-util.c	parse_cpu_set	21	partial	sd_unit_file::cpu_set::parse_cpu_set
 src/shared/cpu-set-util.h	cpu_set_count	7	not-started
 src/shared/creds-util.c	check_null_key_policy	23	not-started
 src/shared/creds-util.c	credential_boot_policy_accepts_null	14	not-started

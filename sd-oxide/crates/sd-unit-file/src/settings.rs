@@ -23,8 +23,8 @@
 //! cgroup device, I/O and BPF
 //! settings. The sections of the other unit types are not read at all.
 //!
-//! The values of single settings are parsed by `parse.rs`, `percent.rs`
-//! and `context.rs`, command lines
+//! The values of single settings are parsed by `parse.rs`, `percent.rs`,
+//! `context.rs` and `cpu_set.rs`, command lines
 //! by `command.rs`, words split by `words.rs` and specifiers expanded by
 //! `specifier.rs`; those are verified with Verus. This file is the glue,
 //! and is not: it is plain Rust that is compared with v263 by
@@ -56,6 +56,7 @@
 
 use crate::command::{self, ExecEnd};
 use crate::context::{self, ExecQuota, Refused};
+use crate::cpu_set::{self, CpuSet, ParsedCpuSet, Problem};
 use crate::facts::{self, FactsError, Getenv, UnitInput};
 use crate::lexer::{lex, Sections};
 use crate::lookup::{ResolvedUnit, UnitFiles};
@@ -68,7 +69,7 @@ use crate::settings_table::{Item, ITEMS};
 use crate::specifier::{self, Facts, PrintfError, Table};
 use crate::unit::sections_for_unit_type;
 use crate::words::{extract_first_word, ExtractError, ExtractFlags};
-use sd_verified::cpu_set::CpuSet;
+use sd_verified::hex::hexmem;
 use std::collections::BTreeMap;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -113,7 +114,7 @@ pub enum Value {
     Str(Vec<u8>),
     Strv(Vec<Vec<u8>>),
     /// A set of CPUs or NUMA nodes: a bit for each number below what is
-    /// allocated (`sd_verified::cpu_set::CpuSet`).
+    /// allocated (`crate::cpu_set::CpuSet`).
     CpuSet(Vec<bool>),
 }
 
@@ -944,72 +945,10 @@ fn format_value(name: &str, v: &Value) -> Option<Vec<u8>> {
         Value::Strv(l) => Some(l.iter().map(|s| shell_maybe_quote(s)).collect::<Vec<_>>().join(&b' ')),
         // systemctl knows these four as sets; the others are bytes to it.
         Value::CpuSet(bits) if matches!(name, "CPUAffinity" | "NUMAMask" | "AllowedCPUs" | "AllowedMemoryNodes") => {
-            Some(cpu_set_to_range_string(&CpuSet { bits: bits.clone() }).into_bytes()).filter(|t| !t.is_empty())
+            Some(CpuSet { bits: bits.clone() }.to_range_string()).filter(|t| !t.is_empty())
         }
-        Value::CpuSet(bits) => {
-            let bytes = CpuSet { bits: bits.clone() }.to_bytes();
-            Some(bytes.iter().map(|b| format!("{b:02x}")).collect::<String>().into_bytes()).filter(|t| !t.is_empty())
-        }
+        Value::CpuSet(bits) => Some(hexmem(&CpuSet { bits: bits.clone() }.to_bytes())).filter(|t| !t.is_empty()),
     }
-}
-
-/// `cpu_set_to_range_string()`
-// port: src/shared/cpu-set-util.c cpu_set_to_range_string tested=settings_differential
-fn cpu_set_to_range_string(c: &CpuSet) -> String {
-    let ranges: Vec<String> =
-        c.ranges().iter().map(|(start, end)| if start == end { start.to_string() } else { format!("{start}-{end}") }).collect();
-    ranges.join(" ")
-}
-
-/// `parse_range()`: `N` or `N-M`, each as `safe_atou()` reads it.
-// port: src/basic/parse-util.c parse_range tested=settings_differential
-fn parse_range(t: &[u8]) -> Result<(u32, u32), i32> {
-    let flags = AtoFlags { refuse_plus_minus: false, refuse_leading_zero: false, refuse_leading_whitespace: false };
-    let number = |s: &[u8]| parse::safe_atou(s, 0, &flags, u64::from(u32::MAX)).map(|v| u32::try_from(v).unwrap_or(u32::MAX));
-    let mut rest = Some(t);
-    let word = match extract_first_word(&mut rest, Some(b"-"), ExtractFlags::DONT_COALESCE_SEPARATORS) {
-        Ok(Some(w)) => w,
-        _ => return Err(EINVAL),
-    };
-    let lower = number(&word)?;
-    let upper = match rest {
-        None => lower,
-        Some([]) => return Err(EINVAL),
-        Some(u) => number(u)?,
-    };
-    Ok((lower, upper))
-}
-
-/// `config_parse_cpu_set()` without its target: the set a text names.
-/// `critical` is `parse_cpu_set()`: the first bad word fails it. Otherwise
-/// each bad word is reported to `warn` and left out. An error means that
-/// nothing of the text is taken.
-// port: src/shared/cpu-set-util.c config_parse_cpu_set tested=settings_differential
-// port: src/shared/cpu-set-util.c parse_cpu_set partial
-fn parse_cpu_set(text: &[u8], critical: bool, warn: &mut dyn FnMut(String)) -> Result<CpuSet, ()> {
-    let mut set = CpuSet::new();
-    let mut p = Some(text);
-    loop {
-        let word = match extract_first_word(&mut p, Some(b" \t\n\r,"), ExtractFlags::UNQUOTE) {
-            Ok(Some(w)) => w,
-            Ok(None) => break,
-            Err(_) => return Err(()),
-        };
-        let shown = String::from_utf8_lossy(&word).into_owned();
-        let problem = match parse_range(&word) {
-            Err(_) => format!("Failed to parse CPU range, ignoring assignment: {shown}"),
-            Ok((lower, upper)) if lower > upper => format!("Invalid CPU range ({lower} > {upper}), ignoring assignment: {shown}"),
-            Ok((lower, upper)) => match set.add_range(lower as usize, upper as usize) {
-                Ok(()) => continue,
-                Err(_) => format!("Failed to set CPU(s), ignoring assignment: {shown}"),
-            },
-        };
-        if critical {
-            return Err(());
-        }
-        warn(problem);
-    }
-    Ok(set)
 }
 
 /// `numa_max_node()`: the highest `nodeN` directory, or 1023 when the
@@ -1024,11 +963,7 @@ fn numa_max_node() -> usize {
         if !entry.file_type().is_ok_and(|t| t.is_dir()) {
             continue;
         }
-        let name = entry.file_name();
-        let Some(n) = name.as_bytes().strip_prefix(b"node") else { continue };
-        if let Ok(node) = parse::safe_atoi(n, i64::from(i32::MIN), i64::from(i32::MAX)) {
-            max = max.max(usize::try_from(node).unwrap_or(0));
-        }
+        max = max.max(cpu_set::node_number(entry.file_name().as_bytes()).unwrap_or(0));
     }
     max
 }
@@ -1042,8 +977,11 @@ fn numa_to_cpu_set(nodes: &[bool]) -> Result<CpuSet, i32> {
     let mut all = CpuSet::new();
     for (node, _) in nodes.iter().enumerate().filter(|(_, set)| **set) {
         let list = std::fs::read(format!("/sys/devices/system/node/node{node}/cpulist")).map_err(|e| e.raw_os_error().unwrap_or(EINVAL))?;
-        let part = if list.is_empty() { CpuSet::new() } else { parse_cpu_set(&list, true, &mut |_| ()).map_err(|()| EINVAL)? };
-        all.add_set(&part);
+        // parse_cpu_set(): a word that will not do fails the whole text.
+        match cpu_set::parse_cpu_set(&list) {
+            Ok(part) if part.refused.is_empty() => all.add_set(&part.set),
+            _ => return Err(EINVAL),
+        }
     }
     Ok(all)
 }
@@ -1617,13 +1555,16 @@ impl Loader<'_> {
         if k.is_empty() {
             return (self.set(key, Value::CpuSet(Vec::new())), true);
         }
-        let mut warnings = Vec::new();
-        let set = match parse_cpu_set(&k, false, &mut |w| warnings.push(w)) {
-            Ok(set) => set,
-            Err(_) => return (self.parse_error(key, &k), false),
+        let Ok(ParsedCpuSet { set, refused }) = cpu_set::parse_cpu_set(&k) else {
+            return (self.parse_error(key, &k), false);
         };
-        for w in warnings {
-            self.warn(w);
+        for (word, problem) in refused {
+            let word = String::from_utf8_lossy(&word);
+            self.warn(match problem {
+                Problem::Syntax => format!("Failed to parse CPU range, ignoring assignment: {word}"),
+                Problem::Backwards(lower, upper) => format!("Invalid CPU range ({lower} > {upper}), ignoring assignment: {word}"),
+                Problem::TooLarge => format!("Failed to set CPU(s), ignoring assignment: {word}"),
+            });
         }
         let merged = match self.unit.values.remove(key) {
             // "if (!c->set)": nothing allocated is not a set yet.
