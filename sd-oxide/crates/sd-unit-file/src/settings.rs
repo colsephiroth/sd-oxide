@@ -54,12 +54,13 @@
 
 use crate::command::{self, ExecEnd};
 use crate::context::{self, ExecQuota, Refused};
+use crate::env::{self, ARG_MAX};
 use crate::facts::{self, FactsError, Getenv, UnitInput};
 use crate::lexer::{lex, Sections};
 use crate::lookup::{self, DependencyEntry, ResolvedUnit, UnitFiles};
 use crate::name;
 use crate::parse::{self, AtoFlags, EINVAL, ERANGE, USEC_INFINITY, USEC_PER_MSEC, USEC_PER_SEC};
-use crate::path;
+use crate::path::{self, PathProblem};
 use crate::percent;
 use crate::resolve::{self, Scope};
 use crate::settings_table::{Item, ITEMS};
@@ -71,8 +72,6 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-/// `sysconf(_SC_ARG_MAX)` with the usual 8M stack limit.
-const ARG_MAX: usize = 2 * 1024 * 1024;
 /// `SD_BUS_MAXIMUM_NAME_LENGTH`
 const BUS_NAME_MAX: usize = 255;
 const ENOEXEC: i32 = 8;
@@ -728,27 +727,6 @@ fn documentation_url_is_valid(url: &[u8]) -> bool {
     matches!(rest, Some(r) if !r.is_empty() && ascii_is_valid(r))
 }
 
-/// `env_assignment_is_valid()`
-// port: src/basic/env-util.c env_assignment_is_valid tested=settings_differential
-// port: src/basic/env-util.c env_value_is_valid tested=settings_differential
-fn env_assignment_is_valid(e: &[u8]) -> bool {
-    let Some(eq) = e.iter().position(|&c| c == b'=') else {
-        return false;
-    };
-    let (name, value) = (e.get(..eq).unwrap_or_default(), e.get(eq + 1..).unwrap_or_default());
-    env_name_is_valid(name) && sd_verified::utf8::utf8_valid(value) && e.len() < ARG_MAX
-}
-
-/// `env_name_is_valid()`
-// port: src/basic/env-util.c env_name_is_valid tested=settings_differential
-// port: src/basic/env-util.c env_name_is_valid_n tested=settings_differential
-fn env_name_is_valid(name: &[u8]) -> bool {
-    !name.is_empty()
-        && !name.first().is_some_and(u8::is_ascii_digit)
-        && name.len() <= ARG_MAX - 2
-        && name.iter().all(|&c| c.is_ascii_alphanumeric() || c == b'_')
-}
-
 /// `parse_uid()`: decimal, no sign, no leading zero or white space, and
 /// neither of the two IDs that mean "none".
 // port: src/basic/user-util.c parse_uid tested=settings_differential
@@ -1091,31 +1069,26 @@ impl Loader<'_> {
 
     /// The same, with `PATH_CHECK_RELATIVE` in place of
     /// `PATH_CHECK_ABSOLUTE` if `relative`.
-    // port: src/shared/parse-helpers.c path_simplify_and_warn partial
     fn simplify_path_as(&mut self, p: &[u8], key: &str, fatal: bool, non_api_vfs: bool, relative: bool) -> Option<Vec<u8>> {
-        let severity = if fatal { Severity::Error } else { Severity::Warning };
-        let complaint = if !sd_verified::utf8::utf8_valid(p) {
-            // log_syntax_invalid_utf8() is always an error.
-            self.log(Severity::Error, format!("{key}= path is not valid UTF-8"));
-            return None;
-        } else if !relative && p.first() != Some(&b'/') {
-            "is not absolute"
-        } else if relative && p.first() == Some(&b'/') {
-            "is not relative"
-        } else {
-            let s = path::simplify(p);
-            if !path::is_valid(&s) {
-                "has invalid length"
-            } else if !path::is_normalized(&s) {
-                "is not normalized"
-            } else if non_api_vfs && below_api_vfs(&s) {
-                "is below API VFS"
-            } else {
-                return Some(s);
+        match path::check_setting(p, non_api_vfs, relative) {
+            Ok(s) => Some(s),
+            Err(problem) => {
+                self.refused_path(p, key, fatal, problem);
+                None
             }
-        };
-        self.log(severity, format!("{key}= path {complaint}: {}", String::from_utf8_lossy(p)));
-        None
+        }
+    }
+
+    /// The log message of `path_simplify_and_warn()`.
+    fn refused_path(&mut self, p: &[u8], key: &str, fatal: bool, problem: PathProblem) {
+        let what = problem.describe();
+        if problem == PathProblem::InvalidUtf8 {
+            // log_syntax_invalid_utf8() is always an error.
+            self.log(Severity::Error, format!("{key}= path {what}"));
+        } else {
+            let severity = if fatal { Severity::Error } else { Severity::Warning };
+            self.log(severity, format!("{key}= path {what}: {}", String::from_utf8_lossy(p)));
+        }
     }
 
     /// The next word of `p`, or `None` at the end or after logging that
@@ -1553,7 +1526,7 @@ impl Loader<'_> {
                     continue;
                 }
             };
-            if !env_assignment_is_valid(&resolved) {
+            if !env::assignment_is_valid(&resolved) {
                 self.warn("Invalid environment assignment, ignoring".to_owned());
                 continue;
             }
@@ -1568,77 +1541,54 @@ impl Loader<'_> {
         self.set("Environment", Value::Strv(env))
     }
 
-    /// `config_parse_pass_environ()` and, with `assignments`,
-    /// `config_parse_unset_environ()`: a list of variable names (or
-    /// assignments too), added to what is there without duplicates.
-    // port: src/core/load-fragment.c config_parse_pass_environ tested=settings_differential
-    // port: src/core/load-fragment.c config_parse_unset_environ tested=settings_differential
+    /// The list of strings `key` has now, to be set again.
+    fn take_strv(&mut self, key: &str) -> Vec<Vec<u8>> {
+        match self.unit.values.remove(key) {
+            Some(Value::Strv(l)) => l,
+            _ => Vec::new(),
+        }
+    }
+
+    /// `PassEnvironment=` and, with `assignments`, `UnsetEnvironment=`: see
+    /// [`env::names_parse`].
     fn environment_names(&mut self, key: &'static str, assignments: bool, value: &[u8]) -> Flow {
         if value.is_empty() {
             return self.set(key, Value::Strv(Vec::new()));
         }
-        let mut list = match self.unit.values.remove(key) {
-            Some(Value::Strv(l)) => l,
-            _ => Vec::new(),
-        };
-        let flags = if assignments { ExtractFlags::CUNESCAPE | ExtractFlags::UNQUOTE } else { ExtractFlags::UNQUOTE };
-        let mut p = Some(value);
-        // What came before a word that cannot be extracted is kept.
-        while let Some(word) = self.word(&mut p, flags, value) {
-            // unit_env_printf()
-            let resolved = match self.printf(&word, ARG_MAX, Table::UnitFull) {
-                Ok(r) => r,
-                Err(e) => {
-                    self.unresolved(&word, e);
-                    continue;
+        let before = self.take_strv(key);
+        let names = env::names_parse(before, value, assignments, self.scope, &self.facts);
+        for c in names.complaints {
+            match c {
+                env::Complaint::Unreadable => {
+                    self.warn(format!("Trailing garbage in {key}, ignoring: {}", String::from_utf8_lossy(value)))
+                }
+                env::Complaint::Unresolved { word, error } => self.unresolved(&word, error),
+                env::Complaint::Invalid(k) => {
+                    self.warn(format!("Invalid environment name for {key}, ignoring: {}", String::from_utf8_lossy(&k)))
                 }
             };
-            if !env_name_is_valid(&resolved) && !(assignments && env_assignment_is_valid(&resolved)) {
-                self.warn(format!("Invalid environment name for {key}, ignoring: {}", String::from_utf8_lossy(&resolved)));
-                continue;
-            }
-            // strv_extend_strv_consume() with filter_duplicates
-            if !list.contains(&resolved) {
-                list.push(resolved);
-            }
         }
-        self.set(key, Value::Strv(list))
+        self.set(key, Value::Strv(names.list))
     }
 
-    /// `config_parse_colon_separated_paths()`: `ExecSearchPath=`. The
-    /// first entry that will not do ends the line; the ones before it stay.
-    // port: src/core/load-fragment.c config_parse_colon_separated_paths tested=settings_differential
+    /// `ExecSearchPath=`: see [`env::search_path_parse`].
     fn colon_separated_paths(&mut self, key: &'static str, value: &[u8]) -> Flow {
         if value.is_empty() {
             return self.set(key, Value::Strv(Vec::new()));
         }
-        let mut list = match self.unit.values.remove(key) {
-            Some(Value::Strv(l)) => l,
-            _ => Vec::new(),
-        };
-        let mut p = Some(value);
-        loop {
-            let word = match extract_first_word(&mut p, Some(b":"), ExtractFlags::DONT_COALESCE_SEPARATORS) {
-                Ok(Some(w)) => w,
-                Ok(None) => break,
-                Err(_) => {
-                    self.warn(format!("Failed to extract first word, ignoring: {}", String::from_utf8_lossy(value)));
-                    break;
-                }
-            };
-            let k = match self.path(&word) {
-                Ok(k) => k,
-                Err(e) => {
-                    self.unresolved(&word, e);
-                    break;
-                }
-            };
-            match self.simplify_path(&k, key, false, false) {
-                Some(path) => list.push(path),
-                None => break,
+        let before = self.take_strv(key);
+        let paths = env::search_path_parse(before, value, self.scope, &self.facts);
+        match paths.stop {
+            None => {}
+            Some(env::Stop::Unreadable) => {
+                self.warn(format!("Failed to extract first word, ignoring: {}", String::from_utf8_lossy(value)));
             }
+            Some(env::Stop::Unresolved { word, error }) => {
+                self.unresolved(&word, error);
+            }
+            Some(env::Stop::Refused { path, problem }) => self.refused_path(&path, key, false, problem),
         }
-        self.set(key, Value::Strv(list))
+        self.set(key, Value::Strv(paths.list))
     }
 
     /// `config_parse_log_namespace()`
@@ -3159,7 +3109,7 @@ impl Loader<'_> {
         let working_directory = working_directory.strip_prefix(b"!").unwrap_or(working_directory);
         let refused = (self.scope != Scope::System && dynamic)
             || (dynamic && home)
-            || (below_api_vfs(working_directory) && self.needs_mount_namespace())
+            || (path::below_api_vfs(working_directory) && self.needs_mount_namespace())
             || (!self.unit.name.ends_with(b".service") && private_pids)
             || ((has(self, "User") || dynamic || has(self, "Group") || pam) && private_users == "managed")
             || (has(self, "UserNamespacePath") && private_users != "no")
@@ -3447,12 +3397,6 @@ fn contains_instance_specifier_superset(s: &[u8]) -> bool {
         }
     }
     false
-}
-
-/// `path_below_api_vfs()`
-// port: src/basic/mountpoint-util.c path_below_api_vfs tested=settings_differential
-fn below_api_vfs(p: &[u8]) -> bool {
-    [&b"/dev"[..], b"/proc", b"/sys"].iter().any(|d| path::startswith(p, d).is_some())
 }
 
 /// The contents of the unit file the manager itself carries for `name`.

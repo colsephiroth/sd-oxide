@@ -63,6 +63,7 @@ when it no longer matches the tables.
 | [command](command.md) | 1 | 0 | 3 | 0 | 0 |
 | [context](context.md) | 13 | 0 | 5 | 1 | 0 |
 | [daemon](daemon.md) | 7 | 0 | 2 | 1 | 0 |
+| [env](env.md) | 8 | 0 | 0 | 0 | 0 |
 | [env_file](env_file.md) | 0 | 0 | 2 | 0 | 0 |
 | [escape](escape.md) | 7 | 0 | 1 | 2 | 0 |
 | [extract_word](extract_word.md) | 1 | 0 | 1 | 0 | 0 |
@@ -73,7 +74,7 @@ when it no longer matches the tables.
 | [name](name.md) | 8 | 0 | 4 | 0 | 0 |
 | [num](num.md) | 3 | 0 | 1 | 0 | 0 |
 | [parse](parse.md) | 12 | 0 | 6 | 3 | 1 |
-| [path](path.md) | 3 | 0 | 3 | 0 | 0 |
+| [path](path.md) | 6 | 0 | 3 | 0 | 0 |
 | [percent](percent.md) | 3 | 0 | 1 | 1 | 0 |
 | [resolve](resolve.md) | 6 | 0 | 3 | 0 | 0 |
 | [sha256](sha256.md) | 0 | 0 | 2 | 0 | 0 |
@@ -83,5 +84,5 @@ when it no longer matches the tables.
 | [unit_name](unit_name.md) | 2 | 0 | 1 | 0 | 0 |
 | [utf8](utf8.md) | 2 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 4 | 0 | 5 | 1 | 0 |
-| all | 125 | 0 | 57 | 22 | 14 |
+| all | 136 | 0 | 57 | 22 | 14 |
 <!-- end of index -->

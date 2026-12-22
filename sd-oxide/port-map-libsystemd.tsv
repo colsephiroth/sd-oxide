@@ -429,12 +429,12 @@ src/basic/env-file.h	write_env_file	3	not-started
 src/basic/env-util.c	_strv_env_assign_many	33	not-started
 src/basic/env-util.c	_strv_env_merge	34	not-started
 src/basic/env-util.c	env_append	27	not-started
-src/basic/env-util.c	env_assignment_is_valid	14	tested	sd_unit_file::settings::env_assignment_is_valid	settings_differential
+src/basic/env-util.c	env_assignment_is_valid	14	tested	sd_unit_file::env::assignment_is_valid	settings_differential
 src/basic/env-util.c	env_entry_has_name	9	not-started
 src/basic/env-util.c	env_match	11	not-started
-src/basic/env-util.c	env_name_is_valid	3	tested	sd_unit_file::settings::env_name_is_valid	settings_differential
-src/basic/env-util.c	env_name_is_valid_n	15	tested	sd_unit_file::settings::env_name_is_valid	settings_differential
-src/basic/env-util.c	env_value_is_valid	9	tested	sd_unit_file::settings::env_assignment_is_valid	settings_differential
+src/basic/env-util.c	env_name_is_valid	3	tested	sd_unit_file::env::name_is_valid	settings_differential
+src/basic/env-util.c	env_name_is_valid_n	15	tested	sd_unit_file::env::name_is_valid	settings_differential
+src/basic/env-util.c	env_value_is_valid	9	tested	sd_unit_file::env::assignment_is_valid	settings_differential
 src/basic/env-util.c	getenv_bool	7	not-started
 src/basic/env-util.c	getenv_path_list	29	not-started
 src/basic/env-util.c	getenv_steal_erase	22	not-started
@@ -1296,7 +1296,7 @@ src/basic/mountpoint-util.c	mount_propagation_flag_to_string	13	not-started
 src/basic/mountpoint-util.c	name_to_handle_at_loop	73	not-started
 src/basic/mountpoint-util.c	name_to_handle_at_try_fid	14	not-started
 src/basic/mountpoint-util.c	name_to_handle_at_u64	13	partial	libsystemd::sys::fd_handle_u64
-src/basic/mountpoint-util.c	path_below_api_vfs	4	tested	sd_unit_file::settings::below_api_vfs	settings_differential
+src/basic/mountpoint-util.c	path_below_api_vfs	4	tested	sd_unit_file::path::below_api_vfs	settings_differential
 src/basic/mountpoint-util.c	path_get_mnt_id_at	11	not-started
 src/basic/mountpoint-util.c	path_get_mnt_id_at_internal	16	not-started
 src/basic/mountpoint-util.c	path_get_unique_mnt_id_at	3	not-started

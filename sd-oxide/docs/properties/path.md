@@ -10,3 +10,6 @@ The columns and the statuses are explained in [README.md](README.md).
 | Simplifying twice is simplifying once; the result has no `//`, no `/./` and no trailing slash | code only | | `path::simplify` | wanted |
 | A path that passes `path_is_normalized()` is unchanged by simplifying | code only | | `path::is_normalized`, `path::simplify` | wanted |
 | A path starts with itself, and with each of its prefixes that ends at a component boundary | code only | | `path::startswith_at` | wanted |
+| Of a path that `path_is_normalized()` accepts no component is `..`, no two slashes follow each other, and it is 1 to 4095 bytes long | code only | `path::is_normalized` | `path::is_normalized` | proved |
+| Simplifying makes no path longer, and leaves an absolute path absolute and a relative one relative | code only | `path::simplify` | `path::simplify` | proved |
+| A path a setting takes is absolute, or relative where the setting asks for that, has no `..` component, no `//`, and is no longer than what was written | code only | `path::check_setting` | `path::check_setting` | proved |

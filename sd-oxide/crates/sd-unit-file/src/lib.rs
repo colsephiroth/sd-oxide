@@ -7,6 +7,7 @@
 
 pub mod command;
 pub mod context;
+pub mod env;
 pub mod env_file;
 pub mod escape;
 pub mod facts;

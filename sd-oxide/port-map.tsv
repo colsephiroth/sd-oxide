@@ -480,12 +480,12 @@ src/basic/env-file.h	write_env_file	3	not-started
 src/basic/env-util.c	_strv_env_assign_many	33	not-started
 src/basic/env-util.c	_strv_env_merge	34	not-started
 src/basic/env-util.c	env_append	27	not-started
-src/basic/env-util.c	env_assignment_is_valid	14	tested	sd_unit_file::settings::env_assignment_is_valid	settings_differential
+src/basic/env-util.c	env_assignment_is_valid	14	tested	sd_unit_file::env::assignment_is_valid	settings_differential
 src/basic/env-util.c	env_entry_has_name	9	not-started
 src/basic/env-util.c	env_match	11	not-started
-src/basic/env-util.c	env_name_is_valid	3	tested	sd_unit_file::settings::env_name_is_valid	settings_differential
-src/basic/env-util.c	env_name_is_valid_n	15	tested	sd_unit_file::settings::env_name_is_valid	settings_differential
-src/basic/env-util.c	env_value_is_valid	9	tested	sd_unit_file::settings::env_assignment_is_valid	settings_differential
+src/basic/env-util.c	env_name_is_valid	3	tested	sd_unit_file::env::name_is_valid	settings_differential
+src/basic/env-util.c	env_name_is_valid_n	15	tested	sd_unit_file::env::name_is_valid	settings_differential
+src/basic/env-util.c	env_value_is_valid	9	tested	sd_unit_file::env::assignment_is_valid	settings_differential
 src/basic/env-util.c	getenv_bool	7	not-started
 src/basic/env-util.c	getenv_path_list	29	not-started
 src/basic/env-util.c	getenv_steal_erase	22	not-started
@@ -1426,7 +1426,7 @@ src/basic/mountpoint-util.c	mount_propagation_flag_to_string	13	not-started
 src/basic/mountpoint-util.c	name_to_handle_at_loop	73	not-started
 src/basic/mountpoint-util.c	name_to_handle_at_try_fid	14	not-started
 src/basic/mountpoint-util.c	name_to_handle_at_u64	13	partial	libsystemd::sys::fd_handle_u64
-src/basic/mountpoint-util.c	path_below_api_vfs	4	tested	sd_unit_file::settings::below_api_vfs	settings_differential
+src/basic/mountpoint-util.c	path_below_api_vfs	4	tested	sd_unit_file::path::below_api_vfs	settings_differential
 src/basic/mountpoint-util.c	path_get_mnt_id_at	11	not-started
 src/basic/mountpoint-util.c	path_get_mnt_id_at_internal	16	not-started
 src/basic/mountpoint-util.c	path_get_unique_mnt_id_at	3	not-started
@@ -4264,7 +4264,7 @@ src/core/load-fragment.c	config_parse_cg_weight	1	tested	sd_unit_file::settings:
 src/core/load-fragment.c	config_parse_cgroup_nft_set	15	not-started
 src/core/load-fragment.c	config_parse_cgroup_socket_bind	39	not-started
 src/core/load-fragment.c	config_parse_collect_mode	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
-src/core/load-fragment.c	config_parse_colon_separated_paths	47	tested	sd_unit_file::settings::Loader::colon_separated_paths	settings_differential
+src/core/load-fragment.c	config_parse_colon_separated_paths	47	tested	sd_unit_file::env::search_path_parse	settings_differential
 src/core/load-fragment.c	config_parse_concurrency_max	18	not-started
 src/core/load-fragment.c	config_parse_cpu_quota	28	tested	sd_unit_file::settings::Loader::cpu_quota	settings_differential
 src/core/load-fragment.c	config_parse_cpuset_partition	1	tested	sd_unit_file::settings::Loader::apply	settings_differential
@@ -4340,7 +4340,7 @@ src/core/load-fragment.c	config_parse_obsolete_unit_deps	15	tested	sd_unit_file:
 src/core/load-fragment.c	config_parse_oom_policy	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
 src/core/load-fragment.c	config_parse_open_file	27	not-started
 src/core/load-fragment.c	config_parse_output_restricted	38	not-started
-src/core/load-fragment.c	config_parse_pass_environ	56	tested	sd_unit_file::settings::Loader::environment_names	settings_differential
+src/core/load-fragment.c	config_parse_pass_environ	56	tested	sd_unit_file::env::names_parse	settings_differential
 src/core/load-fragment.c	config_parse_path_spec	46	not-started
 src/core/load-fragment.c	config_parse_pid_file	38	tested	sd_unit_file::settings::Loader::pid_file	settings_differential
 src/core/load-fragment.c	config_parse_pressure_watch	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
@@ -4402,7 +4402,7 @@ src/core/load-fragment.c	config_parse_unit_path_strv_printf	47	not-started
 src/core/load-fragment.c	config_parse_unit_slice	35	not-started
 src/core/load-fragment.c	config_parse_unit_string_printf	24	tested	sd_unit_file::settings::Loader::string	settings_differential
 src/core/load-fragment.c	config_parse_unit_strv_printf	24	not-started
-src/core/load-fragment.c	config_parse_unset_environ	56	tested	sd_unit_file::settings::Loader::environment_names	settings_differential
+src/core/load-fragment.c	config_parse_unset_environ	56	tested	sd_unit_file::env::names_parse	settings_differential
 src/core/load-fragment.c	config_parse_user_group_compat	41	tested	sd_unit_file::settings::Loader::user_group	settings_differential
 src/core/load-fragment.c	config_parse_user_group_strv_compat	47	tested	sd_unit_file::settings::Loader::user_group_list	settings_differential
 src/core/load-fragment.c	config_parse_watchdog_sec	23	not-started
@@ -11682,7 +11682,7 @@ src/shared/parse-helpers.c	parse_af_token	15	not-started
 src/shared/parse-helpers.c	parse_ip_ports_token	22	not-started
 src/shared/parse-helpers.c	parse_ip_protocol_token	15	not-started
 src/shared/parse-helpers.c	parse_socket_bind_item	51	not-started
-src/shared/parse-helpers.c	path_simplify_and_warn	43	partial	sd_unit_file::settings::Loader::simplify_path_as
+src/shared/parse-helpers.c	path_simplify_and_warn	43	partial	sd_unit_file::path::check_setting
 src/shared/parse-helpers.c	validate_api_vfs	10	not-started
 src/shared/parse-helpers.h	parse_address_families	4	not-started
 src/shared/password-quality-util-passwdqc.c	check_password_quality	34	not-started

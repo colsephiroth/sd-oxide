@@ -5,9 +5,18 @@
 //! The functions inside `verus!` are checked by Verus not to panic: every
 //! index is in bounds, no arithmetic overflows and every loop ends. That
 //! proof is why indexing is allowed here.
+//!
+//! [`check_setting`] is `path_simplify_and_warn()` of
+//! `src/shared/parse-helpers.c`, what most settings that take a path do with
+//! it. Of a path it accepts Verus proves that it is absolute where it has to
+//! be, or relative, shorter than `PATH_MAX`, and without `//` and `..`
+//! components (`plain_path`).
 #![allow(clippy::indexing_slicing, clippy::byte_char_slices, clippy::len_zero)]
 
 use sd_verified::bytes::{bytes_eq, push_range, range_eq, tail_eq};
+use sd_verified::utf8::utf8_valid;
+#[cfg(verus_keep_ghost)]
+use sd_verified::utf8::utf8_valid_spec;
 use vstd::prelude::*;
 
 
@@ -15,7 +24,32 @@ verus! {
 
 pub(crate) const NAME_MAX: usize = 255;
 
-const PATH_MAX: usize = 4096;
+pub const PATH_MAX: usize = 4096;
+
+/// A `..` component starts at `i`.
+pub open spec fn dot_dot_at(p: Seq<u8>, i: int) -> bool {
+    &&& 0 <= i && i + 2 <= p.len()
+    &&& p[i] == b'.' && p[i + 1] == b'.'
+    &&& i == 0 || p[i - 1] == b'/'
+    &&& i + 2 == p.len() || p[i + 2] == b'/'
+}
+
+/// No `..` component starts at `from` or after it and before `to`.
+pub open spec fn no_dot_dot_from(p: Seq<u8>, from: int, to: int) -> bool {
+    forall|i: int| from <= i < to ==> !#[trigger] dot_dot_at(p, i)
+}
+
+/// A path that leads nowhere but down: no component is `..`, no two slashes
+/// follow each other, and the kernel does not refuse it for its length.
+pub open spec fn plain_path(p: Seq<u8>) -> bool {
+    &&& 0 < p.len() < PATH_MAX
+    &&& forall|i: int| !#[trigger] dot_dot_at(p, i)
+    &&& forall|i: int| 0 < i < p.len() ==> !(p[i - 1] == b'/' && #[trigger] p[i] == b'/')
+}
+
+pub open spec fn is_absolute_spec(p: Seq<u8>) -> bool {
+    p.len() > 0 && p[0] == b'/'
+}
 
 /// `skip_slash_or_dot()`: index of the first byte at or after `from` that is
 /// not part of a run of `/` and `./`.
@@ -25,12 +59,15 @@ fn skip_slash_or_dot(p: &[u8], from: usize) -> (i: usize)
         from <= i,
         from <= p.len() ==> i <= p.len(),
         i < p.len() ==> p[i as int] != b'/',
+        from < p.len() && p[from as int] == b'/' ==> i > from,
+        no_dot_dot_from(p@, from as int, i as int),
 {
     let mut i = from;
     while i < p.len() && (p[i] == b'/' || (p[i] == b'.' && p.len() - i > 1 && p[i + 1] == b'/'))
         invariant
             from <= i,
             from <= p.len() ==> i <= p.len(),
+            no_dot_dot_from(p@, from as int, i as int),
         decreases p.len() - i,
     {
         i += 1;
@@ -50,13 +87,17 @@ pub(crate) enum Component {
 pub(crate) fn find_first_component(p: &[u8], from: usize, accept_dot_dot: bool) -> (r: Component)
     ensures
         match r {
-            Component::End { next } => from <= next && (from <= p.len() ==> next == p.len()),
+            Component::End { next } => from <= next && (from <= p.len() ==> next == p.len()) && (!accept_dot_dot
+                ==> no_dot_dot_from(p@, from as int, next as int)),
             Component::Found { start, len, next } => {
                 &&& from <= start
                 &&& 1 <= len <= NAME_MAX
                 &&& start + len <= next <= p.len()
+                &&& p[start as int] != b'/'
+                &&& next < p.len() ==> start + len < next
+                &&& !accept_dot_dot ==> no_dot_dot_from(p@, from as int, next as int)
             },
-            Component::Invalid => true,
+            Component::Invalid => from < p.len(),
         },
 {
     let n = p.len();
@@ -73,6 +114,7 @@ pub(crate) fn find_first_component(p: &[u8], from: usize, accept_dot_dot: bool) 
         invariant
             first <= end <= n,
             n == p.len(),
+            forall|i: int| first <= i < end ==> p[i] != b'/',
         decreases n - end,
     {
         end += 1;
@@ -89,6 +131,14 @@ pub(crate) fn find_first_component(p: &[u8], from: usize, accept_dot_dot: bool) 
     if n - next == 1 && p[next] == b'.' {
         next = n;
     }
+    proof {
+        // Within the component only its first byte starts one.
+        assert forall|i: int| first <= i < end && !accept_dot_dot implies !#[trigger] dot_dot_at(p@, i) by {
+            if dot_dot_at(p@, i) && i == first {
+                assert(p[i + 1] != b'/');
+            }
+        }
+    }
     Component::Found { start: first, len, next }
 }
 
@@ -97,6 +147,9 @@ pub(crate) fn find_first_component(p: &[u8], from: usize, accept_dot_dot: bool) 
 // port: src/basic/path-util.h path_simplify tested=escape_differential
 // port: src/basic/path-util.c path_simplify_full partial
 pub(crate) fn simplify(path: &[u8]) -> (out: Vec<u8>)
+    ensures
+        out.len() <= path.len(),
+        is_absolute_spec(out@) == is_absolute_spec(path@),
 {
     let mut out = Vec::new();
     if path.is_empty() {
@@ -113,7 +166,16 @@ pub(crate) fn simplify(path: &[u8]) -> (out: Vec<u8>)
 
     loop
         invariant
-            pos <= path.len(),
+            base <= pos <= path.len(),
+            path.len() > 0,
+            absolute == is_absolute_spec(path@),
+            base == if absolute { 1int } else { 0int },
+            base <= out.len() <= pos,
+            // The slash after the last component has not been written yet.
+            base < out.len() && pos < path.len() ==> out.len() < pos,
+            absolute ==> out[0] == b'/',
+            !absolute && out.len() > 0 ==> out[0] != b'/',
+            !absolute && out.len() == 0 ==> pos == 0,
         decreases path.len() - pos,
     {
         match find_first_component(path, pos, true) {
@@ -149,7 +211,10 @@ pub(crate) fn simplify(path: &[u8]) -> (out: Vec<u8>)
 
 /// `path_is_valid_full()`.
 // port: src/basic/path-util.c path_is_valid_full tested=escape_differential
-fn is_valid_full(p: &[u8], accept_dot_dot: bool) -> bool
+fn is_valid_full(p: &[u8], accept_dot_dot: bool) -> (r: bool)
+    ensures
+        r ==> 0 < p.len() < PATH_MAX,
+        r && !accept_dot_dot ==> no_dot_dot_from(p@, 0, p.len() as int),
 {
     if p.is_empty() {
         return false;
@@ -158,6 +223,7 @@ fn is_valid_full(p: &[u8], accept_dot_dot: bool) -> bool
     loop
         invariant
             pos < p.len(),
+            !accept_dot_dot ==> no_dot_dot_from(p@, 0, pos as int),
         decreases p.len() - pos,
     {
         match find_first_component(p, pos, accept_dot_dot) {
@@ -175,12 +241,15 @@ fn is_valid_full(p: &[u8], accept_dot_dot: bool) -> bool
 }
 
 /// Whether `a` directly followed by `b` occurs in `p`.
-fn contains_pair(p: &[u8], a: u8, b: u8) -> bool
+fn contains_pair(p: &[u8], a: u8, b: u8) -> (r: bool)
+    ensures
+        r == exists|i: int| 0 < i < p.len() && p[i - 1] == a && #[trigger] p[i] == b,
 {
     let mut i = 1;
     while i < p.len()
         invariant
             1 <= i,
+            forall|j: int| 0 < j < i && j < p.len() ==> !(p[j - 1] == a && #[trigger] p[j] == b),
         decreases p.len() - i,
     {
         if p[i - 1] == a && p[i] == b {
@@ -193,7 +262,9 @@ fn contains_pair(p: &[u8], a: u8, b: u8) -> bool
 
 /// `path_is_valid()`.
 // port: src/basic/path-util.h path_is_valid
-pub(crate) fn is_valid(p: &[u8]) -> bool
+pub(crate) fn is_valid(p: &[u8]) -> (r: bool)
+    ensures
+        r ==> 0 < p.len() < PATH_MAX,
 {
     is_valid_full(p, true)
 }
@@ -201,7 +272,9 @@ pub(crate) fn is_valid(p: &[u8]) -> bool
 /// `path_is_normalized()`.
 // port: src/basic/path-util.c path_is_normalized tested=escape_differential
 // port: src/basic/path-util.h path_is_safe tested=escape_differential
-pub(crate) fn is_normalized(p: &[u8]) -> bool
+pub(crate) fn is_normalized(p: &[u8]) -> (r: bool)
+    ensures
+        r ==> plain_path(p@),
 {
     let n = p.len();
     if !is_valid_full(p, false) {
@@ -428,6 +501,76 @@ pub(crate) fn is_device_path(path: &[u8]) -> bool {
             Some(i) => i < path.len(),
             None => false,
         },
+    }
+}
+
+/// Why a setting refuses a path.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PathProblem {
+    InvalidUtf8,
+    NotAbsolute,
+    NotRelative,
+    InvalidLength,
+    NotNormalized,
+    BelowApiVfs,
+}
+
+impl PathProblem {
+    /// What is wrong, after "path".
+    pub fn describe(&self) -> &'static str {
+        match self {
+            PathProblem::InvalidUtf8 => "is not valid UTF-8",
+            PathProblem::NotAbsolute => "is not absolute",
+            PathProblem::NotRelative => "is not relative",
+            PathProblem::InvalidLength => "has invalid length",
+            PathProblem::NotNormalized => "is not normalized",
+            PathProblem::BelowApiVfs => "is below API VFS",
+        }
+    }
+}
+
+/// `path_below_api_vfs()`
+// port: src/basic/mountpoint-util.c path_below_api_vfs tested=settings_differential
+pub(crate) fn below_api_vfs(p: &[u8]) -> bool {
+    let dev: [u8; 4] = [b'/', b'd', b'e', b'v'];
+    let proc: [u8; 5] = [b'/', b'p', b'r', b'o', b'c'];
+    let sys: [u8; 4] = [b'/', b's', b'y', b's'];
+    startswith_at(p, &dev).is_some() || startswith_at(p, &proc).is_some() || startswith_at(p, &sys).is_some()
+}
+
+/// What `path_simplify_and_warn()` makes of a path: the simplified path, or
+/// why it will not do. `relative` is `PATH_CHECK_RELATIVE` in place of
+/// `PATH_CHECK_ABSOLUTE`, `non_api_vfs` is `PATH_CHECK_NON_API_VFS`.
+// port: src/shared/parse-helpers.c path_simplify_and_warn partial
+pub(crate) fn check_setting(p: &[u8], non_api_vfs: bool, relative: bool) -> (r: Result<Vec<u8>, PathProblem>)
+    ensures
+        r matches Ok(s) ==> {
+            &&& plain_path(s@)
+            &&& s.len() <= p.len()
+            &&& is_absolute_spec(s@) == !relative
+            &&& is_absolute_spec(p@) == !relative
+            &&& utf8_valid_spec(p@, 0)
+        },
+{
+    if !utf8_valid(p) {
+        return Err(PathProblem::InvalidUtf8);
+    }
+    let absolute = p.len() > 0 && p[0] == b'/';
+    if !relative && !absolute {
+        return Err(PathProblem::NotAbsolute);
+    }
+    if relative && absolute {
+        return Err(PathProblem::NotRelative);
+    }
+    let s = simplify(p);
+    if !is_valid(s.as_slice()) {
+        Err(PathProblem::InvalidLength)
+    } else if !is_normalized(s.as_slice()) {
+        Err(PathProblem::NotNormalized)
+    } else if non_api_vfs && below_api_vfs(s.as_slice()) {
+        Err(PathProblem::BelowApiVfs)
+    } else {
+        Ok(s)
     }
 }
 
