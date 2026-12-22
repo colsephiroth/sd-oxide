@@ -29,7 +29,9 @@
 //!
 //! Functions without pointer arguments are declared `safe fn` in the
 //! `unsafe extern` block: calling them cannot violate memory safety
-//! whatever the numbers passed.
+//! whatever the numbers passed. `close()` is not: closing a descriptor
+//! that something else owns pulls it away from that owner, so [`fd_close`]
+//! takes an [`OwnedFd`].
 //!
 //! [`fd_cloexec`] is the one primitive verified code calls; it sits in
 //! `verus!` with an `external_body` contract and a `trusted` row in
@@ -41,8 +43,8 @@
 #![allow(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use core::ffi::{c_char, c_int, c_long, c_uint, c_void, CStr};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use core::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CStr};
+use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
 use vstd::prelude::*;
 
 const _: () = assert!(
@@ -58,6 +60,11 @@ unsafe extern "C" {
     safe fn socket(domain: c_int, ty: c_int, protocol: c_int) -> c_int;
     safe fn shutdown(fd: c_int, how: c_int) -> c_int;
     fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
+    fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
+    safe fn inotify_init1(flags: c_int) -> c_int;
+    fn inotify_add_watch(fd: c_int, path: *const c_char, mask: u32) -> c_int;
+    fn read(fd: c_int, buf: *mut c_void, count: usize) -> isize;
+    fn close(fd: c_int) -> c_int;
     fn pipe2(fds: *mut [c_int; 2], flags: c_int) -> c_int;
     fn syscall(number: c_long, ...) -> c_long;
     fn statx(dirfd: c_int, path: *const c_char, flags: c_int, mask: c_uint, buf: *mut [u64; 32]) -> c_int;
@@ -532,7 +539,12 @@ pub fn recv_one(fd: &OwnedFd) -> Result<usize, i32> {
 // port: src/basic/io-util.c fd_wait_for_event partial
 // port: src/basic/io-util.c ppoll_usec_full partial
 pub fn wait_for_event(fd: &OwnedFd, events: i16, timeout_usec: u64) -> Result<i16, i32> {
-    let mut p = PollFd { fd: fd.as_raw_fd(), events, revents: 0 };
+    wait_for_event_fd(&Fd::from(fd), events, timeout_usec)
+}
+
+/// The same for a descriptor that is the caller's.
+pub fn wait_for_event_fd(fd: &Fd, events: i16, timeout_usec: u64) -> Result<i16, i32> {
+    let mut p = PollFd { fd: fd.raw(), events, revents: 0 };
     let ts = TimeSpec { sec: (timeout_usec / 1_000_000) as i64, nsec: ((timeout_usec % 1_000_000) * 1000) as i64 };
     let tsp = if timeout_usec == u64::MAX { core::ptr::null() } else { &raw const ts };
     // SAFETY: `p` is writable storage for the one pollfd announced, `tsp`
@@ -546,6 +558,46 @@ pub fn wait_for_event(fd: &OwnedFd, events: i16, timeout_usec: u64) -> Result<i1
         return Err(EBADF);
     }
     Ok(p.revents)
+}
+
+/// `inotify_init1(IN_NONBLOCK|IN_CLOEXEC)`.
+pub fn inotify_new() -> Result<OwnedFd, i32> {
+    const IN_NONBLOCK: c_int = 0o4000;
+    const IN_CLOEXEC: c_int = 0o2000000;
+    let fd = check(inotify_init1(IN_NONBLOCK | IN_CLOEXEC))?;
+    // SAFETY: the kernel just returned this descriptor, open, to this call
+    // alone; nothing else owns it.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// `inotify_add_watch()`.
+pub fn inotify_watch(fd: &OwnedFd, path: &CStr, mask: u32) -> Result<(), i32> {
+    // SAFETY: `path` is a NUL-terminated string.
+    check(unsafe { inotify_add_watch(fd.as_raw_fd(), path.as_ptr(), mask) }).map(|_| ())
+}
+
+/// `read()` of up to `LINE_MAX` bytes that are thrown away: how many
+/// there were.
+pub fn read_discard(fd: &Fd) -> Result<usize, i32> {
+    let mut buf = [0u8; 2048];
+    // SAFETY: `buf` is writable storage of the length passed.
+    let n = unsafe { read(fd.raw(), (&raw mut buf).cast::<c_void>(), buf.len()) };
+    usize::try_from(n).map_err(|_| errno())
+}
+
+/// Gives a descriptor to the C caller, who closes it from now on: its
+/// number.
+pub fn fd_release(fd: OwnedFd) -> i32 {
+    fd.into_raw_fd()
+}
+
+/// `close()`, whatever the result, as upstream's `(void) close()`. Not by
+/// dropping the descriptor: std takes one that is not open for a bug and
+/// may end the process, and here C may have passed such a number.
+pub fn fd_close(fd: OwnedFd) {
+    // SAFETY: `fd` was the only owner of the descriptor and no longer is:
+    // into_raw_fd() took it apart without closing it.
+    let _ = unsafe { close(fd.into_raw_fd()) };
 }
 
 pub fn uid() -> u32 {
@@ -574,6 +626,60 @@ pub fn pidfd_open(pid: u32) -> Result<OwnedFd, i32> {
     // SAFETY: the kernel just returned this descriptor, open, to this call
     // alone; nothing else owns it.
     Ok(unsafe { OwnedFd::from_raw_fd(r as c_int) })
+}
+
+/// `ioctl(PIDFD_GET_INFO)` with `PIDFD_INFO_PID`: the process a pidfd
+/// refers to, as the caller's pid namespace numbers it. The errno value
+/// is the kernel's: `ESRCH` for a process that was reaped, `ENOTTY` or
+/// the like for a descriptor or a kernel (before 6.13) without it.
+// port: src/basic/pidfd-util.c pidfd_get_pid_ioctl tested=login_differential
+pub fn pidfd_info_pid(fd: &Fd) -> Result<i32, i32> {
+    // struct pidfd_info as upstream's copy of linux/pidfd.h has it, 88
+    // bytes: mask (u64), cgroupid (u64), pid (u32), ... The request number
+    // carries that size, and the kernel fills no more than it.
+    const PIDFD_GET_INFO: c_ulong = 0xc058_ff0b;
+    const PIDFD_INFO_PID: u64 = 1;
+    let mut info = [0u64; 11];
+    info[0] = PIDFD_INFO_PID;
+    // SAFETY: `info` is writable, aligned storage of the 88 bytes the
+    // request number announces.
+    check(unsafe { ioctl(fd.raw(), PIDFD_GET_INFO, &raw mut info) })?;
+    // The pid is the first 32 bits of the third word in memory order.
+    let b = info[2].to_ne_bytes();
+    Ok(i32::from_ne_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+/// `getpeerpidfd()`: a new pidfd of the process at the other end of a
+/// socket (`SO_PEERPIDFD`).
+// port: src/basic/socket-util.c getpeerpidfd_full partial
+pub fn peer_pidfd(fd: &Fd) -> Result<OwnedFd, i32> {
+    const SO_PEERPIDFD: c_int = 77;
+    let n = getsockopt_int(fd, SOL_SOCKET, SO_PEERPIDFD)?;
+    if n < 0 {
+        // Not a descriptor; the kernel returns none such on success.
+        return Err(EBADF);
+    }
+    // SAFETY: the kernel just returned this descriptor, open, to this call
+    // alone; nothing else owns it.
+    Ok(unsafe { OwnedFd::from_raw_fd(n) })
+}
+
+/// `getpeercred()`: the process id among the credentials of the other
+/// end of a socket (`SO_PEERCRED`), which is 0 where there are none.
+/// `EIO` if the kernel returns another size.
+// port: src/basic/socket-util.c getpeercred partial
+pub fn peer_cred_pid(fd: &Fd) -> Result<i32, i32> {
+    const SO_PEERCRED: c_int = 17;
+    // struct ucred: pid, uid, gid, 4 bytes each.
+    let mut cred = [0u32; 3];
+    let mut len: u32 = 12;
+    // SAFETY: `cred` is writable storage of the 12 bytes `len` announces,
+    // and `len` is writable.
+    check(unsafe { getsockopt(fd.raw(), SOL_SOCKET, SO_PEERCRED, (&raw mut cred).cast::<c_void>(), &mut len) })?;
+    if len != 12 {
+        return Err(EIO);
+    }
+    Ok(cred[0] as i32)
 }
 
 /// `fd_to_handle_u64()`: the first 64 bits of the file handle of `fd`.

@@ -1,0 +1,51 @@
+---
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Copies the labels status:, area: and size: of an issue to the project board,
+# for people and sessions that can label an issue but not write to the board
+# (sd-oxide/docs/tasks.md). Not one of upstream's workflows.
+#
+# It holds a token of Cole's that can write to every project Cole can. So:
+#   - it runs on labels of issues only, which takes write or triage access,
+#     and never on a pull request. GitHub takes the workflow and the script
+#     for that event from the default branch;
+#   - the token is a secret of the environment project-board, which only the
+#     branch sd-oxide may use, and only the step that needs it gets it;
+#   - nothing from the event is put into a command or an expression that ends
+#     up in one: the script reads the event from its file.
+
+name: sd-oxide board
+
+on:
+  issues:
+    types: [labeled, unlabeled]
+
+permissions: {}
+
+jobs:
+  board:
+    name: Copy the label to the board
+    if: >-
+      github.repository == 'colsephiroth/systemd' &&
+      (startsWith(github.event.label.name, 'status:') ||
+       startsWith(github.event.label.name, 'area:') ||
+       startsWith(github.event.label.name, 'size:'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    environment:
+      name: project-board
+      # Only for its secret and its branch rule; nothing is deployed.
+      deployment: false
+    steps:
+      - name: Check out the script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: sd-oxide/tools/project-board.py
+          sparse-checkout-cone-mode: false
+
+      - name: Set the field
+        env:
+          PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}
+        run: python3 -I sd-oxide/tools/project-board.py

@@ -1,6 +1,6 @@
 [package]
 name = "libsystemd"
-description = "sd-daemon, sd-id128 and the start of sd-bus of libsystemd.so.0, with systemd's own symbols, signatures and symbol versions"
+description = "sd-daemon, sd-id128, sd-login and the start of sd-bus of libsystemd.so.0, with systemd's own symbols, signatures and symbol versions"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,8 +15,9 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 sd-verified = { path = "../sd-verified" }
-# For words::split() (LISTEN_FDNAMES is split with extract_first_word())
-# and parse::safe_atou()/safe_atoi(); the linker drops the rest.
+# For words::split() (LISTEN_FDNAMES is split with extract_first_word()),
+# parse::safe_atou()/safe_atoi(), and for sd-login the control group paths
+# (cgroup) and environment files (env_file); the linker drops the rest.
 sd-unit-file = { path = "../sd-unit-file" }
 # Erases the specs and proofs in `verus!` blocks for a plain build. Pinned to
 # the Verus release the proofs are checked with (see docs/verified-code.md).

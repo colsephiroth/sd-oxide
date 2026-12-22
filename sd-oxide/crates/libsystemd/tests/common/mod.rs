@@ -237,20 +237,39 @@ pub struct BusOracle {
 impl BusOracle {
     /// `None` when `SD_ORACLE_SKIP` is set or `SD_ORACLE_LIBSYSTEMD` is not.
     pub fn from_env(default_cases: usize) -> Option<BusOracle> {
+        static BUILT: OnceLock<PathBuf> = OnceLock::new();
+        BusOracle::tool("bus-oracle", "sd-bus", &BUILT, default_cases)
+    }
+
+    /// The oracle of the JSON text layer, `tools/oracle/json-oracle.c`.
+    pub fn json_from_env(default_cases: usize) -> Option<BusOracle> {
+        static BUILT: OnceLock<PathBuf> = OnceLock::new();
+        BusOracle::tool("json-oracle", "sd-json", &BUILT, default_cases)
+    }
+
+    /// `tools/oracle/login-oracle.c`: v263's answers for the sd-login
+    /// functions that read files, from a program linked against the
+    /// `libsystemd.so.0` of the build `SD_ORACLE_LIBSYSTEMD` names.
+    pub fn login(default_cases: usize) -> Option<BusOracle> {
+        static BUILT: OnceLock<PathBuf> = OnceLock::new();
+        BusOracle::tool("login-oracle", "sd-login", &BUILT, default_cases)
+    }
+
+    /// `tools/oracle/NAME.c`, built by `tools/oracle/build-NAME.sh`.
+    fn tool(name: &str, what: &str, built: &'static OnceLock<PathBuf>, default_cases: usize) -> Option<BusOracle> {
         if std::env::var_os("SD_ORACLE_SKIP").is_some() {
-            eprintln!("SD_ORACLE_SKIP set, not comparing against v263's sd-bus");
+            eprintln!("SD_ORACLE_SKIP set, not comparing against v263's {what}");
             return None;
         }
         let Some(theirs) = std::env::var_os("SD_ORACLE_LIBSYSTEMD").map(PathBuf::from) else {
-            eprintln!("SD_ORACLE_LIBSYSTEMD not set, not comparing against v263's sd-bus");
+            eprintln!("SD_ORACLE_LIBSYSTEMD not set, not comparing against v263's {what}");
             return None;
         };
-        static BUILT: OnceLock<PathBuf> = OnceLock::new();
-        let bin = BUILT
+        let bin = built
             .get_or_init(|| {
-                let out = root().join("target/bus-oracle/bus-oracle");
-                let script = "tools/oracle/build-bus-oracle.sh";
-                let status = Command::new(root().join(script))
+                let out = root().join(format!("target/{name}/{name}"));
+                let script = format!("tools/oracle/build-{name}.sh");
+                let status = Command::new(root().join(&script))
                     .arg(&theirs)
                     .arg(&out)
                     .stdout(Stdio::null())
@@ -262,14 +281,43 @@ impl BusOracle {
             .clone();
         let cases = std::env::var("SD_ORACLE_CASES").ok().and_then(|s| s.parse().ok()).unwrap_or(default_cases);
         let seed = std::env::var("SD_ORACLE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0x5d0c_1de5);
-        eprintln!("oracle: {} on the sd-bus of {}", bin.display(), theirs.display());
+        eprintln!("oracle: {} on the {what} of {}", bin.display(), theirs.display());
         Some(BusOracle { bin, cases, seed })
     }
 
     /// What the oracle prints for the commands, one line each.
     pub fn run(&self, script: &str) -> Vec<String> {
-        let mut child = Command::new(&self.bin)
-            .env_clear()
+        self.run_with(None, script)
+    }
+
+    /// The same program with the Rust `libsystemd.so.0` in the place of
+    /// v263's: what the exported functions answer. For an oracle that
+    /// uses the public interface only.
+    pub fn run_on_ours(&self, script: &str) -> Vec<String> {
+        self.run_with(Some(&build()), script)
+    }
+
+    /// The library file `run()` calls and the one `run_on_ours()` calls, as
+    /// the login oracle's command `library` tells it. Fails unless the
+    /// first is that of the v263 build and the second the Rust one.
+    pub fn assert_libraries(&self) {
+        let theirs = PathBuf::from(std::env::var_os("SD_ORACLE_LIBSYSTEMD").unwrap());
+        for (lib, dir) in [(None, theirs), (Some(build()), build())] {
+            let loaded = self.run_with(lib.as_deref(), "library\n").concat();
+            let file = |p: PathBuf| p.canonicalize().unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+            assert_eq!(file(loaded.into()), file(dir.join("libsystemd.so.0")), "the oracle calls the wrong library");
+        }
+    }
+
+    fn run_with(&self, lib: Option<&Path>, script: &str) -> Vec<String> {
+        let mut command = Command::new(&self.bin);
+        command.env_clear();
+        if let Some(lib) = lib {
+            // The program finds v263's library through its runpath, which
+            // comes after this.
+            command.env("LD_LIBRARY_PATH", lib);
+        }
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

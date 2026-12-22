@@ -33,16 +33,14 @@
 #![allow(clippy::indexing_slicing, clippy::byte_char_slices, clippy::manual_range_contains, clippy::len_zero)]
 
 use crate::path::{self, PathProblem};
-use crate::resolve::{contains, Scope};
-#[cfg(verus_keep_ghost)]
-use crate::resolve::no_dups;
+use crate::resolve::Scope;
 use crate::specifier::{self, Facts, PrintfError, Table};
 use crate::words::{extract_at, NextWord, Opts};
 #[cfg(verus_keep_ghost)]
 use crate::words::{cursor, rest_words, words_spec};
-use sd_verified::bytes::find_first;
+use sd_verified::bytes::{contains, find_first};
 #[cfg(verus_keep_ghost)]
-use sd_verified::bytes::{index, lemma_views_push, views};
+use sd_verified::bytes::{index, lemma_views_push, no_dups, views};
 use sd_verified::utf8::utf8_valid;
 #[cfg(verus_keep_ghost)]
 use sd_verified::utf8::utf8_valid_spec;

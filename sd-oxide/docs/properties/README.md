@@ -57,8 +57,9 @@ when it no longer matches the tables.
 | [bus_names](bus_names.md) | 5 | 0 | 0 | 2 | 0 |
 | [bus_signature](bus_signature.md) | 6 | 0 | 0 | 2 | 0 |
 | [bus_wire](bus_wire.md) | 5 | 0 | 0 | 1 | 0 |
-| [bytes](bytes.md) | 5 | 0 | 1 | 0 | 0 |
-| [cabi](cabi.md) | 2 | 0 | 1 | 0 | 4 |
+| [byte_order](byte_order.md) | 2 | 0 | 0 | 0 | 0 |
+| [bytes](bytes.md) | 8 | 0 | 1 | 0 | 0 |
+| [cabi](cabi.md) | 5 | 0 | 1 | 0 | 7 |
 | [calendar](calendar.md) | 4 | 0 | 4 | 1 | 0 |
 | [cgroup](cgroup.md) | 6 | 0 | 5 | 0 | 0 |
 | [civil](civil.md) | 4 | 0 | 3 | 0 | 0 |
@@ -69,6 +70,7 @@ when it no longer matches the tables.
 | [cpu_set](cpu_set.md) | 6 | 0 | 2 | 0 | 0 |
 | [daemon](daemon.md) | 7 | 0 | 2 | 1 | 0 |
 | [device](device.md) | 9 | 0 | 2 | 0 | 0 |
+| [dropin](dropin.md) | 5 | 0 | 2 | 0 | 0 |
 | [env](env.md) | 8 | 0 | 0 | 0 | 0 |
 | [env_file](env_file.md) | 0 | 0 | 2 | 0 | 0 |
 | [escape](escape.md) | 7 | 0 | 1 | 2 | 0 |
@@ -78,13 +80,15 @@ when it no longer matches the tables.
 | [hmac](hmac.md) | 0 | 0 | 1 | 0 | 0 |
 | [id128](id128.md) | 6 | 0 | 1 | 1 | 0 |
 | [install_rules](install_rules.md) | 6 | 0 | 1 | 0 | 0 |
+| [json](json.md) | 10 | 0 | 1 | 3 | 0 |
 | [lexer](lexer.md) | 3 | 0 | 2 | 1 | 0 |
+| [login](login.md) | 14 | 0 | 2 | 0 | 0 |
 | [name](name.md) | 8 | 0 | 4 | 0 | 0 |
 | [num](num.md) | 3 | 0 | 1 | 0 | 0 |
-| [parse](parse.md) | 12 | 0 | 6 | 3 | 1 |
+| [parse](parse.md) | 13 | 0 | 7 | 3 | 1 |
 | [path](path.md) | 7 | 0 | 3 | 0 | 0 |
 | [percent](percent.md) | 3 | 0 | 1 | 1 | 0 |
-| [resolve](resolve.md) | 6 | 0 | 3 | 0 | 0 |
+| [resolve](resolve.md) | 4 | 0 | 3 | 0 | 0 |
 | [sha256](sha256.md) | 0 | 0 | 2 | 0 | 0 |
 | [siphash](siphash.md) | 0 | 0 | 1 | 0 | 0 |
 | [specifier](specifier.md) | 2 | 0 | 3 | 0 | 0 |
@@ -92,8 +96,8 @@ when it no longer matches the tables.
 | [timestamp](timestamp.md) | 1 | 0 | 3 | 0 | 0 |
 | [tz](tz.md) | 0 | 0 | 4 | 0 | 0 |
 | [unit_name](unit_name.md) | 2 | 0 | 1 | 0 | 0 |
-| [utf8](utf8.md) | 2 | 0 | 1 | 0 | 0 |
+| [utf8](utf8.md) | 3 | 0 | 1 | 0 | 0 |
 | [vercmp](vercmp.md) | 1 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 4 | 0 | 5 | 1 | 0 |
-| all | 182 | 0 | 84 | 23 | 14 |
+| all | 219 | 0 | 90 | 26 | 17 |
 <!-- end of index -->
