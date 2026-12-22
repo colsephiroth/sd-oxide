@@ -4,6 +4,11 @@
 # builds the development image (sd-oxide/tools/dev/Dockerfile) and runs
 # sd-oxide/tools/gate.sh in it. Not one of upstream's workflows.
 #
+# It also measures (sd-oxide/tools/stats.sh), and runs again on sd-oxide
+# after a merge for that: the rows for sd-oxide/stats/history.jsonl are the
+# run's "stats" artifact. It cannot commit them, having a read-only token;
+# sd-oxide/docs/progress.md says who does.
+#
 # It runs the pull request's own Dockerfile and scripts, so it gets nothing
 # worth taking: a read-only token, no secrets, and never pull_request_target.
 
@@ -13,6 +18,13 @@ on:
   pull_request:
     branches:
       - sd-oxide
+  push:
+    branches:
+      - sd-oxide
+    # Nothing new to measure when only the results of a measurement go in.
+    paths-ignore:
+      - sd-oxide/stats/**
+      - sd-oxide/README.md
   workflow_dispatch:
 
 permissions:
@@ -77,11 +89,30 @@ jobs:
           docker run --rm -v "$PWD":/src sd-oxide-dev \
               sd-oxide/tools/gate.sh --skip vm
 
+      # On what sd-oxide holds, the rows are marked so: that takes its tip.
+      - name: Measure
+        env:
+          SD_STATS_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin +refs/heads/sd-oxide:refs/remotes/origin/sd-oxide
+          docker run --rm -v "$PWD":/src -e SD_STATS_COMMIT sd-oxide-dev \
+              sd-oxide/tools/stats.sh --to build-gate/stats.jsonl
+
+      - name: Upload the measurements
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stats
+          path: build-gate/stats.jsonl
+
       - name: Summary
         if: always()
         run: |
           if [ -f build-gate/logs/summary.txt ]; then
               { echo '```'; cat build-gate/logs/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -s build-gate/stats.jsonl ]; then
+              { echo; echo "Measured:"; echo
+                sd-oxide/tools/readme-status.py --of build-gate/stats.jsonl; } >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Upload the logs
