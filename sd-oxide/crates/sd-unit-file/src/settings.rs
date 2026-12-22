@@ -13,12 +13,11 @@
 //! `settings_table.rs`. [`covers`] says which of those functions are
 //! ported; an assignment of any other key is kept out of the result and
 //! out of the diagnostics. Ported are all of `[Unit]` but `Tags=`, all of
-//! `[Install]`, and 244 of the 304 keys of `[Service]`. Not ported, in the
+//! `[Install]`, and 250 of the 304 keys of `[Service]`. Not ported, in the
 //! order of how often distributions use them: `SystemCallFilter=`,
 //! `RestrictAddressFamilies=`, `SystemCallArchitectures=`, `Slice=`,
 //! `DeviceAllow=`, `SystemCallErrorNumber=`, `IPAddressAllow=` and
-//! `IPAddressDeny=`, `BindPaths=` and `BindReadOnlyPaths=`, the CPU
-//! affinity and the allowed CPUs and memory nodes, `SocketBind*=`,
+//! `IPAddressDeny=`, `BindPaths=` and `BindReadOnlyPaths=`, `SocketBind*=`,
 //! `TimerSlackNSec=`, `SetCredential=`, the images
 //! and their policies, the two managed OOM modes, and the rest of the
 //! cgroup device, I/O and BPF
@@ -44,7 +43,12 @@
 //! - `exec_needs_mount_namespace()` is followed only for the settings
 //!   ported here;
 //! - the kernel has the scheduling policies of Linux 6.12 and later
-//!   (`SCHED_EXT` from that version on; see `sched_priority_range()`).
+//!   (`SCHED_EXT` from that version on; see `sched_priority_range()`);
+//! - `NUMAMask=all` is the nodes `/sys/devices/system/node` has as this
+//!   process reads it, and with `CPUAffinity=numa` every node of the mask
+//!   that has a `cpulist` there is read. Where one has none, `systemctl
+//!   show` fails for the whole unit upstream; [`Unit::show_error`] says
+//!   so, and [`Unit::show`] leaves `CPUAffinity` out.
 //!
 //! `WatchdogSec=` is parsed but not shown, since `WatchdogUSec` reads as
 //! infinity before a service has started (docs/upstream-issues.md, 20).
@@ -61,6 +65,7 @@ use crate::settings_table::{Item, ITEMS};
 use crate::specifier::{self, Facts, PrintfError, Table};
 use crate::unit::sections_for_unit_type;
 use crate::words::{extract_first_word, ExtractError, ExtractFlags};
+use sd_verified::cpu_set::CpuSet;
 use std::collections::BTreeMap;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -104,6 +109,9 @@ pub enum Value {
     Usec(u64),
     Str(Vec<u8>),
     Strv(Vec<Vec<u8>>),
+    /// A set of CPUs or NUMA nodes: a bit for each number below what is
+    /// allocated (`sd_verified::cpu_set::CpuSet`).
+    CpuSet(Vec<bool>),
 }
 
 /// One command of `ExecStart=` and its relatives.
@@ -220,6 +228,9 @@ fn find_item(section: &str, key: &str) -> Option<&'static Item> {
 
 /// The `config_parse_*()` functions that are ported. `NULL` is `[Install]`.
 const PORTED: &[&str] = &[
+    "config_parse_unit_cpu_set",
+    "config_parse_exec_cpu_affinity",
+    "config_parse_numa_mask",
     "NULL",
     "config_parse_bool",
     "config_parse_bus_name",
@@ -1023,7 +1034,110 @@ fn format_value(name: &str, v: &Value) -> Option<Vec<u8>> {
         Value::Str(s) => Some(s.clone()),
         Value::Strv(l) if l.is_empty() => None,
         Value::Strv(l) => Some(l.iter().map(|s| shell_maybe_quote(s)).collect::<Vec<_>>().join(&b' ')),
+        // systemctl knows these four as sets; the others are bytes to it.
+        Value::CpuSet(bits) if matches!(name, "CPUAffinity" | "NUMAMask" | "AllowedCPUs" | "AllowedMemoryNodes") => {
+            Some(cpu_set_to_range_string(&CpuSet { bits: bits.clone() }).into_bytes()).filter(|t| !t.is_empty())
+        }
+        Value::CpuSet(bits) => {
+            let bytes = CpuSet { bits: bits.clone() }.to_bytes();
+            Some(bytes.iter().map(|b| format!("{b:02x}")).collect::<String>().into_bytes()).filter(|t| !t.is_empty())
+        }
     }
+}
+
+/// `cpu_set_to_range_string()`
+// port: src/shared/cpu-set-util.c cpu_set_to_range_string tested=settings_differential
+fn cpu_set_to_range_string(c: &CpuSet) -> String {
+    let ranges: Vec<String> =
+        c.ranges().iter().map(|(start, end)| if start == end { start.to_string() } else { format!("{start}-{end}") }).collect();
+    ranges.join(" ")
+}
+
+/// `parse_range()`: `N` or `N-M`, each as `safe_atou()` reads it.
+// port: src/basic/parse-util.c parse_range tested=settings_differential
+fn parse_range(t: &[u8]) -> Result<(u32, u32), i32> {
+    let flags = AtoFlags { refuse_plus_minus: false, refuse_leading_zero: false, refuse_leading_whitespace: false };
+    let number = |s: &[u8]| parse::safe_atou(s, 0, &flags, u64::from(u32::MAX)).map(|v| u32::try_from(v).unwrap_or(u32::MAX));
+    let mut rest = Some(t);
+    let word = match extract_first_word(&mut rest, Some(b"-"), ExtractFlags::DONT_COALESCE_SEPARATORS) {
+        Ok(Some(w)) => w,
+        _ => return Err(EINVAL),
+    };
+    let lower = number(&word)?;
+    let upper = match rest {
+        None => lower,
+        Some([]) => return Err(EINVAL),
+        Some(u) => number(u)?,
+    };
+    Ok((lower, upper))
+}
+
+/// `config_parse_cpu_set()` without its target: the set a text names.
+/// `critical` is `parse_cpu_set()`: the first bad word fails it. Otherwise
+/// each bad word is reported to `warn` and left out. An error means that
+/// nothing of the text is taken.
+// port: src/shared/cpu-set-util.c config_parse_cpu_set tested=settings_differential
+// port: src/shared/cpu-set-util.c parse_cpu_set partial
+fn parse_cpu_set(text: &[u8], critical: bool, warn: &mut dyn FnMut(String)) -> Result<CpuSet, ()> {
+    let mut set = CpuSet::new();
+    let mut p = Some(text);
+    loop {
+        let word = match extract_first_word(&mut p, Some(b" \t\n\r,"), ExtractFlags::UNQUOTE) {
+            Ok(Some(w)) => w,
+            Ok(None) => break,
+            Err(_) => return Err(()),
+        };
+        let shown = String::from_utf8_lossy(&word).into_owned();
+        let problem = match parse_range(&word) {
+            Err(_) => format!("Failed to parse CPU range, ignoring assignment: {shown}"),
+            Ok((lower, upper)) if lower > upper => format!("Invalid CPU range ({lower} > {upper}), ignoring assignment: {shown}"),
+            Ok((lower, upper)) => match set.add_range(lower as usize, upper as usize) {
+                Ok(()) => continue,
+                Err(_) => format!("Failed to set CPU(s), ignoring assignment: {shown}"),
+            },
+        };
+        if critical {
+            return Err(());
+        }
+        warn(problem);
+    }
+    Ok(set)
+}
+
+/// `numa_max_node()`: the highest `nodeN` directory, or 1023 when the
+/// directory cannot be read.
+// port: src/shared/numa-util.c numa_max_node partial
+fn numa_max_node() -> usize {
+    let Ok(dir) = std::fs::read_dir("/sys/devices/system/node") else {
+        return 1023;
+    };
+    let mut max = 0;
+    for entry in dir.flatten() {
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(n) = name.as_bytes().strip_prefix(b"node") else { continue };
+        if let Ok(node) = parse::safe_atoi(n, i64::from(i32::MIN), i64::from(i32::MAX)) {
+            max = max.max(usize::try_from(node).unwrap_or(0));
+        }
+    }
+    max
+}
+
+/// `numa_to_cpu_set()`: the CPUs of the nodes in `nodes`, as
+/// `/sys/devices/system/node/nodeN/cpulist` lists them, or the `errno`
+/// of the first one that cannot be read.
+// port: src/shared/numa-util.c numa_to_cpu_set partial
+// port: src/shared/numa-util.c numa_node_get_cpus partial
+fn numa_to_cpu_set(nodes: &[bool]) -> Result<CpuSet, i32> {
+    let mut all = CpuSet::new();
+    for (node, _) in nodes.iter().enumerate().filter(|(_, set)| **set) {
+        let list = std::fs::read(format!("/sys/devices/system/node/node{node}/cpulist")).map_err(|e| e.raw_os_error().unwrap_or(EINVAL))?;
+        let part = if list.is_empty() { CpuSet::new() } else { parse_cpu_set(&list, true, &mut |_| ()).map_err(|()| EINVAL)? };
+        all.add_set(&part);
+    }
+    Ok(all)
 }
 
 // ---------------------------------------------------------------------------
@@ -1587,6 +1701,70 @@ impl Loader<'_> {
         self.set(key, Value::Strv(list))
     }
 
+    /// `config_parse_unit_cpu_set()` and, under it, the unit file half of
+    /// `config_parse_cpu_set()`: the set is added to what `key` has, and
+    /// an empty value takes everything away. The second value is whether
+    /// the line was taken (upstream's return value above 0).
+    // port: src/core/load-fragment.c config_parse_unit_cpu_set tested=settings_differential
+    fn cpu_set(&mut self, key: &'static str, value: &[u8]) -> (Flow, bool) {
+        let k = match self.full(value) {
+            Ok(k) => k,
+            Err(e) => return (self.unresolved(value, e), false),
+        };
+        if k.is_empty() {
+            return (self.set(key, Value::CpuSet(Vec::new())), true);
+        }
+        let mut warnings = Vec::new();
+        let set = match parse_cpu_set(&k, false, &mut |w| warnings.push(w)) {
+            Ok(set) => set,
+            Err(_) => return (self.parse_error(key, &k), false),
+        };
+        for w in warnings {
+            self.warn(w);
+        }
+        let merged = match self.unit.values.remove(key) {
+            // "if (!c->set)": nothing allocated is not a set yet.
+            Some(Value::CpuSet(bits)) if !bits.is_empty() => {
+                let mut c = CpuSet { bits };
+                c.add_set(&set);
+                c
+            }
+            _ => set,
+        };
+        (self.set(key, Value::CpuSet(merged.bits)), true)
+    }
+
+    /// `config_parse_exec_cpu_affinity()`: `CPUAffinity=`, a set or the
+    /// word `numa`, which takes the CPUs of the nodes of `NUMAMask=`.
+    // port: src/core/load-fragment.c config_parse_exec_cpu_affinity tested=settings_differential
+    fn cpu_affinity(&mut self, value: &[u8]) -> Flow {
+        if value == b"numa" {
+            self.set("CPUAffinityFromNUMA", Value::Bool(true));
+            return self.set("CPUAffinity", Value::CpuSet(Vec::new()));
+        }
+        let (flow, taken) = self.cpu_set("CPUAffinity", value);
+        if taken {
+            self.set("CPUAffinityFromNUMA", Value::Bool(false));
+        }
+        flow
+    }
+
+    /// `config_parse_numa_mask()`: `NUMAMask=`, a set of nodes or `all`,
+    /// which replaces what is there with every node up to the highest one
+    /// the host has.
+    // port: src/core/load-fragment.c config_parse_numa_mask tested=settings_differential
+    // port: src/shared/numa-util.c numa_mask_add_all tested=settings_differential
+    fn numa_mask(&mut self, value: &[u8]) -> Flow {
+        if value == b"all" {
+            let mut c = CpuSet::new();
+            if c.add_range(0, numa_max_node()).is_err() {
+                self.warn("Failed to create NUMA mask representing \"all\" NUMA nodes, ignoring".to_owned());
+            }
+            return self.set("NUMAMask", Value::CpuSet(c.bits));
+        }
+        self.cpu_set("NUMAMask", value).0
+    }
+
     /// `config_parse_colon_separated_paths()`: `ExecSearchPath=`. The
     /// first entry that will not do ends the line; the ones before it stay.
     // port: src/core/load-fragment.c config_parse_colon_separated_paths tested=settings_differential
@@ -2094,6 +2272,9 @@ impl Loader<'_> {
             },
             "config_parse_environ" => self.environment(value),
             "config_parse_pass_environ" => self.environment_names(key, false, value),
+            "config_parse_unit_cpu_set" => self.cpu_set(key, value).0,
+            "config_parse_exec_cpu_affinity" => self.cpu_affinity(value),
+            "config_parse_numa_mask" => self.numa_mask(value),
             "config_parse_unset_environ" => self.environment_names(key, true, value),
             "config_parse_colon_separated_paths" => self.colon_separated_paths(key, value),
             "config_parse_log_namespace" => self.log_namespace(value),
@@ -3875,6 +4056,13 @@ fn service_defaults() -> Vec<(&'static str, Value)> {
         s("MemoryTHP", "inherit"),
         s("CPUSetPartition", ""),
         s("NUMAPolicy", "n/a"),
+        ("NUMAMask", Value::CpuSet(Vec::new())),
+        ("CPUAffinity", Value::CpuSet(Vec::new())),
+        ("CPUAffinityFromNUMA", Value::Bool(false)),
+        ("AllowedCPUs", Value::CpuSet(Vec::new())),
+        ("StartupAllowedCPUs", Value::CpuSet(Vec::new())),
+        ("AllowedMemoryNodes", Value::CpuSet(Vec::new())),
+        ("StartupAllowedMemoryNodes", Value::CpuSet(Vec::new())),
         ("CPUSchedulingPolicy", Value::I32(0)),
         ("CPUSchedulingPriority", Value::I32(0)),
         ("SecureBits", Value::I32(0)),
@@ -4059,6 +4247,25 @@ impl Unit {
         for (name, default) in &defaults {
             let default = if *name == "JobRunningTimeoutUSec" && self.name.ends_with(b".device") { &device_timeout } else { default };
             let v = self.values.get(name).unwrap_or(default);
+            if *name == "CPUAffinity" && matches!(self.values.get("CPUAffinityFromNUMA"), Some(Value::Bool(true))) {
+                // property_get_cpu_affinity()
+                let nodes = match self.values.get("NUMAMask") {
+                    Some(Value::CpuSet(bits)) => bits.as_slice(),
+                    _ => &[],
+                };
+                if let Some(text) = numa_to_cpu_set(nodes).ok().and_then(|c| format_value(name, &Value::CpuSet(c.bits))) {
+                    line(name, text);
+                }
+                continue;
+            }
+            // numa_policy_get_type(): nodes without a policy are preferred.
+            if *name == "NUMAPolicy"
+                && !self.values.contains_key(name)
+                && matches!(self.values.get("NUMAMask"), Some(Value::CpuSet(bits)) if !bits.is_empty())
+            {
+                line(name, b"preferred".to_vec());
+                continue;
+            }
             if let Some(text) = format_value(name, v) {
                 line(name, text);
             }
@@ -4159,6 +4366,22 @@ impl Unit {
             line("EnvironmentFiles", v);
         }
         out
+    }
+
+    /// The `errno` `systemctl show` fails with for this unit, when a
+    /// property cannot be read: upstream then prints no property at all.
+    /// The one case covered is `CPUAffinity=numa` with a node in
+    /// `NUMAMask=` whose `cpulist` the host does not have
+    /// (`property_get_cpu_affinity()`; docs/upstream-issues.md, entry 34).
+    pub fn show_error(&self) -> Option<i32> {
+        if !matches!(self.values.get("CPUAffinityFromNUMA"), Some(Value::Bool(true))) {
+            return None;
+        }
+        let nodes = match self.values.get("NUMAMask") {
+            Some(Value::CpuSet(bits)) => bits.as_slice(),
+            _ => &[],
+        };
+        numa_to_cpu_set(nodes).err()
     }
 
     /// The names [`Unit::show`] may print for a unit called `name`. A

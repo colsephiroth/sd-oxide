@@ -16,6 +16,7 @@ pub mod bus_names;
 pub mod bus_signature;
 pub mod bus_wire;
 pub mod bytes;
+pub mod cpu_set;
 pub mod hex;
 pub mod hmac;
 pub mod id128;

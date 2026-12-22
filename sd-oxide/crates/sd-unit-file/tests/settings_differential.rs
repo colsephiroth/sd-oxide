@@ -567,11 +567,23 @@ fn compare(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>], mutati
                     && (has(format!("{d}DirectoryAccounting"))
                         || ours.show().iter().any(|(n, v)| *n == format!("{d}DirectoryQuota") && v != b"[not set]"))
             });
-            if accounted && lossy(error).contains("No such file or directory") {
+            // CPUAffinity=numa with a node the host does not have: ours
+            // says that it fails, and with which error.
+            let predicted = ours.show_error().map(|e| {
+                let text = std::io::Error::from_raw_os_error(e).to_string();
+                text.split(" (os error").next().unwrap_or_default().to_owned()
+            });
+            if predicted.as_ref().is_some_and(|text| lossy(error).contains(text.as_str())) {
+                *tally.states.entry("not shown by systemctl, as expected".to_owned()).or_default() += 1;
+            } else if accounted && lossy(error).contains("No such file or directory") {
                 *tally.states.entry("not shown by systemctl, not compared".to_owned()).or_default() += 1;
             } else {
                 fail("systemctl show", &lossy(error), &"a unit that can be shown");
             }
+            continue;
+        }
+        if let Some(e) = ours.show_error() {
+            fail("systemctl show", &"a unit that can be shown", &format!("fails with errno {e}"));
             continue;
         }
         let state = state_of(&theirs);
@@ -962,6 +974,28 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
         }
         "config_parse_exec" => pick(rng, EXECS).to_owned(),
         "config_parse_environ" => several(rng, ENVS),
+        "config_parse_unit_cpu_set" | "config_parse_exec_cpu_affinity" | "config_parse_numa_mask" => {
+            // The words that are not a set, and a node this host has.
+            match (parser, rng.below(6)) {
+                ("config_parse_exec_cpu_affinity", 0) => return "numa".to_owned(),
+                ("config_parse_numa_mask", 0) => return "all".to_owned(),
+                ("config_parse_numa_mask", 1 | 2) => return "0".to_owned(),
+                _ => {}
+            }
+            let n = 1 + rng.below(4);
+            let words: Vec<&str> = (0..n)
+                .map(|_| {
+                    pick(
+                        rng,
+                        &["0", "1", "0-3", "2-1", "5,7", "8191", "8192", "0-8192", "8190-8191", "63", "64", "127-128", "x", "-", "2-", "-2", "1-2-3",
+                          "0x10", "010", "+3", "\"5\"", "'6 7'", "\"open", "%i", "%z", "1.5", "4294967295", "4294967296", "\\\\9", "3\\",
+                          "numa", "all", "0,,1", ",", "1-1", "a-b", "65-70", "1000-1100", "9-9", "0-0", "3", "4-6", "", "-0", "1--2", "0b11",
+                          "0o17", "7 -8", "caf\u{e9}"],
+                    )
+                })
+                .collect();
+            words.join(if rng.below(4) == 0 { "," } else { " " })
+        }
         "config_parse_pass_environ" | "config_parse_unset_environ" => several(
             rng,
             &["A", "B", "A=b", "B=", "\"C D\"", "'E'", "1A", "a-b", "A", "%p", "%n", "%i_x", "%z", "\"open", "A\\x41", "A\\x41=1", "=x", "X=%t",
@@ -1089,6 +1123,22 @@ const COMBINATIONS: &[(&str, &str)] = &[
     ("Service", "ExecSearchPath=/a:/b\nExecSearchPath=/b:rel:/c\nExecSearchPath=/a\n"),
     ("Service", "Personality=x86\nPersonality=bogus\n"),
     ("Service", "Personality=x86-64\nPersonality=\n"),
+    ("Service", "CPUAffinity=0-1\nCPUAffinity=70\nCPUAffinity=numa\nNUMAMask=0\n"),
+    ("Service", "CPUAffinity=numa\nCPUAffinity=bogus\nNUMAMask=all\n"),
+    ("Service", "CPUAffinity=numa\nCPUAffinity=\"open\nNUMAMask=0\n"),
+    ("Service", "CPUAffinity=numa\nCPUAffinity=%z\nNUMAMask=0\nNUMAPolicy=bind\n"),
+    ("Service", "CPUAffinity=numa\nCPUAffinity=\n"),
+    ("Service", "CPUAffinity=3\nCPUAffinity=numa\n"),
+    ("Service", "CPUAffinity=3\nCPUAffinity=numa\nCPUAffinity=5\n"),
+    ("Service", "CPUAffinity=numa\nNUMAMask=0 5\n"),
+    ("Service", "CPUAffinity=numa\nNUMAMask=5\nCPUAffinity=1\n"),
+    ("Service", "NUMAMask=0\nNUMAPolicy=\n"),
+    ("Service", "NUMAMask=0\nNUMAMask=\n"),
+    ("Service", "NUMAMask=all\nNUMAMask=5\n"),
+    ("Service", "NUMAMask=5\nNUMAMask=all\n"),
+    ("Service", "AllowedCPUs=1\nAllowedCPUs=\nAllowedCPUs=3 100\nStartupAllowedCPUs=1 3-4 9\nStartupAllowedMemoryNodes=0 70\nAllowedMemoryNodes=2,3,,4\n"),
+    ("Service", "StartupAllowedCPUs=70\nStartupAllowedCPUs=\nStartupAllowedCPUs=1\nStartupAllowedMemoryNodes=70\nStartupAllowedMemoryNodes=1\n"),
+    ("Service", "StartupAllowedCPUs=1\nStartupAllowedCPUs=bogus\nStartupAllowedMemoryNodes=bogus\nAllowedCPUs=2-1 8192\n"),
     ("Service", "CPUSchedulingPriority=50\nCPUSchedulingPolicy=\n"),
     ("Service", "CPUSchedulingPriority=50\nCPUSchedulingPolicy=batch\n"),
     ("Service", "CPUSchedulingPolicy=fifo\nCPUSchedulingPriority=0\n"),
