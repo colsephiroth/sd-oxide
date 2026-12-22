@@ -1435,7 +1435,8 @@ enum Kind {
 /// `dirent_ensure_type()`: what an entry is, asked of the file itself
 /// where the directory does not say. `None` if it is gone since it was
 /// listed; `readdir_ensure_type()` goes on with the next one then.
-/// Partial, as the test's directories always say what an entry is.
+/// Partial: the callers do the going on, and the entry's inode number is
+/// not looked up again, as nothing here uses it.
 // port: src/basic/dirent-util.c dirent_ensure_type partial
 // port: src/basic/dirent-util.c readdir_ensure_type partial
 fn entry_kind(entry: &DirEntry) -> Result<Option<Kind>, i32> {

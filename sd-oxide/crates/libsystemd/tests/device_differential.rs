@@ -1286,5 +1286,8 @@ fn matches_upstream_on_generated_trees() {
     // A generator that no longer makes one of these would compare less
     // without a word.
     let never: Vec<&str> = seen.iter().filter(|(_, n)| **n == 0).map(|(k, _)| *k).collect();
-    assert!(cases < 6000 || never.is_empty(), "never seen: {}", never.join(", "));
+    if oracle.cases >= 6000 {
+        assert!(!seen.is_empty(), "no call was answered");
+        assert!(never.is_empty(), "never seen: {}", never.join(", "));
+    }
 }
