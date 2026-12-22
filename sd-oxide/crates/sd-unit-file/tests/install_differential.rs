@@ -1061,7 +1061,7 @@ fn matches_upstream_on_changes() {
 
 /// The verbs that remove symlinks in all directories below the
 /// administrator's.
-const REMOVING_VERBS: &[&str] = &["unmask"];
+const REMOVING_VERBS: &[&str] = &["unmask", "disable"];
 
 /// Directories that the user may not read, search or write to: what is said
 /// and what is removed all the same. Root may do all of it, so this needs
@@ -1118,6 +1118,34 @@ fn directories_without_permission() {
     eprintln!("directories without permission: {failed} of {cases} operations fail");
     assert!(failed > 0 && failed < cases);
     report("cases", cases, &differences, "systemd 263");
+}
+
+/// Removing the last symlink in a directory below a root directory that
+/// `--root=` names by a symlink or with "..": with the latter the empty
+/// directory stays.
+#[test]
+fn empty_directories_below_a_root_that_is_named_otherwise() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    let scratch = Scratch::new("empty");
+    for (n, stays) in [(0, false), (2, false), (6, true)] {
+        let mut said = Vec::new();
+        for which in ["u", "o"] {
+            let world = World::new(scratch.dir.join(format!("{which}{n}")), Scope::System).named_otherwise(n);
+            world.write("/usr/lib/systemd/system/a.service", "[Install]\nWantedBy=d.target\n");
+            world.symlink("/etc/systemd/system/d.target.wants/a.service", "/usr/lib/systemd/system/a.service");
+            world.assert_contained();
+            let op = Operation { verb: "disable", runtime: false, force: false, names: vec!["a.service".to_owned()] };
+            let result = if which == "u" { world.upstream_change(&systemctl, &op) } else { world.our_change(&op, None) };
+            assert!(result.1 && result.0.len() == 1, "{which} {result:?}");
+            let mut tree = Vec::new();
+            snapshot(&world.root, "", &mut tree);
+            assert_eq!(tree.iter().any(|l| l.contains("d.target.wants")), stays, "{which} below {}", world.given.display());
+            said.push((result, tree));
+        }
+        assert_eq!(said[0], said[1]);
+    }
 }
 
 /// `foo.service -> ..`: masking it does nothing and says nothing, and
