@@ -34,23 +34,24 @@
 //! answers makes glibc's calls in glibc's order.
 //!
 //! Reading the environment and the files is left to the caller
-//! (`sd_unit_file::localtime`), which follows `tzset_internal()`.
+//! (`sd_unit_file::localtime`), which follows `tzset_internal()`. A
+//! verified computation that calls `mktime()` more than once takes the C
+//! library as a [`CTime`], since `mktime()` looks at `TZ` and at the file
+//! of the local zone each time; [`Tz`] by itself is one whose zone does
+//! not change.
 //!
 //! # What is proved
 //!
 //! Every function is proved not to panic and to end, for any file and
 //! any string. Nothing is proved about the values; they are compared
-//! with glibc's (`tests/time_differential.rs` and
-//! `tests/calendar_differential.rs` of `sd_unit_file`).
+//! with glibc's (`tests/tz_differential.rs`, `tests/time_differential.rs`
+//! and `tests/calendar_differential.rs` of `sd_unit_file`).
 //!
 //! # Where this is not glibc
 //!
 //! - Where glibc reads outside an array or overflows an `int`, there is
-//!   no behaviour to port. Such a state sets [`Tz::unsupported`]: a zone
-//!   file without a type, a month outside 1 to 12 left in a rule whose
-//!   parsing failed, a rule asked about a year after 5 879 000 (the day
-//!   count overflows), and a zone file whose own `TZ` string has no rules,
-//!   for which glibc loads `posixrules` over the arrays it is reading.
+//!   no behaviour to port. Such a state sets [`Tz::unsupported`], and
+//!   [`Undefined`] lists them.
 //! - glibc does not read a zone file again whose device, inode and
 //!   modification time are those of the file it has; the caller decides
 //!   that.
@@ -79,6 +80,32 @@ use crate::civil::{offtime as civil_offtime, Tm};
 use vstd::prelude::*;
 
 verus! {
+
+/// The states in which glibc's behaviour is undefined, so that there is
+/// nothing to port.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Undefined {
+    /// A zone file without a type, for which glibc reads `types[0]`.
+    NoType,
+    /// A zone file with an abbreviation that no NUL ends within the memory
+    /// glibc fills from the file. The `TZ` string at the end of the file
+    /// follows the abbreviations there, so that an abbreviation may run on
+    /// into it; it is where there is no such string, in a file of version
+    /// 1 or one whose string does not start with a newline, that glibc
+    /// reads what it did not write.
+    OpenName,
+    /// A zone file whose own `TZ` string names daylight saving time
+    /// without its rules: glibc loads `posixrules` over the arrays it is
+    /// reading.
+    NoRules,
+    /// A month outside 1 to 12, left in a rule whose parsing failed.
+    Month,
+    /// A rule asked about a year after 5 879 000: the count of days
+    /// overflows an `int`.
+    Year,
+    /// Fields that the C library does not write. Not reached.
+    Fields,
+}
 
 /// `struct ttinfo`
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -136,14 +163,18 @@ pub struct Tz {
     pub transitions: Vec<i64>,
     pub type_idxs: Vec<u8>,
     pub types: Vec<TtInfo>,
+    /// The abbreviations, and what follows them in glibc's memory: the
+    /// `TZ` string of the file and a NUL.
     pub zone_names: Vec<u8>,
     pub leaps: Vec<Leap>,
     pub tzspec: Option<Vec<u8>>,
     pub rule_stdoff: i64,
     /// Not reset by a file that has transitions, as in glibc.
     pub rule_dstoff: i64,
-    /// `zone_names` are the two names of the `TZ` string, put there by
-    /// `__tzfile_default()`.
+    /// The last `TZ` value was a string that names daylight saving time
+    /// without its rules, and `__tzfile_default()` took them from
+    /// `posixrules`. glibc forgets such a value and does all of it again at
+    /// the next `tzset()`.
     pub default_names: bool,
     /// `tz_rules`
     pub rule0: Rule,
@@ -155,9 +186,8 @@ pub struct Tz {
     pub localtime_offset: i64,
     /// `gmtime_offset` of `timegm()`
     pub gmtime_offset: i64,
-    /// glibc's behaviour is undefined in the state this stands for; see
-    /// the module's header.
-    pub unsupported: bool,
+    /// glibc's behaviour is undefined in this state, and why.
+    pub unsupported: Option<Undefined>,
 }
 
 /// `struct tm` as `localtime_r()` fills it.
@@ -247,7 +277,7 @@ pub fn tz_new() -> Tz {
         tzname1: to_vec(gmt.as_slice()),
         localtime_offset: 0,
         gmtime_offset: 0,
-        unsupported: false,
+        unsupported: None,
     }
 }
 
@@ -586,15 +616,15 @@ fn mon_yday(leap: bool, m: usize) -> (r: i64)
 }
 
 /// `compute_change()`: the rule with the time of its change in `year`.
-/// `None` where C reads outside `__mon_yday` or overflows an `int`.
-fn compute_change(rule: Rule, year: i64) -> (r: Option<Rule>) {
+/// An error where C reads outside `__mon_yday` or overflows an `int`.
+fn compute_change(rule: Rule, year: i64) -> (r: Result<Rule, Undefined>) {
     if year != -1 && rule.computed_for == year {
-        return Some(rule);
+        return Ok(rule);
     }
     // From about the year 5 881 580 on, C's count of the days up to the
     // year overflows its int.
     if year < -3_000_000_000 || year > 5_879_000 {
-        return None;
+        return Err(Undefined::Year);
     }
     let mut rule = rule;
     let mut t: i64 = if year > 1970 {
@@ -621,7 +651,7 @@ fn compute_change(rule: Rule, year: i64) -> (r: Option<Rule>) {
         t = t + rule.d as i64 * 86400;
     } else {
         if rule.m < 1 || rule.m > 12 {
-            return None;
+            return Err(Undefined::Month);
         }
         let leap = if year >= 0 {
             isleap(year)
@@ -692,7 +722,7 @@ fn compute_change(rule: Rule, year: i64) -> (r: Option<Rule>) {
     // want. Just add the time of day and local offset from GMT.
     rule.change = t - rule.offset as i64 + rule.secs as i64;
     rule.computed_for = year;
-    Some(rule)
+    Ok(rule)
 }
 
 /// `update_vars()`, as far as `tzname[]` goes.
@@ -706,6 +736,9 @@ fn update_vars(z: &mut Tz) {
 /// read, for a string that names daylight saving time without a rule.
 /// `allow_default` is unset for the string at the end of a zone file.
 pub fn tzset_parse_tz(z: &mut Tz, tz: &[u8], posixrules: Option<&[u8]>, allow_default: bool) {
+    if allow_default {
+        z.default_names = false;
+    }
     z.rule0 = rule_zero();
     z.rule1 = rule_zero();
     if let Some((name, p1)) = parse_tzname(tz, 0) {
@@ -729,7 +762,7 @@ pub fn tzset_parse_tz(z: &mut Tz, tz: &[u8], posixrules: Option<&[u8]>, allow_de
                                 return ;
                             }
                         } else {
-                            z.unsupported = true;
+                            z.unsupported = Some(Undefined::NoRules);
                         }
                     }
                 }
@@ -754,6 +787,7 @@ pub fn tzset_parse_tz(z: &mut Tz, tz: &[u8], posixrules: Option<&[u8]>, allow_de
 /// string: UTC.
 pub fn tzset_utc(z: &mut Tz) {
     let utc: [u8; 3] = [85, 84, 67];
+    z.default_names = false;
     z.rule0 = rule_zero();
     z.rule1 = rule_zero();
     z.rule0.name = to_vec(utc.as_slice());
@@ -792,42 +826,22 @@ fn be64(f: &[u8], p: usize) -> (r: Option<i64>) {
     Some(hi as i64 * 4294967296 + lo)
 }
 
-/// The six counts of a `struct tzhead` and its version byte.
+/// The six counts of a `struct tzhead`, as `decode()` reads them, and its
+/// version byte. C keeps the counts in a `size_t`, where a negative one is
+/// a huge number.
 struct Head {
     version: u8,
-    isgmt: usize,
-    isstd: usize,
-    leaps: usize,
-    trans: usize,
-    types: usize,
-    chars: usize,
-}
-
-/// A count of the header. A negative one becomes a huge `size_t` in C,
-/// which no file satisfies.
-fn count(f: &[u8], p: usize) -> (r: Option<usize>)
-    ensures
-        r matches Some(n) ==> n <= 2147483647,
-{
-    let v = be32(f, p)?;
-    if v < 0 {
-        None
-    } else {
-        Some(v as usize)
-    }
+    isgmt: i32,
+    isstd: i32,
+    leaps: i32,
+    trans: i32,
+    types: i32,
+    chars: i32,
 }
 
 fn read_head(f: &[u8], p: usize) -> (r: Option<Head>)
     ensures
-        r matches Some(h) ==> {
-            &&& p + 44 <= f.len()
-            &&& h.isgmt <= 2147483647
-            &&& h.isstd <= 2147483647
-            &&& h.leaps <= 2147483647
-            &&& h.trans <= 2147483647
-            &&& h.types <= 2147483647
-            &&& h.chars <= 2147483647
-        },
+        r is Some ==> p + 44 <= f.len(),
 {
     if f.len() < 44 || p > f.len() - 44 {
         return None;
@@ -839,14 +853,75 @@ fn read_head(f: &[u8], p: usize) -> (r: Option<Head>)
     Some(
         Head {
             version: f[p + 4],
-            isgmt: count(f, p + 20)?,
-            isstd: count(f, p + 24)?,
-            leaps: count(f, p + 28)?,
-            trans: count(f, p + 32)?,
-            types: count(f, p + 36)?,
-            chars: count(f, p + 40)?,
+            isgmt: be32(f, p + 20)?,
+            isstd: be32(f, p + 24)?,
+            leaps: be32(f, p + 28)?,
+            trans: be32(f, p + 32)?,
+            types: be32(f, p + 36)?,
+            chars: be32(f, p + 40)?,
         },
     )
+}
+
+/// `a > b` of the two counts as `size_t`.
+fn more(a: i32, b: i32) -> bool {
+    if (a < 0) == (b < 0) {
+        a > b
+    } else {
+        a < 0
+    }
+}
+
+/// The counts of the header whose data is read.
+struct Counts {
+    isgmt: usize,
+    isstd: usize,
+    leaps: usize,
+    trans: usize,
+    types: usize,
+    chars: usize,
+}
+
+/// The counts, where none is negative: no memory is large enough for a
+/// negative one.
+fn counts(h: &Head) -> (r: Option<Counts>)
+    ensures
+        r matches Some(c) ==> {
+            &&& c.isgmt <= 2147483647
+            &&& c.isstd <= 2147483647
+            &&& c.leaps <= 2147483647
+            &&& c.trans <= 2147483647
+            &&& c.types <= 2147483647
+            &&& c.chars <= 2147483647
+        },
+{
+    if h.isgmt < 0 || h.isstd < 0 || h.leaps < 0 || h.trans < 0 || h.types < 0 || h.chars < 0 {
+        return None;
+    }
+    Some(
+        Counts {
+            isgmt: h.isgmt as usize,
+            isstd: h.isstd as usize,
+            leaps: h.leaps as usize,
+            trans: h.trans as usize,
+            types: h.types as usize,
+            chars: h.chars as usize,
+        },
+    )
+}
+
+/// Whether a NUL ends the C string that starts at `i`.
+fn ended(s: &[u8], i: usize) -> bool {
+    let mut j = i;
+    while j < s.len()
+        decreases s.len() - j,
+    {
+        if s[j] == 0 {
+            return true;
+        }
+        j += 1;
+    }
+    false
 }
 
 /// The type `i`, and one of zeros where there is none.
@@ -887,24 +962,34 @@ pub fn tzfile_read(z: &mut Tz, f: &[u8]) {
 fn tzfile_parse(z: &mut Tz, f: &[u8]) -> (r: Option<()>) {
     let mut h = read_head(f, 0)?;
     let mut pos: usize = 44;
-    if h.isstd > h.types || h.isgmt > h.types {
+    if more(h.isstd, h.types) || more(h.isgmt, h.types) {
         return None;
     }
     let mut width: usize = 4;
     if h.version != 0 {
         width = 8;
-        let to_skip: u64 = h.trans as u64 * 5 + h.types as u64 * 6 + h.chars as u64 + h.leaps as u64
-            * 8 + h.isstd as u64 + h.isgmt as u64;
-        if to_skip > (f.len() - pos) as u64 {
-            return None;
+        // fseek() takes the sum as a long. A negative count moves back,
+        // and so can the sum, to anywhere in the file.
+        let to_skip: i64 = h.trans as i64 * 5 + h.types as i64 * 6 + h.chars as i64 + h.leaps as i64
+            * 8 + h.isstd as i64 + h.isgmt as i64;
+        if to_skip < 0 {
+            if -to_skip > pos as i64 {
+                return None;
+            }
+            pos = pos - (-to_skip) as usize;
+        } else {
+            if to_skip as u64 > (f.len() - pos) as u64 {
+                return None;
+            }
+            pos = pos + to_skip as usize;
         }
-        pos = pos + to_skip as usize;
         h = read_head(f, pos)?;
         pos = pos + 44;
-        if h.isstd > h.types || h.isgmt > h.types {
+        if more(h.isstd, h.types) || more(h.isgmt, h.types) {
             return None;
         }
     }
+    let h = counts(&h)?;
     // The size of the POSIX time zone specification in the file.
     let mut tzspec_len: u64 = 0;
     if width == 8 {
@@ -994,7 +1079,7 @@ fn tzfile_parse(z: &mut Tz, f: &[u8]) -> (r: Option<()>) {
     if f.len() - pos < h.chars {
         return None;
     }
-    let zone_names = to_vec(vstd::slice::slice_subrange(f, pos, pos + h.chars));
+    let mut zone_names = to_vec(vstd::slice::slice_subrange(f, pos, pos + h.chars));
     pos = pos + h.chars;
     let mut leaps: Vec<Leap> = Vec::new();
     let mut i: usize = 0;
@@ -1055,14 +1140,25 @@ fn tzfile_parse(z: &mut Tz, f: &[u8]) -> (r: Option<()>) {
     if width == 8 {
         if pos < f.len() && f[pos] == 10 && tzspec_len - 1 <= (f.len() - pos - 1) as u64 {
             let start = pos + 1;
-            let spec = cstr_at(
-                vstd::slice::slice_subrange(f, start, start + (tzspec_len - 1) as usize),
-                0,
-            );
+            let raw = vstd::slice::slice_subrange(f, start, start + (tzspec_len - 1) as usize);
+            // The string lies behind the abbreviations.
+            crate::bytes::append(&mut zone_names, raw);
+            zone_names.push(0);
+            let spec = cstr_at(raw, 0);
             if spec.len() > 0 {
                 tzspec = Some(spec);
             }
         }
+    }
+    // First "register" all time zone abbreviations.
+    let mut i: usize = 0;
+    while i < types.len()
+        decreases types.len() - i,
+    {
+        if !ended(zone_names.as_slice(), types[i].idx as usize) {
+            z.unsupported = Some(Undefined::OpenName);
+        }
+        i += 1;
     }
     // Find the standard and daylight time offsets used by the rule file.
     // We choose the offsets in the types of each flavor that are
@@ -1104,7 +1200,7 @@ fn tzfile_parse(z: &mut Tz, f: &[u8]) -> (r: Option<()>) {
     if nt == 0 {
         if types.len() == 0 {
             // C reads types[0], which is not there.
-            z.unsupported = true;
+            z.unsupported = Some(Undefined::NoType);
         }
         z.rule_stdoff = ty(&types, 0).offset as i64;
         z.rule_dstoff = z.rule_stdoff;
@@ -1255,19 +1351,19 @@ fn tzfile_default(z: &mut Tz, posixrules: Option<&[u8]>) {
 fn tz_compute(z: &mut Tz, timer: i64, tm_year: i32) -> (r: (bool, Vec<u8>, i64)) {
     let year: i64 = 1900 + tm_year as i64;
     match compute_change(z.rule0.clone(), year) {
-        Some(r) => {
+        Ok(r) => {
             z.rule0 = r;
         },
-        None => {
-            z.unsupported = true;
+        Err(e) => {
+            z.unsupported = Some(e);
         },
     }
     match compute_change(z.rule1.clone(), year) {
-        Some(r) => {
+        Ok(r) => {
             z.rule1 = r;
         },
-        None => {
-            z.unsupported = true;
+        Err(e) => {
+            z.unsupported = Some(e);
         },
     }
     let c0 = z.rule0.change;
@@ -1510,7 +1606,7 @@ fn tzfile_compute(z: &mut Tz, timer: i64, use_localtime: bool) -> (r: Computed) 
             },
         );
         if ntypes == 0 {
-            z.unsupported = true;
+            z.unsupported = Some(Undefined::NoType);
         }
         let name0 = match n0 {
             Some(n) => n,
@@ -2077,6 +2173,61 @@ pub fn timegm(z: &mut Tz, tp: &Tm) -> (r: Option<(i64, LocalTm)>) {
     let mut t = *tp;
     t.isdst = 0;
     mktime_internal(z, &t, false)
+}
+
+/// The calls of the C library that turn times into fields and back, for
+/// code that makes them one after the other. What they answer depends on
+/// the calls before, and `mktime()` reads `TZ` and the file of the local
+/// zone again each time (it starts with `tzset()`), which is I/O and up to
+/// the implementation. Nothing is promised about the answers: who uses
+/// this checks what it needs of them.
+pub trait CTime {
+    /// `mktime()`: the time and the fields put right, `None` for -1 with
+    /// `EOVERFLOW`.
+    fn mktime(&mut self, tm: &Tm) -> (r: Option<(i64, LocalTm)>);
+
+    /// `timegm()`
+    fn timegm(&mut self, tm: &Tm) -> (r: Option<(i64, LocalTm)>);
+
+    /// `localtime_r()`
+    fn localtime(&mut self, t: i64) -> (r: Option<LocalTm>);
+
+    /// `gmtime_r()`
+    fn gmtime(&mut self, t: i64) -> (r: Option<LocalTm>);
+
+    /// Whether the zone in use has leap seconds. `gmtime_r()` and
+    /// `timegm()` are the plain ones of [`crate::civil`] where it has not.
+    fn has_leaps(&mut self) -> bool;
+
+    /// The answer cannot be the C library's.
+    fn set_unsupported(&mut self, why: Undefined);
+}
+
+/// The C library while neither `TZ` nor the file of its zone changes.
+impl CTime for Tz {
+    fn mktime(&mut self, tm: &Tm) -> (r: Option<(i64, LocalTm)>) {
+        mktime(self, tm)
+    }
+
+    fn timegm(&mut self, tm: &Tm) -> (r: Option<(i64, LocalTm)>) {
+        timegm(self, tm)
+    }
+
+    fn localtime(&mut self, t: i64) -> (r: Option<LocalTm>) {
+        localtime(self, t)
+    }
+
+    fn gmtime(&mut self, t: i64) -> (r: Option<LocalTm>) {
+        gmtime(self, t)
+    }
+
+    fn has_leaps(&mut self) -> bool {
+        self.leaps.len() > 0
+    }
+
+    fn set_unsupported(&mut self, why: Undefined) {
+        self.unsupported = Some(why);
+    }
 }
 
 } // verus!

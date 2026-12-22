@@ -10,7 +10,7 @@
 //!
 //! Both sides run with the same `TZ`, one of [`TZS`]: UTC, zones with and
 //! without daylight saving time, with offsets that are not whole hours,
-//! and `TZ` strings that spell out the rules (none with leap seconds:
+//! and `TZ` strings with rules and without (none with leap seconds:
 //! the system has no such zone files). Our side
 //! keeps one [`Clock`] per case, as the oracle has one C library per
 //! process, so the state `mktime()` carries from one call to the next is
@@ -69,8 +69,8 @@ enum Outcome {
         /// The day of the week of the date, where the warning says that the
         /// expression names another one and never elapses.
         conflict: Option<String>,
-        /// `None` where our side does not compute it (a state of the time
-        /// zone code that is not ported).
+        /// `None` where our side does not compute it (glibc's behaviour is
+        /// undefined, which it is for no case here).
         next: Option<Next>,
     },
 }
@@ -372,6 +372,9 @@ const TZS: &[&str] = &[
     "",
     ":Europe/London",
     "CET-1CEST,M3.5.0,M10.5.0/3",
+    // No rules: those of the file posixrules, set up again by each mktime().
+    "CET-1CEST",
+    "FOO3BAR",
     "EST5EDT,M3.2.0,M11.1.0",
     "<+0330>-3:30",
     "AEST-10AEDT,M10.1.0,M4.1.0/3",
@@ -736,13 +739,14 @@ fn calendar_matches_upstream() {
 
     let count = |f: &dyn Fn(&Outcome) -> bool| results.iter().filter(|r| f(&r.1)).count();
     eprintln!(
-        "{} expressions: {} rejected, {} with elapses, {} that never elapse, {} in a state of the time zone code that is not ported (normalized form only)",
+        "{} expressions: {} rejected, {} with elapses, {} that never elapse, {} in a state of the time zone code that glibc leaves undefined (normalized form only)",
         results.len(),
         count(&|o| matches!(o, Outcome::ParseError(_))),
         count(&|o| matches!(o, Outcome::Parsed { next: Some(Next::At(at)), .. } if !at.is_empty())),
         count(&|o| matches!(o, Outcome::Parsed { next: Some(Next::At(at)), .. } if at.is_empty())),
         count(&|o| matches!(o, Outcome::Parsed { next: None, .. })),
     );
+    assert_eq!(count(&|o| matches!(o, Outcome::Parsed { next: None, .. })), 0, "no value of TZ here is undefined in glibc");
     let failures: Vec<String> = results.iter().filter_map(|r| r.0.clone()).collect();
     report("cases", cases.len(), &failures, &version);
     for bug in 0..BUGS {

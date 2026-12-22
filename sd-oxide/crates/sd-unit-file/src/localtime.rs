@@ -22,6 +22,20 @@
 //!   loaded is not read again. Neither resets `tzname[]`, which
 //!   `localtime_r()` has been changing.
 //!
+//! When it looks: `tzset()` compares the value of `TZ`, and only while
+//! `TZ` is unset does it look at the file, `/etc/localtime`, again each
+//! time. `mktime()` starts with `tzset()`; `localtime_r()`, `gmtime_r()`
+//! and `timegm()` do not look again once a zone is loaded. So a process
+//! without `TZ` whose `/etc/localtime` changes is in the old zone up to its
+//! next `mktime()` or `tzset()` and in the new one after it, and with `TZ`
+//! set to a name it stays with the file it read. [`Clock`] does the same,
+//! call by call. It is a [`CTime`], and the verified code of
+//! [`crate::calendar`] and [`crate::timestamp`] makes its calls through
+//! that, where upstream makes them. Upstream's manager watches the file
+//! and calls `tzset()` when it changes (`manager_dispatch_timezone_change()`
+//! of `src/core/manager.c`), so that no old fields are left to start from;
+//! a manager that keeps a `Clock` calls [`Clock::tzset`] there.
+//!
 //! Not ported: the restrictions of a setuid program
 //! (`__libc_enable_secure`).
 #![forbid(unsafe_code)]
@@ -33,7 +47,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 
 use sd_verified::civil::Tm;
-use sd_verified::tz::{self, LocalTm, Tz};
+use sd_verified::tz::{self, CTime, LocalTm, Tz, Undefined};
 
 /// `TZDEFAULT`
 const TZDEFAULT: &[u8] = b"/etc/localtime";
@@ -51,12 +65,17 @@ pub struct Clock {
     env: Option<Vec<u8>>,
     /// `$TZDIR`
     tzdir: Option<Vec<u8>>,
+    /// The file of the local zone, `/etc/localtime` but in tests.
+    default_file: Vec<u8>,
     /// `old_tz`
     old_tz: Option<Vec<u8>>,
     /// `tzfile_dev`, `tzfile_ino`, `tzfile_mtime`
     file_key: Option<(u64, u64, i64)>,
     /// `is_initialized` of `tzset_internal()`
     initialized: bool,
+    /// A [`Tz::unsupported`] that a `tzset()` has put an end to since
+    /// [`Clock::watch`].
+    seen: Option<Undefined>,
 }
 
 impl Clock {
@@ -64,14 +83,35 @@ impl Clock {
     /// `TZDIR`. As in C, the zone is loaded by the first call that needs
     /// it.
     pub fn new(tz: Option<&[u8]>, tzdir: Option<&[u8]>) -> Clock {
+        Clock::with_default_file(tz, tzdir, TZDEFAULT)
+    }
+
+    /// [`Clock::new`] for a system whose local time zone is in the file
+    /// `default_file` (an absolute path) and not in `/etc/localtime`, for
+    /// tests, which cannot change the latter.
+    pub fn with_default_file(tz: Option<&[u8]>, tzdir: Option<&[u8]>, default_file: &[u8]) -> Clock {
         Clock {
             tz: tz::tz_new(),
             env: tz.map(<[u8]>::to_vec),
             tzdir: tzdir.map(<[u8]>::to_vec),
+            default_file: default_file.to_vec(),
             old_tz: None,
             file_key: None,
             initialized: false,
+            seen: None,
         }
+    }
+
+    /// From here on [`Clock::unsupported`] tells of what comes, and of the
+    /// state the zone in use is in now.
+    pub fn watch(&mut self) {
+        self.seen = None;
+    }
+
+    /// Why an answer since [`Clock::watch`] may not be glibc's: one of the
+    /// calls since met a state in which glibc's behaviour is undefined.
+    pub fn unsupported(&self) -> Option<Undefined> {
+        self.seen.or(self.tz.unsupported)
     }
 
     /// The state of this process: `TZ` and `TZDIR` from its environment.
@@ -120,11 +160,13 @@ impl Clock {
     }
 
     /// `mktime()`: `tzset()`, then [`tz::mktime`]. The first changes
-    /// nothing unless the zone is a `TZ` string that names daylight saving
-    /// time without a rule ([`Tz::default_names`]): that one is set up
-    /// again by every `tzset()`, and not the same way twice, because the
-    /// transitions of `posixrules` are moved by the difference to the
-    /// offsets of the time before.
+    /// something where `TZ` has another value than at the last `tzset()`,
+    /// where `TZ` is unset and `/etc/localtime` is another file than then,
+    /// and where `TZ` is a string that names daylight saving time without
+    /// a rule ([`Tz::default_names`]): that one is set up again by every
+    /// `tzset()`, and not the same way twice, because the transitions of
+    /// `posixrules` are moved by the difference to the offsets of the time
+    /// before.
     pub fn mktime(&mut self, tm: &Tm) -> Option<(i64, LocalTm)> {
         self.tzset();
         tz::mktime(&mut self.tz, tm)
@@ -167,8 +209,7 @@ impl Clock {
     /// `tzset_internal (1)`
     fn tzset_internal(&mut self) {
         self.initialized = true;
-        let env = self.env.clone();
-        let mut tz: Option<&[u8]> = env.as_deref();
+        let mut tz: Option<&[u8]> = self.env.as_deref();
         if tz == Some(b"") {
             tz = Some(b"Universal");
         }
@@ -186,16 +227,15 @@ impl Clock {
                 return;
             }
         }
-        let tz: Vec<u8> = tz.unwrap_or(TZDEFAULT).to_vec();
+        let tz: Vec<u8> = tz.unwrap_or(&self.default_file).to_vec();
         self.old_tz = Some(tz.clone());
-        self.tz.unsupported = false;
         // Try to read a data file.
         self.tzfile_read(&tz);
         if self.tz.use_tzfile {
             return;
         }
         // No data file found. Default to UTC if nothing specified.
-        if tz.is_empty() || tz == TZDEFAULT {
+        if tz.is_empty() || tz == self.default_file {
             tz::tzset_utc(&mut self.tz);
             return;
         }
@@ -240,17 +280,21 @@ impl Clock {
     fn tzfile_read(&mut self, file: &[u8]) {
         let was_using_tzfile = self.tz.use_tzfile;
         self.tz.use_tzfile = false;
-        if file.is_empty() {
-            return;
-        }
-        if was_using_tzfile {
+        if was_using_tzfile && !file.is_empty() {
             if let Ok(m) = std::fs::metadata(self.path(file)) {
                 if self.file_key == Some((m.dev(), m.ino(), m.mtime())) {
-                    // Nothing to do.
+                    // Nothing to do. What is undefined about the zone
+                    // stays so.
                     self.tz.use_tzfile = true;
                     return;
                 }
             }
+        }
+        // Another zone from here on.
+        self.seen = self.unsupported();
+        self.tz.unsupported = None;
+        if file.is_empty() {
+            return;
         }
         // A file that can be opened and not read, a directory for one,
         // is one that is not a zone file.
@@ -262,5 +306,53 @@ impl Clock {
             return;
         }
         tz::tzfile_read(&mut self.tz, &bytes);
+    }
+}
+
+/// What the verified code calls: the methods of the same names.
+impl CTime for Clock {
+    fn mktime(&mut self, tm: &Tm) -> Option<(i64, LocalTm)> {
+        Clock::mktime(self, tm)
+    }
+
+    fn timegm(&mut self, tm: &Tm) -> Option<(i64, LocalTm)> {
+        Clock::timegm(self, tm)
+    }
+
+    fn localtime(&mut self, t: i64) -> Option<LocalTm> {
+        Clock::localtime(self, t)
+    }
+
+    fn gmtime(&mut self, t: i64) -> Option<LocalTm> {
+        Clock::gmtime(self, t)
+    }
+
+    fn has_leaps(&mut self) -> bool {
+        self.state().has_leaps()
+    }
+
+    fn set_unsupported(&mut self, why: Undefined) {
+        self.tz.unsupported = Some(why);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A string that names daylight saving time without its rules is set up
+    // again by each tzset(); the next value of TZ is not, whatever it is.
+    #[test]
+    fn default_names_ends_with_the_value() {
+        let posixrules = PathBuf::from("/usr/share/zoneinfo/posixrules").exists();
+        for next in ["EST5EDT4,M3.2.0,M11.1.0", "UTC0", "Etc/UTC", "", ":"] {
+            let mut clock = Clock::new(Some(b"FOO3BAR"), None);
+            clock.tzset();
+            assert_eq!(clock.tz.default_names, posixrules);
+            assert_eq!(clock.old_tz.is_none(), posixrules);
+            clock.setenv_tzset(Some(next.as_bytes()));
+            assert!(!clock.tz.default_names, "{next}");
+            assert!(clock.old_tz.is_some(), "{next}");
+        }
     }
 }

@@ -60,10 +60,10 @@ Paths are relative to `sd-oxide/`.
   local time as well. `localtime.rs` is what stands in for the C
   library's time zone state: `Clock`, which reads `TZ`, `TZDIR` and the
   zone's file the way glibc's `tzset()` does, and hands the state to
-  `sd_verified::tz`. Not followed: a `TZ` string that names daylight
-  saving time without its rules, which glibc completes from the file
-  `posixrules` anew on every call; the functions answer `Unsupported`
-  for it.
+  `sd_verified::tz`. The verified code calls it wherever upstream calls
+  the C library, so a changed `/etc/localtime` is seen at the same call.
+  Where glibc's own behaviour is undefined (a year after 5 879 000, some
+  damaged zone files) the functions answer `Unsupported`.
   Dependencies: `sd-verified`, and `vstd`, which erases the Verus
   annotations in a plain build.
 - `crates/sd-oxide-ffi`: the C interface: finished ports exported under

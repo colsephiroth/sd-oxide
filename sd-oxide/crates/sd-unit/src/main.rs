@@ -37,8 +37,8 @@ Usage:
   sd-unit calendar [--base-time USEC] [--iterations N] SPEC...
                                 Like systemd-analyze calendar, in the time zone of $TZ: print
                                 SPEC<TAB>normalized<TAB>TEXT, then SPEC<TAB>next<TAB>USEC for each
-                                elapse after the base time (or never, or unsupported for a TZ
-                                string that names summer time without rules), or
+                                elapse after the base time (or never, or unsupported where glibc's
+                                own time zone code has no defined answer), or
                                 SPEC<TAB>error<TAB>ERRNO
 ";
 

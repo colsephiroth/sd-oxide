@@ -2,18 +2,33 @@
 //! Differential test of the port of glibc's local time
 //! (`sd_verified::tz`, `sd_unit_file::localtime`) against the C library
 //! itself: `tzset()`, `localtime_r()`, `gmtime_r()`, `mktime()` and
-//! `timegm()`, called through `tools/oracle/time-oracle.c`
-//! (`SD_ORACLE_TIME`).
+//! `timegm()`, called through `tools/oracle/time-oracle.c`.
 //!
 //! The C library keeps state between calls, so a case is a session: one
 //! process, one sequence of calls, and every answer of it compared,
 //! `tzname[]` after each call included. Zones are the files of
 //! `/usr/share/zoneinfo`, POSIX `TZ` strings with and without rules,
 //! strings that are neither, and generated zone files (versions 1 and 2,
-//! with leap seconds, with and without a `TZ` string at the end). Times
+//! with leap seconds, with and without a `TZ` string at the end, and some
+//! damaged: cut short, with a bit changed, with an abbreviation that runs
+//! on into what follows, with counts below zero in the first header).
+//! Times
 //! lie around the zone's transitions, around the changes of its rules,
 //! and anywhere; the fields given to `mktime()` are those of such a time,
 //! moved, and with every `tm_isdst`.
+//!
+//! A session ends early where glibc's behaviour is undefined
+//! ([`Undefined`]); what is counted as compared are the calls before that,
+//! and the sessions that ended so are printed by cause.
+//!
+//! Environment:
+//! - `SD_ORACLE_TIME`: the oracle binary, built with
+//!   `tools/oracle/build-time-oracle.sh`. When it is unset the test builds
+//!   one from the v263 build `SD_ORACLE_LIBSYSTEMD` names, and is skipped
+//!   when that is unset too.
+//! - `SD_ORACLE_CASES`: sessions (default 3000), of 40 calls each.
+//! - `SD_ORACLE_SEED`: PRNG seed.
+//! - `SD_ORACLE_SKIP=1`: skip.
 
 #![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
@@ -23,7 +38,8 @@ mod common;
 use common::{built_oracle, Rng};
 use sd_unit_file::localtime::Clock;
 use sd_verified::civil::Tm;
-use sd_verified::tz::LocalTm;
+use sd_verified::tz::{LocalTm, Undefined};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::Path;
@@ -179,8 +195,8 @@ fn be32(v: i32, out: &mut Vec<u8>) {
 }
 
 /// A zone file: version 1, or version 2 with the same data again in 64
-/// bits and a `TZ` string.
-fn zone_file(rng: &mut Rng, with_leaps: bool) -> Vec<u8> {
+/// bits and a `TZ` string. `damaged` is for damage glibc puts up with.
+fn zone_file(rng: &mut Rng, with_leaps: bool, damaged: bool) -> Vec<u8> {
     let ntypes = 1 + rng.below(4);
     let nabbr = 1 + rng.below(3);
     let mut chars = Vec::new();
@@ -192,6 +208,14 @@ fn zone_file(rng: &mut Rng, with_leaps: bool) -> Vec<u8> {
             chars.push(b'A' + ((i * 7 + k * 3 + rng.below(3)) % 26) as u8);
         }
         chars.push(0);
+    }
+    if damaged && rng.below(3) == 0 {
+        // No NUL at the end of the last abbreviation.
+        chars.pop();
+    } else if damaged && rng.below(2) == 0 {
+        // An index right behind the abbreviations, which glibc takes.
+        let last = abbr_at.len() - 1;
+        abbr_at[last] = chars.len() as u8;
     }
     let types: Vec<(i32, u8, u8)> = (0..ntypes)
         .map(|_| {
@@ -283,6 +307,19 @@ fn zone_file(rng: &mut Rng, with_leaps: bool) -> Vec<u8> {
         o
     };
     let mut f = block(false, if v2 { b'2' } else { 0 }, rng);
+    if damaged && rng.below(2) == 0 {
+        // The first header of version 2 says only how much to skip: one
+        // count far below zero, and another that makes up for it, most
+        // of the time.
+        let (at, size) = *rng.pick(&[&(28usize, 8i32), &(32, 5), &(36, 6)]);
+        let k = 1 + rng.below(1000) as i32;
+        let add = |f: &mut Vec<u8>, at: usize, d: i32| {
+            let v = i32::from_be_bytes([f[at], f[at + 1], f[at + 2], f[at + 3]]) + d;
+            f[at..at + 4].copy_from_slice(&v.to_be_bytes());
+        };
+        add(&mut f, at, -k);
+        add(&mut f, 40, k * size - if rng.below(8) == 0 { rng.below(200) as i32 } else { 0 });
+    }
     if v2 {
         f.extend(block(true, b'2', rng));
         f.push(b'\n');
@@ -520,22 +557,18 @@ fn run_oracle(bin: &str, first: &Option<Vec<u8>>, calls: &[Call]) -> Vec<String>
     String::from_utf8_lossy(&out.stdout).lines().map(str::to_owned).collect()
 }
 
-/// The first call of the session whose answer differs, if any. `None`
-/// in the second place: the session reached a state glibc leaves
-/// undefined, and was compared up to there.
-fn compare(bin: &str, first: &Option<Vec<u8>>, calls: &[Call], bug: Option<Bug>) -> (Option<String>, usize, bool) {
+/// The first call of the session whose answer differs, if any, how many
+/// calls were compared, and what ended the session early, if anything did.
+fn compare(bin: &str, first: &Option<Vec<u8>>, calls: &[Call], bug: Option<Bug>) -> (Option<String>, usize, Option<Undefined>) {
     let theirs = run_oracle(bin, first, calls);
     let mut c = Clock::new(first.as_deref(), None);
     for (i, call) in calls.iter().enumerate() {
-        if c.tz.unsupported {
-            return (None, i, true);
-        }
         let ours = answer(&mut c, call, bug);
-        if c.tz.unsupported {
-            return (None, i, true);
+        if c.unsupported().is_some() {
+            return (None, i, c.unsupported());
         }
         let Some(want) = theirs.get(i) else {
-            return (Some(format!("TZ={first:?} call {i} {call:?}: the oracle stopped; ours {ours}")), i, false);
+            return (Some(format!("TZ={first:?} call {i} {call:?}: the oracle stopped; ours {ours}")), i, None);
         };
         if *want != ours {
             let history: Vec<String> = calls[..i].iter().rev().take(4).rev().map(|c| c.line().trim().to_owned()).collect();
@@ -546,11 +579,11 @@ fn compare(bin: &str, first: &Option<Vec<u8>>, calls: &[Call], bug: Option<Bug>)
                     call.line().trim()
                 )),
                 i,
-                false,
+                None,
             );
         }
     }
-    (None, calls.len(), false)
+    (None, calls.len(), None)
 }
 
 fn setup(seed: u64) -> Option<(String, Zones, std::path::PathBuf)> {
@@ -564,9 +597,9 @@ fn setup(seed: u64) -> Option<(String, Zones, std::path::PathBuf)> {
     std::fs::create_dir_all(&dir).unwrap();
     let mut rng = Rng(seed ^ 0x7a6f_6e65);
     let mut files = Vec::new();
-    for i in 0..300 {
+    for i in 0..360 {
         let p = dir.join(format!("zone{i}"));
-        std::fs::write(&p, zone_file(&mut rng, i % 3 == 0)).unwrap();
+        std::fs::write(&p, zone_file(&mut rng, i % 3 == 0, i >= 300)).unwrap();
         files.push(p.to_string_lossy().into_owned());
     }
     Some((bin, Zones { system, files }, dir))
@@ -579,9 +612,9 @@ fn local_time_matches_glibc() {
     let Some((bin, zones, dir)) = setup(seed) else { return };
     let mut rng = Rng(seed);
     let sessions: Vec<(Option<Vec<u8>>, Vec<Call>)> = (0..cases).map(|_| session(&mut rng, &zones, 40)).collect();
-    let results: Vec<(Option<String>, usize, bool)> = {
+    let results: Vec<(Option<String>, usize, Option<Undefined>)> = {
         let work: Vec<usize> = (0..sessions.len()).collect();
-        let r = std::sync::Mutex::new(vec![(None, 0, false); sessions.len()]);
+        let r = std::sync::Mutex::new(vec![(None, 0, None); sessions.len()]);
         common::parallel(&work, |&i| {
             let res = compare(&bin, &sessions[i].0, &sessions[i].1, None);
             r.lock().unwrap()[i] = res;
@@ -591,9 +624,14 @@ fn local_time_matches_glibc() {
     };
     let _ = std::fs::remove_dir_all(&dir);
     let calls: usize = results.iter().map(|r| r.1).sum();
-    let undefined = results.iter().filter(|r| r.2).count();
+    let mut causes: BTreeMap<String, usize> = BTreeMap::new();
+    for cause in results.iter().filter_map(|r| r.2) {
+        *causes.entry(format!("{cause:?}")).or_default() += 1;
+    }
+    let undefined: usize = causes.values().sum();
+    let causes: Vec<String> = causes.iter().map(|(cause, n)| format!("{cause} {n}")).collect();
     let failures: Vec<String> = results.into_iter().filter_map(|r| r.0).collect();
-    eprintln!("local time: {cases} sessions, {undefined} of them cut short at a state glibc leaves undefined");
+    eprintln!("local time: {cases} sessions, {undefined} of them cut short at a state glibc leaves undefined ({})", causes.join(", "));
     common::report("cases", calls, &failures, "glibc");
 }
 

@@ -54,15 +54,16 @@ use std::process::{Command, Stdio};
 
 const BUGS: usize = 6;
 
-/// What our side answers where the time zone code is in a state that is
-/// not ported.
+/// What our side answers where glibc's behaviour is undefined, which it
+/// is for no case here.
 const UNSUPPORTED: &str = "unsupported";
 
 /// The values of `TZ`, one oracle process each: UTC three times, zones
 /// north and south of the equator, with half hours, with a summer time of
 /// half an hour, with a winter time (Dublin), with months without an
-/// offset (Casablanca), a name that is no zone (UTC then), and strings
-/// with rules.
+/// offset (Casablanca), a name that is no zone (UTC then), strings with
+/// rules, and strings that name daylight saving time without rules, which
+/// come from the file `posixrules`, set up again by each `mktime()`.
 const TZS: &[&str] = &[
     "UTC",
     "Europe/Berlin",
@@ -78,6 +79,8 @@ const TZS: &[&str] = &[
     "Foo/Bar",
     "Pacific/Auckland",
     "",
+    "CET-1CEST",
+    "FOO3BAR",
 ];
 
 enum Case {
@@ -187,8 +190,8 @@ impl Case {
                     }
                     Some(_) => return None,
                 };
-                let a = text(format_timestamp_style(*t, style_of(style), *size, clocks.0.state()));
-                let b = text(format_timestamp_style(*t, style_of(style), *size, clocks.1.state()));
+                let a = text(format_timestamp_style(*t, style_of(style), *size, &mut clocks.0));
+                let b = text(format_timestamp_style(*t, style_of(style), *size, &mut clocks.1));
                 Some((a, b))
             }
             Case::Relative { ago, implicit_left, delta } => {
@@ -545,7 +548,7 @@ fn time_matches_upstream() {
 
     let mut failures = Vec::new();
     let mut counts = [0usize; 5];
-    let (mut accepted, mut other_zone, mut clock_bound) = (0, 0, 0);
+    let (mut accepted, mut unsupported, mut clock_bound) = (0, 0, 0);
     let mut planted = [0usize; BUGS];
     let mut noticed = [0usize; BUGS];
     for (i, (case, theirs)) in cases.iter().zip(&theirs).enumerate() {
@@ -563,7 +566,7 @@ fn time_matches_upstream() {
         };
         counts[kind] += 1;
         if ours.0 == UNSUPPORTED || ours.1 == UNSUPPORTED {
-            other_zone += 1;
+            unsupported += 1;
             continue;
         }
         if kind == 4 {
@@ -595,9 +598,10 @@ fn time_matches_upstream() {
         }
     }
     eprintln!(
-        "{} time spans printed, {} parsed, {} timestamps printed, {} relative, {} parsed: {} accepted, {} that depend on the clock; {} cases in a state of the time zone code that is not ported (not compared)",
-        counts[0], counts[1], counts[2], counts[3], counts[4], accepted, clock_bound, other_zone
+        "{} time spans printed, {} parsed, {} timestamps printed, {} relative, {} parsed: {} accepted, {} that depend on the clock; {} cases in a state of the time zone code that glibc leaves undefined (not compared)",
+        counts[0], counts[1], counts[2], counts[3], counts[4], accepted, clock_bound, unsupported
     );
+    assert_eq!(unsupported, 0, "no value of TZ here is undefined in glibc");
     report("cases", cases.len(), &failures, "systemd 263");
     for bug in 0..BUGS {
         eprintln!("planted bug {bug}: noticed in {} of {} cases it changes", noticed[bug], planted[bug]);
