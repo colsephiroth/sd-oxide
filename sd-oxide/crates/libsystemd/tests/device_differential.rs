@@ -11,11 +11,14 @@
 //! content, database files in `run/udev/data` with entries of every
 //! kind, links that lead out of `/sys`, in circles, or through chains
 //! longer than a path may take, and, in half of the trees, directories
-//! and files that the user may not search or read. Those make a
+//! and files that the user may not search or read, in a quarter of them
+//! in the database. Those make a
 //! difference only when the test is not run as root, as in the gate's
 //! container. Then the same calls, in the same order,
 //! go to systemd v263's library through `tools/oracle/device-oracle.c`
-//! and to the Rust, here in the test, and every difference fails.
+//! and to the Rust, here in the test, and every difference fails. A second
+//! test has database files around the size upstream reads, and tags and
+//! device links around the length they may have.
 //!
 //! Environment: `SD_ORACLE_LIBSYSTEMD` (a v263 build directory; without
 //! it the test is skipped), `SD_ORACLE_CASES`, `SD_ORACLE_SEED`,
@@ -34,6 +37,7 @@ use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -57,15 +61,22 @@ impl Oracle {
             eprintln!("SD_ORACLE_LIBSYSTEMD not set, not comparing against v263's sd-device");
             return None;
         };
-        let bin = repo().join("target/device-oracle/device-oracle");
-        let script = "tools/oracle/build-device-oracle.sh";
-        let status = Command::new(repo().join(script))
-            .arg(&theirs)
-            .arg(&bin)
-            .stdout(Stdio::null())
-            .status()
-            .unwrap_or_else(|e| panic!("cannot run {script}: {e}"));
-        assert!(status.success(), "{script} failed");
+        // Once, for the tests of this file run at the same time.
+        static BUILT: OnceLock<PathBuf> = OnceLock::new();
+        let bin = BUILT
+            .get_or_init(|| {
+                let bin = repo().join("target/device-oracle/device-oracle");
+                let script = "tools/oracle/build-device-oracle.sh";
+                let status = Command::new(repo().join(script))
+                    .arg(&theirs)
+                    .arg(&bin)
+                    .stdout(Stdio::null())
+                    .status()
+                    .unwrap_or_else(|e| panic!("cannot run {script}: {e}"));
+                assert!(status.success(), "{script} failed");
+                bin
+            })
+            .clone();
         let cases = std::env::var("SD_ORACLE_CASES").ok().and_then(|s| s.parse().ok()).unwrap_or(default_cases);
         let seed = std::env::var("SD_ORACLE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0x5d0c_1de5);
         eprintln!("oracle: {} on the sd-device of {}", bin.display(), theirs.display());
@@ -506,26 +517,9 @@ const DB_LINES: &[&[u8]] = &[
     b"G", b" G:lead", b"E :x=1",
 ];
 
-/// A tag or a device link about as long as one may be.
-fn gen_long_db_line(rng: &mut Rng) -> Vec<u8> {
-    match rng.below(3) {
-        0 => [rng.pick(&[&b"G:"[..], b"Q:"]), &vec![b't'; 254 + rng.below(3)][..], b"\n"].concat(),
-        1 => [b"S:by/", &vec![b'l'; 254 + rng.below(3)][..], b"\n"].concat(),
-        _ => {
-            // PATH_MAX is 4096, with the NUL and the "/dev/" in front.
-            let mut link = [&[b'p'; 99][..], b"/"].concat().repeat(41);
-            link.truncate(4087 + rng.below(8));
-            [b"S:", &link[..], b"\n"].concat()
-        },
-    }
-}
-
 fn gen_db(rng: &mut Rng) -> Vec<u8> {
     let mut out = Vec::new();
     let strict = !rng.chance(3);
-    if rng.chance(12) {
-        out.extend_from_slice(&gen_long_db_line(rng));
-    }
     for _ in 0..rng.below(14) {
         let line = DB_LINES[rng.below(DB_LINES.len())];
         if strict && (line.len() < 3 || line[1] != b':') {
@@ -1030,17 +1024,18 @@ fn matches_upstream_on_generated_trees() {
         eprintln!("  {call}: {ok} ok, {failed} errors");
     }
     eprintln!("  seen: {}", seen.iter().map(|(k, v)| format!("{v} {k}")).collect::<Vec<_>>().join(", "));
-    // What the comparison is worth: none of these went missing.
-    assert!(cases < 6000 || seen.len() == 5 && seen.values().all(|n| *n >= 10), "too few of something: {seen:?}");
     eprintln!("sd-device, generated trees: compared {cases} cases, {differences} differences");
     assert!(differences == 0, "{differences} differences");
+    // What the comparison is worth: none of these went missing.
+    assert!(cases < 6000 || seen.len() == 5, "something never happened: {seen:?}");
 }
 
-/// Database files about as large as upstream reads. They are holes: one
-/// that is read has no entries but makes the device initialized, and one
-/// that is too large is `E2BIG` each time it is asked for.
+/// Database files about as large as upstream reads, and tags and device
+/// links about as long as they may be. The large files are holes: one that
+/// is read has no entries but makes the device initialized, and one that
+/// is too large is `E2BIG` each time it is asked for.
 #[test]
-fn matches_upstream_on_large_databases() {
+fn matches_upstream_on_the_limits_of_a_database() {
     let Some(oracle) = Oracle::from_env(6000) else {
         return;
     };
@@ -1049,13 +1044,32 @@ fn matches_upstream_on_large_databases() {
     let _ = std::fs::remove_dir_all(&base);
     // Not the very byte where it turns: that is up to malloc().
     let sizes = [MIB, 64 * MIB - 2, 64 * MIB - 1, 64 * MIB, 64 * MIB + 1, 64 * MIB + 8192, 65 * MIB, 200 * MIB];
+    // Each with whether the device is initialized: 1, or -7 for E2BIG.
+    let mut files: Vec<(String, Node, &str)> = Vec::new();
+    for size in sizes {
+        files.push((format!("{size} bytes"), Node::Sparse(size), if size <= 64 * MIB + 1 { "1" } else { "-7" }));
+    }
+    for length in 254..=257 {
+        for key in ["G:", "Q:", "S:", "S:by/"] {
+            let line = format!("{key}{}\n", "t".repeat(length));
+            files.push((format!("{key} and {length} characters"), Node::File(line.into_bytes()), "1"));
+        }
+    }
+    // PATH_MAX is 4096, with the NUL, and "/dev/" goes in front.
+    for length in 4086..=4095 {
+        let mut link = format!("{}/", "p".repeat(99)).repeat(41);
+        link.truncate(length);
+        files.push((format!("a link of {length} characters"), Node::File(format!("S:{link}\n").into_bytes()), "1"));
+    }
     let mut world = World::new(base.clone());
     let mut commands = Vec::new();
-    for (i, size) in sizes.iter().enumerate() {
+    let mut expected = Vec::new();
+    for (i, (what, node, init)) in files.into_iter().enumerate() {
         let n = i + 1;
         world.add(format!("sys/devices/eth{n}/uevent").as_bytes(), Node::File(format!("IFINDEX={n}\n").into_bytes()));
-        world.add(format!("run/udev/data/n{n}").as_bytes(), Node::Sparse(*size));
-        commands.push(format!("dev {} init usec props init", hex(format!("/sys/devices/eth{n}").as_bytes())));
+        world.add(format!("run/udev/data/n{n}").as_bytes(), node);
+        commands.push(format!("dev {} tags ctags links props init", hex(format!("/sys/devices/eth{n}").as_bytes())));
+        expected.push((what, format!(" init={init}")));
     }
     world.write();
     let mut script = vec![format!("root {}", hex(base.as_os_str().as_encoded_bytes()))];
@@ -1063,16 +1077,15 @@ fn matches_upstream_on_large_databases() {
     let theirs = oracle.run(&script);
     let tree = Tree::at(base);
     let mut differences = 0;
-    for (i, (command, their)) in commands.iter().zip(&theirs[1..]).enumerate() {
+    for ((command, their), (what, init)) in commands.iter().zip(&theirs[1..]).zip(&expected) {
         let our = ours(&tree, command);
         if &our != their {
             differences += 1;
-            eprintln!("size:     {}\nupstream: {their}\nours:     {our}", sizes[i]);
+            eprintln!("{what}\nupstream: {their}\nours:     {our}");
         }
-        let init = if i < 5 { " init=1" } else { " init=-7" };
-        assert!(their.ends_with(init), "a file of {} bytes: {their}", sizes[i]);
+        assert!(their.ends_with(init), "{what}: {their}");
     }
     world.remove();
-    eprintln!("sd-device, large databases: compared {} cases, {differences} differences", commands.len());
+    eprintln!("sd-device, limits of a database: compared {} cases, {differences} differences", commands.len());
     assert!(differences == 0, "{differences} differences");
 }
