@@ -9,7 +9,10 @@
 #
 # BUILD_DIR is a meson build directory of the v263 tree with
 # libsystemd.so.0 in it. The binary finds the library there through its
-# rpath.
+# runpath. The test also runs it with another libsystemd.so.0 through
+# LD_LIBRARY_PATH, which comes before a runpath (DT_RUNPATH) but not before
+# an rpath (DT_RPATH), and the linker's default differs: hence
+# --enable-new-dtags.
 set -eu
 build=$(cd "${1:?usage: $0 BUILD_DIR OUTPUT}" && pwd)
 out=${2:?usage: $0 BUILD_DIR OUTPUT}
@@ -20,6 +23,6 @@ mkdir -p "$(dirname "$out")"
 # -rdynamic: the program's fopen64() and the rest have to be in its dynamic
 # symbol table for the library's calls to reach them.
 ${CC:-cc} -O1 -g -Wall -Wextra -Wno-deprecated-declarations -rdynamic -I "$here/../../../src/systemd" \
-    "$here/login-oracle.c" -o "$out.new" "-Wl,-rpath,$build" "$build/libsystemd.so.0"
+    "$here/login-oracle.c" -o "$out.new" "-Wl,--enable-new-dtags,-rpath,$build" "$build/libsystemd.so.0"
 mv "$out.new" "$out"
 echo "$out"

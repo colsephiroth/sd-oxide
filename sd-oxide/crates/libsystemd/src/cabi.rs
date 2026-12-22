@@ -33,13 +33,15 @@
 //! `docs/properties/cabi.md`): [`out_put`], one value written through an
 //! out-parameter; [`strv_alloc`], [`strv_push`], [`strv_put`], a
 //! NULL-terminated array of strings from `malloc()` built entry by entry
-//! and handed over only when full, and [`strv_put_null`] for no list; [`cbuf_copy`], [`ptr_put`],
-//! [`ptr_put_null`], a copy of a slice in a block from `malloc()` and the
-//! pointer to it, or NULL, written through an out-parameter.
+//! and handed over only when full, and [`strv_put_null`] for no list;
+//! [`cbuf_copy`], [`ptr_put`], [`ptr_put_null`], a copy of a slice in a
+//! block from `malloc()` and the pointer to it, or NULL, written through
+//! an out-parameter.
 //!
 //! Proved by [Verus] on top of them: [`ret_put`] writes the result only on
-//! success and returns a negative errno value otherwise; [`names_out`]
-//! hands over exactly the names given, in order, or nothing;
+//! success and returns a negative errno value otherwise; [`strv_copy`] is
+//! a full array of exactly the names given, in order, and [`names_out`]
+//! hands that over, or nothing;
 //! [`array_out`] hands over exactly the items given; [`cstr_out`] hands
 //! over the string given with one NUL at its end, and refuses a string
 //! with a NUL in it; none of them can panic.
@@ -285,14 +287,14 @@ fn contains_nul(s: &[u8]) -> (r: bool)
     false
 }
 
-/// Hands `names` to C as a NULL-terminated array of strings: all of them,
-/// in order, or nothing. A name with a NUL byte in it cannot be a C
-/// string and is `EINVAL`.
-pub fn names_out(names: &Vec<Vec<u8>>, out: &mut OutStrv<'_>) -> (r: Result<(), i32>)
+/// `names` as an array for C that is full, so that nothing can fail
+/// between here and [`strv_put`]. A name with a NUL byte in it cannot be a
+/// C string and is `EINVAL`.
+pub fn strv_copy(names: &Vec<Vec<u8>>) -> (r: Result<Strv, i32>)
     ensures
         match r {
-            Ok(()) => final(out)@ == Some(views(names@)),
-            Err(e) => (e == ENOMEM || e == EINVAL) && final(out)@ == old(out)@,
+            Ok(v) => v@ == views(names@) && v@.len() == v.cap(),
+            Err(e) => e == ENOMEM || e == EINVAL,
         },
 {
     let mut v = match strv_alloc(names.len()) {
@@ -318,8 +320,25 @@ pub fn names_out(names: &Vec<Vec<u8>>, out: &mut OutStrv<'_>) -> (r: Result<(), 
         assert(v@ =~= views(names@).subrange(0, i as int));
     }
     assert(views(names@).subrange(0, names@.len() as int) =~= views(names@));
-    strv_put(out, v);
-    Ok(())
+    Ok(v)
+}
+
+/// Hands `names` to C as a NULL-terminated array of strings: all of them,
+/// in order, or nothing.
+pub fn names_out(names: &Vec<Vec<u8>>, out: &mut OutStrv<'_>) -> (r: Result<(), i32>)
+    ensures
+        match r {
+            Ok(()) => final(out)@ == Some(views(names@)),
+            Err(e) => (e == ENOMEM || e == EINVAL) && final(out)@ == old(out)@,
+        },
+{
+    match strv_copy(names) {
+        Ok(v) => {
+            strv_put(out, v);
+            Ok(())
+        },
+        Err(e) => Err(e),
+    }
 }
 
 /// A block from `malloc()` that holds a copy of a slice. Dropping it

@@ -13,7 +13,8 @@
 #   was on ARCH_SNAPSHOT instead of from the rolling mirrors (this is also
 #   where the Rust that cargo, clippy and the tests use comes from, and
 #   meson, mkosi and QEMU);
-# - Verus (with the Z3 it bundles) and rustup-init, by version and SHA-256;
+# - Verus (with the Z3 it bundles), rustup-init and the TLA+ tools, by
+#   version and SHA-256;
 # - the toolchain Verus asks for and the nightly Miri runs on, by version
 #   and date (rustup checks their hashes against the channel manifest).
 # To move a pin, change the ARG and the checksum next to it together.
@@ -36,6 +37,7 @@ ARG ARCH_SNAPSHOT=2026/12/19
 # rust: cargo, clippy and rustc for `cargo clippy` and `cargo test`.
 # mkosi, qemu-base and the tools after them: the VM tests.
 # shellcheck: for the shell scripts under tools/.
+# jre-openjdk-headless: the Java that TLC runs on (tools/check-models.py).
 RUN printf 'Server = https://archive.archlinux.org/repos/%s/$repo/os/$arch\n' "$ARCH_SNAPSHOT" \
       > /etc/pacman.d/mirrorlist \
  && pacman -Syyuu --noconfirm --needed \
@@ -47,6 +49,7 @@ RUN printf 'Server = https://archive.archlinux.org/repos/%s/$repo/os/$arch\n' "$
       mkosi qemu-base edk2-ovmf virtiofsd swtpm dosfstools mtools \
       e2fsprogs erofs-utils squashfs-tools cpio python-pefile systemd-ukify \
       shellcheck \
+      jre-openjdk-headless \
  && rm -rf /var/cache/pacman/pkg/* /var/lib/pacman/sync/*
 
 # The user everything runs as. Build with --build-arg UID=$(id -u) when a
@@ -54,7 +57,7 @@ RUN printf 'Server = https://archive.archlinux.org/repos/%s/$repo/os/$arch\n' "$
 # --userns=keep-id needs the same).
 ARG UID=1000
 RUN useradd -u "$UID" -U -m -d /home/dev -s /bin/bash dev \
- && install -d -o dev -g dev /opt/verus /opt/rust /src
+ && install -d -o dev -g dev /opt/verus /opt/rust /opt/tla /src
 
 # Verus, the release the `vstd` pin of the crates matches (tools/verus.sh),
 # with its Z3.
@@ -68,6 +71,9 @@ ARG RUSTUP_SHA256=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c
 ARG VERUS_RUST=1.100.1
 # The nightly for tools/miri.sh.
 ARG MIRI_NIGHTLY=nightly-2026-12-20
+# The TLA+ tools, for TLC (tools/check-models.py). 1.7.4 has TLC 2.19.
+ARG TLA_VERSION=1.7.4
+ARG TLA_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
 
 USER dev
 ENV RUSTUP_HOME=/opt/rust/rustup
@@ -84,6 +90,9 @@ RUN set -eu; cd /tmp \
  && CARGO_HOME=/opt/rust/cargo /opt/rust/cargo/bin/rustup toolchain install "${VERUS_RUST}" --profile minimal \
  && CARGO_HOME=/opt/rust/cargo /opt/rust/cargo/bin/rustup toolchain install "${MIRI_NIGHTLY}" --profile minimal \
       --component miri --component rust-src \
+ && curl -fsSLo /opt/tla/tla2tools.jar \
+      "https://github.com/tlaplus/tlaplus/releases/download/v${TLA_VERSION}/tla2tools.jar" \
+ && echo "${TLA_SHA256}  /opt/tla/tla2tools.jar" | sha256sum -c - \
  && rm -f verus.zip rustup-init \
  && rm -rf /opt/rust/rustup/downloads /opt/rust/rustup/tmp
 
@@ -101,6 +110,7 @@ USER dev
 ENV HOME=/home/dev \
     LANG=C.UTF-8 \
     VERUS=/usr/local/bin/verus \
+    TLA2TOOLS=/opt/tla/tla2tools.jar \
     MIRI_TOOLCHAIN=/opt/rust/rustup/toolchains/${MIRI_NIGHTLY}-x86_64-unknown-linux-gnu/bin
 WORKDIR /src
 
@@ -117,6 +127,7 @@ RUN cargo --version && rustc --version && cargo clippy --version && cc --version
  && PATH=$MIRI_TOOLCHAIN:$PATH cargo miri --version \
  && PATH=$MIRI_TOOLCHAIN:$PATH CARGO_HOME=$HOME/.local/share/miri/cargo cargo miri setup \
  && rm -rf "$HOME/.cache/miri" \
- && mkosi --version && qemu-system-x86_64 --version && shellcheck --version
+ && mkosi --version && qemu-system-x86_64 --version && shellcheck --version \
+ && java -version && java -cp "$TLA2TOOLS" tlc2.TLC -h | grep -q 'TLC .* Version 2\.19'
 
 CMD ["/bin/bash"]

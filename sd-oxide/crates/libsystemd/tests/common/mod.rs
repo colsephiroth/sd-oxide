@@ -225,12 +225,9 @@ impl Drop for Oracle {
     }
 }
 
-/// An oracle program of `tools/oracle/`, built by its script against the
-/// build `SD_ORACLE_LIBSYSTEMD` names, that answers a line for each line
-/// of commands. The Rust is called in the test itself.
-///
-/// [`BusOracle::from_env`] is `bus-oracle.c`: v263's answers for the sd-bus
-/// message layer, from a program linked against the internal library.
+/// `tools/oracle/bus-oracle.c`: v263's answers for the sd-bus message
+/// layer, from a program linked against the internal library of the build
+/// `SD_ORACLE_LIBSYSTEMD` names. The Rust is called in the test itself.
 pub struct BusOracle {
     bin: PathBuf,
     pub cases: usize,
@@ -241,7 +238,13 @@ impl BusOracle {
     /// `None` when `SD_ORACLE_SKIP` is set or `SD_ORACLE_LIBSYSTEMD` is not.
     pub fn from_env(default_cases: usize) -> Option<BusOracle> {
         static BUILT: OnceLock<PathBuf> = OnceLock::new();
-        Self::program(default_cases, &BUILT, "tools/oracle/build-bus-oracle.sh", "target/bus-oracle/bus-oracle", "sd-bus")
+        BusOracle::tool("bus-oracle", "sd-bus", &BUILT, default_cases)
+    }
+
+    /// The oracle of the JSON text layer, `tools/oracle/json-oracle.c`.
+    pub fn json_from_env(default_cases: usize) -> Option<BusOracle> {
+        static BUILT: OnceLock<PathBuf> = OnceLock::new();
+        BusOracle::tool("json-oracle", "sd-json", &BUILT, default_cases)
     }
 
     /// `tools/oracle/login-oracle.c`: v263's answers for the sd-login
@@ -249,17 +252,11 @@ impl BusOracle {
     /// `libsystemd.so.0` of the build `SD_ORACLE_LIBSYSTEMD` names.
     pub fn login(default_cases: usize) -> Option<BusOracle> {
         static BUILT: OnceLock<PathBuf> = OnceLock::new();
-        let script = "tools/oracle/build-login-oracle.sh";
-        Self::program(default_cases, &BUILT, script, "target/login-oracle/login-oracle", "sd-login")
+        BusOracle::tool("login-oracle", "sd-login", &BUILT, default_cases)
     }
 
-    fn program(
-        default_cases: usize,
-        built: &'static OnceLock<PathBuf>,
-        script: &str,
-        out: &str,
-        what: &str,
-    ) -> Option<BusOracle> {
+    /// `tools/oracle/NAME.c`, built by `tools/oracle/build-NAME.sh`.
+    fn tool(name: &str, what: &str, built: &'static OnceLock<PathBuf>, default_cases: usize) -> Option<BusOracle> {
         if std::env::var_os("SD_ORACLE_SKIP").is_some() {
             eprintln!("SD_ORACLE_SKIP set, not comparing against v263's {what}");
             return None;
@@ -270,8 +267,9 @@ impl BusOracle {
         };
         let bin = built
             .get_or_init(|| {
-                let out = root().join(out);
-                let status = Command::new(root().join(script))
+                let out = root().join(format!("target/{name}/{name}"));
+                let script = format!("tools/oracle/build-{name}.sh");
+                let status = Command::new(root().join(&script))
                     .arg(&theirs)
                     .arg(&out)
                     .stdout(Stdio::null())
@@ -297,6 +295,18 @@ impl BusOracle {
     /// uses the public interface only.
     pub fn run_on_ours(&self, script: &str) -> Vec<String> {
         self.run_with(Some(&build()), script)
+    }
+
+    /// The library file `run()` calls and the one `run_on_ours()` calls, as
+    /// the login oracle's command `library` tells it. Fails unless the
+    /// first is that of the v263 build and the second the Rust one.
+    pub fn assert_libraries(&self) {
+        let theirs = PathBuf::from(std::env::var_os("SD_ORACLE_LIBSYSTEMD").unwrap());
+        for (lib, dir) in [(None, theirs), (Some(build()), build())] {
+            let loaded = self.run_with(lib.as_deref(), "library\n").concat();
+            let file = |p: PathBuf| p.canonicalize().unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+            assert_eq!(file(loaded.into()), file(dir.join("libsystemd.so.0")), "the oracle calls the wrong library");
+        }
     }
 
     fn run_with(&self, lib: Option<&Path>, script: &str) -> Vec<String> {

@@ -23,16 +23,17 @@
 //!   passed. (The seat of the caller's own session does not come through
 //!   here: see `sd_login`);
 //! - every error is an errno value from 1 to 4095;
-//! - [`parse_uid`] never returns one of the two ids that mean "none";
+//! - a user id is never one of the two that mean "none";
 //!   [`parse_ifindex`] returns a number above zero; a pid is above zero;
 //! - [`seat_sessions`]: when user ids are returned there is one for each
 //!   session;
-//! - [`uniq`]: no string is in the result twice;
-//! - [`pid_dir`]: the directory of `/proc` that is read is `self` or the
-//!   decimal of a pid above zero, one name;
-//! - [`unit_cgroup`]: the control group of a process's unit is the start
-//!   of the group that was read for the process; [`pid_cgroup`] is never
-//!   empty.
+//! - [`uid_array`]: the list is exactly the words of the value, each once,
+//!   where it first stands;
+//! - [`pid_dir`]: the directory of `/proc` that is read is `self` for pid 0
+//!   and else the decimal of the pid that was passed, one name;
+//! - [`pid_path`]: the control group of a process is the one its file has
+//!   ([`group_of`]); [`pid_cgroup`] returns that and `/` for the empty one,
+//!   and [`pid_unit_cgroup`] the start of it.
 //!
 //! Not proved: that the values, the choice between the errno values, and
 //! the words a value is split into are upstream's. That is what
@@ -63,16 +64,25 @@
 
 #[cfg(verus_keep_ghost)]
 use crate::daemon::is_errno;
-use crate::daemon::{env_u64, errno_of, pid_of};
-use sd_unit_file::cgroup;
+use crate::daemon::{env_u32, env_u64, errno_of, pid_of};
+use sd_unit_file::cgroup::{self, session_id_valid};
 use sd_unit_file::command::filename_is_valid;
 #[cfg(verus_keep_ghost)]
 use sd_unit_file::command::filename_is_valid_spec;
 use sd_unit_file::env_file::parse;
-use sd_unit_file::parse::{parse_boolean, safe_atoi, safe_atou, AtoFlags};
+use sd_unit_file::parse::{hostname_is_valid, parse_boolean, parse_uid, safe_atoi};
 use sd_unit_file::words::{extract, opts, split, Extracted};
-use sd_verified::bytes::{bytes_eq, to_vec};
-use sd_verified::num::decimal;
+#[cfg(verus_keep_ghost)]
+use sd_unit_file::words::{extract_spec, lemma_extract, opts_spec, split_spec, words_view, ExtractError, Step};
+#[cfg(verus_keep_ghost)]
+use sd_verified::ascii::has_prefix;
+use sd_verified::ascii::starts_with;
+use sd_verified::bytes::{bytes_eq, ends_with, find_first, to_vec, uniq};
+#[cfg(verus_keep_ghost)]
+use sd_verified::bytes::{index, lemma_index, no_dups, uniq_spec, views};
+use sd_verified::num::number;
+#[cfg(verus_keep_ghost)]
+use sd_verified::num::{digit_spec, digits_spec, lemma_digits_round_trip};
 use sd_verified::utf8::utf8_valid;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
@@ -113,9 +123,6 @@ pub const ENOSYS: i32 = 38;
 
 pub const EREMOTE: i32 = 66;
 
-/// `LINUX_HOST_NAME_MAX`
-pub const HOST_NAME_MAX: usize = 64;
-
 /// One file name: joined to a directory it names a file directly in it.
 pub open spec fn inside(name: Seq<u8>) -> bool {
     &&& name.len() > 0
@@ -133,109 +140,6 @@ pub fn uid_is_valid(uid: u32) -> (r: bool)
         r == (uid != 0xffff_ffff && uid != 0xffff),
 {
     uid != 0xffff_ffff && uid != 0xffff
-}
-
-fn alnum(c: u8) -> (r: bool)
-    ensures
-        r ==> c != b'/' && c != b'.',
-{
-    (b'a' <= c && c <= b'z') || (b'A' <= c && c <= b'Z') || (b'0' <= c && c <= b'9')
-}
-
-/// `session_id_valid()`: not empty, letters and digits only.
-// port: src/basic/login-util.c session_id_valid tested=login_differential
-pub fn session_id_valid(id: &[u8]) -> (r: bool)
-    ensures
-        r ==> inside(id@),
-{
-    if id.len() == 0 {
-        return false;
-    }
-    let mut i: usize = 0;
-    while i < id.len()
-        invariant
-            i <= id.len(),
-            forall|k: int| 0 <= k < i ==> id[k] != b'/' && id[k] != b'.',
-        decreases id.len() - i,
-    {
-        if !alnum(id[i]) {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-/// `hostname_is_valid()` without flags: labels of letters, digits and
-/// hyphens, with single dots between, no hyphen at either end of a label,
-/// and at most 64 bytes.
-// port: src/basic/hostname-util.c hostname_is_valid tested=login_differential
-// port: src/basic/hostname-util.c valid_ldh_char tested=login_differential
-pub fn hostname_is_valid(s: &[u8]) -> (r: bool)
-    ensures
-        r ==> inside(s@) && s.len() <= HOST_NAME_MAX,
-{
-    if s.len() == 0 {
-        return false;
-    }
-    let mut dot = true;
-    let mut hyphen = true;
-    let mut i: usize = 0;
-    while i < s.len()
-        invariant
-            i <= s.len(),
-            i == 0 ==> dot,
-            i > 0 ==> s[0] != b'.',
-            forall|k: int| 0 <= k < i ==> s[k] != b'/',
-        decreases s.len() - i,
-    {
-        let c = s[i];
-        if c == b'.' {
-            if dot || hyphen {
-                return false;
-            }
-            dot = true;
-            hyphen = false;
-        } else if c == b'-' {
-            if dot {
-                return false;
-            }
-            dot = false;
-            hyphen = true;
-        } else {
-            if !alnum(c) {
-                return false;
-            }
-            dot = false;
-            hyphen = false;
-        }
-        i += 1;
-    }
-    if dot || hyphen {
-        return false;
-    }
-    s.len() <= HOST_NAME_MAX
-}
-
-/// `parse_uid()`: decimal, no sign, no leading zero or white space, and
-/// neither of the two ids that mean "none".
-// port: src/basic/user-util.c parse_uid tested=login_differential
-pub fn parse_uid(s: &[u8]) -> (r: Result<u32, i32>)
-    ensures
-        match r {
-            Ok(uid) => uid != 0xffff_ffff && uid != 0xffff,
-            Err(e) => is_errno(e),
-        },
-{
-    let flags = AtoFlags { refuse_plus_minus: true, refuse_leading_zero: true, refuse_leading_whitespace: true };
-    match safe_atou(s, 10, &flags, 0xffff_ffff) {
-        Ok(v) => if v == 0xffff_ffff || v == 0xffff {
-            Err(ENXIO)
-        } else {
-            Ok(v as u32)
-        },
-        Err(e) => Err(errno_of(e)),
-    }
 }
 
 /// `parse_ifindex()`: an `int` above zero.
@@ -257,21 +161,23 @@ pub fn parse_ifindex(s: &[u8]) -> (r: Result<i32, i32>)
     }
 }
 
-/// `safe_atou()`: an `unsigned`.
-fn atou32(s: &[u8]) -> (r: Result<u32, i32>)
-    ensures
-        r matches Err(e) ==> is_errno(e),
-{
-    let flags = AtoFlags { refuse_plus_minus: false, refuse_leading_zero: false, refuse_leading_whitespace: false };
-    match safe_atou(s, 0, &flags, 0xffff_ffff) {
-        Ok(v) => Ok(v as u32),
-        Err(e) => Err(errno_of(e)),
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Which file.
 // ---------------------------------------------------------------------------
+/// A number in decimal is one file name.
+proof fn lemma_decimal_inside(v: int)
+    requires
+        0 <= v,
+    ensures
+        inside(digits_spec(v, 10)),
+{
+    let d = digits_spec(v, 10);
+    lemma_digits_round_trip(v, 10);
+    assert forall|k: int| 0 <= k < d.len() implies d[k] != b'/' && d[k] != b'.' by {
+        assert(digit_spec(d[k]) < 10);
+    }
+}
+
 /// `file_of_uid()`: the name of a user's file in `/run/systemd/users`.
 // port: src/libsystemd/sd-login/sd-login.c file_of_uid tested=login_differential
 pub fn uid_file(uid: u32) -> (r: Result<Vec<u8>, i32>)
@@ -284,8 +190,10 @@ pub fn uid_file(uid: u32) -> (r: Result<Vec<u8>, i32>)
     if !uid_is_valid(uid) {
         return Err(EINVAL);
     }
-    let name = decimal(uid);
-    assert(name@[0] != b'.');
+    let name = number(uid as u64, 10);
+    proof {
+        lemma_decimal_inside(uid as int);
+    }
     Ok(name)
 }
 
@@ -454,6 +362,32 @@ fn required(v: Result<Option<Vec<u8>>, i32>, empty: i32) -> (r: Result<Vec<u8>, 
     }
 }
 
+/// The words of a value that is a list: what stands between white space,
+/// with `EXTRACT_RETAIN_ESCAPE`.
+pub open spec fn split_words(s: Seq<u8>) -> Result<Seq<Seq<u8>>, ExtractError> {
+    split_spec(s, seq![b' ', b'\t', b'\n', b'\r'], opts_spec(0x80))
+}
+
+/// Every value can be split into such words.
+pub proof fn lemma_split_words(s: Seq<u8>)
+    ensures
+        split_words(s) is Ok,
+    decreases s.len(),
+{
+    let seps = seq![b' ', b'\t', b'\n', b'\r'];
+    let o = opts_spec(0x80);
+    assert(0x80u16 & 128 != 0 && 0x80u16 & 16 == 0 && 0x80u16 & 32 == 0) by (bit_vector);
+    lemma_extract(s, seps, o);
+    match extract_spec(s, seps, o) {
+        Step::Done { word: Some(w), next: Some(j) } => {
+            if 0 < j <= s.len() {
+                lemma_split_words(s.skip(j));
+            }
+        },
+        _ => {},
+    }
+}
+
 /// `strv_split()` with the default separators: the words between white
 /// space, a backslash being a character like any other
 /// (`EXTRACT_RETAIN_ESCAPE`). Upstream takes every failure of it for a
@@ -461,64 +395,22 @@ fn required(v: Result<Option<Vec<u8>>, i32>, empty: i32) -> (r: Result<Vec<u8>, 
 // port: src/basic/strv.c strv_split tested=login_differential
 fn words(s: &[u8]) -> (r: Result<Vec<Vec<u8>>, i32>)
     ensures
-        r matches Err(e) ==> e == ENOMEM,
+        r matches Ok(l) && split_words(s@) == Ok::<_, ExtractError>(views(l@)),
 {
+    proof {
+        lemma_split_words(s@);
+    }
     let ws = [b' ', b'\t', b'\n', b'\r'];
     // EXTRACT_RETAIN_ESCAPE = 1 << 7
     let o = opts(0x80);
+    assert(ws@ =~= seq![b' ', b'\t', b'\n', b'\r']);
     match split(s, &ws, &o) {
-        Ok(l) => Ok(l),
+        Ok(l) => {
+            assert(words_view(l@) =~= views(l@));
+            Ok(l)
+        },
         Err(_) => Err(ENOMEM),
     }
-}
-
-/// The strings of a list, for the specifications.
-pub open spec fn views(l: Seq<Vec<u8>>) -> Seq<Seq<u8>> {
-    l.map_values(|v: Vec<u8>| v@)
-}
-
-fn member(l: &[Vec<u8>], w: &[u8]) -> (r: bool)
-    ensures
-        r == exists|k: int| 0 <= k < l.len() && #[trigger] l[k]@ == w@,
-{
-    let mut i: usize = 0;
-    while i < l.len()
-        invariant
-            i <= l.len(),
-            forall|k: int| 0 <= k < i ==> #[trigger] l[k]@ != w@,
-        decreases l.len() - i,
-    {
-        if bytes_eq(l[i].as_slice(), w) {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
-/// `strv_uniq()`: each string once, where it first stands.
-// port: src/basic/strv.c strv_uniq tested=login_differential
-pub fn uniq(l: Vec<Vec<u8>>) -> (out: Vec<Vec<u8>>)
-    ensures
-        out.len() <= l.len(),
-        forall|a: int, b: int| 0 <= a < b < out.len() ==> #[trigger] out[a]@ != #[trigger] out[b]@,
-{
-    let mut out: Vec<Vec<u8>> = Vec::new();
-    let mut i: usize = 0;
-    while i < l.len()
-        invariant
-            i <= l.len(),
-            out.len() <= i,
-            forall|a: int, b: int| 0 <= a < b < out.len() ==> #[trigger] out[a]@ != #[trigger] out[b]@,
-        decreases l.len() - i,
-    {
-        if !member(out.as_slice(), l[i].as_slice()) {
-            let w = to_vec(l[i].as_slice());
-            out.push(w);
-        }
-        i += 1;
-    }
-    out
 }
 
 /// `string_contains_word()` with the default separators: whether `word`
@@ -664,7 +556,7 @@ pub fn uid_on_seat(uid: u32, content: Result<Option<Vec<u8>>, i32>) -> (r: Resul
             if s.len() == 0 {
                 return Ok(false);
             }
-            let word = decimal(uid);
+            let word = number(uid as u64, 10);
             contains_word(s.as_slice(), word.as_slice())
         },
     }
@@ -678,7 +570,19 @@ pub fn uid_array(value: Result<Option<Vec<u8>>, i32>) -> (r: Result<Option<Vec<V
     requires
         value matches Err(e) ==> is_errno(e),
     ensures
-        r matches Err(e) ==> is_errno(e),
+        match value {
+            Err(e) => if e == ENOENT {
+                r == Ok::<Option<Vec<Vec<u8>>>, i32>(None)
+            } else {
+                r == Err::<Option<Vec<Vec<u8>>>, i32>(e)
+            },
+            Ok(Some(s)) if s.len() > 0 => {
+                &&& r matches Ok(Some(l))
+                &&& no_dups(views(l@))
+                &&& split_words(s@) matches Ok(w) && views(l@) == uniq_spec(w)
+            },
+            Ok(_) => r == Ok::<Option<Vec<Vec<u8>>>, i32>(None),
+        },
 {
     match value {
         Err(e) => if e == ENOENT {
@@ -692,7 +596,7 @@ pub fn uid_array(value: Result<Option<Vec<u8>>, i32>) -> (r: Result<Option<Vec<V
                 return Ok(None);
             }
             match words(s.as_slice()) {
-                Ok(l) => Ok(Some(uniq(l))),
+                Ok(l) => Ok(Some(uniq(&l))),
                 Err(e) => Err(e),
             }
         },
@@ -775,7 +679,7 @@ pub fn session_vt(value: Result<Option<Vec<u8>>, i32>) -> (r: Result<u32, i32>)
         r matches Err(e) ==> is_errno(e),
 {
     match required(value, ENODATA) {
-        Ok(s) => atou32(s.as_slice()),
+        Ok(s) => env_u32(s.as_slice()),
         Err(e) => Err(e),
     }
 }
@@ -909,12 +813,6 @@ pub open spec fn count(l: Option<Vec<Vec<u8>>>) -> int {
 
 /// `sd_seat_get_sessions()` from `SESSIONS` and `UIDS`. With user ids
 /// asked for, there have to be as many as sessions: `EUCLEAN` if not.
-///
-/// Upstream allocates room for as many user ids as there are sessions and
-/// then stores every word of `UIDS` before it compares the two numbers,
-/// so more words than sessions are written past the end of the
-/// allocation (`docs/upstream-issues.md`). Here that is `EUCLEAN`, or the
-/// error of a word that is not a user id, without the write.
 pub fn seat_sessions(
     sessions: Result<Option<Vec<u8>>, i32>,
     uids: Result<Option<Vec<u8>>, i32>,
@@ -1102,86 +1000,139 @@ pub const LONG_LINE_MAX: usize = 1024 * 1024;
 pub fn pid_dir(pid: i32) -> (r: Result<Vec<u8>, i32>)
     ensures
         match r {
-            Ok(name) => inside(name@),
-            Err(e) => e == EINVAL,
+            Ok(name) => {
+                &&& inside(name@)
+                &&& pid >= 0
+                &&& name@ == if pid == 0 {
+                    seq![b's', b'e', b'l', b'f']
+                } else {
+                    digits_spec(pid as int, 10)
+                }
+            },
+            Err(e) => pid < 0 && e == EINVAL,
         },
 {
     if pid < 0 {
         return Err(EINVAL);
     }
     if pid == 0 {
-        let mut v: Vec<u8> = Vec::new();
-        v.push(b's');
-        v.push(b'e');
-        v.push(b'l');
-        v.push(b'f');
-        return Ok(v);
+        let name = [b's', b'e', b'l', b'f'];
+        assert(name@ =~= seq![b's', b'e', b'l', b'f']);
+        return Ok(to_vec(&name));
     }
-    let name = decimal(pid as u32);
-    assert(name@[0] != b'.');
+    let name = number(pid as u64, 10);
+    proof {
+        lemma_decimal_inside(pid as int);
+    }
     Ok(name)
 }
 
-/// `read_line()`: the line of `s` that starts at `from`, without its end,
-/// and how many bytes it took with it. A line ends at `\n`, `\r` or NUL, or
-/// at one of each in a row in any order with the NUL last. No bytes taken
-/// means the end of the file. A line of `LONG_LINE_MAX` bytes or more is
-/// `ENOBUFS`.
-// port: src/basic/fileio.c read_line_full partial
-// port: src/basic/fileio.c categorize_eol tested=login_differential
-fn read_line(s: &[u8], from: usize) -> (r: Result<(Vec<u8>, usize), i32>)
+/// How long the first line of `s` is, without its end.
+pub open spec fn line_len(s: Seq<u8>) -> int {
+    if index(s, b'\n') >= 0 {
+        index(s, b'\n')
+    } else {
+        s.len() as int
+    }
+}
+
+/// The path in a line of a `cgroup` file, which has the form
+/// `HIERARCHY:CONTROLLERS:PATH`, if it is the line of the unified
+/// hierarchy, number 0.
+pub open spec fn unified_path(line: Seq<u8>) -> Option<Seq<u8>> {
+    if has_prefix(line, 0, seq![b'0', b':']) && index(line.skip(2), b':') >= 0 {
+        Some(line.skip(index(line.skip(2), b':') + 3))
+    } else {
+        None
+    }
+}
+
+/// ` (deleted)`: what the kernel appends to a group that was removed.
+pub open spec fn deleted() -> Seq<u8> {
+    seq![b' ', b'(', b'd', b'e', b'l', b'e', b't', b'e', b'd', b')']
+}
+
+/// `s` without `end` at its end.
+pub open spec fn without(s: Seq<u8>, end: Seq<u8>) -> Seq<u8> {
+    if s.len() >= end.len() && s.subrange(s.len() - end.len(), s.len() as int) == end {
+        s.subrange(0, s.len() - end.len())
+    } else {
+        s
+    }
+}
+
+/// The control group in the contents of a `cgroup` file: the path of the
+/// first line that has one ([`unified_path`]), without [`deleted`]. There
+/// is none in a file without such a line, in one with a line that is too
+/// long before it, and for a group outside the caller's cgroup namespace.
+pub open spec fn group_of(s: Seq<u8>) -> Result<Seq<u8>, i32>
+    decreases s.len(),
+{
+    let n = line_len(s);
+    if s.len() == 0 {
+        Err(ENODATA)
+    } else if n >= LONG_LINE_MAX {
+        Err(ENOBUFS)
+    } else {
+        match unified_path(s.subrange(0, n)) {
+            Some(path) => if has_prefix(path, 0, seq![b'/', b'.', b'.', b'/']) {
+                Err(EUNATCH)
+            } else {
+                Ok(without(path, deleted()))
+            },
+            None => if 0 <= n < s.len() {
+                group_of(s.skip(n + 1))
+            } else {
+                Err(ENODATA)
+            },
+        }
+    }
+}
+
+/// Whether `r` is what `spec` says.
+pub open spec fn is_group(r: Result<Vec<u8>, i32>, spec: Result<Seq<u8>, i32>) -> bool {
+    match r {
+        Ok(p) => spec == Ok::<Seq<u8>, i32>(p@),
+        Err(e) => spec == Err::<Seq<u8>, i32>(e),
+    }
+}
+
+/// Where the line that starts at `from` ends.
+fn line_end(s: &[u8], from: usize) -> (end: usize)
     requires
         from <= s.len(),
     ensures
-        match r {
-            Ok((line, n)) => from + n <= s.len() && (n == 0 ==> from == s.len()),
-            Err(e) => e == ENOBUFS,
-        },
+        from <= end <= s.len(),
+        end - from == line_len(s@.skip(from as int)),
 {
-    let mut line: Vec<u8> = Vec::new();
-    let mut pos = from;
-    // The kinds of line end seen: 1 for \n, 2 for \r, 4 for NUL.
-    let mut previous: u8 = 0;
-    loop
+    let mut i = from;
+    // The kernel ends each line with a newline.
+    while i < s.len() && s[i] != b'\n'
         invariant
-            from <= pos <= s.len(),
-            pos == from ==> previous == 0,
-            previous == 0 || previous == 1 || previous == 2 || previous == 3 || previous == 4 || previous == 5
-                || previous == 6 || previous == 7,
-        decreases s.len() - pos,
+            from <= i <= s.len(),
+            forall|k: int| from <= k < i ==> s[k] != b'\n',
+        decreases s.len() - i,
     {
-        if line.len() >= LONG_LINE_MAX {
-            return Err(ENOBUFS);
-        }
-        if pos >= s.len() {
-            return Ok((line, pos - from));
-        }
-        let c = s[pos];
-        let eol: u8 = if c == b'\n' {
-            1
-        } else if c == b'\r' {
-            2
-        } else if c == 0 {
-            4
-        } else {
-            0
-        };
-        if previous >= 4 || (eol == 0 && previous != 0) || (eol != 0 && (eol == 1 && (previous == 1 || previous == 3))
-            || (eol == 2 && (previous == 2 || previous == 3))) {
-            return Ok((line, pos - from));
-        }
-        pos += 1;
-        if eol != 0 {
-            previous = if previous == 0 {
-                eol
-            } else if eol == 4 {
-                previous + 4
-            } else {
-                3
-            };
-        } else {
-            line.push(c);
-        }
+        i += 1;
+    }
+    proof {
+        let rest = s@.skip(from as int);
+        lemma_index(rest, b'\n');
+        assert(i < s.len() ==> rest[i - from] == b'\n');
+        assert(index(rest, b'\n') >= 0 ==> s[from + index(rest, b'\n')] == b'\n');
+    }
+    i
+}
+
+/// `s` without `end` at its end.
+fn strip_end(s: &[u8], end: &[u8]) -> (r: Vec<u8>)
+    ensures
+        r@ == without(s@, end@),
+{
+    if ends_with(s, end) {
+        to_vec(slice_subrange(s, 0, s.len() - end.len()))
+    } else {
+        to_vec(s)
     }
 }
 
@@ -1189,12 +1140,17 @@ fn read_line(s: &[u8], from: usize) -> (r: Result<(Vec<u8>, usize), i32>)
 /// `/proc/PID/cgroup`, `file` being that file's contents or the errno
 /// value of reading it. It is what follows the second colon of the first
 /// line that starts with `0:`, without ` (deleted)` at its end. A process
-/// without the file is `ESRCH`, a file without such a line `ENODATA`, and
-/// a group outside the caller's cgroup namespace (`/../`) `EUNATCH`.
-// port: src/basic/cgroup-util.c cg_pid_get_path tested=login_differential
+/// without the file is `ESRCH`, a file without such a line `ENODATA`, a
+/// line of `LONG_LINE_MAX` bytes or more `ENOBUFS`, and a group outside the
+/// caller's cgroup namespace (`/../`) `EUNATCH`.
+// port: src/basic/cgroup-util.c cg_pid_get_path partial
 pub fn pid_path(file: &Result<Vec<u8>, i32>) -> (r: Result<Vec<u8>, i32>)
     ensures
         r matches Err(e) ==> is_errno(e),
+        match file {
+            Ok(contents) => is_group(r, group_of(contents@)),
+            Err(_) => r is Err,
+        },
 {
     let contents = match file {
         Ok(c) => c.as_slice(),
@@ -1205,47 +1161,53 @@ pub fn pid_path(file: &Result<Vec<u8>, i32>) -> (r: Result<Vec<u8>, i32>)
         }),
     };
     let mut pos: usize = 0;
-    loop
+    assert(contents@.skip(0) =~= contents@);
+    while pos < contents.len()
         invariant
+            file matches Ok(c) && c@ == contents@,
             pos <= contents.len(),
+            group_of(contents@) == group_of(contents@.skip(pos as int)),
         decreases contents.len() - pos,
     {
-        let (line, n) = match read_line(contents, pos) {
-            Ok(l) => l,
-            Err(e) => return Err(e),
-        };
-        if n == 0 {
+        let end = line_end(contents, pos);
+        let ghost rest = contents@.skip(pos as int);
+        if end - pos >= LONG_LINE_MAX {
+            return Err(ENOBUFS);
+        }
+        let line = slice_subrange(contents, pos, end);
+        assert(line@ =~= rest.subrange(0, line_len(rest)));
+        let unified = [b'0', b':'];
+        assert(unified@ =~= seq![b'0', b':']);
+        if starts_with(line, 0, &unified) {
+            let controllers = slice_subrange(line, 2, line.len());
+            assert(controllers@ =~= line@.skip(2));
+            assert(controllers@.subrange(0, controllers@.len() as int) =~= controllers@);
+            if let Some(colon) = find_first(controllers, controllers.len(), b':') {
+                let path = slice_subrange(line, colon + 3, line.len());
+                assert(path@ =~= line@.skip(colon + 3));
+                let outside = [b'/', b'.', b'.', b'/'];
+                assert(outside@ =~= seq![b'/', b'.', b'.', b'/']);
+                if starts_with(path, 0, &outside) {
+                    return Err(EUNATCH);
+                }
+                let suffix = [b' ', b'(', b'd', b'e', b'l', b'e', b't', b'e', b'd', b')'];
+                assert(suffix@ =~= deleted());
+                return Ok(strip_end(path, &suffix));
+            }
+        }
+        assert(unified_path(line@) is None);
+        if end >= contents.len() {
             return Err(ENODATA);
         }
-        pos += n;
-        if line.len() < 2 || line[0] != b'0' || line[1] != b':' {
-            continue ;
-        }
-        // strchr(e, ':')
-        let mut k: usize = 2;
-        while k < line.len() && line[k] != b':'
-            invariant
-                2 <= k <= line.len(),
-            decreases line.len() - k,
-        {
-            k += 1;
-        }
-        if k >= line.len() {
-            continue ;
-        }
-        let path = slice_subrange(line.as_slice(), k + 1, line.len());
-        let outside = [b'/', b'.', b'.', b'/'];
-        if sd_verified::ascii::starts_with(path, 0, &outside) {
-            return Err(EUNATCH);
-        }
-        let deleted = [b' ', b'(', b'd', b'e', b'l', b'e', b't', b'e', b'd', b')'];
-        let end = if sd_verified::bytes::ends_with(path, &deleted) && path.len() >= 10 {
-            path.len() - 10
-        } else {
-            path.len()
-        };
-        return Ok(to_vec(slice_subrange(path, 0, end)));
+        assert(rest.skip(line_len(rest) + 1) =~= contents@.skip(end + 1));
+        pos = end + 1;
     }
+    Err(ENODATA)
+}
+
+/// `/init.scope`: where the system manager puts itself in its own group.
+pub open spec fn init_scope() -> Seq<u8> {
+    seq![b'/', b'i', b'n', b'i', b't', b'.', b's', b'c', b'o', b'p', b'e']
 }
 
 /// `cg_get_root_path()`: the control group of the system manager, which
@@ -1253,18 +1215,22 @@ pub fn pid_path(file: &Result<Vec<u8>, i32>) -> (r: Result<Vec<u8>, i32>)
 // port: src/basic/cgroup-util.c cg_get_root_path tested=login_differential
 pub fn root_path(init: &Result<Vec<u8>, i32>) -> (r: Result<Vec<u8>, i32>)
     ensures
-        r matches Err(e) ==> is_errno(e),
+        match r {
+            Ok(root) => {
+                &&& init matches Ok(contents)
+                &&& group_of(contents@) matches Ok(group)
+                &&& root@ == without(group, init_scope())
+            },
+            Err(e) => is_errno(e),
+        },
 {
     let p = match pid_path(init) {
         Ok(p) => p,
         Err(e) => return Err(e),
     };
     let scope = [b'/', b'i', b'n', b'i', b't', b'.', b's', b'c', b'o', b'p', b'e'];
-    if sd_verified::bytes::ends_with(p.as_slice(), &scope) && p.len() >= 11 {
-        Ok(to_vec(slice_subrange(p.as_slice(), 0, p.len() - 11)))
-    } else {
-        Ok(p)
-    }
+    assert(scope@ =~= init_scope());
+    Ok(strip_end(p.as_slice(), &scope))
 }
 
 /// A process's control group and where in it the part below the system
@@ -1277,11 +1243,15 @@ pub struct Shifted {
 /// `cg_pid_get_path_shifted()` without a cached root: `own` and `init` are
 /// the `cgroup` files of the process and of pid 1. The second is not
 /// looked at if the first has no group.
-// port: src/basic/cgroup-util.c cg_pid_get_path_shifted tested=login_differential
+// port: src/basic/cgroup-util.c cg_pid_get_path_shifted partial
 pub fn pid_path_shifted(own: &Result<Vec<u8>, i32>, init: &Result<Vec<u8>, i32>) -> (r: Result<Shifted, i32>)
     ensures
         match r {
-            Ok(s) => s.shift <= s.raw.len(),
+            Ok(s) => {
+                &&& own matches Ok(contents) && group_of(contents@) == Ok::<Seq<u8>, i32>(s.raw@)
+                &&& s.shift <= s.raw.len()
+                &&& s.shift > 0 ==> s.shift < s.raw.len() && s.raw[s.shift as int] == b'/'
+            },
             Err(e) => is_errno(e),
         },
 {
@@ -1399,15 +1369,24 @@ pub fn pid_owner_uid(own: &Result<Vec<u8>, i32>, init: &Result<Vec<u8>, i32>, pu
 pub fn pid_cgroup(own: &Result<Vec<u8>, i32>) -> (r: Result<Vec<u8>, i32>)
     ensures
         match r {
-            Ok(p) => p.len() > 0,
+            Ok(p) => {
+                &&& p.len() > 0
+                &&& own matches Ok(contents)
+                &&& group_of(contents@) matches Ok(group)
+                &&& p@ == if group.len() == 0 {
+                    seq![b'/']
+                } else {
+                    group
+                }
+            },
             Err(e) => is_errno(e),
         },
 {
     match pid_path(own) {
         Ok(p) => if p.len() == 0 {
-            let mut v: Vec<u8> = Vec::new();
-            v.push(b'/');
-            Ok(v)
+            let root = [b'/'];
+            assert(root@ =~= seq![b'/']);
+            Ok(to_vec(&root))
         } else {
             Ok(p)
         },
@@ -1448,7 +1427,15 @@ pub fn pid_unit_cgroup(user: bool, own: &Result<Vec<u8>, i32>, init: &Result<Vec
     i32,
 >)
     ensures
-        r matches Err(e) ==> is_errno(e),
+        match r {
+            Ok(p) => {
+                &&& own matches Ok(contents)
+                &&& group_of(contents@) matches Ok(group)
+                &&& p.len() <= group.len()
+                &&& p@ == group.subrange(0, p.len() as int)
+            },
+            Err(e) => is_errno(e),
+        },
 {
     match pid_path_shifted(own, init) {
         Ok(s) => unit_cgroup(user, &s),
@@ -1718,46 +1705,36 @@ mod tests {
         assert_eq!(seat_active(Ok(None), Ok(None), true, false).err(), Some(ENODATA));
     }
 
-    /// The line ends of `read_line()`, from the cases its comment in
-    /// `fileio.c` lists: `cg_pid_get_path()` skips empty lines, so the
-    /// differential test cannot see how many bytes a line end takes.
     #[test]
-    fn line_ends() {
-        let line = |s: &[u8]| read_line(s, 0).map(|(l, n)| (String::from_utf8_lossy(&l).into_owned(), n));
-        let ok = |l: &str, n: usize| Ok((l.to_owned(), n));
-        assert_eq!(line(b""), ok("", 0));
-        assert_eq!(line(b"a"), ok("a", 1));
-        assert_eq!(line(b"a\nb"), ok("a", 2));
-        assert_eq!(line(b"a\rb"), ok("a", 2));
-        assert_eq!(line(b"a\0b"), ok("a", 2));
-        assert_eq!(line(b"a\n\0b"), ok("a", 3));
-        assert_eq!(line(b"a\r\0b"), ok("a", 3));
-        assert_eq!(line(b"a\r\nb"), ok("a", 3));
-        assert_eq!(line(b"a\n\rb"), ok("a", 3));
-        assert_eq!(line(b"a\r\n\0b"), ok("a", 4));
-        assert_eq!(line(b"a\n\r\0b"), ok("a", 4));
-        // A kind of line end seen twice starts the next line, and so does
-        // anything after a NUL.
-        assert_eq!(line(b"a\n\nb"), ok("a", 2));
-        assert_eq!(line(b"a\r\rb"), ok("a", 2));
-        assert_eq!(line(b"a\r\n\rb"), ok("a", 3));
-        assert_eq!(line(b"a\n\r\nb"), ok("a", 3));
-        assert_eq!(line(b"a\0\nb"), ok("a", 2));
-        assert_eq!(line(b"a\0\rb"), ok("a", 2));
-        assert_eq!(line(b"a\0\0b"), ok("a", 2));
-        assert_eq!(line(b"a\n\0\rb"), ok("a", 3));
-        assert_eq!(line(b"\0\0"), ok("", 1));
-        assert_eq!(read_line(b"ab\ncd\n", 3), Ok((b"cd".to_vec(), 3)));
+    fn groups() {
+        let group = |s: &str| pid_path(&file(s)).map(|p| String::from_utf8_lossy(&p).into_owned());
+        assert_eq!(group("0::/a\n"), Ok("/a".to_owned()));
+        assert_eq!(group("0::/a"), Ok("/a".to_owned()));
+        assert_eq!(group("0::\n"), Ok(String::new()));
+        assert_eq!(group("12:pids:/x\n\n0:\n0:name=x:/a:b\n0::/c\n"), Ok("/a:b".to_owned()));
+        assert_eq!(group("0::/a (deleted)\n"), Ok("/a".to_owned()));
+        assert_eq!(group("0::/../a\n"), Err(EUNATCH));
+        assert_eq!(group("0::/..\n"), Ok("/..".to_owned()));
+        assert_eq!(group("0:/x\n1::/x\n"), Err(ENODATA));
+        assert_eq!(group(""), Err(ENODATA));
+        assert_eq!(pid_cgroup(&file("0::\n")), Ok(b"/".to_vec()));
     }
 
-    /// Not under Miri: two megabytes a byte at a time are more than it
-    /// has memory for.
+    /// Not under Miri: two megabytes a byte at a time take it too long.
     #[test]
     #[cfg_attr(miri, ignore)]
     fn line_limit() {
-        let len = |s: &[u8]| read_line(s, 0).map(|(l, n)| (l.len(), n));
-        assert_eq!(len(&vec![b'x'; LONG_LINE_MAX - 1]), Ok((LONG_LINE_MAX - 1, LONG_LINE_MAX - 1)));
-        assert_eq!(len(&vec![b'x'; LONG_LINE_MAX]), Err(ENOBUFS));
+        let len = |n: usize| pid_path(&file(&format!("0::{}\n", "x".repeat(n - 3)))).map(|p| p.len());
+        assert_eq!(len(LONG_LINE_MAX - 1), Ok(LONG_LINE_MAX - 4));
+        assert_eq!(len(LONG_LINE_MAX), Err(ENOBUFS));
+    }
+
+    #[test]
+    fn directories() {
+        assert_eq!(pid_dir(0), Ok(b"self".to_vec()));
+        assert_eq!(pid_dir(1), Ok(b"1".to_vec()));
+        assert_eq!(pid_dir(i32::MAX), Ok(b"2147483647".to_vec()));
+        assert_eq!(pid_dir(-1), Err(EINVAL));
     }
 
     /// The fallback of `pidfd_get_pid()` for kernels before 6.13, which

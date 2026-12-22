@@ -466,15 +466,27 @@ impl UnitFiles {
             }
         }
 
-        Ok(ResolvedUnit {
+        let mut unit = ResolvedUnit {
             fragment: fragment.map(|p| PathBuf::from(OsString::from_vec(p))),
             masked: false,
-            dropins: self.dropin_paths(&names, b".d", resolve::dropin_file_ok),
-            wants: self.dropin_paths(&names, b".wants", resolve::dependency_file_ok),
-            requires: self.dropin_paths(&names, b".requires", resolve::dependency_file_ok),
-            upholds: self.dropin_paths(&names, b".upholds", resolve::dependency_file_ok),
             names,
-        })
+            dropins: Vec::new(),
+            wants: Vec::new(),
+            requires: Vec::new(),
+            upholds: Vec::new(),
+        };
+        self.find_dropins(&mut unit);
+        Ok(unit)
+    }
+
+    /// The drop-ins and the entries of the dependency directories of a unit,
+    /// by its names. [`UnitFiles::find`] gives a masked unit none; the
+    /// manager reads them for the few units that a mask does nothing to.
+    pub fn find_dropins(&self, unit: &mut ResolvedUnit) {
+        unit.dropins = self.dropin_paths(&unit.names, b".d", resolve::dropin_file_ok);
+        unit.wants = self.dropin_paths(&unit.names, b".wants", resolve::dependency_file_ok);
+        unit.requires = self.dropin_paths(&unit.names, b".requires", resolve::dependency_file_ok);
+        unit.upholds = self.dropin_paths(&unit.names, b".upholds", resolve::dependency_file_ok);
     }
 
     /// `unit_file_find_dropin_paths()`: the files in the directories
