@@ -804,6 +804,7 @@ pub fn split_spec(spec: &[u8]) -> Result<Spec, i32>
 pub fn shift_path(cgroup: &[u8], root: &[u8]) -> (r: usize)
     ensures
         r <= cgroup.len(),
+        r > 0 ==> r < cgroup.len() && cgroup[r as int] == b'/',
 {
     match path::startswith_full_at(cgroup, root, true, true) {
         Some(i) => i,

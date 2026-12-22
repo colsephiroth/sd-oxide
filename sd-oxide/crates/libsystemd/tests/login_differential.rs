@@ -98,12 +98,31 @@ fn counted(r: Result<Option<Vec<Vec<u8>>>, i32>, sort: bool) -> String {
     line(r, |l| l.as_ref().map_or(0, Vec::len), |l| list(l, sort))
 }
 
+/// Whether the last word of this command says which results to pass
+/// pointers for.
+fn has_out(command: &str) -> bool {
+    !(command == "root" || command == "uid_is_on_seat" || command.starts_with("session_is_") || command.starts_with("seat_can_"))
+}
+
 /// The line `login-oracle` prints for this command. `planted` is a bug
 /// to answer with, for the test of the test; 0 for none.
 fn ours(l: &Login, w: &[&str], planted: usize) -> String {
+    let line = answer(l, w, planted);
+    // No result is printed for a NULL pointer; the functions here are
+    // told nothing about the pointers, except those of a seat's active
+    // session and sessions.
+    if has_out(w[0]) && w.last() == Some(&"-") {
+        return line.split(' ').next().unwrap().to_owned();
+    }
+    line
+}
+
+/// The same with every result.
+fn answer(l: &Login, w: &[&str], planted: usize) -> String {
     let uid = |i: usize| w[i].parse::<u32>().unwrap();
     let int = |i: usize| w[i].parse::<i32>().unwrap();
-    let name = |i: usize| unarg(w[i]);
+    // A session or a seat: "-" is upstream's NULL, the caller's own.
+    let own = |i: usize| if w[i] == "-" { None } else { Some(unarg(w[i])) };
     match w[0] {
         "uid_get_state" => {
             if planted == 1 && l.uid_get_state(uid(1)) == Ok(b"offline".to_vec()) {
@@ -113,39 +132,40 @@ fn ours(l: &Login, w: &[&str], planted: usize) -> String {
         },
         "uid_get_display" => string(l.uid_get_display(uid(1))),
         "uid_get_login_time" => line(l.uid_get_login_time(uid(1)), |_| 0, |t| format!(" t={t}")),
-        "uid_is_on_seat" => boolean(l.uid_is_on_seat(uid(1), int(2) != 0 && planted != 5, &name(3))),
+        "uid_is_on_seat" => boolean(l.uid_is_on_seat(uid(1), int(2) != 0 && planted != 5, own(3).as_deref())),
         "uid_get_sessions" => counted(l.uid_get_sessions(uid(1), int(2)), false),
         "uid_get_seats" => counted(l.uid_get_seats(uid(1), int(2)), false),
-        "session_is_active" => boolean(l.session_is_active(&name(1))),
+        "session_is_active" => boolean(l.session_is_active(own(1).as_deref())),
         "session_is_remote" => {
-            let r = l.session_is_remote(&name(1));
+            let r = l.session_is_remote(own(1).as_deref());
             boolean(if planted == 2 && r == Err(login::ENODATA) { Err(login::EIO) } else { r })
         },
         "session_get_string" => {
-            let s = name(2);
+            let s = own(2);
+            let s = s.as_deref();
             string(match w[1] {
-                "state" => l.session_get_state(&s),
-                "username" => l.session_get_username(&s),
-                "seat" => l.session_get_seat(&s),
-                "tty" => l.session_get_tty(&s),
-                "service" => l.session_get_service(&s),
-                "type" => l.session_get_type(&s),
-                "class" => l.session_get_class(&s),
-                "desktop" => l.session_get_desktop(&s),
-                "display" => l.session_get_display(&s),
-                "remote_user" => l.session_get_remote_user(&s),
-                "remote_host" => l.session_get_remote_host(&s),
+                "state" => l.session_get_state(s),
+                "username" => l.session_get_username(s),
+                "seat" => l.session_get_seat(s),
+                "tty" => l.session_get_tty(s),
+                "service" => l.session_get_service(s),
+                "type" => l.session_get_type(s),
+                "class" => l.session_get_class(s),
+                "desktop" => l.session_get_desktop(s),
+                "display" => l.session_get_display(s),
+                "remote_user" => l.session_get_remote_user(s),
+                "remote_host" => l.session_get_remote_host(s),
                 other => panic!("no field {other}"),
             })
         },
-        "session_get_uid" => line(l.session_get_uid(&name(1)), |_| 0, |u| format!(" u={u}")),
-        "session_get_start_time" => line(l.session_get_start_time(&name(1)), |_| 0, |t| format!(" t={t}")),
-        "session_get_vt" => line(l.session_get_vt(&name(1)), |_| 0, |n| format!(" n={n}")),
-        "session_get_leader" => line(l.session_get_leader(&name(1)), |_| 0, |p| format!(" p={p}")),
-        "session_get_extra_device_access" => counted(l.session_get_extra_device_access(&name(1)), false),
+        "session_get_uid" => line(l.session_get_uid(own(1).as_deref()), |_| 0, |u| format!(" u={u}")),
+        "session_get_start_time" => line(l.session_get_start_time(own(1).as_deref()), |_| 0, |t| format!(" t={t}")),
+        "session_get_vt" => line(l.session_get_vt(own(1).as_deref()), |_| 0, |n| format!(" n={n}")),
+        "session_get_leader" => line(l.session_get_leader(own(1).as_deref()), |_| 0, |p| format!(" p={p}")),
+        "session_get_extra_device_access" => counted(l.session_get_extra_device_access(own(1).as_deref()), false),
         "seat_get_active" => {
             let (s, u) = (w[2].contains('s') || planted == 3, w[2].contains('u'));
-            line(l.seat_get_active(&name(1), s, u), |_| 0, |a| {
+            line(l.seat_get_active(own(1).as_deref(), s, u), |_| 0, |a| {
                 let mut out = String::new();
                 if w[2].contains('s') {
                     out += &format!(" s={}", a.session.as_deref().map_or("-".to_owned(), arg));
@@ -158,7 +178,7 @@ fn ours(l: &Login, w: &[&str], planted: usize) -> String {
         },
         "seat_get_sessions" => {
             let (want_l, want_u, want_n) = (w[2].contains('l'), w[2].contains('u'), w[2].contains('n'));
-            line(l.seat_get_sessions(&name(1), want_u || planted == 6), |s| s.sessions.as_ref().map_or(0, Vec::len), |s| {
+            line(l.seat_get_sessions(own(1).as_deref(), want_u || planted == 6), |s| s.sessions.as_ref().map_or(0, Vec::len), |s| {
                 let mut out = String::new();
                 if want_l {
                     out += &list(&s.sessions, false);
@@ -172,9 +192,9 @@ fn ours(l: &Login, w: &[&str], planted: usize) -> String {
                 out
             })
         },
-        "seat_can_tty" => boolean(l.seat_can_tty(&name(1))),
-        "seat_can_graphical" => boolean(l.seat_can_graphical(&name(1))),
-        "seat_can_multi_session" => boolean(Ok(l.seat_can_multi_session(&name(1)))),
+        "seat_can_tty" => boolean(l.seat_can_tty(own(1).as_deref())),
+        "seat_can_graphical" => boolean(l.seat_can_graphical(own(1).as_deref())),
+        "seat_can_multi_session" => boolean(Ok(l.seat_can_multi_session(own(1).as_deref()))),
         "get_seats" => counted(l.get_seats(), true),
         "get_sessions" => counted(l.get_sessions(), true),
         "get_machine_names" => counted(l.get_machine_names(), true),
@@ -185,11 +205,33 @@ fn ours(l: &Login, w: &[&str], planted: usize) -> String {
             }
             numbers("U", &u)
         }),
-        "machine_get_class" => string(l.machine_get_class(&name(1))),
+        // A NULL machine is no host name, like the empty string.
+        "machine_get_class" => string(l.machine_get_class(&own(1).unwrap_or_default())),
         "machine_get_ifindices" => {
-            let r = l.machine_get_ifindices(&name(1));
+            let r = l.machine_get_ifindices(&own(1).unwrap_or_default());
             let r = if planted == 4 && r == Err(login::EUCLEAN) { Err(login::EINVAL) } else { r };
             line(r, |i| i.as_ref().map_or(0, Vec::len), |i| numbers("i", i))
+        },
+        "pid_get_string" => {
+            let pid = int(2);
+            let r = match w[1] {
+                "session" => l.pid_get_session(pid),
+                "unit" => l.pid_get_unit(pid),
+                "user_unit" => l.pid_get_user_unit(pid),
+                "machine_name" => l.pid_get_machine_name(pid),
+                "slice" => l.pid_get_slice(pid),
+                "user_slice" => l.pid_get_user_slice(pid),
+                "cgroup" => l.pid_get_cgroup(pid),
+                "unit_cgroup" => l.pid_get_unit_cgroup(pid),
+                "user_unit_cgroup" => l.pid_get_user_unit_cgroup(pid),
+                other => panic!("no field {other}"),
+            };
+            if w[3] == "s" { string(r) } else { line(r, |_| 0, |_| String::new()) }
+        },
+        "pid_get_owner_uid" => {
+            let r = l.pid_get_owner_uid(int(1));
+            let r = if planted == 7 && r == Err(login::ENODATA) { Err(login::ENXIO) } else { r };
+            line(r, |_| 0, |u| if w[2] == "u" { format!(" u={u}") } else { String::new() })
         },
         other => panic!("no command {other}"),
     }
@@ -240,6 +282,13 @@ fn words(rng: &mut Rng, pool: &[&str], max: usize) -> String {
 }
 
 fn value(rng: &mut Rng, dir: &str, key: &str) -> String {
+    if key == "SEAT" && !rng.chance(4) {
+        // Mostly a seat that may have a file; sometimes what only the
+        // seat of the caller's own session shows, a value that is no
+        // file name and is joined to the directory all the same.
+        let odd = ["../sessions/c1", "../sessions/7", "/seat0", "./seat1", "seat0/", "nope", "../seats/s-2"];
+        return if rng.chance(5) { rng.pick(&odd) } else { rng.pick(&SEATS) }.to_owned();
+    }
     if rng.chance(9) {
         return rng.pick(&WILD).to_owned();
     }
@@ -439,6 +488,28 @@ fn commands(rng: &mut Rng, tree: &Path) -> Vec<String> {
         out.push(format!("seat_can_graphical {s}"));
         out.push(format!("seat_can_multi_session {s}"));
     }
+    // The caller's own session and its seat. The user ids of the seat's
+    // sessions are not asked for: see uids_are_asked().
+    out.push("session_is_active -".to_owned());
+    out.push("session_is_remote -".to_owned());
+    for field in [
+        "state", "username", "seat", "tty", "service", "type", "class", "desktop", "display", "remote_user",
+        "remote_host",
+    ] {
+        out.push(format!("session_get_string {field} - s"));
+    }
+    for rest in [
+        "session_get_uid - u", "session_get_start_time - t", "session_get_vt - n", "session_get_leader - p",
+        "session_get_extra_device_access - l", "seat_get_active - su", "seat_get_active - s", "seat_get_active - u",
+        "seat_get_active - -", "seat_get_sessions - l", "seat_get_sessions - ln", "seat_get_sessions - -",
+        "seat_can_tty -", "seat_can_graphical -", "seat_can_multi_session -",
+    ] {
+        out.push(rest.to_owned());
+    }
+    for active in ["0", "1"] {
+        out.push(format!("uid_is_on_seat {} {active} -", rng.pick(&UIDS)));
+        out.push(format!("uid_is_on_seat 4294967295 {active} -"));
+    }
     let long = "m".repeat(65);
     let other_machines =
         ["nope", "", ".host", "-a", "a-", "a..b", "a.", "a-.b", "a.-b", "a_b", "unit:x", long.as_str(), "A.b-c"];
@@ -447,11 +518,194 @@ fn commands(rng: &mut Rng, tree: &Path) -> Vec<String> {
         out.push(format!("machine_get_class {m} s"));
         out.push(format!("machine_get_ifindices {m} i"));
     }
+    if rng.chance(3) {
+        out.push("machine_get_class - s".to_owned());
+        out.push("machine_get_ifindices - i".to_owned());
+    }
     out.push("get_seats l".to_owned());
     out.push("get_sessions l".to_owned());
     out.push("get_uids u".to_owned());
     out.push("get_machine_names l".to_owned());
     out
+}
+
+// ---- processes ----
+
+const PIDS: [&str; 6] = ["1", "self", "2", "3", "4", "5"];
+const ROOTS: [&str; 6] = ["", "", "/sys", "/a/b", "/user.slice", "/x.slice"];
+const SLICES: [&str; 12] = [
+    "user.slice", "user-1000.slice", "user-0.slice", "user-65535.slice", "user-x.slice", "machine.slice",
+    "system.slice", "system-foo.slice", "-.slice", "a-b.slice", "bad.slice.x", "user-1000-x.slice",
+];
+const UNITS: [&str; 16] = [
+    "session-7.scope", "session-c1.scope", "session-.scope", "session-a b.scope", "foo.service", "bar.scope",
+    "user@1000.service", "user@0.service", "user@x.service", "init.scope", "_foo.service", "_cpu.service",
+    "foo.mount", "foo", "x.slice", "foo@bar.service",
+];
+const REST: [&str; 8] = ["sub", "a/b", "..", ".", "", "x.service", "payload ", "user.slice"];
+
+/// A path of a control group, with the usual parts in the usual order
+/// most of the time.
+fn cgroup_path(rng: &mut Rng) -> String {
+    let mut p = String::new();
+    if !rng.chance(4) {
+        p.push_str(rng.pick(&ROOTS));
+    }
+    if rng.chance(25) {
+        p.insert_str(0, "/..");
+    }
+    for _ in 0..rng.below(4) {
+        p.push('/');
+        if rng.chance(12) {
+            p.push('/');
+        }
+        p.push_str(rng.pick(&SLICES));
+    }
+    for _ in 0..rng.below(3) {
+        p.push('/');
+        p.push_str(rng.pick(&UNITS));
+        if rng.chance(3) {
+            p.push('/');
+            p.push_str(rng.pick(&SLICES));
+        }
+    }
+    for _ in 0..rng.below(3) {
+        p.push('/');
+        p.push_str(rng.pick(&REST));
+    }
+    match rng.below(12) {
+        0 => p.push_str(" (deleted)"),
+        1 => p.push('/'),
+        2 => p.push_str(" (deleted) (deleted)"),
+        3 => p = p.trim_start_matches('/').to_owned(),
+        _ => {},
+    }
+    p
+}
+
+/// A `cgroup` file of `/proc`: the line of the unified hierarchy, mostly,
+/// and lines of others.
+fn cgroup_file(rng: &mut Rng, init: bool) -> Vec<u8> {
+    let mut out = Vec::new();
+    let junk = ["12:pids:/x", "1:name=systemd:/user.slice", "", "0", "0:", "0:x", "00::/x", " 0::/x", "0", "0:/x"];
+    let ends: [&[u8]; 4] = [b"\n", b"\n", b"\n", b"\n\n"];
+    for _ in 0..rng.below(3) {
+        if rng.chance(3) {
+            out.extend_from_slice(rng.pick(&junk).as_bytes());
+            out.extend_from_slice(rng.pick(&ends));
+        }
+    }
+    if !rng.chance(10) {
+        let path = if init {
+            let mut p = rng.pick(&ROOTS).to_owned();
+            match rng.below(6) {
+                0 => {},
+                1 => p.push_str("/init.scope/x"),
+                2 => p.push('/'),
+                _ => p.push_str("/init.scope"),
+            }
+            p
+        } else {
+            cgroup_path(rng)
+        };
+        out.extend_from_slice(if rng.chance(8) { b"0:name=x:" } else { b"0::" });
+        out.extend_from_slice(path.as_bytes());
+        if !rng.chance(6) {
+            out.extend_from_slice(rng.pick(&ends));
+        }
+    }
+    if rng.chance(4) {
+        out.extend_from_slice(b"0::/late.service\n");
+    }
+    if rng.chance(40) {
+        out.push(0xff);
+    }
+    out
+}
+
+/// Fills `tree/proc` and the links of `tree/machines` that name the
+/// machine of a unit.
+fn processes(rng: &mut Rng, tree: &Path) {
+    let proc = tree.join("proc");
+    if rng.chance(40) {
+        return;
+    }
+    std::fs::create_dir(&proc).unwrap();
+    // The root most of the files of this tree agree on.
+    let root = rng.pick(&ROOTS);
+    for pid in PIDS {
+        let dir = proc.join(pid);
+        match rng.below(if pid == "1" { 20 } else { 8 }) {
+            0 => continue,
+            1 => {
+                std::fs::write(&dir, b"x").unwrap();
+                continue;
+            },
+            _ => {},
+        }
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("cgroup");
+        match rng.below(25) {
+            0 => {},
+            1 => std::fs::create_dir(&file).unwrap(),
+            2 => std::os::unix::fs::symlink("nowhere", &file).unwrap(),
+            // The manager at the root, and the caller in a session that
+            // may have a file.
+            3..=16 if pid == "1" => std::fs::write(&file, format!("0::{root}/init.scope\n")).unwrap(),
+            3..=14 if pid == "self" => {
+                let session = rng.pick(&SESSIONS);
+                let line = format!("0::{root}/user.slice/user-1000.slice/session-{session}.scope\n");
+                std::fs::write(&file, line).unwrap();
+                // Most of the time that session has a file that names a
+                // seat, whatever else is in it.
+                let own = tree.join("sessions").join(session);
+                if !rng.chance(4) && tree.join("sessions").is_dir() && !own.is_dir() {
+                    let _ = std::fs::remove_file(&own);
+                    let mut contents = contents(rng, "sessions");
+                    if contents.contains(&0) || std::str::from_utf8(&contents).is_err() {
+                        contents.clear();
+                    }
+                    contents.extend_from_slice(format!("\nSEAT={}\n", value(rng, "sessions", "SEAT")).as_bytes());
+                    std::fs::write(&own, contents).unwrap();
+                }
+            },
+            _ => std::fs::write(&file, cgroup_file(rng, pid == "1")).unwrap(),
+        }
+    }
+    let machines = tree.join("machines");
+    if !machines.is_dir() {
+        return;
+    }
+    for unit in UNITS {
+        let link = machines.join(format!("unit:{unit}"));
+        if link.symlink_metadata().is_ok() || rng.chance(3) {
+            continue;
+        }
+        match rng.below(10) {
+            0 => std::fs::write(&link, b"NAME=x\n").unwrap(),
+            1 => std::fs::create_dir(&link).unwrap(),
+            2 => std::os::unix::fs::symlink("", &link).unwrap_or(()),
+            3 => std::os::unix::fs::symlink("../a b/\u{e9}", &link).unwrap(),
+            _ => std::os::unix::fs::symlink(rng.pick(&MACHINES), &link).unwrap(),
+        }
+    }
+}
+
+fn process_commands(rng: &mut Rng, out: &mut Vec<String>) {
+    let fields = [
+        "session", "unit", "user_unit", "machine_name", "slice", "user_slice", "cgroup", "unit_cgroup",
+        "user_unit_cgroup",
+    ];
+    let pids = ["0", "1", "2", "3", "4", "5", "99", "-1", "-2147483648", "2147483647"];
+    for _ in 0..4 {
+        let pid = if rng.chance(6) { rng.pick(&pids) } else { rng.pick(&pids[..6]) };
+        for field in fields {
+            let ret = if rng.chance(10) { "-" } else { "s" };
+            out.push(format!("pid_get_string {field} {pid} {ret}"));
+        }
+        let ret = if rng.chance(10) { "-" } else { "u" };
+        out.push(format!("pid_get_owner_uid {pid} {ret}"));
+    }
 }
 
 struct Trees {
@@ -464,6 +718,94 @@ struct Trees {
 impl Drop for Trees {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.top);
+    }
+}
+
+/// The names of exported functions, as the library has them.
+macro_rules! exported {
+    ($($function:ident),* $(,)?) => { [$(stringify!($function)),*] };
+}
+
+/// The monitor's functions, which the oracle program calls in a row for
+/// the command `monitor` and with NULL for `monitor_null`.
+const MONITOR: [&str; 6] = exported![
+    sd_login_monitor_new,
+    sd_login_monitor_get_fd,
+    sd_login_monitor_get_events,
+    sd_login_monitor_get_timeout,
+    sd_login_monitor_flush,
+    sd_login_monitor_unref,
+];
+
+/// Commands that make a monitor of each category, of all, and of what is
+/// none, and have the program move a file into one of the tree's
+/// directories, watched or not, and delete it again.
+fn monitor_commands(rng: &mut Rng, out: &mut Vec<String>) {
+    assert!(MONITOR.iter().all(|f| f.starts_with("sd_login_monitor_")));
+    let categories = ["-", "-", "seat", "session", "uid", "machine", "seat", "session", "uid", "machine", "x", "", "Seat"];
+    let dirs = ["seats", "sessions", "users", "machines", "seats", "sessions", "users", "machines", "proc", "-"];
+    for _ in 0..3 {
+        out.push(format!("monitor {} {}", rng.pick(&categories), rng.pick(&dirs)));
+    }
+    if rng.chance(10) {
+        out.push("monitor_null".to_owned());
+    }
+}
+
+/// The functions that take a pidfd and those that take a socket.
+const BY_DESCRIPTOR: [&str; 20] = exported![
+    sd_pidfd_get_session,
+    sd_pidfd_get_unit,
+    sd_pidfd_get_user_unit,
+    sd_pidfd_get_machine_name,
+    sd_pidfd_get_slice,
+    sd_pidfd_get_user_slice,
+    sd_pidfd_get_cgroup,
+    sd_pidfd_get_unit_cgroup,
+    sd_pidfd_get_user_unit_cgroup,
+    sd_pidfd_get_owner_uid,
+    sd_peer_get_session,
+    sd_peer_get_unit,
+    sd_peer_get_user_unit,
+    sd_peer_get_machine_name,
+    sd_peer_get_slice,
+    sd_peer_get_user_slice,
+    sd_peer_get_cgroup,
+    sd_peer_get_unit_cgroup,
+    sd_peer_get_user_unit_cgroup,
+    sd_peer_get_owner_uid,
+];
+
+/// Commands that have the oracle program make a pidfd or a socket and
+/// call one of those functions on it. The program shows the files of one
+/// of the tree's processes for the descriptor's process. Only the
+/// exported functions can be asked: a tree cannot name the process of a
+/// descriptor of this test.
+fn descriptor_commands(rng: &mut Rng, out: &mut Vec<String>) {
+    let pidfds = ["self", "zombie", "dead", "pipe", "sock", "closed", "-1", "-7"];
+    let peers = ["pair", "dgram", "zombie", "dead", "unconnected", "inet", "pipe", "closed", "-1"];
+    let names = ["2", "3", "4", "5", "2", "3", "4", "5", "self", "1", "99"];
+    for by in ["pidfd", "peer"] {
+        for _ in 0..2 {
+            let kind = match (rng.chance(2), by) {
+                (true, _) => "child",
+                (false, "pidfd") => rng.pick(&pidfds),
+                (false, _) => rng.pick(&peers),
+            };
+            let name = rng.pick(&names);
+            let prefix = format!("sd_{by}_get_");
+            for field in BY_DESCRIPTOR.iter().filter_map(|f| f.strip_prefix(prefix.as_str())) {
+                if rng.chance(3) {
+                    continue;
+                }
+                let null = rng.chance(8);
+                out.push(if field == "owner_uid" {
+                    format!("{by}_get_owner_uid {kind} {name} {}", if null { "-" } else { "u" })
+                } else {
+                    format!("{by}_get_string {field} {kind} {name} {}", if null { "-" } else { "s" })
+                });
+            }
+        }
     }
 }
 
@@ -484,7 +826,21 @@ fn trees(oracle: &BusOracle, what: &str) -> Trees {
         let extra =
             ["unit:foo.service", "unit:x", ".host", "a_b", "-a", "a-.b", "A.b-c", "foo.dpkg-old", long.as_str()];
         fill(&mut rng, &tree, "machines", &MACHINES, &extra);
-        let commands = commands(&mut rng, &tree);
+        processes(&mut rng, &tree);
+        let mut commands = commands(&mut rng, &tree);
+        process_commands(&mut rng, &mut commands);
+        // Now and then without the pointers for the results.
+        for c in &mut commands {
+            let (function, out) = (c.split(' ').next().unwrap(), c.rsplit(' ').next().unwrap());
+            if has_out(function) && out.len() == 1 && out != "-" && out != "=" && rng.chance(8) {
+                let cut = c.len() - 1;
+                c.replace_range(cut.., "-");
+            }
+        }
+        if what == "exported" {
+            descriptor_commands(&mut rng, &mut commands);
+            monitor_commands(&mut rng, &mut commands);
+        }
         n += commands.len();
         trees.push((tree, commands));
     }
@@ -512,10 +868,26 @@ fn both(trees: &Trees, planted: usize) -> (Vec<String>, Vec<String>) {
 fn tally(commands: &[String], lines: &[String]) -> String {
     let mut by: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
     for (c, l) in commands.iter().zip(lines) {
-        let function = c.split(' ').next().unwrap();
+        let w: Vec<&str> = c.split(' ').collect();
+        // The calls about the caller's own session or seat apart.
+        let name = match w[0] {
+            "session_get_string" => 2,
+            "uid_is_on_seat" => 3,
+            f if f.starts_with("session_") || f.starts_with("seat_") => 1,
+            _ => 0,
+        };
+        let function = match w[0] {
+            // By the kind of descriptor.
+            "pidfd_get_string" | "peer_get_string" => format!("{} ({})", w[0], w[2]),
+            "pidfd_get_owner_uid" | "peer_get_owner_uid" => format!("{} ({})", w[0], w[1]),
+            // By what happened to the monitor.
+            "monitor" => format!("monitor ({})", l.split(' ').filter(|p| p.starts_with("woken=")).collect::<String>()),
+            _ if name > 0 && w[name] == "-" => format!("{} (own)", w[0]),
+            _ => w[0].to_owned(),
+        };
         let code = l.split(' ').next().unwrap();
         let result = code.strip_prefix('-').map_or("ok".to_owned(), |errno| format!("E{errno}"));
-        *by.entry(function.to_owned()).or_default().entry(result).or_default() += 1;
+        *by.entry(function).or_default().entry(result).or_default() += 1;
     }
     by.iter()
         .filter(|(f, _)| f.as_str() != "root")
@@ -531,6 +903,121 @@ fn matches_upstream_on_generated_trees() {
     let (commands, lines) = both(&trees, 0);
     eprintln!("{} trees; results by function:\n  {}", trees.trees.len(), tally(&commands, &lines));
     oracle.compare("sd-login, files", &commands, &lines);
+}
+
+/// The exported functions: the oracle program again, with the Rust
+/// `libsystemd.so.0` in the place of v263's, so that the same C calls go
+/// through the `shim!`s, their result pointers included.
+#[test]
+fn the_exported_functions_match_upstream() {
+    let Some(oracle) = BusOracle::login(30000) else { return };
+    oracle.assert_libraries();
+    let trees = trees(&oracle, "exported");
+    let mut commands = Vec::new();
+    for (tree, list) in &trees.trees {
+        commands.push(format!("root {}", arg(tree.as_os_str().as_bytes())));
+        commands.extend(list.iter().cloned());
+    }
+    let ours = oracle.run_on_ours(&commands.iter().map(|c| format!("{c}\n")).collect::<String>());
+    eprintln!("the exported functions:\n  {}", tally(&commands, &ours));
+    oracle.compare("sd-login, the exported functions", &commands, &ours);
+    if oracle.cases >= 30000 {
+        assert_enough_succeed(&commands, &ours);
+    }
+}
+
+/// Two libraries that fail alike in every call would be no difference. Of
+/// this many calls one in ten has to succeed, and one at least of each of
+/// the 65 functions but the monitor's; twenty monitors have to see a file
+/// come and go, be emptied and be closed.
+fn assert_enough_succeed(commands: &[String], ours: &[String]) {
+    let mut by: BTreeMap<String, usize> = BTreeMap::new();
+    let mut monitors = 0;
+    for (c, l) in commands.iter().zip(ours) {
+        let w: Vec<&str> = c.split(' ').collect();
+        let ok = usize::from(!l.starts_with('-'));
+        match w[0] {
+            "root" => {},
+            "monitor" => {
+                let seen = "woken=1 flush=0 flushed=1 deleted=1 flush=0 flushed=1 many=1 flush=0 flushed=1 again=0 unref=11";
+                monitors += usize::from(l.starts_with("0 fd=1111 ") && l.ends_with(seen));
+            },
+            "monitor_null" => {},
+            f if f.ends_with("_get_string") => *by.entry(format!("{f} {}", w[1])).or_default() += ok,
+            f => *by.entry(f.to_owned()).or_default() += ok,
+        }
+    }
+    let never: Vec<_> = by.iter().filter(|(_, n)| **n == 0).map(|(f, _)| f).collect();
+    assert!(by.len() == 65 && never.is_empty(), "{} functions were called, never with success: {never:?}", by.len());
+    let ok: usize = by.values().sum();
+    eprintln!("the exported functions: {ok} calls succeeded, {monitors} monitors saw a file");
+    assert!(ok >= commands.len() / 10, "only {ok} of {} calls succeeded", commands.len());
+    assert!(monitors >= 20, "only {monitors} monitors saw a file come and go");
+}
+
+/// The process of a pidfd and of the peer of a socket on kernels that
+/// answer in different ways, which `login-oracle` stands in for: without
+/// `SO_PEERPIDFD` (`SO_PEERCRED` is asked), without `PIDFD_GET_INFO` (the
+/// `fdinfo` file is read), with an error that is no reason to ask
+/// otherwise, and with a descriptor that names another process, or none,
+/// once the files were read.
+///
+/// Each kernel and tree is a process of its own: the library remembers
+/// that the kernel refused `PIDFD_GET_INFO` and does not ask again.
+#[test]
+fn descriptors_on_different_kernels() {
+    let Some(oracle) = BusOracle::login(30000) else { return };
+    let trees = trees(&oracle, "kernels");
+    let refused = ["- -", "92 -", "- 25", "92 25", "95 22", "1 -", "- 1"];
+    let again = ["-", "other", "gone", "foreign"];
+    let (mut cases, mut differences) = (0, 0);
+    for refused in refused {
+        for again in again {
+            let mut ours_all = Vec::new();
+            for (tree, _) in trees.trees.iter().take(8) {
+                let mut script = format!("root {}\nkernel {refused} {again}\n", arg(tree.as_os_str().as_bytes()));
+                // Only descriptors that have a process, or are none: any
+                // other makes the kernel refuse PIDFD_GET_INFO.
+                for (by, kinds) in [
+                    ("pidfd", ["closed", "child", "zombie", "dead", "self"].as_slice()),
+                    ("peer", &["closed", "child", "zombie", "dead", "pair", "unconnected"]),
+                ] {
+                    for kind in kinds {
+                        for name in ["2", "3", "self"] {
+                            for field in ["session", "cgroup", "unit_cgroup"] {
+                                script.push_str(&format!("{by}_get_string {field} {kind} {name} s\n"));
+                            }
+                            script.push_str(&format!("{by}_get_owner_uid {kind} {name} u\n"));
+                        }
+                    }
+                }
+                let (theirs, ours) = (oracle.run(&script), oracle.run_on_ours(&script));
+                assert_eq!((theirs.len(), ours.len()), (script.lines().count(), script.lines().count()));
+                cases += theirs.len();
+                for ((command, theirs), ours) in script.lines().zip(&theirs).zip(&ours) {
+                    if theirs != ours {
+                        differences += 1;
+                        eprintln!("kernel {refused} {again}, command: {command}\nupstream: {theirs}\nours:     {ours}");
+                    }
+                }
+                ours_all.extend(ours.into_iter().skip(2));
+            }
+            let count = |what: &str| ours_all.iter().filter(|l| l.split(' ').next() == Some(what)).count();
+            let (ok, changed) = (count("0"), count("-3") + count("-66"));
+            eprintln!("kernel {refused} {again}: {ok} answers, {changed} ESRCH or EREMOTE, of {}", ours_all.len());
+            assert!(count("-9") > 0, "no descriptor was refused as not open");
+            // Every kind of kernel but the one that lets no pidfd be
+            // read has answers, and none is given once the process of
+            // the descriptor has changed.
+            match (refused, again) {
+                ("- 1", _) => assert_eq!(ok, 0),
+                (_, "-") => assert!(ok >= 20, "only {ok} answers"),
+                _ => assert!(ok == 0 && changed >= 20, "{ok} answers, {changed} refusals"),
+            }
+        }
+    }
+    eprintln!("sd-login, descriptors: compared {cases} cases, {differences} differences");
+    assert_eq!(differences, 0);
 }
 
 /// Files about as large as upstream reads. They are holes, so one that is
@@ -563,7 +1050,7 @@ fn notices_planted_bugs() {
     let Some(oracle) = BusOracle::login(30000) else { return };
     let trees = trees(&oracle, "planted");
     let mut found = Vec::new();
-    for planted in 1..=6 {
+    for planted in 1..=7 {
         let (commands, lines) = both(&trees, planted);
         found.push(oracle.count_differences(&commands, &lines));
     }

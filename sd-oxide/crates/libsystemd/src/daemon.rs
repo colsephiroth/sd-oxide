@@ -68,9 +68,13 @@
 )]
 
 use crate::sys::{fd_cloexec, Fd};
+#[cfg(verus_keep_ghost)]
+use sd_unit_file::parse::plain_decimal;
 use sd_unit_file::parse::{parse_uid, safe_atoi, safe_atou, AtoFlags};
 use sd_unit_file::words::{opts, split};
 use sd_verified::bytes::{bytes_eq, find_last, range_eq};
+#[cfg(verus_keep_ghost)]
+use sd_verified::num::digits_value;
 use sd_verified::num::strtoull;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
@@ -129,6 +133,9 @@ pub(crate) fn errno_of(e: i32) -> (r: i32)
 pub fn env_u64(s: &[u8]) -> (r: Result<u64, i32>)
     ensures
         r matches Err(e) ==> is_errno(e),
+        plain_decimal(s@) && digits_value(s@, 0, s.len() as int, 10) <= u64::MAX ==> r == Ok::<u64, i32>(
+            digits_value(s@, 0, s.len() as int, 10) as u64,
+        ),
 {
     let flags = AtoFlags { refuse_plus_minus: false, refuse_leading_zero: false, refuse_leading_whitespace: false };
     match safe_atou(s, 0, &flags, u64::MAX) {

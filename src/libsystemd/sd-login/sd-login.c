@@ -36,6 +36,7 @@
  *    requested metadata on object is missing → -ENODATA
  */
 
+#ifndef SD_OXIDE /* sd-oxide: with -Dsd-oxide=true these come from sd-oxide/crates/libsystemd */
 _public_ int sd_pid_get_session(pid_t pid, char **ret_session) {
         int r;
 
@@ -1385,3 +1386,4 @@ _public_ int sd_login_monitor_get_timeout(sd_login_monitor *m, uint64_t *ret_tim
         *ret_timeout_usec = UINT64_MAX;
         return 0;
 }
+#endif /* SD_OXIDE */

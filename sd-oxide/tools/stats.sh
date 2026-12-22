@@ -509,10 +509,10 @@ PY
     ) && record swap-tests "upstream ${tag:-v263} meson test" "the same tests with -Dsd-oxide=false" "$counts"
 fi
 
-# 5c. The libsystemd track: the Rust libsystemd.so.0 (sd-daemon and
-#     sd-id128 so far) against v263's, by the same generated calls into
-#     both (tools/oracle/libsystemd-driver.c), by its ELF interface, and by
-#     real programs run on both.
+# 5c. The libsystemd track: the Rust libsystemd.so.0 (sd-daemon, sd-id128
+#     and sd-login so far) against v263's, by the same generated
+#     calls into both (tools/oracle/libsystemd-driver.c, login-oracle.c), by
+#     its ELF interface, and by real programs run on both.
 if [ -n "${SD_ORACLE_LIBSYSTEMD:-}" ]; then
     for api in id128 daemon bus_names bus_message json login; do
         out=$(cargo test --release --quiet -p libsystemd --test "${api}_differential" -- --nocapture 2>&1)

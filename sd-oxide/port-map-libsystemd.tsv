@@ -153,7 +153,7 @@ src/basic/cgroup-util.c	cg_get_keyed_attribute	59	not-started
 src/basic/cgroup-util.c	cg_get_keyed_attribute_uint64	13	not-started
 src/basic/cgroup-util.c	cg_get_owner	16	not-started
 src/basic/cgroup-util.c	cg_get_path	11	tested	sd_unit_file::cgroup::get_path	cgroup_differential
-src/basic/cgroup-util.c	cg_get_root_path	13	partial	sd_unit_file::context::cgroup_root
+src/basic/cgroup-util.c	cg_get_root_path	13	tested	libsystemd::login::root_path	login_differential
 src/basic/cgroup-util.c	cg_get_xattr	10	not-started
 src/basic/cgroup-util.c	cg_get_xattr_bool	10	not-started
 src/basic/cgroup-util.c	cg_has_coredump_receive	8	not-started
@@ -173,7 +173,7 @@ src/basic/cgroup-util.c	cg_mask_to_string	30	tested	sd_unit_file::cgroup::mask_t
 src/basic/cgroup-util.c	cg_needs_escape	19	tested	sd_unit_file::cgroup::needs_escape	cgroup_differential
 src/basic/cgroup-util.c	cg_path_decode_unit	14	tested	sd_unit_file::cgroup::path_decode_unit	cgroup_differential
 src/basic/cgroup-util.c	cg_path_from_cgroupid	16	not-started
-src/basic/cgroup-util.c	cg_path_get_machine_name	10	not-started
+src/basic/cgroup-util.c	cg_path_get_machine_name	10	tested	libsystemd::sd_login::Login::pid_get_machine_name	login_differential
 src/basic/cgroup-util.c	cg_path_get_owner_uid	19	tested	sd_unit_file::cgroup::path_get_owner_uid	cgroup_differential
 src/basic/cgroup-util.c	cg_path_get_session	21	tested	sd_unit_file::cgroup::path_get_session	cgroup_differential
 src/basic/cgroup-util.c	cg_path_get_slice	19	tested	sd_unit_file::cgroup::path_get_slice	cgroup_differential
@@ -184,29 +184,29 @@ src/basic/cgroup-util.c	cg_path_get_user_unit_full	8	tested	sd_unit_file::cgroup
 src/basic/cgroup-util.c	cg_path_get_user_unit_path	12	tested	sd_unit_file::cgroup::path_get_user_unit_path	cgroup_differential
 src/basic/cgroup-util.c	cg_path_open	8	not-started
 src/basic/cgroup-util.c	cg_path_runtime_scope	3	tested	sd_unit_file::cgroup::path_is_user_scope	cgroup_differential
-src/basic/cgroup-util.c	cg_pid_get_machine_name	8	not-started
-src/basic/cgroup-util.c	cg_pid_get_owner_uid	8	not-started
-src/basic/cgroup-util.c	cg_pid_get_path	38	partial	sd_unit_file::context::cgroup_root
-src/basic/cgroup-util.c	cg_pid_get_path_shifted	18	not-started
-src/basic/cgroup-util.c	cg_pid_get_session	8	not-started
-src/basic/cgroup-util.c	cg_pid_get_slice	8	not-started
-src/basic/cgroup-util.c	cg_pid_get_unit_full	8	not-started
-src/basic/cgroup-util.c	cg_pid_get_unit_path	21	not-started
-src/basic/cgroup-util.c	cg_pid_get_user_slice	8	not-started
-src/basic/cgroup-util.c	cg_pid_get_user_unit_full	8	not-started
-src/basic/cgroup-util.c	cg_pid_get_user_unit_path	21	not-started
+src/basic/cgroup-util.c	cg_pid_get_machine_name	8	tested	libsystemd::sd_login::Login::pid_get_machine_name	login_differential
+src/basic/cgroup-util.c	cg_pid_get_owner_uid	8	tested	libsystemd::login::pid_owner_uid	login_differential
+src/basic/cgroup-util.c	cg_pid_get_path	38	partial	libsystemd::login::pid_path,sd_unit_file::context::cgroup_root
+src/basic/cgroup-util.c	cg_pid_get_path_shifted	18	partial	libsystemd::login::pid_path_shifted
+src/basic/cgroup-util.c	cg_pid_get_session	8	tested	libsystemd::login::pid_string	login_differential
+src/basic/cgroup-util.c	cg_pid_get_slice	8	tested	libsystemd::login::pid_string	login_differential
+src/basic/cgroup-util.c	cg_pid_get_unit_full	8	partial	libsystemd::login::pid_string
+src/basic/cgroup-util.c	cg_pid_get_unit_path	21	tested	libsystemd::login::pid_unit_cgroup	login_differential
+src/basic/cgroup-util.c	cg_pid_get_user_slice	8	tested	libsystemd::login::pid_string	login_differential
+src/basic/cgroup-util.c	cg_pid_get_user_unit_full	8	partial	libsystemd::login::pid_string
+src/basic/cgroup-util.c	cg_pid_get_user_unit_path	21	tested	libsystemd::login::pid_unit_cgroup	login_differential
 src/basic/cgroup-util.c	cg_pidref_get_cgroupid	9	not-started
-src/basic/cgroup-util.c	cg_pidref_get_machine_name	17	not-started
-src/basic/cgroup-util.c	cg_pidref_get_owner_uid	17	not-started
-src/basic/cgroup-util.c	cg_pidref_get_path	17	not-started
+src/basic/cgroup-util.c	cg_pidref_get_machine_name	17	tested	libsystemd::sd_login::Login::peer_get_machine_name	login_differential
+src/basic/cgroup-util.c	cg_pidref_get_owner_uid	17	tested	libsystemd::sd_login::Login::peer_get_owner_uid	login_differential
+src/basic/cgroup-util.c	cg_pidref_get_path	17	tested	libsystemd::sd_login::Login::peer_get_cgroup	login_differential
 src/basic/cgroup-util.c	cg_pidref_get_path_shifted	17	not-started
-src/basic/cgroup-util.c	cg_pidref_get_session	17	not-started
-src/basic/cgroup-util.c	cg_pidref_get_slice	17	not-started
-src/basic/cgroup-util.c	cg_pidref_get_unit_full	19	not-started
-src/basic/cgroup-util.c	cg_pidref_get_unit_path	17	not-started
-src/basic/cgroup-util.c	cg_pidref_get_user_slice	17	not-started
-src/basic/cgroup-util.c	cg_pidref_get_user_unit_full	19	not-started
-src/basic/cgroup-util.c	cg_pidref_get_user_unit_path	17	not-started
+src/basic/cgroup-util.c	cg_pidref_get_session	17	tested	libsystemd::sd_login::Login::peer_get_session	login_differential
+src/basic/cgroup-util.c	cg_pidref_get_slice	17	tested	libsystemd::sd_login::Login::peer_get_slice	login_differential
+src/basic/cgroup-util.c	cg_pidref_get_unit_full	19	partial	libsystemd::sd_login::Login::peer_get_unit
+src/basic/cgroup-util.c	cg_pidref_get_unit_path	17	tested	libsystemd::sd_login::Login::peer_get_unit_cgroup	login_differential
+src/basic/cgroup-util.c	cg_pidref_get_user_slice	17	tested	libsystemd::sd_login::Login::peer_get_user_slice	login_differential
+src/basic/cgroup-util.c	cg_pidref_get_user_unit_full	19	partial	libsystemd::sd_login::Login::peer_get_user_unit
+src/basic/cgroup-util.c	cg_pidref_get_user_unit_path	17	tested	libsystemd::sd_login::Login::peer_get_user_unit_cgroup	login_differential
 src/basic/cgroup-util.c	cg_read_pid	21	not-started
 src/basic/cgroup-util.c	cg_read_pidref	22	not-started
 src/basic/cgroup-util.c	cg_read_subgroup	13	not-started
@@ -595,7 +595,7 @@ src/basic/fileio.c	fopen_mode_to_flags	35	not-started
 src/basic/fileio.c	fputs_with_newline	13	not-started
 src/basic/fileio.c	fputs_with_separator	15	not-started
 src/basic/fileio.c	funlockfilep	1	not-started
-src/basic/fileio.c	get_proc_field	29	not-started
+src/basic/fileio.c	get_proc_field	29	partial	libsystemd::login::proc_field
 src/basic/fileio.c	open_memstream_unlocked	7	not-started
 src/basic/fileio.c	read_boolean_file_at	10	not-started
 src/basic/fileio.c	read_full_file_full	21	partial	libsystemd::sd_login::Login::read
@@ -1044,7 +1044,7 @@ src/basic/io-uring-util.h	io_uring_prep_write	3	not-started
 src/basic/io-uring-util.h	io_uring_prep_writev	3	not-started
 src/basic/io-uring-util.h	io_uring_sqe_set_data	4	not-started
 src/basic/io-util.c	fd_wait_for_event	11	partial	libsystemd::sys::wait_for_event
-src/basic/io-util.c	flush_fd	27	not-started
+src/basic/io-util.c	flush_fd	27	tested	libsystemd::sd_login::flush_fd	login_differential
 src/basic/io-util.c	loop_read	40	not-started
 src/basic/io-util.c	loop_read_exact	9	not-started
 src/basic/io-util.c	loop_write_full	72	not-started
@@ -1502,18 +1502,18 @@ src/basic/path-util.h	path_startswith	3	tested	sd_unit_file::path::startswith_at
 src/basic/path-util.h	skip_dev_prefix	5	not-started
 src/basic/pidfd-util.c	pidfd_check_pidfs	12	partial	libsystemd::sd_daemon::own_pidfd_id
 src/basic/pidfd-util.c	pidfd_get_cgroupid	12	not-started
-src/basic/pidfd-util.c	pidfd_get_info	15	not-started
+src/basic/pidfd-util.c	pidfd_get_info	15	partial	libsystemd::sd_login::Login::pidfd_pid
 src/basic/pidfd-util.c	pidfd_get_inode_id	10	partial	libsystemd::sd_daemon::own_pidfd_id
 src/basic/pidfd-util.c	pidfd_get_inode_id_impl	23	partial	libsystemd::sd_daemon::pidfd_inode_id
 src/basic/pidfd-util.c	pidfd_get_inode_id_self_cached	21	partial	libsystemd::sd_daemon::own_pidfd_id
 src/basic/pidfd-util.c	pidfd_get_namespace	17	not-started
-src/basic/pidfd-util.c	pidfd_get_pid	8	not-started
-src/basic/pidfd-util.c	pidfd_get_pid_fdinfo	19	not-started
-src/basic/pidfd-util.c	pidfd_get_pid_ioctl	12	not-started
+src/basic/pidfd-util.c	pidfd_get_pid	8	tested	libsystemd::sd_login::Login::pidfd_pid	login_differential
+src/basic/pidfd-util.c	pidfd_get_pid_fdinfo	19	tested	libsystemd::login::fdinfo_pid	login_differential
+src/basic/pidfd-util.c	pidfd_get_pid_ioctl	12	tested	libsystemd::sys::pidfd_info_pid	login_differential
 src/basic/pidfd-util.c	pidfd_get_ppid	14	not-started
 src/basic/pidfd-util.c	pidfd_get_uid	12	not-started
 src/basic/pidfd-util.c	pidfd_info_mask_is_supported	27	not-started
-src/basic/pidfd-util.c	pidfd_verify_pid	10	not-started
+src/basic/pidfd-util.c	pidfd_verify_pid	10	tested	libsystemd::login::pidfd_verify	login_differential
 src/basic/pidfd-util.c	reset_cached_pidfd_id	4	not-started
 src/basic/pidref.c	pidref_acquire_pidfd_id	20	not-started
 src/basic/pidref.c	pidref_array_free	1	not-started
@@ -1531,13 +1531,13 @@ src/basic/pidref.c	pidref_kill_and_sigcont	9	not-started
 src/basic/pidref.c	pidref_new_from_pid	16	not-started
 src/basic/pidref.c	pidref_set_parent	21	not-started
 src/basic/pidref.c	pidref_set_pid_and_pidfd_id	20	not-started
-src/basic/pidref.c	pidref_set_pid_full	23	not-started
+src/basic/pidref.c	pidref_set_pid_full	23	partial	libsystemd::sd_login::Login::peer
 src/basic/pidref.c	pidref_set_pidfd	18	not-started
-src/basic/pidref.c	pidref_set_pidfd_consume	7	not-started
-src/basic/pidref.c	pidref_set_pidfd_take	15	not-started
+src/basic/pidref.c	pidref_set_pidfd_consume	7	tested	libsystemd::sd_login::Login::peer	login_differential
+src/basic/pidref.c	pidref_set_pidfd_take	15	tested	libsystemd::sd_login::Login::peer	login_differential
 src/basic/pidref.c	pidref_set_pidstr_full	9	not-started
 src/basic/pidref.c	pidref_sigqueue	19	not-started
-src/basic/pidref.c	pidref_verify	15	not-started
+src/basic/pidref.c	pidref_verify	15	partial	libsystemd::sd_login::Login::with_peer
 src/basic/pidref.c	pidref_wait_for_terminate_full	45	not-started
 src/basic/pidref.h	pidref_done_sigkill_nowait	6	not-started
 src/basic/pidref.h	pidref_done_sigkill_wait	7	not-started
@@ -1801,11 +1801,11 @@ src/basic/socket-util.c	fd_set_rcvbuf	18	not-started
 src/basic/socket-util.c	fd_set_sndbuf	18	partial	libsystemd::sd_daemon::fd_inc_sndbuf
 src/basic/socket-util.c	flush_accept	28	not-started
 src/basic/socket-util.c	flush_mqueue	33	not-started
-src/basic/socket-util.c	getpeercred	14	not-started
+src/basic/socket-util.c	getpeercred	14	partial	libsystemd::sys::peer_cred_pid
 src/basic/socket-util.c	getpeergroups	25	not-started
 src/basic/socket-util.c	getpeername_pretty	19	not-started
-src/basic/socket-util.c	getpeerpidfd_full	12	not-started
-src/basic/socket-util.c	getpeerpidref	16	not-started
+src/basic/socket-util.c	getpeerpidfd_full	12	partial	libsystemd::sys::peer_pidfd
+src/basic/socket-util.c	getpeerpidref	16	tested	libsystemd::sd_login::Login::peer	login_differential
 src/basic/socket-util.c	getpeersec	22	not-started
 src/basic/socket-util.c	getsockname_pretty	9	not-started
 src/basic/socket-util.c	getsockopt_int	12	ported	libsystemd::sys::getsockopt_int
@@ -4731,82 +4731,82 @@ src/libsystemd/sd-json/sd-json.c	sd_json_variant_unref	13	not-started
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_unref_many	5	not-started
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_unsigned	34	not-started
 src/libsystemd/sd-json/sd-json.c	unhex_ucs2	26	tested	sd_verified::json::unhex_ucs2	json_differential
-src/libsystemd/sd-login/sd-login.c	FD_TO_MONITOR	3	not-started
-src/libsystemd/sd-login/sd-login.c	MONITOR_TO_FD	3	not-started
-src/libsystemd/sd-login/sd-login.c	file_of_seat	20	partial	libsystemd::login::seat_file
-src/libsystemd/sd-login/sd-login.c	file_of_session	20	partial	libsystemd::login::session_file
+src/libsystemd/sd-login/sd-login.c	FD_TO_MONITOR	3	tested	libsystemd::sd_login::fd_to_monitor	login_differential
+src/libsystemd/sd-login/sd-login.c	MONITOR_TO_FD	3	tested	libsystemd::sd_login::monitor_to_fd	login_differential
+src/libsystemd/sd-login/sd-login.c	file_of_seat	20	tested	libsystemd::login::seat_file	login_differential
+src/libsystemd/sd-login/sd-login.c	file_of_session	20	tested	libsystemd::login::session_file	login_differential
 src/libsystemd/sd-login/sd-login.c	file_of_uid	7	tested	libsystemd::login::uid_file	login_differential
-src/libsystemd/sd-login/sd-login.c	sd_get_machine_names	29	partial	libsystemd::sd_login::Login::get_machine_names
-src/libsystemd/sd-login/sd-login.c	sd_get_seats	10	partial	libsystemd::sd_login::Login::get_seats
-src/libsystemd/sd-login/sd-login.c	sd_get_sessions	10	partial	libsystemd::sd_login::Login::get_sessions
-src/libsystemd/sd-login/sd-login.c	sd_get_uids	32	partial	libsystemd::sd_login::Login::get_uids
-src/libsystemd/sd-login/sd-login.c	sd_login_monitor_flush	8	not-started
-src/libsystemd/sd-login/sd-login.c	sd_login_monitor_get_events	4	not-started
-src/libsystemd/sd-login/sd-login.c	sd_login_monitor_get_fd	4	not-started
-src/libsystemd/sd-login/sd-login.c	sd_login_monitor_get_timeout	6	not-started
-src/libsystemd/sd-login/sd-login.c	sd_login_monitor_new	28	not-started
-src/libsystemd/sd-login/sd-login.c	sd_login_monitor_unref	5	not-started
-src/libsystemd/sd-login/sd-login.c	sd_machine_get_class	25	partial	libsystemd::sd_login::Login::machine_get_class
-src/libsystemd/sd-login/sd-login.c	sd_machine_get_ifindices	40	partial	libsystemd::sd_login::Login::machine_get_ifindices
-src/libsystemd/sd-login/sd-login.c	sd_peer_get_cgroup	21	not-started
-src/libsystemd/sd-login/sd-login.c	sd_peer_get_machine_name	9	not-started
-src/libsystemd/sd-login/sd-login.c	sd_peer_get_owner_uid	9	not-started
-src/libsystemd/sd-login/sd-login.c	sd_peer_get_session	9	not-started
-src/libsystemd/sd-login/sd-login.c	sd_peer_get_slice	9	not-started
-src/libsystemd/sd-login/sd-login.c	sd_peer_get_unit	9	not-started
-src/libsystemd/sd-login/sd-login.c	sd_peer_get_unit_cgroup	15	not-started
-src/libsystemd/sd-login/sd-login.c	sd_peer_get_user_slice	9	not-started
-src/libsystemd/sd-login/sd-login.c	sd_peer_get_user_unit	9	not-started
-src/libsystemd/sd-login/sd-login.c	sd_peer_get_user_unit_cgroup	15	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pid_get_cgroup	17	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pid_get_machine_name	6	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pid_get_owner_uid	6	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pid_get_session	6	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pid_get_slice	6	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pid_get_unit	6	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pid_get_unit_cgroup	11	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pid_get_user_slice	6	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pid_get_user_unit	6	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pid_get_user_unit_cgroup	11	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_cgroup	18	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_machine_name	18	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_owner_uid	18	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_session	18	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_slice	18	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_unit	18	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_unit_cgroup	18	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_user_slice	18	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_user_unit	18	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_user_unit_cgroup	18	not-started
-src/libsystemd/sd-login/sd-login.c	sd_seat_can_graphical	3	partial	libsystemd::sd_login::Login::seat_can_graphical
-src/libsystemd/sd-login/sd-login.c	sd_seat_can_multi_session	3	partial	libsystemd::sd_login::Login::seat_can_multi_session
-src/libsystemd/sd-login/sd-login.c	sd_seat_can_tty	3	partial	libsystemd::sd_login::Login::seat_can_tty
-src/libsystemd/sd-login/sd-login.c	sd_seat_get_active	26	partial	libsystemd::sd_login::Login::seat_get_active
-src/libsystemd/sd-login/sd-login.c	sd_seat_get_sessions	53	partial	libsystemd::sd_login::Login::seat_get_sessions
-src/libsystemd/sd-login/sd-login.c	sd_session_get_class	3	partial	libsystemd::sd_login::Login::session_get_class
-src/libsystemd/sd-login/sd-login.c	sd_session_get_desktop	3	partial	libsystemd::sd_login::Login::session_get_desktop
-src/libsystemd/sd-login/sd-login.c	sd_session_get_display	3	partial	libsystemd::sd_login::Login::session_get_display
-src/libsystemd/sd-login/sd-login.c	sd_session_get_extra_device_access	23	partial	libsystemd::sd_login::Login::session_get_extra_device_access
-src/libsystemd/sd-login/sd-login.c	sd_session_get_leader	8	partial	libsystemd::sd_login::Login::session_get_leader
-src/libsystemd/sd-login/sd-login.c	sd_session_get_remote_host	3	partial	libsystemd::sd_login::Login::session_get_remote_host
-src/libsystemd/sd-login/sd-login.c	sd_session_get_remote_user	3	partial	libsystemd::sd_login::Login::session_get_remote_user
-src/libsystemd/sd-login/sd-login.c	sd_session_get_seat	3	partial	libsystemd::sd_login::Login::session_get_seat
-src/libsystemd/sd-login/sd-login.c	sd_session_get_service	3	partial	libsystemd::sd_login::Login::session_get_service
-src/libsystemd/sd-login/sd-login.c	sd_session_get_start_time	15	partial	libsystemd::sd_login::Login::session_get_start_time
-src/libsystemd/sd-login/sd-login.c	sd_session_get_state	17	partial	libsystemd::sd_login::Login::session_get_state
-src/libsystemd/sd-login/sd-login.c	sd_session_get_tty	3	partial	libsystemd::sd_login::Login::session_get_tty
-src/libsystemd/sd-login/sd-login.c	sd_session_get_type	3	partial	libsystemd::sd_login::Login::session_get_type
-src/libsystemd/sd-login/sd-login.c	sd_session_get_uid	15	partial	libsystemd::sd_login::Login::session_get_uid
-src/libsystemd/sd-login/sd-login.c	sd_session_get_username	3	partial	libsystemd::sd_login::Login::session_get_username
-src/libsystemd/sd-login/sd-login.c	sd_session_get_vt	8	partial	libsystemd::sd_login::Login::session_get_vt
-src/libsystemd/sd-login/sd-login.c	sd_session_is_active	15	partial	libsystemd::sd_login::Login::session_is_active
-src/libsystemd/sd-login/sd-login.c	sd_session_is_remote	15	partial	libsystemd::sd_login::Login::session_is_remote
-src/libsystemd/sd-login/sd-login.c	sd_uid_get_display	17	partial	libsystemd::sd_login::Login::uid_get_display
-src/libsystemd/sd-login/sd-login.c	sd_uid_get_login_time	17	partial	libsystemd::sd_login::Login::uid_get_login_time
-src/libsystemd/sd-login/sd-login.c	sd_uid_get_seats	8	partial	libsystemd::sd_login::Login::uid_get_seats
-src/libsystemd/sd-login/sd-login.c	sd_uid_get_sessions	8	partial	libsystemd::sd_login::Login::uid_get_sessions
-src/libsystemd/sd-login/sd-login.c	sd_uid_get_state	17	partial	libsystemd::sd_login::Login::uid_get_state
-src/libsystemd/sd-login/sd-login.c	sd_uid_is_on_seat	18	partial	libsystemd::sd_login::Login::uid_is_on_seat
+src/libsystemd/sd-login/sd-login.c	sd_get_machine_names	29	swapped	libsystemd::sd_login::Login::get_machine_names	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_get_seats	10	swapped	libsystemd::sd_login::Login::get_seats	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_get_sessions	10	swapped	libsystemd::sd_login::Login::get_sessions	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_get_uids	32	swapped	libsystemd::sd_login::Login::get_uids	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_login_monitor_flush	8	swapped	libsystemd::sd_login::sd_login_monitor_flush	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_login_monitor_get_events	4	swapped	libsystemd::sd_login::sd_login_monitor_get_events	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_login_monitor_get_fd	4	swapped	libsystemd::sd_login::sd_login_monitor_get_fd	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_login_monitor_get_timeout	6	swapped	libsystemd::sd_login::sd_login_monitor_get_timeout	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_login_monitor_new	28	swapped	libsystemd::sd_login::Login::monitor_new	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_login_monitor_unref	5	swapped	libsystemd::sd_login::sd_login_monitor_unref	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_machine_get_class	25	swapped	libsystemd::sd_login::Login::machine_get_class	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_machine_get_ifindices	40	swapped	libsystemd::sd_login::Login::machine_get_ifindices	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_peer_get_cgroup	21	swapped	libsystemd::sd_login::Login::peer_get_cgroup	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_peer_get_machine_name	9	swapped	libsystemd::sd_login::Login::peer_get_machine_name	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_peer_get_owner_uid	9	swapped	libsystemd::sd_login::Login::peer_get_owner_uid	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_peer_get_session	9	swapped	libsystemd::sd_login::Login::peer_get_session	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_peer_get_slice	9	swapped	libsystemd::sd_login::Login::peer_get_slice	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_peer_get_unit	9	swapped	libsystemd::sd_login::Login::peer_get_unit	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_peer_get_unit_cgroup	15	swapped	libsystemd::sd_login::Login::peer_get_unit_cgroup	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_peer_get_user_slice	9	swapped	libsystemd::sd_login::Login::peer_get_user_slice	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_peer_get_user_unit	9	swapped	libsystemd::sd_login::Login::peer_get_user_unit	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_peer_get_user_unit_cgroup	15	swapped	libsystemd::sd_login::Login::peer_get_user_unit_cgroup	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_pid_get_cgroup	17	swapped	libsystemd::sd_login::Login::pid_get_cgroup	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_pid_get_machine_name	6	swapped	libsystemd::sd_login::Login::pid_get_machine_name	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_pid_get_owner_uid	6	swapped	libsystemd::sd_login::Login::pid_get_owner_uid	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_pid_get_session	6	swapped	libsystemd::sd_login::Login::pid_get_session	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_pid_get_slice	6	swapped	libsystemd::sd_login::Login::pid_get_slice	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_pid_get_unit	6	swapped	libsystemd::sd_login::Login::pid_get_unit	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_pid_get_unit_cgroup	11	swapped	libsystemd::sd_login::Login::pid_get_unit_cgroup	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_pid_get_user_slice	6	swapped	libsystemd::sd_login::Login::pid_get_user_slice	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_pid_get_user_unit	6	swapped	libsystemd::sd_login::Login::pid_get_user_unit	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_pid_get_user_unit_cgroup	11	swapped	libsystemd::sd_login::Login::pid_get_user_unit_cgroup	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_cgroup	18	swapped	libsystemd::sd_login::Login::pidfd_get_cgroup	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_machine_name	18	swapped	libsystemd::sd_login::Login::pidfd_get_machine_name	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_owner_uid	18	swapped	libsystemd::sd_login::Login::pidfd_get_owner_uid	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_session	18	swapped	libsystemd::sd_login::Login::pidfd_get_session	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_slice	18	swapped	libsystemd::sd_login::Login::pidfd_get_slice	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_unit	18	swapped	libsystemd::sd_login::Login::pidfd_get_unit	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_unit_cgroup	18	swapped	libsystemd::sd_login::Login::pidfd_get_unit_cgroup	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_user_slice	18	swapped	libsystemd::sd_login::Login::pidfd_get_user_slice	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_user_unit	18	swapped	libsystemd::sd_login::Login::pidfd_get_user_unit	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_user_unit_cgroup	18	swapped	libsystemd::sd_login::Login::pidfd_get_user_unit_cgroup	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_seat_can_graphical	3	swapped	libsystemd::sd_login::Login::seat_can_graphical	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_seat_can_multi_session	3	swapped	libsystemd::sd_login::Login::seat_can_multi_session	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_seat_can_tty	3	swapped	libsystemd::sd_login::Login::seat_can_tty	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_seat_get_active	26	swapped	libsystemd::sd_login::Login::seat_get_active	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_seat_get_sessions	53	swapped	libsystemd::sd_login::Login::seat_get_sessions	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_session_get_class	3	swapped	libsystemd::sd_login::Login::session_get_class	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_session_get_desktop	3	swapped	libsystemd::sd_login::Login::session_get_desktop	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_session_get_display	3	swapped	libsystemd::sd_login::Login::session_get_display	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_session_get_extra_device_access	23	swapped	libsystemd::sd_login::Login::session_get_extra_device_access	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_session_get_leader	8	swapped	libsystemd::sd_login::Login::session_get_leader	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_session_get_remote_host	3	swapped	libsystemd::sd_login::Login::session_get_remote_host	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_session_get_remote_user	3	swapped	libsystemd::sd_login::Login::session_get_remote_user	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_session_get_seat	3	swapped	libsystemd::sd_login::Login::session_get_seat	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_session_get_service	3	swapped	libsystemd::sd_login::Login::session_get_service	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_session_get_start_time	15	swapped	libsystemd::sd_login::Login::session_get_start_time	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_session_get_state	17	swapped	libsystemd::sd_login::Login::session_get_state	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_session_get_tty	3	swapped	libsystemd::sd_login::Login::session_get_tty	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_session_get_type	3	swapped	libsystemd::sd_login::Login::session_get_type	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_session_get_uid	15	swapped	libsystemd::sd_login::Login::session_get_uid	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_session_get_username	3	swapped	libsystemd::sd_login::Login::session_get_username	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_session_get_vt	8	swapped	libsystemd::sd_login::Login::session_get_vt	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_session_is_active	15	swapped	libsystemd::sd_login::Login::session_is_active	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_session_is_remote	15	swapped	libsystemd::sd_login::Login::session_is_remote	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_uid_get_display	17	swapped	libsystemd::sd_login::Login::uid_get_display	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_uid_get_login_time	17	swapped	libsystemd::sd_login::Login::uid_get_login_time	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_uid_get_seats	8	swapped	libsystemd::sd_login::Login::uid_get_seats	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_uid_get_sessions	8	swapped	libsystemd::sd_login::Login::uid_get_sessions	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_uid_get_state	17	swapped	libsystemd::sd_login::Login::uid_get_state	login_differential
+src/libsystemd/sd-login/sd-login.c	sd_uid_is_on_seat	18	swapped	libsystemd::sd_login::Login::uid_is_on_seat	login_differential
 src/libsystemd/sd-login/sd-login.c	seat_get_can	17	tested	libsystemd::login::boolean	login_differential
 src/libsystemd/sd-login/sd-login.c	session_get_string	18	tested	libsystemd::login::string	login_differential
 src/libsystemd/sd-login/sd-login.c	uid_get_array	24	tested	libsystemd::login::uid_array	login_differential

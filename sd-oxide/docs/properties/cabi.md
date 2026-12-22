@@ -6,11 +6,11 @@ The columns and the statuses are explained in [README.md](README.md).
 two modules with `unsafe`. The proved rows are about the helpers the
 exported functions end in. The trusted rows are the primitives those
 proofs lean on, each a few lines around one `unsafe` operation with a
-contract Verus does not look behind; `OutVal`, `Strv` and `OutStrv`
-are opaque to Verus. The argument types outside `verus!` (`OptStr`,
-`Out`, `OutBuf`, `FdsPtr`, `SockAddrPtr`, `PathPtr`) are not
-verified: they are checked by review, by Miri (`tests/cabi.rs`) and by
-the differential tests. One assumption is under all of it and is not
+contract Verus does not look behind; `OutVal`, `Strv`, `OutStrv`,
+`CBuf` and `OutPtr` are opaque to Verus. The argument types outside
+`verus!` (`OptStr`, `Out`, `OutBuf`, `OutStr`, `OutArr`, `FdsPtr`,
+`SockAddrPtr`, `PathPtr`, `Handle`, `OwnedHandle`) are not verified: they are checked by review,
+by Miri (`tests/cabi.rs`) and by the differential tests. One assumption is under all of it and is not
 provable from this side: the pointers C passes are what the prototype
 and the man page say.
 
@@ -23,3 +23,9 @@ and the man page say.
 | `malloc()` of an array of `cap + 1` pointers gives an empty list with room for `cap` strings, or nothing | code only | | `cabi::strv_alloc` | trusted |
 | A string without NUL pushed to a list that is not full is appended to it as a `malloc()`ed copy; on failure the list is unchanged | code only | | `cabi::strv_push` | trusted |
 | Writing a list through `char ***` makes `*ret` that list, NULL-terminated | code only | | `cabi::strv_put` | trusted |
+| A list made for C before anything is written has all the names, in order, and is full, so that handing it over cannot fail | code only | `cabi::strv_copy` | `cabi::strv_copy` | proved |
+| An array handed to C is a copy of exactly the items given, in order, in a block of its own, or nothing is written (`ENOMEM`) | code only | `cabi::array_out` | `cabi::array_out` | proved |
+| A string handed to C is the bytes given followed by one NUL, which is its only NUL; a string with a NUL in it is refused (`EINVAL`) and nothing is written | code only | `cabi::cstr_out`, `cabi::cstr_null` | `cabi::cstr_out`, `cabi::cstr_null` | proved |
+| A copy of a slice in a block from `malloc()` holds the slice, or there is no block | code only | | `cabi::cbuf_copy` | trusted |
+| Writing a block through `T **` makes `*ret` that array, and writing NULL makes it NULL | code only | | `cabi::ptr_put`, `cabi::ptr_put_null` | trusted |
+| Writing NULL through `char ***` makes `*ret` no list, which C reads as a list without strings | code only | | `cabi::strv_put_null` | trusted |
