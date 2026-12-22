@@ -3,9 +3,9 @@
 The remaining work is tracked on GitHub, not in this file:
 
 - **The project**, with status, area, size, dependencies and pull requests:
-  <https://github.com/users/colsephiroth/projects/2>. Anyone can
-  view it. Changing it directly takes an invitation from Cole; labels on the
-  issues do most of it without one (below).
+  <https://github.com/users/colsephiroth/projects/2>. Anyone can view
+  it. Changing it directly takes an invitation from Cole; labels on the issues
+  do most of it without one (below).
 - **The issues**, one for each task, which anyone can read:
   <https://github.com/colsephiroth/systemd/issues>. An issue has the
   description, the upstream code in scope, the oracle to compare with and
@@ -41,8 +41,8 @@ gh api -X DELETE repos/colsephiroth/systemd/issues/84/labels/status:Ready
 gh api repos/colsephiroth/systemd/issues/84/labels -f 'labels[]=status:In progress'
 ```
 
-The workflow `sd-oxide board` then sets the field, within a minute or so. If it
-cannot, for example because the issue has two `status:` labels, its run
+The workflow `sd-oxide board` then sets the field: within a minute, or later
+while gate runs keep GitHub's runners busy. If it cannot, for example because the issue has two `status:` labels, its run
 fails and says why.
 
 - An issue without a label of a kind keeps what the project has, and
