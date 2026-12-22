@@ -6,10 +6,13 @@
 //! reads the environment or a file; [`crate::sd_path`] does that and
 //! holds the exported functions.
 //!
-//! Three values are those of the build upstream's library comes from, and
-//! here they are the ones of the reference build (Debian's layout): the
-//! library directory of the architecture ([`LIBDIR`], meson's `libdir`),
-//! the prefix `/usr`, and `HAVE_SPLIT_BIN`, which is on.
+//! Two values depend on the layout of the distribution, as options of
+//! upstream's build, and are taken from the environment of the compiler:
+//! [`LIBDIR`] and [`SPLIT_BIN`]. systemd's build passes its own
+//! (`src/libsystemd/meson.build`), and the differential tests those of the
+//! build they compare with. Without them they are Debian's. The prefix is
+//! `/usr` and `EXTRA_EXEC_SEARCH_PATH_SUFFIX`, which upstream can put
+//! behind the default `$PATH`, is empty.
 //!
 //! The functions in the `verus!` block are proved; `tools/verus.sh` checks
 //! them. The two tables in front of it are data.
@@ -141,8 +144,20 @@ macro_rules! lib_arch_tuple {
     };
 }
 
-/// `LIBDIR`: where the libraries of this architecture are.
-pub const LIBDIR: &[u8] = concat!("/usr/lib/", lib_arch_tuple!()).as_bytes();
+/// `LIBDIR`: where the libraries of this architecture are, meson's
+/// `libdir` below the prefix. `$SD_OXIDE_LIBDIR` at build time.
+pub const LIBDIR: &[u8] = match option_env!("SD_OXIDE_LIBDIR") {
+    Some(dir) => dir.as_bytes(),
+    None => concat!("/usr/lib/", lib_arch_tuple!()).as_bytes(),
+};
+
+/// `HAVE_SPLIT_BIN`: whether `sbin` is a directory of its own, not a link
+/// to `bin`. `$SD_OXIDE_SPLIT_BIN` at build time, `0` for no.
+pub const SPLIT_BIN: bool = match option_env!("SD_OXIDE_SPLIT_BIN") {
+    Some(v) => !matches!(v.as_bytes(), b"0"),
+    None => true,
+};
+
 const USER_LIBRARY_ARCH_SUFFIX: &[u8] = concat!(".local/lib/", lib_arch_tuple!()).as_bytes();
 
 /// Where the directory of a type comes from: the cases of `get_path()`.
@@ -274,7 +289,12 @@ pub fn search(t: u64) -> Search {
             home_suffix: Some(b".local/bin"),
             env_search: Some(c"PATH"),
             sufficient: true,
-            defaults: &[b"/usr/local/sbin", b"/usr/local/bin", b"/usr/sbin", b"/usr/bin"],
+            // ARRAY_SBIN_BIN()
+            defaults: if SPLIT_BIN {
+                &[b"/usr/local/sbin", b"/usr/local/bin", b"/usr/sbin", b"/usr/bin"]
+            } else {
+                &[b"/usr/local/bin", b"/usr/bin"]
+            },
         },
         SEARCH_LIBRARY_PRIVATE => Env {
             env_home: None,
@@ -346,8 +366,8 @@ pub fn search(t: u64) -> Search {
     }
 }
 
-/// The directories of the generators of a manager, least to most
-/// important last: `system_generator_paths` and its three siblings in
+/// The directories of the generators of a manager, the most important
+/// first: `system_generator_paths` and its three siblings in
 /// `path-lookup.c`.
 pub fn generator_dirs(user: bool, environment: bool) -> Vec<Vec<u8>> {
     let name: &[u8] = match (user, environment) {
@@ -647,7 +667,8 @@ pub fn search_from_env(
 
 /// The three values of `default_PATH()`: with `/usr/sbin` apart from
 /// `/usr/bin`, both `sbin` directories; with only `/usr/local/sbin` apart
-/// from `/usr/local/bin`, that one; else neither.
+/// from `/usr/local/bin`, that one; else neither, as always in a build
+/// without `HAVE_SPLIT_BIN`.
 // port: src/basic/path-util.c default_PATH tested=path_differential
 pub fn default_path(usr_split: bool, local_split: bool) -> (r: Vec<Vec<u8>>)
     ensures

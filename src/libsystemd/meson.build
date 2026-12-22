@@ -164,7 +164,8 @@ if get_option('sd-oxide')
                 output : 'sd-oxide-libsystemd.o',
                 depfile : 'sd-oxide-libsystemd.o.d',
                 console : true,
-                command : [meson.project_source_root() / 'sd-oxide/tools/build-ffi-object.sh', '@OUTPUT@', '@DEPFILE@', meson.project_build_root() / 'src/basic/sd-oxide-target', 'libsystemd'])
+                command : [meson.project_source_root() / 'sd-oxide/tools/build-ffi-object.sh', '@OUTPUT@', '@DEPFILE@', meson.project_build_root() / 'src/basic/sd-oxide-target', 'libsystemd',
+                           'SD_OXIDE_LIBDIR=' + libdir, 'SD_OXIDE_SPLIT_BIN=' + (split_bin ? '1' : '0')])
 endif
 
 libsystemd_static = static_library(

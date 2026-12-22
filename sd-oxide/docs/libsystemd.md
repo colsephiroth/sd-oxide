@@ -101,11 +101,15 @@ How it is built up:
   `sd_unit_file::resolve::search_path()`, the port of
   `lookup_paths_init()`. `path_differential` runs
   `tools/oracle/path-oracle.c` on both libraries under generated
-  environments, users and `user-dirs.dirs` files and compares every
-  type. The library directory of the architecture (`LIBDIR`), the prefix
-  and `HAVE_SPLIT_BIN` are those of the reference build, Debian's
-  layout; a distribution with `/usr/lib64` has to change
-  `paths::LIBDIR`. `sd_path.rs` lists the other differences;
+  environments, users, working directories and `user-dirs.dirs` files and
+  compares every type. Two answers depend on the distribution's layout:
+  the library directory of the architecture (`LIBDIR`) and whether `sbin`
+  is a directory of its own (`HAVE_SPLIT_BIN`). They come from
+  `SD_OXIDE_LIBDIR` and `SD_OXIDE_SPLIT_BIN` in the environment of cargo,
+  and are Debian's without them: systemd's build passes its own, the test
+  those in the `config.h` of the build it compares with, and whoever runs
+  `build-libsystemd.sh` for a distribution with `/usr/lib64` sets them.
+  `sd_path.rs` lists the differences from upstream;
 - `login.rs` (in `verus!`) and `sd_login.rs` are the 71 sd-login
   functions: the 35 that read the files of logind and machined under
   `/run/systemd` for a user, session, seat or machine the caller names

@@ -111,7 +111,8 @@ file of upstream's does (`.github/` has four new ones, and one more line in
 - `src/libsystemd/meson.build`: a second cargo step
   (`tools/build-ffi-object.sh ... libsystemd`), its object,
   `sd-oxide/crates/libsystemd/src/variadic.c` as a source and
-  `-DSD_OXIDE=1` for `libsystemd_static`, all under the option;
+  `-DSD_OXIDE=1` for `libsystemd_static`, all under the option. The step
+  gets the build's `libdir` and `split-bin`, which sd-path answers with;
 - `src/libsystemd/sd-daemon/sd-daemon.c`: one pair around all of its
   functions;
 - `src/libsystemd/sd-id128/sd-id128.c`: three pairs around its public

@@ -79,6 +79,24 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// The options of the v263 build that the library has to be built with to
+/// answer the same: `LIBDIR` and `HAVE_SPLIT_BIN` of its `config.h`, as the
+/// variables `paths.rs` reads. Without them every distribution whose layout
+/// is not Debian's would show as differences of sd-path.
+fn layout() -> Vec<(&'static str, String)> {
+    let Some(theirs) = std::env::var_os("SD_ORACLE_LIBSYSTEMD").map(PathBuf::from) else {
+        return Vec::new();
+    };
+    let file = theirs.join("config.h");
+    let config = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    let value = |name: &str| {
+        let define = format!("#define {name} ");
+        let value = config.lines().find_map(|l| l.strip_prefix(&define));
+        value.unwrap_or_else(|| panic!("no {name} in {}", file.display())).trim_matches('"').to_owned()
+    };
+    vec![("SD_OXIDE_LIBDIR", value("LIBDIR")), ("SD_OXIDE_SPLIT_BIN", value("HAVE_SPLIT_BIN"))]
+}
+
 fn build() -> PathBuf {
     static BUILT: OnceLock<PathBuf> = OnceLock::new();
     BUILT
@@ -94,6 +112,7 @@ fn build() -> PathBuf {
                     .arg(arg)
                     .arg(&out)
                     .env_remove("CARGO_TARGET_DIR")
+                    .envs(layout())
                     .status()
                     .unwrap_or_else(|e| panic!("cannot run {script}: {e}"));
                 assert!(status.success(), "{script} failed");
