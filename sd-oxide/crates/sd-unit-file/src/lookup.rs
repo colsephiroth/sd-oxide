@@ -144,6 +144,7 @@ impl fmt::Display for LookupError {
         match self {
             LookupError::Path(PathError::Invalid) => f.write_str("invalid search path or root directory"),
             LookupError::Path(PathError::NoHome) => f.write_str("no home directory"),
+            LookupError::Path(PathError::NoCwd(e)) => write!(f, "no working directory: {}", io::Error::from_raw_os_error(*e)),
             LookupError::InvalidName => f.write_str("not a valid unit name"),
             LookupError::Loop => f.write_str("too many levels of aliases"),
             LookupError::Io(e) => e.fmt(f),
@@ -184,6 +185,29 @@ fn home_dir(home: Option<&[u8]>) -> Option<Vec<u8>> {
     })
 }
 
+/// `ENOMEDIUM`
+const ENOMEDIUM: i32 = 123;
+
+/// `safe_getcwd()`: the working directory as `get_current_dir_name()` tells
+/// it, which is `$PWD` if that leads to the same directory, so that a path
+/// with a symlink in it stays as the user wrote it. The error is an `errno`.
+// port: src/basic/path-util.c safe_getcwd tested=path_differential
+pub fn safe_getcwd(getenv: impl Fn(&str) -> Option<Vec<u8>>) -> Result<Vec<u8>, i32> {
+    let is_here = |p: &Vec<u8>| match (fs::metadata("."), fs::metadata(to_path(p))) {
+        (Ok(here), Ok(there)) => (here.dev(), here.ino()) == (there.dev(), there.ino()),
+        _ => false,
+    };
+    let cwd = match getenv("PWD").filter(is_here) {
+        Some(pwd) => pwd,
+        None => std::env::current_dir().map_err(|e| e.raw_os_error().unwrap_or(ENOMEDIUM))?.into_os_string().into_vec(),
+    };
+    // Let's make sure the directory is really absolute, to protect us from the logic behind CVE-2018-1000001
+    if cwd.first() != Some(&b'/') {
+        return Err(ENOMEDIUM);
+    }
+    Ok(cwd)
+}
+
 /// `LookupPaths`: where the units of a scope are.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LookupPaths {
@@ -207,13 +231,17 @@ impl LookupPaths {
         root: Option<&Path>,
         getenv: impl Fn(&str) -> Option<Vec<u8>>,
     ) -> io::Result<PathInput> {
-        let cwd = std::env::current_dir().map(|d| d.into_os_string().into_vec()).unwrap_or_else(|_| b"/".to_vec());
+        let cwd = safe_getcwd(&getenv);
         let root = match root.map(|r| r.as_os_str().as_bytes()).filter(|r| !r.is_empty()) {
             Some(r) => {
                 if !fs::metadata(to_path(r))?.is_dir() {
                     return Err(io::Error::new(io::ErrorKind::InvalidInput, "root is not a directory"));
                 }
-                let absolute = if r.first() == Some(&b'/') { r.to_vec() } else { [&cwd, b"/".as_slice(), r].concat() };
+                let absolute = match &cwd {
+                    _ if r.first() == Some(&b'/') => r.to_vec(),
+                    Ok(cwd) => path::join(cwd, r),
+                    Err(e) => return Err(io::Error::from_raw_os_error(*e)),
+                };
                 Some(path::simplify(&absolute)).filter(|r| r != b"/")
             }
             None => None,

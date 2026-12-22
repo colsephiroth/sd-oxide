@@ -37,7 +37,8 @@ Cole's approval on each pull request. Keep it last, since the last match wins.
 - Replace the service manager only: `systemd` (PID 1 and `--user`),
   `systemctl`, `systemd-run`, `systemd-analyze`.
 - A second track: the public library `libsystemd.so.0`, API by API
-  (`crates/libsystemd`; sd-daemon, sd-id128, sd-login, the validators of
+  (`crates/libsystemd`; sd-daemon, sd-id128, sd-login, sd-path, the
+  sending functions of sd-journal, the validators of
   sd-bus, and not exported yet: a verified parser and reader of D-Bus
   messages). Same names,
   prototypes, behaviour and symbol versions as 263. The library is partial
@@ -179,7 +180,8 @@ Run from `sd-oxide/`:
   `calendar.rs`, `timestamp.rs`). Must pass when that code changes.
   Then `sd-oxide-ffi` (`cmem.rs` and the verified ends of the shims).
   `VERUS` names the `verus` binary; see `docs/verified-code.md` for the version.
-  Then `libsystemd` (`daemon.rs`, `login.rs`, the verified ends of `cabi.rs`).
+  Then `libsystemd` (`daemon.rs`, `login.rs`, `paths.rs`, `journal_send.rs`,
+  the verified ends of `cabi.rs`).
 - `tools/miri.sh`: the tests of `sd-oxide-ffi` and `tests/cabi.rs` of
   `libsystemd` under Miri with its leak checker. Must pass when `cmem.rs`,
   `cabi.rs` or a shim changes. It needs a nightly toolchain; the head of

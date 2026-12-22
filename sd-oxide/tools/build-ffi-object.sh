@@ -6,7 +6,7 @@
 # src/libsystemd/meson.build (crates/libsystemd, for libsystemd) when the
 # build is configured with -Dsd-oxide=true.
 #
-#   build-ffi-object.sh OUTPUT.o DEPFILE CARGO_TARGET_DIR [sd-oxide-ffi|libsystemd]
+#   build-ffi-object.sh OUTPUT.o DEPFILE CARGO_TARGET_DIR [sd-oxide-ffi|libsystemd [NAME=VALUE...]]
 #
 # The object has the members of the static library that the exported
 # functions need (the shims, the ports, parts of Rust's std), linked with
@@ -14,11 +14,17 @@
 # (tools/ffi-symbols.sh, tools/libsystemd-symbols.sh) are left global: nothing of Rust's runtime shows
 # in libsystemd-shared's symbol table or can clash with another object.
 # The script fails if an exported function is missing from the object.
+# NAME=VALUE go into the environment of the compiler: the options of the
+# build that the Rust has to know (crates/libsystemd/src/paths.rs).
 set -eu
 out=$1
 depfile=$2
 target=$3
 crate=${4:-sd-oxide-ffi}
+if [ $# -gt 4 ]; then
+    shift 4
+    for option; do export "${option?}"; done
+fi
 case $crate in
     sd-oxide-ffi) libname=libsd_oxide_ffi symbols=ffi-symbols.sh ;;
     libsystemd) libname=libsd_libsystemd symbols=libsystemd-symbols.sh ;;

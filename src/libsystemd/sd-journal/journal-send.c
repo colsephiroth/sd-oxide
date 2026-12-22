@@ -35,6 +35,7 @@
                 memcpy(*_f + 10, _func, _fl);     \
         } while (false)
 
+#ifndef SD_OXIDE /* sd-oxide: with -Dsd-oxide=true these come from sd-oxide/crates/libsystemd */
 /* We open a single fd, and we'll share it with the current process,
  * all its threads, and all its subprocesses. This means we need to
  * initialize it atomically, and need to operate on it atomically
@@ -576,3 +577,4 @@ _public_ int sd_journal_perror_with_location(
 
         return fill_iovec_perror_and_send(message, 3, iov);
 }
+#endif /* SD_OXIDE */
