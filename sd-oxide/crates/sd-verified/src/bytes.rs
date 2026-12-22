@@ -196,7 +196,7 @@ pub fn find_last(s: &[u8], end: usize, c: u8) -> (r: Option<usize>)
     r
 }
 
-/// The first `c` in `s[..end]`.
+/// The first `c` in `s[..end]`. What comes after it is not looked at.
 pub fn find_first(s: &[u8], end: usize, c: u8) -> (r: Option<usize>)
     requires
         end <= s.len(),
@@ -204,22 +204,27 @@ pub fn find_first(s: &[u8], end: usize, c: u8) -> (r: Option<usize>)
         opt_int(r) == index(s@.subrange(0, end as int), c),
         r matches Some(i) ==> i < end && s[i as int] == c,
 {
-    let mut r = None;
     let mut i = 0;
     while i < end
         invariant
             i <= end <= s.len(),
-            opt_int(r) == index(s@.subrange(0, i as int), c),
-            r matches Some(j) ==> j < i && s[j as int] == c,
+            index(s@.subrange(0, i as int), c) == -1,
         decreases end - i,
     {
-        assert(s@.subrange(0, i + 1).drop_last() =~= s@.subrange(0, i as int));
-        if r.is_none() && s[i] == c {
-            r = Some(i);
+        if s[i] == c {
+            proof {
+                let part = s@.subrange(0, end as int);
+                lemma_index(part, c);
+                lemma_index(s@.subrange(0, i as int), c);
+                assert(part[i as int] == c);
+                assert(forall|j: int| 0 <= j < i ==> s@.subrange(0, i as int)[j] == part[j]);
+            }
+            return Some(i);
         }
+        assert(s@.subrange(0, i + 1).drop_last() =~= s@.subrange(0, i as int));
         i += 1;
     }
-    r
+    None
 }
 
 /// Appends `p[start..end]` to `out`.
