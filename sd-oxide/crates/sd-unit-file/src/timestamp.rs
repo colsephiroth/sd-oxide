@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
+// The reading of dates follows time/strptime_l.c of the GNU C Library:
+// Copyright (C) 2002-2024 Free Software Foundation, Inc.
 //! Time spans and timestamps as text, ported from `src/basic/time-util.c`
 //! of systemd v263:
 //!
@@ -558,7 +560,7 @@ fn push_min(out: &mut Vec<u8>) {
 /// `format_timestamp_relative_full()` at the time `now` of its clock.
 /// The text is far shorter than `FORMAT_TIMESTAMP_RELATIVE_MAX`, the
 /// buffer every caller passes, so no length is taken.
-// port: src/basic/time-util.c format_timestamp_relative_full tested=time_differential
+// port: src/basic/time-util.c format_timestamp_relative_full partial
 pub fn format_timestamp_relative(t: u64, now: u64, implicit_left: bool) -> (r: Option<Vec<u8>>) {
     if t == 0 || t == USEC_INFINITY {
         return None;

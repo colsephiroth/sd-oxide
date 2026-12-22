@@ -6,7 +6,9 @@
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 /// xorshift64*, so the tests need no dependency.
 pub struct Rng(pub u64);
@@ -69,6 +71,43 @@ impl Oracle {
         assert_eq!(stdout.pop(), Some(b'\n'), "oracle output must end in a newline");
         Some(stdout)
     }
+}
+
+/// The program `tools/oracle/build-NAME.sh` makes: the one `variable`
+/// names or, where it is not set, one built here from the v263 build in
+/// `SD_ORACLE_LIBSYSTEMD`, which `tools/gate.sh` sets. `None`, with a line
+/// that says so, when neither is there or with `SD_ORACLE_SKIP`.
+pub fn built_oracle(name: &str, variable: &str) -> Option<OsString> {
+    if std::env::var_os("SD_ORACLE_SKIP").is_some() {
+        eprintln!("SD_ORACLE_SKIP set, not comparing against {name}");
+        return None;
+    }
+    if let Some(bin) = std::env::var_os(variable) {
+        return Some(bin);
+    }
+    let Some(build) = std::env::var_os("SD_ORACLE_LIBSYSTEMD") else {
+        eprintln!("neither {variable} nor SD_ORACLE_LIBSYSTEMD set, not comparing against {name}");
+        return None;
+    };
+    // Once per test program: its tests run at the same time.
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    let bin = BUILT.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dir = root.join("target/oracles");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (out, script) = (dir.join(name), root.join(format!("tools/oracle/build-{name}.sh")));
+        // The libraries of that build are linked as they are: it is not
+        // ours to change.
+        let run = Command::new(&script)
+            .arg(&build)
+            .arg(&out)
+            .env("SD_ORACLE_NO_NINJA", "1")
+            .output()
+            .unwrap_or_else(|e| panic!("cannot run {}: {e}", script.display()));
+        assert!(run.status.success(), "{} failed: {}", script.display(), String::from_utf8_lossy(&run.stderr));
+        out
+    });
+    Some(bin.clone().into_os_string())
 }
 
 pub fn show(b: &Option<Vec<u8>>) -> String {

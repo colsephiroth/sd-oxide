@@ -623,7 +623,7 @@ fn calendar_matches_upstream() {
         count(&|o| matches!(o, Outcome::Parsed { next: None, .. })),
     );
     let failures: Vec<String> = results.iter().filter_map(|r| r.0.clone()).collect();
-    report("calendar expressions", cases.len(), &failures, &version);
+    report("cases", cases.len(), &failures, &version);
     for bug in 0..BUGS {
         let planted = results.iter().filter(|r| r.2[bug].is_some()).count();
         let noticed = results.iter().filter(|r| r.2[bug] == Some(true)).count();
