@@ -1042,7 +1042,7 @@ nothing either way. sd-oxide follows the code in all of them; the
 
 - **Where:** `src/libsystemd/sd-json/sd-json.c`: `json_parse_string()`
   refuses a raw byte 0x7f along with the control characters below 0x20
-  ("Refuse control characters and DEL"), while `json_format_string()`
+  (a check of its own, "Check for control character 0x7f"), while `json_format_string()`
   escapes only those below 0x20 and writes 0x7f as it is. v263.
 - **Input:** `"a\u007fb"`: parsed (the escape is accepted), formatted,
   and the result parsed again.
@@ -1058,9 +1058,9 @@ nothing either way. sd-oxide follows the code in all of them; the
   that is re-read or a JSON file rewritten by a tool, fails the second
   time with `-EINVAL` for the whole document. Rare: DEL is unusual in
   text.
-- **Might be intended?** The reader's strictness is deliberate (the
-  comment says so); that the writer does not match looks like an
-  oversight.
+- **Might be intended?** The reader has a separate check for this one
+  byte, so its strictness looks deliberate, though no comment says why;
+  that the writer does not match looks like an oversight.
 - **In sd-oxide:** `json::parse_string()` and `json::format_string()`
   follow the code; `docs/properties/json.md` has the row as contradicted,
   and the round-trip test of `json_differential.rs` expects the failure.

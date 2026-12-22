@@ -1739,6 +1739,18 @@ fn format_into(out: &mut Vec<u8>, root: &Variant, pretty: bool)
     }
 }
 
+/// How many line breaks end a text that is neither pretty nor a record:
+/// two after an event, else one if it is asked for.
+pub open spec fn line_breaks(flags: u32) -> int {
+    if has_flag(flags, FORMAT_SSE) {
+        2
+    } else if has_flag(flags, FORMAT_NEWLINE) {
+        1
+    } else {
+        0
+    }
+}
+
 /// `sd_json_variant_format()`: the text of `v`. `flags` are the
 /// `FORMAT_*` above; the automatic ones, colors, sources and censoring are
 /// not there.
@@ -1750,9 +1762,10 @@ pub fn format(v: &Variant, flags: u32) -> (r: Result<Vec<u8>, i32>)
             // One line without a control character, but for the line
             // breaks that may be asked for at the end.
             Ok(t) => no_real(*v) && !has_flag(flags, FORMAT_PRETTY) && !has_flag(flags, FORMAT_SEQ) ==> {
-                &&& forall|k: int| 0 <= k < t.len() - 2 ==> #[trigger] t[k] >= 0x20
-                &&& !has_flag(flags, FORMAT_NEWLINE) && !has_flag(flags, FORMAT_SSE) ==> forall|k: int|
-                    0 <= k < t.len() ==> #[trigger] t[k] >= 0x20
+                let text = t.len() - line_breaks(flags);
+                &&& 0 <= text
+                &&& forall|k: int| 0 <= k < text ==> #[trigger] t[k] >= 0x20
+                &&& forall|k: int| text <= k < t.len() ==> #[trigger] t[k] == b'\n'
             },
             Err(e) => e == ENOEXEC && has_flag(flags, FORMAT_OFF),
         },

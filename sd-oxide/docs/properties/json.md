@@ -21,7 +21,7 @@ a real; `json_differential.rs` compares it.
 | An accepted value has at most 2048 arrays and objects in one another, so what follows it by recursion goes no deeper | code only | `json::parse` | `json::parse` | proved |
 | With `SD_JSON_PARSE_MUST_BE_OBJECT` alone what is accepted is an object, with `SD_JSON_PARSE_MUST_BE_ARRAY` alone an array, and with both one of the two | sd_json_parse(3), Description | `json::parse` | `json::parse` | proved |
 | "The input string is empty": `ENODATA` is returned for an empty text and for no other | sd_json_parse(3), Errors | `json::parse` | `json::parse` | proved |
-| A value is written on one line, with no byte below 0x20 but the line breaks at the end that the flags ask for, unless they ask for the pretty form or a record separator; proved for a value without a real, whose digits the standard library writes | code only | `json::format` | `json::format` | proved |
+| A value is written on one line, with no byte below 0x20 but the one or two line breaks at the end that the flags ask for, unless they ask for the pretty form or a record separator; proved for a value without a real, whose digits the standard library writes | code only | `json::format` | `json::format` | proved |
 | A string without a DEL that is written and read again is the same string | code only | | `json::format_string`, `json::parse_string` | wanted |
 | What is written can be read: a string with a DEL (0x7f) in it is written with the DEL raw, and a raw DEL is refused when read (entry 41) | RFC 8259, section 7 | | `json::format_string`, `json::parse_string` | contradicted |
 | A real that is written and read again is the same real: the last bits can change (entry 40) | code only | | `json::format`, `json::real_value` | contradicted |
