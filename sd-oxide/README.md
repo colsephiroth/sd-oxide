@@ -3,8 +3,8 @@
 An independent, piece-by-piece reimplementation of the systemd service manager
 in Rust. Placeholder name. This is not an upstream effort.
 
-This project is entirely me ([Cole](https://github.com/colsephiroth)) in tandem
-with my strongest Claude bot.
+This project is me ([Cole](https://github.com/colsephiroth)) and
+[zamoes987](https://github.com/zamoes987) in tandem with my strongest Claude bot.
 
 The branch this lives on is based on the upstream `v263` tag, which is the
 compatibility reference. Everything outside `sd-oxide/` is upstream's tree
