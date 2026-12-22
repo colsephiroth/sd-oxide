@@ -14,9 +14,6 @@
 //! - The unit search path (`SD_PATH_SYSTEMD_SEARCH_SYSTEM_UNIT` and
 //!   `..._USER_UNIT`) is `sd_unit_file::resolve::search_path()`, the port
 //!   of `lookup_paths_init()` the unit loader uses.
-//! - `user-dirs.dirs` is read whole before its lines are looked at;
-//!   upstream reads line by line and so can answer from the start of a
-//!   file whose end cannot be read.
 //! - `default_PATH()` looks at `/usr/sbin` and `/usr/local/sbin` on every
 //!   call; upstream remembers the first answer.
 //! - Nothing is logged.
@@ -25,36 +22,26 @@ use crate::cabi::{cstr_out, names_out, OptStr, OutNames, OutStr};
 use crate::login::LONG_LINE_MAX;
 use crate::paths::{
     default_path, extended, generator_dirs, join_colon, search, search_from_env, source, suffixed, user_dir_line,
-    Search, Source, UserDir, ENOBUFS, USER_CONFIGURATION, USER_LIBRARY_PRIVATE, USER_RUNTIME,
+    Search, Source, UserDir, ENOBUFS, SPLIT_BIN, USER_CONFIGURATION, USER_LIBRARY_PRIVATE, USER_RUNTIME,
 };
 use crate::sd_daemon::inode_same;
+use crate::sd_login::{errno, io_errno};
 use crate::shim;
-use crate::sys::{self, EINVAL, EIO, ENOENT, ENOMEM, ENXIO, EOPNOTSUPP};
+use crate::sys::{self, EINTR, EINVAL, ENOENT, ENXIO, EOPNOTSUPP};
 use core::ffi::{c_int, CStr};
-use sd_unit_file::facts::tmp_dir;
+use sd_unit_file::facts::{synthesize_nobody, tmp_dir};
 use sd_unit_file::lexer::read_line;
-use sd_unit_file::lookup::LookupPaths;
+use sd_unit_file::lookup::{safe_getcwd, LookupPaths};
 use sd_unit_file::path;
 use sd_unit_file::resolve::{generator_paths, search_path, PathError, Scope};
 use sd_verified::ascii::strip;
 use std::ffi::{CString, OsStr};
+use std::fs::File;
 use std::io::Read;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::ffi::OsStrExt;
 
 /// `UID_NOBODY`
 const UID_NOBODY: u32 = 65534;
-
-fn errno(e: i32) -> c_int {
-    if 0 < e && e < 4096 { -e } else { -EIO }
-}
-
-fn io_errno(e: &std::io::Error) -> i32 {
-    match e.raw_os_error() {
-        Some(e) if 0 < e && e < 4096 => e,
-        _ if e.kind() == std::io::ErrorKind::OutOfMemory => ENOMEM,
-        _ => EIO,
-    }
-}
 
 /// `secure_getenv(name)` if the value is an absolute path.
 fn secure_absolute(name: &CStr) -> Option<Vec<u8>> {
@@ -64,12 +51,6 @@ fn secure_absolute(name: &CStr) -> Option<Vec<u8>> {
 /// `secure_getenv()` and `getenv()` for a name given as a string.
 fn by_name(get: fn(&CStr) -> Option<Vec<u8>>, name: &str) -> Option<Vec<u8>> {
     get(&CString::new(name).ok()?)
-}
-
-/// `synthesize_nobody()`
-// port: src/basic/user-util.c synthesize_nobody
-fn synthesize_nobody() -> bool {
-    !std::path::Path::new("/etc/systemd/dont-synthesize-nobody").exists()
 }
 
 /// `get_home_dir()`: `$HOME` if it is a valid, absolute path, else `/root`
@@ -106,31 +87,80 @@ fn from_home_dir(env: Option<&CStr>, suffix: &[u8]) -> Result<Vec<u8>, i32> {
     Ok(path::join(&get_home_dir()?, suffix))
 }
 
+/// A file read line by line, no further than the lines that are asked for
+/// need it.
+struct Lines {
+    file: File,
+    /// What was read and not dropped yet, and where the next line starts
+    /// in it.
+    buf: Vec<u8>,
+    pos: usize,
+    eof: bool,
+}
+
+impl Lines {
+    /// How much is read at a time.
+    const CHUNK: usize = 4096;
+
+    fn new(file: File) -> Lines {
+        Lines { file, buf: Vec::new(), pos: 0, eof: false }
+    }
+
+    /// Reads one piece more.
+    fn fill(&mut self) -> Result<(), i32> {
+        self.buf.drain(..self.pos.min(self.buf.len()));
+        self.pos = 0;
+        let mut chunk = [0u8; Lines::CHUNK];
+        match self.file.read(&mut chunk) {
+            Ok(0) => self.eof = true,
+            Ok(n) => self.buf.extend_from_slice(chunk.get(..n).unwrap_or_default()),
+            Err(e) if e.raw_os_error() == Some(EINTR) => {},
+            Err(e) => return Err(io_errno(&e)),
+        }
+        Ok(())
+    }
+
+    /// `read_line(f, LONG_LINE_MAX)`: the next line, `None` at the end.
+    fn next(&mut self) -> Result<Option<Vec<u8>>, i32> {
+        // An end-of-line marker has at most three bytes, so with that many
+        // read from where the line's text ends, or with the end of the
+        // file, the line is the one the whole file would give.
+        let mut text = 0;
+        loop {
+            let rest = self.buf.get(self.pos..).unwrap_or_default();
+            text = rest.iter().skip(text).position(|c| matches!(c, b'\n' | b'\r' | 0)).map_or(rest.len(), |i| text + i);
+            if self.eof || text >= LONG_LINE_MAX || rest.len() >= text + 3 {
+                break;
+            }
+            self.fill()?;
+        }
+        if self.pos > self.buf.len() {
+            return Ok(None);
+        }
+        match read_line(&self.buf, self.pos, LONG_LINE_MAX) {
+            Ok(Some((line, next))) => {
+                self.pos = next;
+                Ok(Some(line))
+            },
+            Ok(None) => Ok(None),
+            Err(_) => Err(ENOBUFS),
+        }
+    }
+}
+
 /// `from_xdg_user_dir()`: the directory `user-dirs.dirs` in the user's
 /// configuration gives for `field`. Without the file or the field it is
 /// the home directory, and `Desktop` below it for the desktop.
 // port: src/libsystemd/sd-path/sd-path.c from_xdg_user_dir tested=path_differential
 fn from_xdg_user_dir(field: &[u8]) -> Result<Vec<u8>, i32> {
     let file = lookup(USER_CONFIGURATION, Some(b"user-dirs.dirs"))?;
-    let contents = match std::fs::File::open(OsStr::from_bytes(&file)) {
-        Ok(mut f) => {
-            let mut contents = Vec::new();
-            f.read_to_end(&mut contents).map_err(|e| io_errno(&e))?;
-            Some(contents)
-        },
+    let mut lines = match File::open(OsStr::from_bytes(&file)) {
+        Ok(f) => Some(Lines::new(f)),
         Err(e) if io_errno(&e) == ENOENT => None,
         Err(e) => return Err(io_errno(&e)),
     };
     // This is an awful parse, but it follows closely what xdg-user-dirs does upstream
-    let contents = contents.unwrap_or_default();
-    let mut pos = 0;
-    while pos <= contents.len() {
-        let (line, next) = match read_line(&contents, pos, LONG_LINE_MAX) {
-            Ok(Some(l)) => l,
-            Ok(None) => break,
-            Err(_) => return Err(ENOBUFS),
-        };
-        pos = next;
+    while let Some(line) = lines.as_mut().map_or(Ok(None), Lines::next)? {
         let (start, end) = strip(&line);
         // Three syntaxes permitted: relative to $HOME, $HOME itself, and absolute path
         match line.get(start..end).and_then(|l| user_dir_line(l, field)) {
@@ -187,19 +217,22 @@ fn dir_is_split(a: &CStr, b: &CStr) -> bool {
     }
 }
 
-fn cwd() -> Vec<u8> {
-    std::env::current_dir().map(|d| d.into_os_string().into_vec()).unwrap_or_else(|_| b"/".to_vec())
-}
-
 /// The unit search path of the system manager or of this user's.
 fn unit_search(user: bool) -> Result<Vec<Vec<u8>>, i32> {
     let scope = if user { Scope::User } else { Scope::System };
-    let mut input = LookupPaths::input_with(scope, None, |name| by_name(sys::env, name)).map_err(|e| io_errno(&e))?;
+    // $SYSTEMD_UNIT_PATH and $PWD are read with getenv(), the rest is asked
+    // of sd_path_lookup(), which reads with secure_getenv().
+    let getenv = |name: &str| match name {
+        "SYSTEMD_UNIT_PATH" | "PWD" => by_name(sys::env, name),
+        _ => by_name(sys::secure_env, name),
+    };
+    let mut input = LookupPaths::input_with(scope, None, getenv).map_err(|e| io_errno(&e))?;
     let home = get_home_dir();
     input.home_dir = home.as_ref().ok().cloned();
     search_path(&input).map_err(|e| match e {
         PathError::Invalid => EINVAL,
         PathError::NoHome => home.err().unwrap_or(ENXIO),
+        PathError::NoCwd(e) => e,
     })
 }
 
@@ -217,13 +250,17 @@ fn get_search(t: u64) -> Result<Vec<Vec<u8>>, i32> {
             home_suffix,
         )),
         Search::DefaultPath => Ok(default_path(
-            dir_is_split(c"/usr/sbin", c"/usr/bin"),
-            dir_is_split(c"/usr/local/sbin", c"/usr/local/bin"),
+            SPLIT_BIN && dir_is_split(c"/usr/sbin", c"/usr/bin"),
+            SPLIT_BIN && dir_is_split(c"/usr/local/sbin", c"/usr/local/bin"),
         )),
         Search::Units { user } => unit_search(user),
         Search::Generators { user, environment } => {
             let name = if environment { c"SYSTEMD_ENVIRONMENT_GENERATOR_PATH" } else { c"SYSTEMD_GENERATOR_PATH" };
-            generator_paths(sys::env(name).as_deref(), &cwd(), &generator_dirs(user, environment)).map_err(|_| EINVAL)
+            let cwd = safe_getcwd(|name| by_name(sys::env, name));
+            generator_paths(sys::env(name).as_deref(), &cwd, &generator_dirs(user, environment)).map_err(|e| match e {
+                PathError::NoCwd(e) => e,
+                PathError::Invalid | PathError::NoHome => EINVAL,
+            })
         },
         Search::UserCredstore(name) => {
             let mut l = Vec::new();

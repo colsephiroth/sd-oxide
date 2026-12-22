@@ -18,6 +18,8 @@
  *     env NAME STR       setenv(), or unsetenv() for "-"
  *     uid N              setresuid(N, -1, -1)
  *     cd STR             chdir()
+ *     gone STR           mkdir(), chdir() and rmdir(): a working directory
+ *                        that is not there any more
  *     l TYPE STR         sd_path_lookup(TYPE, STR, &s)
  *     v TYPE STR         sd_path_lookup_strv(TYPE, STR, &l)
  *     ln TYPE STR        sd_path_lookup(TYPE, STR, NULL)
@@ -25,7 +27,7 @@
  *
  * "l" prints the return value and the string, "v" the return value and the
  * strings of the list; a string is printed like STR, and "N" stands for a
- * list that is NULL. The first three print 0 or the negative errno value.
+ * list that is NULL. "env", "uid", "cd" and "gone" print 0 or the negative errno value.
  */
 
 #define _GNU_SOURCE
@@ -35,6 +37,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "sd-path.h"
@@ -105,6 +108,12 @@ int main(void) {
                 } else if (strcmp(cmd, "cd") == 0 && w[1]) {
                         char *d = unhex(w[1]);
                         r = chdir(d ?: "/");
+                        printf("%d", r < 0 ? -errno : 0);
+                        free(d);
+
+                } else if (strcmp(cmd, "gone") == 0 && w[1]) {
+                        char *d = unhex(w[1]);
+                        r = !d || mkdir(d, 0700) < 0 || chdir(d) < 0 || rmdir(d) < 0 ? -1 : 0;
                         printf("%d", r < 0 ? -errno : 0);
                         free(d);
 

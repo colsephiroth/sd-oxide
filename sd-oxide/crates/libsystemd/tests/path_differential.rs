@@ -13,6 +13,9 @@
 //!   `$SYSTEMD_*_PATH` lists), each unset or set to a usable value or to
 //!   one of the unusable kinds: empty, relative, not normalized, not a
 //!   directory, too long, a list with empty entries or a colon at its end;
+//! - the working directory: entered under its own name or removed after
+//!   that, and `$PWD` with another name of it, a name of something else, or
+//!   one that is not absolute;
 //! - the real user ID: root, nobody, a user of the host's database and one
 //!   that is not in it (only when the test runs as root);
 //! - configuration directories whose `user-dirs.dirs` is missing, a
@@ -57,11 +60,15 @@ fn unarg(s: &str) -> String {
     }
 }
 
-/// A line of the oracle, readable.
-fn readable(line: &str) -> String {
-    let mut words = line.split(' ');
-    let first = words.next().unwrap_or("").to_owned();
-    words.fold(first, |acc, w| format!("{acc} {:?}", unarg(w)))
+/// A line of the oracle, readable. The first `plain` words are not hex.
+fn readable(line: &str, plain: usize) -> String {
+    let words = line.split(' ').enumerate();
+    words.map(|(i, w)| if i < plain { w.to_owned() } else { format!("{:?}", unarg(w)) }).collect::<Vec<_>>().join(" ")
+}
+
+/// How many words of a command are not strings.
+fn plain(command: &str) -> usize {
+    if command.starts_with("cd ") || command.starts_with("gone ") { 1 } else { 2 }
 }
 
 const PATH_VARS: &[&str] =
@@ -128,6 +135,11 @@ struct Tree {
     lists: Vec<Vec<u8>>,
     /// Working directories.
     cwds: Vec<Vec<u8>>,
+    /// One that is made, entered and removed.
+    gone: Vec<u8>,
+    /// Values for `$PWD`: other names of the working directories, right and
+    /// wrong ones.
+    pwds: Vec<Vec<u8>>,
 }
 
 impl Drop for Tree {
@@ -188,7 +200,12 @@ fn make_tree(rng: &mut Rng, what: &str) -> Tree {
 
     std::fs::create_dir_all(top.join("cwd")).unwrap();
     let cwds = vec![b"/".to_vec(), under("cwd"), under("tmp/sub")];
-    Tree { top, dirs, lists, cwds }
+    std::os::unix::fs::symlink("cwd", top.join("cwdlink")).unwrap();
+    let pwds = ["cwd", "cwdlink", "cwdlink/", "cwdlink/./", "tmp/sub", "link/sub", "link//sub/", "gone", "file"];
+    let mut pwds: Vec<Vec<u8>> = pwds.iter().map(|name| under(name)).collect();
+    pwds.extend(["", "/", ".", "..", "../sub", "../cwd", "/nonexistent"].map(|p| p.as_bytes().to_vec()));
+    let gone = under("gone");
+    Tree { top, dirs, lists, cwds, gone, pwds }
 }
 
 const SUFFIXES: &[Option<&[u8]>] = &[
@@ -236,7 +253,13 @@ fn case(rng: &mut Rng, tree: &Tree, root: bool, uids: &[u32], out: &mut Vec<Stri
         let uid = if rng.chance(2) { 0 } else { uids[rng.below(uids.len())] };
         out.push(format!("uid {uid}"));
     }
-    out.push(format!("cd {}", arg(Some(&tree.cwds[rng.below(tree.cwds.len())]))));
+    let value = if rng.chance(2) { Some(tree.pwds[rng.below(tree.pwds.len())].as_slice()) } else { None };
+    out.push(format!("env PWD {}", arg(value)));
+    if rng.chance(6) {
+        out.push(format!("gone {}", arg(Some(&tree.gone))));
+    } else {
+        out.push(format!("cd {}", arg(Some(&tree.cwds[rng.below(tree.cwds.len())]))));
+    }
     for t in types() {
         let suffix = SUFFIXES[rng.below(SUFFIXES.len())];
         out.push(format!("l {t} {}", arg(suffix)));
@@ -273,7 +296,7 @@ fn matches_upstream() {
     let mut uids = vec![65534, 4_242_424];
     uids.extend(host_user());
     if !root {
-        eprintln!("sd-path: not root, so the user database is not reached");
+        eprintln!("sd-path: not root, so the user database is asked for this user only");
     }
 
     let mut commands = Vec::new();
@@ -305,14 +328,14 @@ fn matches_upstream() {
         if t != o {
             differences += 1;
             if differences <= 10 {
-                let set: Vec<String> = context.iter().filter(|c| !c.ends_with(" -")).map(|c| readable(c)).collect();
-                eprintln!("DIFFERENCE for {}\n  with {}\n  v263: {}\n  ours: {}", readable(command), set.join("; "), readable(t), readable(o));
+                let set: Vec<String> = context.iter().filter(|c| !c.ends_with(" -")).map(|c| readable(c, plain(c))).collect();
+                eprintln!("DIFFERENCE for {}\n  with {}\n  v263: {}\n  ours: {}", readable(command, 2), set.join("; "), readable(t, 1), readable(o, 1));
             }
         }
     }
     eprintln!("sd-path: return values seen: {results:?}");
     // every way to fail has to be among the cases
-    let mut wanted = vec!["0", "-6", "-20", "-22", "-40", "-95", "-105"];
+    let mut wanted = vec!["0", "-2", "-6", "-12", "-20", "-22", "-40", "-95", "-105", "-123"];
     if root {
         wanted.push("-3");
     }

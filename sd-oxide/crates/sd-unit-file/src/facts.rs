@@ -175,7 +175,7 @@ fn database_entry(file: &str, id: u32) -> Option<Vec<Vec<u8>>> {
 
 /// `synthesize_nobody()`
 // port: src/basic/user-util.c synthesize_nobody
-pub(crate) fn synthesize_nobody() -> bool {
+pub fn synthesize_nobody() -> bool {
     !Path::new("/etc/systemd/dont-synthesize-nobody").exists()
 }
 

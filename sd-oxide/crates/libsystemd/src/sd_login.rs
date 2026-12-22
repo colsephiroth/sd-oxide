@@ -78,7 +78,7 @@ type Value = Result<Option<Vec<u8>>, i32>;
 
 /// The errno value of an error of `std`. One it makes itself has none;
 /// that is only the lack of memory for the contents of a file.
-fn io_errno(e: &std::io::Error) -> i32 {
+pub(crate) fn io_errno(e: &std::io::Error) -> i32 {
     match e.raw_os_error() {
         Some(e) if 0 < e && e < 4096 => e,
         _ if e.kind() == std::io::ErrorKind::OutOfMemory => ENOMEM,
@@ -802,7 +802,7 @@ pub fn flush_fd(fd: &Fd) -> Result<i32, i32> {
 
 /// A negative errno value. An error outside upstream's range of errno
 /// values, which no port returns, is `EIO`.
-fn errno(e: i32) -> c_int {
+pub(crate) fn errno(e: i32) -> c_int {
     if 0 < e && e < 4096 { -e } else { -EIO }
 }
 

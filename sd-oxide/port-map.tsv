@@ -1610,7 +1610,7 @@ src/basic/path-util.c	path_strv_make_absolute_cwd	12	tested	sd_unit_file::resolv
 src/basic/path-util.c	path_strv_resolve	61	not-started
 src/basic/path-util.c	path_strv_resolve_uniq	7	not-started
 src/basic/path-util.c	prefixed_path_strv_contains	13	not-started
-src/basic/path-util.c	safe_getcwd	11	not-started
+src/basic/path-util.c	safe_getcwd	11	tested	sd_unit_file::lookup::safe_getcwd	path_differential
 src/basic/path-util.c	skip_leading_slash	3	not-started
 src/basic/path-util.c	skip_slash_or_dot	13	tested	sd_unit_file::path::skip_slash_or_dot	escape_differential
 src/basic/path-util.c	skip_slash_or_dot_backward	14	tested	sd_unit_file::path::skip_slash_or_dot_backward	settings_differential
@@ -2747,7 +2747,7 @@ src/basic/user-util.c	putspent_sane	8	not-started
 src/basic/user-util.c	return_user_creds	38	not-started
 src/basic/user-util.c	shell_is_placeholder	3	not-started
 src/basic/user-util.c	synthesize_group_creds	21	not-started
-src/basic/user-util.c	synthesize_nobody	6	ported	libsystemd::sd_path::synthesize_nobody,sd_unit_file::facts::synthesize_nobody
+src/basic/user-util.c	synthesize_nobody	6	ported	sd_unit_file::facts::synthesize_nobody
 src/basic/user-util.c	synthesize_user_creds	27	not-started
 src/basic/user-util.c	sysconf_ngroups_max	9	not-started
 src/basic/user-util.c	take_etc_passwd_lock	14	not-started
