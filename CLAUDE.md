@@ -13,8 +13,7 @@ links the Rust of `sd-oxide/crates/sd-oxide-ffi` and of
 it, and only as far as it needs, `meson_options.txt`, `meson.build` files and
 `#ifndef SD_OXIDE` guards around swapped C functions may change. Keep those
 changes minimal, never change what the build does with the option off, and
-list every changed upstream file in `sd-oxide/README.md` ("Swapping C for
-Rust").
+list every changed upstream file in `sd-oxide/docs/swapping.md`.
 
 ## Scope
 
@@ -103,7 +102,7 @@ Run from `sd-oxide/`:
 - `cargo test`: unit tests plus the differential test against `systemd-escape`.
   Set `SD_ORACLE_ESCAPE` to a 263 binary. The other differential tests run
   when their oracle is named: `SD_ORACLE_EXTRACT`, `SD_ORACLE_ANALYZE` and
-  `SD_ORACLE_SYSTEMCTL`, `SD_ORACLE_UNIT` (see the README). The typed
+  `SD_ORACLE_SYSTEMCTL`, `SD_ORACLE_UNIT` (see `docs/testing.md`). The typed
   settings test (`settings_differential`) needs the last three together,
   and for its corpus half the unit file corpus, `sd-oxide/corpus` unless
   `SD_CORPUS` names another.
@@ -115,7 +114,7 @@ Run from `sd-oxide/`:
   `name.rs`, `words.rs`, `lexer.rs`, `siphash.rs`, `parse.rs`,
   `command.rs`). Must pass when that code changes.
   Then `sd-oxide-ffi` (`cmem.rs` and the verified ends of the shims).
-  `VERUS` names the `verus` binary; see the README for the version.
+  `VERUS` names the `verus` binary; see `docs/verified-code.md` for the version.
   Then `libsystemd` (`daemon.rs`, the verified ends of `cabi.rs`).
 - `tools/miri.sh`: the tests of `sd-oxide-ffi` and `tests/cabi.rs` of
   `libsystemd` under Miri with its leak checker. Must pass when `cmem.rs`,
@@ -144,7 +143,7 @@ Run from `sd-oxide/`:
   `tested=TEST` where that holds); after adding or changing one, run
   `tools/progress.py --write` and commit `port-map.tsv`. A property proved
   in `verus!` that stands apart from the code goes into
-  `docs/properties/<module>.md` (module names are unique across the crates). The README section "Progress numbers" has the rules.
+  `docs/properties/<module>.md` (module names are unique across the crates). `docs/progress.md` has the rules.
   `--write` also regenerates `port-map-libsystemd.tsv`, the map of the
   second scope (the public library `libsystemd.so.0`; its file list is
   `tools/libsystemd-public-scope.txt`, recomputed with
@@ -160,3 +159,5 @@ Run from `sd-oxide/`:
   --check` fails unless the two sets agree.
 - `tools/stats.sh`: appends this run's numbers to `stats/history.jsonl`. Run it
   when a change affects results, and commit the new lines with the change.
+  It also regenerates the "Status" block of `sd-oxide/README.md`
+  (`tools/readme-status.py --write`); commit that with them.
