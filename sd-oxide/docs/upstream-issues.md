@@ -1005,7 +1005,7 @@ nothing either way. sd-oxide follows the code in all of them; the
   there); 36: the readers' refusal confirmed against 263, the writer's
   limit read in the source. Awaits Cole's review.
 
-## 32. A real number does not survive `sd_json_variant_format()` and `sd_json_parse()`
+## 40. A real number does not survive `sd_json_variant_format()` and `sd_json_parse()`
 
 - **Where:** `src/libsystemd/sd-json/sd-json.c`, `json_parse_number()`:
   the digits before the point, the digits after it and the exponent are
@@ -1038,7 +1038,7 @@ nothing either way. sd-oxide follows the code in all of them; the
   `tools/oracle/json-oracle.c` (2026-12-22). No reproducer script, not run
   against main, upstream's tracker not searched.
 
-## 33. sd-json writes a DEL character raw in a string and refuses to read it back
+## 41. sd-json writes a DEL character raw in a string and refuses to read it back
 
 - **Where:** `src/libsystemd/sd-json/sd-json.c`: `json_parse_string()`
   refuses a raw byte 0x7f along with the control characters below 0x20

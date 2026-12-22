@@ -27,7 +27,7 @@
 //! reads back as the same value is not proved either, and is not true of
 //! upstream: a DEL in a string is written raw and refused when read, and
 //! a real can come back a few units in the last place off
-//! (`docs/upstream-issues.md`, entries 32 and 33). All of it is
+//! (`docs/upstream-issues.md`, entries 40 and 41). All of it is
 //! compared with v263 by `crates/libsystemd/tests/json_differential.rs`.
 //!
 //! The input is bytes without a NUL, as a C string has them; [`parse`]

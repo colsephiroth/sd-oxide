@@ -318,7 +318,7 @@ fn same(a: &Variant, b: &Variant) -> bool {
 /// back a few units in the last place off, as it does in v263, whose
 /// parser does not round to the nearest `double`: `0.3` is written as
 /// `2.999999999999999888978e-01`, and that is read as
-/// `3.000000000000000444089e-01` (`docs/upstream-issues.md`, entry 32).
+/// `3.000000000000000444089e-01` (`docs/upstream-issues.md`, entry 40).
 /// A string with a DEL in it does not come back at all.
 #[test]
 fn formatted_text_parses_to_the_same_value() {
@@ -331,7 +331,7 @@ fn formatted_text_parses_to_the_same_value() {
         for flags in [0, json::FORMAT_PRETTY] {
             let written = json::format(&v, flags).unwrap();
             if written.contains(&0x7f) {
-                // Written raw and refused when read, in v263 too (entry 33).
+                // Written raw and refused when read, in v263 too (entry 41).
                 assert_eq!(json::parse(&written, 0).result, Err(json::EINVAL));
                 continue;
             }
