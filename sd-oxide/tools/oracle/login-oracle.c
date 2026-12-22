@@ -58,12 +58,13 @@
  * poll() finds something, "flush=" the return value and "flushed="
  * whether nothing is left; the same after the file was deleted
  * ("deleted=") and after a hundred more files came and went ("many=");
- * "unref=" whether NULL came back and the descriptor is closed. "monitor_null" prints what each function
- * returns for a NULL monitor or result pointer.
+ * "unref=" whether NULL came back and the descriptor is closed.
+ * "monitor_null" prints what each function returns for a NULL monitor or
+ * result pointer, and for a monitor that is no descriptor.
  *
- * The four before these make the descriptor themselves. For a pidfd, KIND is
- * "child" (a child that waits), "self", "zombie" (a child that has exited),
- * "dead" (one that was reaped as well), "pipe" and "sock" (no pidfd),
+ * The four before these make the descriptor themselves. For a pidfd, KIND
+ * is "child" (a child that waits), "self", "zombie" (a child that has
+ * exited), "dead" (one that was reaped as well), "pipe" and "sock" (no pidfd),
  * "closed" (no descriptor) or a negative number. For a socket it is
  * "child" (the connection a child made to this process, the child
  * waiting), "zombie" and "dead" (the same after the child's exit), "pair"
@@ -676,6 +677,7 @@ static void monitor_null(void) {
         printf(" %d", sd_login_monitor_get_fd(m));
         m = (sd_login_monitor*) 0xffffffffUL;
         printf(" %d %d", sd_login_monitor_get_fd(m), sd_login_monitor_flush(m));
+        printf(" %d", sd_login_monitor_unref(m) == NULL);
 }
 
 int main(void) {

@@ -90,26 +90,26 @@ How it is built up:
   session) where the others return `ENODATA`. The last six are the
   monitor: an inotify descriptor on the four directories or on one of
   them, which C holds as a pointer whose bits are the descriptor's
-  number plus one (the argument type `Handle` of `cabi.rs`, which is
-  never dereferenced), and `flush_fd()` to empty it. `login.rs` decides
-  which file is read and what a value or a line amounts to;
-  `sd_login.rs` reads the files and lists the directories, as methods of
-  `Login`, which is told the directories, and at its end exports the 71
-  functions: `shim!`s that call those methods on `/run/systemd` and
-  `/proc` and hand the result to C, a string or an array as a block from
-  `malloc()` the caller frees, a list as a NULL-terminated array of such
-  strings, `NULL` where upstream returns no list. A call that fails
-  writes nothing. When memory runs out, a block for the caller or the
-  contents of a file that do not fit are `-ENOMEM` as upstream, but a
-  value, a list or a path in between ends the process, because it is
-  allocated by Rust, where upstream returns `-ENOMEM`. A session or a
-  seat is a name or `None`, upstream's `NULL`: the caller's own session
-  (`sd_pid_get_session(0)`) and that session's seat. As upstream, the
-  seat of the caller's session is the value of `SEAT` in the session's
-  file joined to the directory as it is, not checked to be a file name.
-  Verus proves that the file read for a name the caller passes is
-  directly in its directory, and the other properties in
-  `docs/properties/login.md`.
+  number plus one (the argument types `Handle` and, where it is closed,
+  `OwnedHandle` of `cabi.rs`, which are never dereferenced), and
+  `flush_fd()` to empty it. `login.rs` decides which file is read and
+  what a value or a line amounts to; `sd_login.rs` reads the files and
+  lists the directories, as methods of `Login`, which is told the
+  directories, and at its end exports the 71 functions: `shim!`s that
+  call those methods on `/run/systemd` and `/proc` and hand the result
+  to C, a string or an array as a block from `malloc()` the caller
+  frees, a list as a NULL-terminated array of such strings, `NULL` where
+  upstream returns no list. A call that fails writes nothing. When
+  memory runs out, a block for the caller or the contents of a file that
+  do not fit are `-ENOMEM` as upstream, but a value, a list or a path in
+  between ends the process, because it is allocated by Rust, where
+  upstream returns `-ENOMEM`. A session or a seat is a name or `None`,
+  upstream's `NULL`: the caller's own session (`sd_pid_get_session(0)`)
+  and that session's seat. As upstream, the seat of the caller's session
+  is the value of `SEAT` in the session's file joined to the directory
+  as it is, not checked to be a file name. Verus proves that the file
+  read for a name the caller passes is directly in its directory, and
+  the other properties in `docs/properties/login.md`.
 - `sd_daemon.rs` and `sd_id128.rs` are the exported functions: `shim!`s
   with safe bodies, outside `verus!`, that read the environment and
   files, make the system calls and call the verified code. They are
@@ -249,7 +249,9 @@ another version answers differently):
   category, looks at the descriptor (open, close-on-exec, non-blocking,
   inotify), moves a file into one of the tree's directories and deletes
   it, then a hundred more, and prints after each step whether the
-  descriptor is readable and what the flush returns.
+  descriptor is readable and what the flush returns. Every function has
+  to succeed at least once in the second test, one call in ten in all,
+  and twenty monitors have to see their file.
 - `tests/cabi.rs`: the argument types and the functions that make no
   system call, from Rust. `tools/miri.sh` runs it under Miri. Miri cannot
   run `sys.rs` (calls into the C library), so the system call wrappers

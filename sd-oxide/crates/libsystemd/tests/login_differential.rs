@@ -921,6 +921,38 @@ fn the_exported_functions_match_upstream() {
     let ours = oracle.run_on_ours(&commands.iter().map(|c| format!("{c}\n")).collect::<String>());
     eprintln!("the exported functions:\n  {}", tally(&commands, &ours));
     oracle.compare("sd-login, the exported functions", &commands, &ours);
+    if oracle.cases >= 30000 {
+        assert_enough_succeed(&commands, &ours);
+    }
+}
+
+/// Two libraries that fail alike in every call would be no difference. Of
+/// this many calls one in ten has to succeed, and one at least of each of
+/// the 65 functions but the monitor's; twenty monitors have to see a file
+/// come and go, be emptied and be closed.
+fn assert_enough_succeed(commands: &[String], ours: &[String]) {
+    let mut by: BTreeMap<String, usize> = BTreeMap::new();
+    let mut monitors = 0;
+    for (c, l) in commands.iter().zip(ours) {
+        let w: Vec<&str> = c.split(' ').collect();
+        let ok = usize::from(!l.starts_with('-'));
+        match w[0] {
+            "root" => {},
+            "monitor" => {
+                let seen = "woken=1 flush=0 flushed=1 deleted=1 flush=0 flushed=1 many=1 flush=0 flushed=1 again=0 unref=11";
+                monitors += usize::from(l.starts_with("0 fd=1111 ") && l.ends_with(seen));
+            },
+            "monitor_null" => {},
+            f if f.ends_with("_get_string") => *by.entry(format!("{f} {}", w[1])).or_default() += ok,
+            f => *by.entry(f.to_owned()).or_default() += ok,
+        }
+    }
+    let never: Vec<_> = by.iter().filter(|(_, n)| **n == 0).map(|(f, _)| f).collect();
+    assert!(by.len() == 65 && never.is_empty(), "{} functions were called, never with success: {never:?}", by.len());
+    let ok: usize = by.values().sum();
+    eprintln!("the exported functions: {ok} calls succeeded, {monitors} monitors saw a file");
+    assert!(ok >= commands.len() / 10, "only {ok} of {} calls succeeded", commands.len());
+    assert!(monitors >= 20, "only {monitors} monitors saw a file come and go");
 }
 
 /// The process of a pidfd and of the peer of a socket on kernels that
