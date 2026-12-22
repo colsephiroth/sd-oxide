@@ -34,7 +34,7 @@ and checked is in [`CONTRIBUTING.md`](CONTRIBUTING.md) and
   <img alt="Functions of the service manager ported to Rust: 240 on 2026-12-20, 337 on 2026-12-22, 265 of them compared with systemd 263, out of 13,302." src="stats/progress-light.svg" width="480">
 </picture>
 
-As of 2026-12-22 (commit `199e5e4adc70`); every run is in [`stats/history.jsonl`](stats/history.jsonl).
+As of 2026-12-22 (commit `ff79c8eb6869`), Verus and the comparisons as of 2026-12-22 (commit `199e5e4adc70`); every run is in [`stats/history.jsonl`](stats/history.jsonl).
 <!-- status: end -->
 
 ## Upstream findings

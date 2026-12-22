@@ -17,21 +17,23 @@
 <line x1="60" y1="124.0" x2="358" y2="124.0" stroke="#e7e7e7"/>
 <text x="52" y="128.5" fill="#59636e" font-size="13" font-weight="400" text-anchor="end">400</text>
 <text x="60" y="283" fill="#59636e" font-size="13" font-weight="400" text-anchor="middle">Dec 20</text>
-<text x="186.026" y="283" fill="#59636e" font-size="13" font-weight="400" text-anchor="middle">Dec 21</text>
-<text x="312.053" y="283" fill="#59636e" font-size="13" font-weight="400" text-anchor="middle">Dec 22</text>
-<polyline points="144.6,188.9 167.1,188.5 174.0,175.8 193.1,174.4 195.6,170.6 358.0,170.6" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<circle cx="144.6" cy="188.9" r="3.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="167.1" cy="188.5" r="3.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="174.0" cy="175.8" r="3.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="193.1" cy="174.4" r="3.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="195.6" cy="170.6" r="3.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<text x="182.855" y="283" fill="#59636e" font-size="13" font-weight="400" text-anchor="middle">Dec 21</text>
+<text x="305.71" y="283" fill="#59636e" font-size="13" font-weight="400" text-anchor="middle">Dec 22</text>
+<polyline points="142.5,188.9 164.4,188.5 171.2,175.8 189.8,174.4 192.1,170.6 350.5,170.6 358.0,170.6" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="142.5" cy="188.9" r="3.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="164.4" cy="188.5" r="3.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="171.2" cy="175.8" r="3.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="189.8" cy="174.4" r="3.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="192.1" cy="170.6" r="3.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="350.5" cy="170.6" r="3.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
 <circle cx="358.0" cy="170.6" r="3.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
-<polyline points="144.6,179.2 167.1,178.9 174.0,158.5 193.1,149.5 195.6,145.7 358.0,145.7" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<circle cx="144.6" cy="179.2" r="3.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="167.1" cy="178.9" r="3.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="174.0" cy="158.5" r="3.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="193.1" cy="149.5" r="3.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
-<circle cx="195.6" cy="145.7" r="3.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<polyline points="142.5,179.2 164.4,178.9 171.2,158.5 189.8,149.5 192.1,145.7 350.5,145.7 358.0,145.7" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="142.5" cy="179.2" r="3.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="164.4" cy="178.9" r="3.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="171.2" cy="158.5" r="3.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="189.8" cy="149.5" r="3.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="192.1" cy="145.7" r="3.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="350.5" cy="145.7" r="3.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
 <circle cx="358.0" cy="145.7" r="3.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
 <text x="372" y="176.155" fill="#191919" font-size="15" font-weight="600" text-anchor="start">265</text>
 <text x="372" y="191.155" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">tested vs. 263</text>
