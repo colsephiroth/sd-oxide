@@ -171,17 +171,17 @@ def split_readme():
 
 
 def broken_links():
-    """The targets in README.md that are neither a web address, nor an anchor,
+    """The targets in README.md that are neither a URL, nor an anchor,
     nor an existing path from the root of the repository.
 
     .github/README.md is a symlink to README.md, and GitHub reads relative
     links from where the symlink is."""
     with open(README, encoding="utf-8") as f:
         text = f.read()
-    targets = re.findall(r'\]\(([^)\s]+)\)|\b(?:href|src|srcset)="([^"]+)"', text)
+    targets = re.findall(r'''\]\(\s*([^)\s]+)|^\[[^\]]+\]:\s*(\S+)|\b(?:href|src|srcset)=["']([^"']+)''', text, re.M)
     bad = []
-    for target in (a or b for a, b in targets):
-        if target.startswith(("https://", "#")):
+    for target in (a or b or c for a, b, c in targets):
+        if re.match(r"#|[a-z][a-z0-9+.-]*:", target):
             continue
         path = target.split("#")[0]
         if not path.startswith("/") or not os.path.exists(os.path.join(ROOT, "..", path[1:])):

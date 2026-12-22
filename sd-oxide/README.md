@@ -10,7 +10,8 @@ The branch this lives on is based on the upstream `v263` tag, which is the
 compatibility reference. Everything outside `sd-oxide/` is upstream's tree
 and serves as read-only reference: source, tests and fuzz corpora. It is
 unchanged except for the files listed in [`docs/swapping.md`](/sd-oxide/docs/swapping.md),
-which carry its build option.
+which carry its build option, and two files of ours in `.github/`: this page
+and the workflow that runs the gate.
 
 ## Goals
 
