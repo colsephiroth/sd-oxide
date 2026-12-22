@@ -168,7 +168,8 @@ Run from `sd-oxide/`:
 - `tools/stats.sh`: appends this run's numbers to `stats/history.jsonl` and
   regenerates the "Status" block and the graph of `sd-oxide/README.md`
   (`tools/readme-status.py --write`). Only on what `sd-oxide` holds, never
-  in a pull request that changes code: after merging, take the rows the gate
-  workflow measured on `sd-oxide` and add them with `tools/stats.sh --add`,
-  in a pull request of their own (`sd-oxide/docs/progress.md`, "Keeping the
-  numbers current").
+  in a pull request that changes code: after merging one or a batch, run
+  `tools/stats.sh --counts` (seconds, needs no tools) on a branch from
+  `sd-oxide` and open a pull request with the result. The full rows come
+  from the gate workflow's run on `sd-oxide`, with `tools/stats.sh --add`
+  (`sd-oxide/docs/progress.md`, "Keeping the numbers current").

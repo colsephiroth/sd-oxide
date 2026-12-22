@@ -7,6 +7,11 @@
 # next.
 #
 #   tools/stats.sh            run and append
+#   tools/stats.sh --counts   only the counts of tools/progress.py: what is
+#                             ported, and the symbols of libsystemd.so.0.
+#                             Takes seconds and needs only python3; the
+#                             figures of the tests and of Verus stay those of
+#                             the last full run
 #   tools/stats.sh --to FILE  run and write the rows to FILE, leaving the
 #                             history and README.md as they are
 #   tools/stats.sh --add FILE append the rows of such a FILE, unless they are
@@ -64,10 +69,12 @@ if [ "${1:-}" = "--show" ]; then
 fi
 
 to=""
+counts_only=""
 file=${2:-}
 case $file in ""|/*) ;; *) file=$called_from/$file ;; esac
 case "${1:-}" in
     "") ;;
+    --counts) counts_only=1 ;;
     --to)
         to=${file:?--to needs a file}
         : >"$to" || exit 1
@@ -141,6 +148,30 @@ record() { # kind corpus oracle rest-of-json
     printf '{"time":"%s","commit":"%s","kind":"%s","corpus":"%s","oracle":"%s",%s%s}\n' \
         "$now" "$commit" "$1" "$2" "$3" "$4" "$merged" | tee -a "$history"
 }
+
+record_progress() { # the lines of tools/progress.py --json on stdin
+    local kind rest
+    while read -r kind rest; do
+        case "$kind" in
+            converted) record converted "upstream $tag basic core fundamental shared libsystemd-for-pid1" "port annotations" "$rest" ;;
+            verified) record verified "sd-oxide crates" "verus" "$rest" ;;
+            # The libsystemd track: the public library libsystemd.so.0, its
+            # Rust, and its exported symbols API by API.
+            converted-libsystemd) record converted "upstream $tag public libsystemd.so.0" "port annotations" "$rest" ;;
+            verified-libsystemd) record verified "sd-oxide libsystemd crates" "verus" "$rest" ;;
+            api-libsystemd) record exported-api "upstream $tag libsystemd.sym" "port annotations" "$rest" ;;
+        esac
+    done
+}
+
+tag=$(cat "$ref/meson.version" 2>/dev/null || echo unknown); tag="v$tag"
+
+if [ -n "$counts_only" ]; then
+    tools/progress.py --check || exit 1
+    # Not the "verified" rows: they hold only if the proofs were checked.
+    tools/progress.py --json | grep -v '^verified' | record_progress
+    exec tools/readme-status.py --write
+fi
 
 cargo build --release --quiet || exit 1
 
@@ -287,7 +318,6 @@ each_corpus() { # name, file list on stdin: run every per-corpus measurement
 
 [ -d /usr/lib/systemd/system ] && unit_files /usr/lib/systemd/system | each_corpus "distro-units $host_os"
 if [ -d "$ref" ]; then
-    tag=$(cat "$ref/meson.version" 2>/dev/null || echo unknown); tag="v$tag"
     unit_files "$ref/units" "$ref/test" | each_corpus "upstream-units-and-tests $tag"
     find "$ref/test/fuzz/fuzz-unit-file" -type f -print0 | lex_corpus "upstream-fuzz-unit-file $tag"
 fi
@@ -390,17 +420,7 @@ fi
 #    how.
 tools/progress.py --check ||
     echo "tools/progress.py --check failed: fix that, the converted row below is not to be trusted" >&2
-tools/progress.py --json | while read -r kind rest; do
-    case "$kind" in
-        converted) record converted "upstream ${tag:-v263} basic core fundamental shared libsystemd-for-pid1" "port annotations" "$rest" ;;
-        verified) record verified "sd-oxide crates" "verus" "$rest" ;;
-        # The libsystemd track: the public library libsystemd.so.0, its
-        # Rust, and its exported symbols API by API.
-        converted-libsystemd) record converted "upstream ${tag:-v263} public libsystemd.so.0" "port annotations" "$rest" ;;
-        verified-libsystemd) record verified "sd-oxide libsystemd crates" "verus" "$rest" ;;
-        api-libsystemd) record exported-api "upstream ${tag:-v263} libsystemd.sym" "port annotations" "$rest" ;;
-    esac
-done
+tools/progress.py --json | record_progress
 
 # 7. The "Status" figures and the graph of README.md, from the rows above.
 [ -n "$to" ] && exit 0
