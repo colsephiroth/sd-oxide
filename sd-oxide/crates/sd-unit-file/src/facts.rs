@@ -135,36 +135,25 @@ fn real_root(root: Option<&[u8]>) -> Option<&[u8]> {
     root.filter(|r| !r.is_empty() && r.iter().any(|&c| c != b'/'))
 }
 
-/// `path_join()` of two parts.
-fn path_join(a: &[u8], b: &[u8]) -> Vec<u8> {
-    let mut out = a.to_vec();
-    if b.is_empty() {
-        return out;
-    }
-    if !out.is_empty() && out.last() != Some(&b'/') && b.first() != Some(&b'/') {
-        out.push(b'/');
-    }
-    out.extend_from_slice(b);
-    out
-}
-
 // ---------------------------------------------------------------------------
 // The user.
 // ---------------------------------------------------------------------------
 
+/// `/proc/self/status`, or nothing where it cannot be read. The name of the
+/// process is in there, and need not be UTF-8.
+fn process_status() -> String {
+    String::from_utf8_lossy(&fs::read("/proc/self/status").unwrap_or_default()).into_owned()
+}
+
+/// The first word of the line of `status` that starts with `key`.
+fn status_field<'a>(status: &'a str, key: &str) -> Option<&'a str> {
+    status.lines().find_map(|l| l.strip_prefix(key))?.split_whitespace().next()
+}
+
 /// `getuid()` and `getgid()`: the real IDs in `/proc/self/status`.
 fn real_ids() -> (u32, u32) {
-    // The name of the process is in there, and need not be UTF-8.
-    let status = fs::read("/proc/self/status").unwrap_or_default();
-    let status = String::from_utf8_lossy(&status);
-    let id = |key: &str| {
-        status
-            .lines()
-            .find_map(|l| l.strip_prefix(key))
-            .and_then(|l| l.split_whitespace().next())
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0)
-    };
+    let status = process_status();
+    let id = |key: &str| status_field(&status, key).and_then(|v| v.parse().ok()).unwrap_or(0);
     (id("Uid:"), id("Gid:"))
 }
 
@@ -240,7 +229,7 @@ fn from_home_dir(getenv: Getenv, home: &Fact, var: &str, suffix: &[u8]) -> Fact 
     if let Some(e) = getenv(var).filter(|e| e.first() == Some(&b'/')) {
         return Ok(e);
     }
-    Ok(path_join(home.as_ref().map_err(|e| *e)?, suffix))
+    Ok(path::join(home.as_ref().map_err(|e| *e)?, suffix))
 }
 
 // ---------------------------------------------------------------------------
@@ -357,7 +346,7 @@ pub(crate) fn id128_read(contents: &[u8], uuid: bool) -> Fact {
 fn read_below(root: Option<&[u8]>, file: &[u8]) -> io::Result<Vec<u8>> {
     let follow = ChaseFlags { nofollow: false, nonexistent: false };
     let resolved = match root {
-        Some(r) => chase(&path_join(r, file), Some(r), follow)?,
+        Some(r) => chase(&path::join(r, file), Some(r), follow)?,
         None => file.to_vec(),
     };
     fs::read(to_path(&resolved))
@@ -470,13 +459,13 @@ fn cgroup_paths(unit: &UnitInput) -> (Fact, Fact) {
         _ => None,
     };
     let slice = match &slice_path {
-        Some(p) => p.clone().map(|p| path_join(root, &p)),
+        Some(p) => p.clone().map(|p| path::join(root, &p)),
         None => Ok(unit.cgroup_root.to_vec()),
     };
     let own = if unit.id == b"-.slice" {
         Ok(unit.cgroup_root.to_vec())
     } else {
-        slice_path.unwrap_or(Ok(Vec::new())).and_then(|sp| Ok(path_join(&path_join(root, &sp), &cgroup::escape(unit.id)?)))
+        slice_path.unwrap_or(Ok(Vec::new())).and_then(|sp| Ok(path::join(&path::join(root, &sp), &cgroup::escape(unit.id)?)))
     };
     (own, slice)
 }
@@ -590,7 +579,7 @@ pub fn unit(scope: Scope, unit: &UnitInput, getenv: Getenv) -> Result<Facts, Fac
         f.cache_dir = prefix(from_home_dir(getenv, &f.home, "XDG_CACHE_HOME", b".cache"))?;
         f.config_dir = prefix(from_home_dir(getenv, &f.home, "XDG_CONFIG_HOME", b".config"))?;
         // The one directory looked up with a suffix, which simplifies it.
-        f.logs_dir = path::simplify(&path_join(&f.state_dir, b"log"));
+        f.logs_dir = path::simplify(&path::join(&f.state_dir, b"log"));
     }
     Ok(f)
 }

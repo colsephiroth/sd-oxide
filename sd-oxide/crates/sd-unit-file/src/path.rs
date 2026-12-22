@@ -13,7 +13,7 @@
 //! components (`plain_path`).
 #![allow(clippy::indexing_slicing, clippy::byte_char_slices, clippy::len_zero)]
 
-use sd_verified::bytes::{bytes_eq, push_range, range_eq, tail_eq};
+use sd_verified::bytes::{append, bytes_eq, push_range, range_eq, tail_eq, to_vec};
 use sd_verified::utf8::utf8_valid;
 #[cfg(verus_keep_ghost)]
 use sd_verified::utf8::utf8_valid_spec;
@@ -207,6 +207,36 @@ pub(crate) fn simplify(path: &[u8]) -> (out: Vec<u8>)
     if out.is_empty() {
         out.push(b'.');
     }
+    out
+}
+
+/// `a` and `b` with a slash between them unless one is there already. An
+/// empty one is left out.
+pub open spec fn join_spec(a: Seq<u8>, b: Seq<u8>) -> Seq<u8> {
+    if b.len() == 0 {
+        a
+    } else if a.len() == 0 || a.last() == b'/' || b[0] == b'/' {
+        a + b
+    } else {
+        a + seq![b'/'] + b
+    }
+}
+
+/// `path_join()` of two strings.
+// port: src/basic/path-util.c path_extend_internal partial
+pub(crate) fn join(a: &[u8], b: &[u8]) -> (r: Vec<u8>)
+    ensures
+        r@ == join_spec(a@, b@),
+{
+    let mut out = to_vec(a);
+    if b.len() == 0 {
+        return out;
+    }
+    if a.len() > 0 && a[a.len() - 1] != b'/' && b[0] != b'/' {
+        out.push(b'/');
+    }
+    append(&mut out, b);
+    assert(out@ =~= join_spec(a@, b@));
     out
 }
 

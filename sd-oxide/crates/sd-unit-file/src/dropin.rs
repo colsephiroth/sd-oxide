@@ -40,6 +40,7 @@
 use crate::command::filename_is_valid;
 #[cfg(verus_keep_ghost)]
 use crate::command::filename_is_valid_spec;
+use crate::path;
 use crate::specifier;
 use sd_verified::bytes::append;
 use sd_verified::hex::hexchar;
@@ -422,30 +423,6 @@ pub fn decimal(n: u32) -> (v: Vec<u8>)
     v
 }
 
-/// `path_join()` of two parts: a slash between them unless the first ends
-/// in one or the second starts with one, and an empty part left out.
-// port: src/basic/path-util.c path_extend_internal partial
-pub fn path_join(a: &[u8], b: &[u8]) -> (v: Vec<u8>)
-    ensures
-        a.len() > 0 && b.len() > 0 && a@[a.len() - 1] != b'/' && b@[0] != b'/' ==> v@ == a@ + seq![b'/'] + b@,
-{
-    let mut v: Vec<u8> = Vec::new();
-    append(&mut v, a);
-    if b.len() == 0 {
-        return v;
-    }
-    if a.len() > 0 && a[a.len() - 1] != b'/' && b[0] != b'/' {
-        v.push(b'/');
-    }
-    append(&mut v, b);
-    proof {
-        if a.len() > 0 && a@[a.len() - 1] != b'/' && b@[0] != b'/' {
-            assert(v@ =~= a@ + seq![b'/'] + b@);
-        }
-    }
-    v
-}
-
 /// Where a drop-in goes.
 pub struct DropIn {
     /// `DIR/UNIT.d`
@@ -488,7 +465,7 @@ pub fn drop_in_file(dir: &[u8], unit: &[u8], level: Option<u32>, name: &[u8]) ->
     append(&mut unit_d, unit);
     unit_d.push(b'.');
     unit_d.push(b'd');
-    let unit_dir = path_join(dir, unit_d.as_slice());
+    let unit_dir = path::join(dir, unit_d.as_slice());
 
     // What follows the directory and its slash.
     let mut tail: Vec<u8> = Vec::new();
