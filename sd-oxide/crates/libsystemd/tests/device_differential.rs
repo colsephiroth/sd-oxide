@@ -1,0 +1,802 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! Differential test of sd-device, as far as it is ported: a device made
+//! from its path under `/sys`, what its uevent file, its links and its
+//! attributes say, its parent and its id.
+//!
+//! Each round builds a directory that stands for `/`, with a generated
+//! `sys` in it: devices and plain directories, uevent files with good and
+//! bad lines, `subsystem` and `driver` links that are right, dangling,
+//! absolute, files or directories, attributes with every kind of
+//! content, links that lead out of `/sys`, in circles, or through chains
+//! longer than a path may take, and, in half of the trees, directories
+//! and files that the user may not search or read. Those make a
+//! difference only when the test is not run as root, as in the gate's
+//! container. Then the same calls, in the same order,
+//! go to systemd v263's library through `tools/oracle/device-oracle.c`
+//! and to the Rust, here in the test, and every difference fails.
+//!
+//! Environment: `SD_ORACLE_LIBSYSTEMD` (a v263 build directory; without
+//! it the test is skipped), `SD_ORACLE_CASES`, `SD_ORACLE_SEED`,
+//! `SD_ORACLE_SKIP=1`.
+#![forbid(unsafe_code)]
+#![cfg(not(miri))]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+
+mod common;
+use common::{hex, Rng};
+use sd_libsystemd::sd_device::{Device, Tree};
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::io::Write;
+use std::os::unix::ffi::OsStringExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// `tools/oracle/device-oracle.c`, linked with the library of the build
+/// `SD_ORACLE_LIBSYSTEMD` names.
+struct Oracle {
+    bin: PathBuf,
+    cases: usize,
+    seed: u64,
+}
+
+impl Oracle {
+    fn from_env(default_cases: usize) -> Option<Oracle> {
+        if std::env::var_os("SD_ORACLE_SKIP").is_some() {
+            eprintln!("SD_ORACLE_SKIP set, not comparing against v263's sd-device");
+            return None;
+        }
+        let Some(theirs) = std::env::var_os("SD_ORACLE_LIBSYSTEMD").map(PathBuf::from) else {
+            eprintln!("SD_ORACLE_LIBSYSTEMD not set, not comparing against v263's sd-device");
+            return None;
+        };
+        let bin = repo().join("target/device-oracle/device-oracle");
+        let script = "tools/oracle/build-device-oracle.sh";
+        let status = Command::new(repo().join(script))
+            .arg(&theirs)
+            .arg(&bin)
+            .stdout(Stdio::null())
+            .status()
+            .unwrap_or_else(|e| panic!("cannot run {script}: {e}"));
+        assert!(status.success(), "{script} failed");
+        let cases = std::env::var("SD_ORACLE_CASES").ok().and_then(|s| s.parse().ok()).unwrap_or(default_cases);
+        let seed = std::env::var("SD_ORACLE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0x5d0c_1de5);
+        eprintln!("oracle: {} on the sd-device of {}", bin.display(), theirs.display());
+        Some(Oracle { bin, cases, seed })
+    }
+
+    /// What the oracle prints for the commands, one line each.
+    fn run(&self, commands: &[String]) -> Vec<String> {
+        let mut child = Command::new(&self.bin)
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap_or_else(|e| panic!("cannot run {}: {e}", self.bin.display()));
+        let mut stdin = child.stdin.take().unwrap();
+        let text: String = commands.iter().map(|c| format!("{c}\n")).collect();
+        let writer = std::thread::spawn(move || {
+            let _ = stdin.write_all(text.as_bytes());
+        });
+        let out = child.wait_with_output().unwrap();
+        writer.join().unwrap();
+        let lines: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(str::to_owned).collect();
+        assert!(
+            out.status.success(),
+            "the oracle failed ({}) at command {:?}: {}",
+            out.status,
+            commands.get(lines.len()),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        lines
+    }
+}
+
+fn unhex(s: &str) -> Vec<u8> {
+    let s = s.strip_prefix('x').unwrap();
+    (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
+}
+
+// ---------------------------------------------------------------------------
+// The Rust side: the oracle's commands on a `Device`.
+// ---------------------------------------------------------------------------
+
+fn put<T: AsRef<[u8]>>(out: &mut String, call: &str, r: Result<Option<T>, i32>) {
+    match r {
+        Err(e) => out.push_str(&format!(" {call}=-{e}")),
+        Ok(None) => out.push_str(&format!(" {call}=0:null")),
+        Ok(Some(v)) => out.push_str(&format!(" {call}=0:{}", hex(v.as_ref()))),
+    }
+}
+
+fn some<T>(r: Result<T, i32>) -> Result<Option<T>, i32> {
+    r.map(Some)
+}
+
+/// The device `depth` parents above `top`. The parents are there: `up`
+/// succeeded for each.
+fn at(top: &mut Device, depth: usize) -> &mut Device {
+    let mut device = top;
+    for _ in 0..depth {
+        device = device.parent().unwrap();
+    }
+    device
+}
+
+fn ours(tree: &Tree, command: &str) -> String {
+    let mut words = command.split(' ');
+    assert_eq!(words.next(), Some("dev"));
+    let path = unhex(words.next().unwrap());
+    let mut top = match Device::new_from_syspath(tree, &path) {
+        Err(e) => return format!("new=-{e}"),
+        Ok(d) => d,
+    };
+    let mut out = "new=0".to_owned();
+    let mut depth = 0;
+    for call in words {
+        let d = at(&mut top, depth);
+        match call {
+            "syspath" => put(&mut out, call, Ok(Some(d.syspath()))),
+            "devpath" => put(&mut out, call, Ok(Some(d.devpath()))),
+            "sysname" => put(&mut out, call, some(d.sysname())),
+            "sysnum" => put(&mut out, call, some(d.sysnum())),
+            "subsystem" => put(&mut out, call, some(d.subsystem())),
+            "drvsub" => put(&mut out, call, some(d.driver_subsystem())),
+            "devtype" => put(&mut out, call, some(d.devtype())),
+            "driver" => put(&mut out, call, some(d.driver())),
+            "devname" => put(&mut out, call, some(d.devname())),
+            "devnum" => match d.devnum() {
+                Err(e) => out.push_str(&format!(" devnum=-{e}")),
+                Ok((major, minor)) => out.push_str(&format!(" devnum=0:{major}:{minor}")),
+            },
+            "ifindex" => match d.ifindex() {
+                Err(e) => out.push_str(&format!(" ifindex=-{e}")),
+                Ok(n) => out.push_str(&format!(" ifindex=0:{n}")),
+            },
+            "diskseq" => match d.diskseq() {
+                Err(e) => out.push_str(&format!(" diskseq=-{e}")),
+                Ok(n) => out.push_str(&format!(" diskseq=0:{n}")),
+            },
+            "id" => put(&mut out, call, some(d.device_id())),
+            "up" => match d.parent() {
+                Err(e) => out.push_str(&format!(" up=-{e}")),
+                Ok(_) => {
+                    out.push_str(" up=0");
+                    depth += 1;
+                },
+            },
+            "top" => {
+                out.push_str(" top");
+                depth = 0;
+            },
+            _ => {
+                if let Some(name) = call.strip_prefix("attr:") {
+                    put(&mut out, "attr", some(d.sysattr_value(&unhex(name))));
+                } else if let Some(name) = call.strip_prefix("attrsize:") {
+                    put(&mut out, "attrsize", some(d.sysattr_value_with_size(&unhex(name))));
+                } else if let Some(args) = call.strip_prefix("pws:") {
+                    let (subsystem, devtype) = args.split_once(':').unwrap();
+                    let devtype = (devtype != "-").then(|| unhex(devtype));
+                    let found = d.parent_with_subsystem_devtype(&unhex(subsystem), devtype.as_deref());
+                    put(&mut out, "pws", some(found.map(|f| f.syspath().to_vec())));
+                } else {
+                    panic!("unknown call {call}");
+                }
+            },
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// A generated tree.
+// ---------------------------------------------------------------------------
+
+/// What stands at a path of the tree.
+#[derive(Clone, Debug)]
+enum Node {
+    Dir,
+    File(Vec<u8>),
+    /// A file of so many NUL bytes that takes no space.
+    Sparse(u64),
+    Link(Vec<u8>),
+}
+
+struct World {
+    root: PathBuf,
+    /// By path from the root, as bytes, without the leading slash.
+    nodes: BTreeMap<Vec<u8>, Node>,
+    /// The directories under `sys/devices` that were given a uevent file,
+    /// and the links to them.
+    devices: Vec<Vec<u8>>,
+    /// Directories and files whose mode takes a permission from everybody
+    /// but root.
+    locked: BTreeMap<Vec<u8>, u32>,
+}
+
+impl World {
+    fn new(root: PathBuf) -> World {
+        World { root, nodes: BTreeMap::new(), devices: Vec::new(), locked: BTreeMap::new() }
+    }
+
+    /// Adds a node unless there is one, with the directories above it.
+    fn add(&mut self, path: &[u8], node: Node) {
+        let path = path.strip_prefix(b"/").unwrap_or(path);
+        let mut at = 0;
+        while let Some(slash) = path[at..].iter().position(|&c| c == b'/') {
+            let dir = &path[..at + slash];
+            match self.nodes.get(dir) {
+                None => {
+                    self.nodes.insert(dir.to_vec(), Node::Dir);
+                },
+                Some(Node::Dir) => {},
+                // Under a file or a link nothing is made.
+                Some(_) => return,
+            }
+            at += slash + 1;
+        }
+        self.nodes.entry(path.to_vec()).or_insert(node);
+    }
+
+    fn real(&self, path: &[u8]) -> PathBuf {
+        let mut p = self.root.clone().into_os_string().into_vec();
+        p.push(b'/');
+        p.extend_from_slice(path);
+        PathBuf::from(OsString::from_vec(p))
+    }
+
+    fn write(&self) {
+        std::fs::create_dir_all(&self.root).unwrap();
+        for (path, node) in &self.nodes {
+            let real = self.real(path);
+            match node {
+                Node::Dir => std::fs::create_dir(&real).unwrap(),
+                Node::File(content) => std::fs::write(&real, content).unwrap(),
+                Node::Sparse(size) => std::fs::File::create(&real).unwrap().set_len(*size).unwrap(),
+                Node::Link(target) => {
+                    std::os::unix::fs::symlink(PathBuf::from(OsString::from_vec(target.clone())), &real).unwrap();
+                },
+            }
+        }
+        // What is inside a directory first, while it can be reached.
+        for (path, mode) in self.locked.iter().rev() {
+            std::fs::set_permissions(self.real(path), PermissionsExt::from_mode(*mode)).unwrap();
+        }
+    }
+
+    fn remove(&self) {
+        for path in self.locked.keys() {
+            std::fs::set_permissions(self.real(path), PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        std::fs::remove_dir_all(&self.root).unwrap();
+    }
+
+    fn dirs(&self) -> Vec<Vec<u8>> {
+        self.nodes.iter().filter(|(_, n)| matches!(n, Node::Dir)).map(|(p, _)| p.clone()).collect()
+    }
+
+    fn paths(&self) -> Vec<Vec<u8>> {
+        self.nodes.keys().cloned().collect()
+    }
+}
+
+/// How to write `to` from the directory `from`, both paths from the root
+/// without a leading slash: what a link of sysfs looks like.
+fn relative(from: &[u8], to: &[u8]) -> Vec<u8> {
+    let f: Vec<&[u8]> = from.split(|&c| c == b'/').filter(|c| !c.is_empty()).collect();
+    let t: Vec<&[u8]> = to.split(|&c| c == b'/').filter(|c| !c.is_empty()).collect();
+    let same = f.iter().zip(&t).take_while(|(a, b)| a == b).count();
+    let mut out: Vec<&[u8]> = vec![b".."; f.len() - same];
+    out.extend(&t[same..]);
+    if out.is_empty() {
+        // A link cannot say nothing.
+        return b".".to_vec();
+    }
+    out.join(&b'/')
+}
+
+fn parent_of(path: &[u8]) -> &[u8] {
+    match path.iter().rposition(|&c| c == b'/') {
+        Some(i) => &path[..i],
+        None => b"",
+    }
+}
+
+const NAMES: &[&[u8]] = &[
+    b"platform", b"pci0000:00", b"0000:00:1f.2", b"virtual", b"net", b"eth0", b"lo", b"block", b"sda", b"sda1",
+    b"cciss!c0d0", b"tty", b"ttyS0", b"input", b"input7", b"123", b"a.b", b"usb1", b"1-1", b"drivers", b"ahci",
+    b"x y", b"\xc3\xa9", b"\xff\xfe", b"a\nb", b"nvme0n1", b"module", b"class", b"7", b"dm-0", b"*", b"q'\"",
+];
+
+const SUBSYSTEMS: &[&[u8]] = &[b"net", b"block", b"pci", b"tty", b"input", b"usb", b"platform"];
+
+const UEVENT_LINES: &[&[u8]] = &[
+    b"SUBSYSTEM=net", b"SUBSYSTEM=block", b"SUBSYSTEM=pci", b"SUBSYSTEM=", b"SUBSYSTEM=a b", b"SUBSYSTEM=\x01",
+    b"SUBSYSTEM=a/b", b"SUBSYSTEM=..", b"MAJOR=0\nMINOR=3", b"MAJOR=4095\nMINOR=1048575", b"MAJOR=4096\nMINOR=1",
+    b"MAJOR=7\nMINOR=1048576",
+    b"DEVTYPE=disk", b"DEVTYPE=partition", b"DEVTYPE=", b"DEVTYPE=wlan", b"DEVTYPE=\xff",
+    b"IFINDEX=3", b"IFINDEX=0", b"IFINDEX=-1", b"IFINDEX=x", b"IFINDEX=2147483647", b"IFINDEX=2147483648",
+    b"IFINDEX= 7", b"IFINDEX=0x10", b"IFINDEX=010",
+    b"DEVNAME=sda", b"DEVNAME=/dev/sda", b"DEVNAME=../x", b"DEVNAME=/tmp/x", b"DEVNAME=", b"DEVNAME=/dev/",
+    b"DEVNAME=bus/usb/001/002", b"DEVNAME=/dev", b"DEVNAME=a/", b"DEVNAME=a//b", b"DEVNAME=./a", b"DEVNAME=/dev/a b",
+    b"DEVNAME=\x7f",
+    b"MAJOR=8", b"MAJOR=0", b"MAJOR=4095", b"MAJOR=4096", b"MAJOR=x", b"MAJOR=", b"MAJOR=259", b"MAJOR=0x8",
+    b"MAJOR=-1", b"MAJOR=010",
+    b"MINOR=1", b"MINOR=0", b"MINOR=1048575", b"MINOR=1048576", b"MINOR=x", b"MINOR=", b"MINOR=131072",
+    b"DEVMODE=0660", b"DEVMODE=4095", b"DEVMODE=4096", b"DEVMODE=x",
+    b"DEVUID=0", b"DEVUID=65535", b"DEVUID=x", b"DEVGID=6", b"DEVGID=4294967295",
+    b"DISKSEQ=12", b"DISKSEQ=0", b"DISKSEQ=x", b"DISKSEQ=18446744073709551615", b"DISKSEQ=18446744073709551616",
+    b"DRIVER=ahci", b"DRIVER=", b"DRIVER=a/b", b"DRIVER=\x02",
+    b"FOO=bar", b"junk", b"=x", b"A B=c", b"X=\x01", b"KEY=va\xfflue", b"K.1_x=v=w", b"INTERFACE=eth0",
+    b"PRODUCT=1d6b/2/602", b"MODALIAS=pci:v00008086d00002922sv", b"E=\\x20", b"Q='\"*?[", b"TAGS=:a:",
+];
+
+/// Lines a kernel would write.
+const GOOD_LINES: &[&[u8]] = &[
+    b"MAJOR=8\nMINOR=1", b"MAJOR=259\nMINOR=131072", b"MAJOR=4\nMINOR=64", b"MINOR=7\nMAJOR=180", b"MAJOR=13",
+    b"DEVNAME=sda1", b"DEVNAME=bus/usb/001/002", b"DEVNAME=/dev/ttyS0", b"DEVTYPE=disk", b"DEVTYPE=partition",
+    b"DEVTYPE=usb_device", b"IFINDEX=3", b"IFINDEX=17", b"INTERFACE=eth0", b"DRIVER=ahci", b"DRIVER=usb",
+    b"DISKSEQ=12", b"DEVMODE=0660", b"DEVUID=0", b"DEVGID=6", b"SUBSYSTEM=block", b"SUBSYSTEM=net",
+    b"PRODUCT=1d6b/2/602", b"PARTN=1", b"PARTNAME=EFI System Partition", b"MAJOR=0\nMINOR=3", b"MAJOR=0",
+];
+
+/// Values at and beyond what is allowed. A file gets one or two of these
+/// and nothing else, so that nothing hides what they do.
+const EDGE_LINES: &[&[u8]] = &[
+    b"MAJOR=4096\nMINOR=1", b"MAJOR=4095\nMINOR=1048575", b"MAJOR=7\nMINOR=1048576", b"MAJOR=0\nMINOR=3",
+    b"MAJOR=1", b"MINOR=5", b"MAJOR=x\nMINOR=1", b"MAJOR=8\nMINOR=x", b"MAJOR=010\nMINOR=0x10",
+    b"SUBSYSTEM=a/b", b"SUBSYSTEM=..", b"SUBSYSTEM=", b"SUBSYSTEM=a\tb",
+    b"DEVNAME=a/", b"DEVNAME=/dev/", b"DEVNAME=/tmp/x", b"DEVNAME=../x", b"DEVNAME=/dev/x/", b"DEVNAME=x//y",
+    b"DEVTYPE=\xff", b"DEVTYPE=", b"DEVTYPE=a\x01", b"DRIVER=", b"DRIVER=\x02", b"DRIVER=a/b",
+    b"IFINDEX=0", b"IFINDEX=2147483647", b"IFINDEX=2147483648", b"IFINDEX=-3", b"IFINDEX=+3", b"IFINDEX=3 ",
+    b"DISKSEQ=0", b"DISKSEQ=18446744073709551615", b"DISKSEQ=18446744073709551616", b"DISKSEQ=-1",
+    b"MAJOR=0b11\nMINOR=0o17", b"MAJOR=+0b11", b"MAJOR=0b0b1", b"MAJOR=0b +11\nMINOR=0b -1", b"MAJOR=0b -0", b"MAJOR=0x0", b"MAJOR=00",
+    b"IFINDEX=0b11", b"IFINDEX=+0b11", b"IFINDEX=-0b11", b"IFINDEX=0b -11", b"DEVMODE=0b0b1", b"DEVMODE=0b11",
+    b"DISKSEQ=0b11", b"DISKSEQ=+0b11", b"DISKSEQ=0b -1", b"DISKSEQ=0b 1",
+    b"DISKSEQ=0b -1111111111111111111111111111111111111111111111111111111111111111",
+    b"MAJOR=0b -1111111111111111111111111111111111111111111111111111111111111111",
+];
+
+fn gen_uevent(rng: &mut Rng) -> Vec<u8> {
+    let mut out = Vec::new();
+    if rng.chance(4) {
+        for _ in 0..1 + rng.below(2) {
+            out.extend_from_slice(EDGE_LINES[rng.below(EDGE_LINES.len())]);
+            out.push(b'\n');
+        }
+        return out;
+    }
+    let strict = !rng.chance(3);
+    for _ in 0..rng.below(7) {
+        if strict || rng.chance(2) {
+            out.extend_from_slice(GOOD_LINES[rng.below(GOOD_LINES.len())]);
+        } else {
+            out.extend_from_slice(UEVENT_LINES[rng.below(UEVENT_LINES.len())]);
+        }
+        if strict {
+            out.push(b'\n');
+            continue;
+        }
+        out.extend_from_slice(match rng.below(12) {
+            0 => b"\r\n",
+            1 => b"\n\n",
+            2 => b"\r",
+            3 => b"",
+            _ => b"\n",
+        });
+    }
+    if !strict && rng.chance(8) {
+        let at = rng.below(out.len() + 1);
+        out.insert(at, 0);
+    }
+    out
+}
+
+fn gen_content(rng: &mut Rng) -> Vec<u8> {
+    let choices: &[&[u8]] = &[
+        b"1500\n", b"", b"\n", b"value", b"two\nlines\n", b"x\n\n\r\n", b"a\0b\n", b"\0", b"\xff\xfe\n", b"net\n",
+        b"ahci", b"a b\n", b"ctl\x01\n", b" 12 \n", b"0x1f\n", b"\r\n",
+    ];
+    if rng.chance(40) {
+        // Larger than a page, to make the reader take the size the file
+        // claims.
+        return vec![b'z'; 5000 + rng.below(4000)];
+    }
+    choices[rng.below(choices.len())].to_vec()
+}
+
+/// The target of a link that stands in `dir`: mostly where sysfs would
+/// point, sometimes somewhere else.
+fn gen_link(rng: &mut Rng, world: &World, dir: &[u8], wanted: &[u8]) -> Vec<u8> {
+    let paths = world.paths();
+    match rng.below(44) {
+        0 => {
+            let mut t = b"/".to_vec();
+            t.extend_from_slice(wanted);
+            t
+        },
+        1 => b"nowhere/at/all".to_vec(),
+        2 => b"/other/dir".to_vec(),
+        3 => b"/other/file".to_vec(),
+        4 => relative(dir, b"other/dir"),
+        5 => {
+            let mut t = relative(dir, wanted);
+            t.push(b'/');
+            t
+        },
+        6 => b"/".to_vec(),
+        7 => b".".to_vec(),
+        8 => {
+            let to = &paths[rng.below(paths.len())];
+            if to.ends_with(b"drivers") {
+                // The directory of a bus's drivers is where drivers are,
+                // not what a device links to.
+                return relative(dir, wanted);
+            }
+            relative(dir, to)
+        },
+        9 => b"/sys".to_vec(),
+        10..=12 => {
+            // The name is not the last thing the link says.
+            let mut t = if rng.chance(3) { b"a".to_vec() } else { relative(dir, wanted) };
+            t.extend_from_slice(rng.pick(&[&b"/."[..], b"/./", b"//.", b"//", b"/.//."]));
+            t
+        },
+        _ => relative(dir, wanted),
+    }
+}
+
+fn gen_world(rng: &mut Rng, root: PathBuf) -> World {
+    let mut world = World::new(root);
+    world.add(b"other/dir/uevent", Node::File(b"SUBSYSTEM=other\n".to_vec()));
+    world.add(b"other/file", Node::File(b"secret\n".to_vec()));
+    world.add(b"sys/devices", Node::Dir);
+    for dir in [&b"sys/class"[..], b"sys/bus", b"sys/module", b"sys/block", b"sys/firmware"] {
+        world.add(dir, Node::Dir);
+    }
+    for s in SUBSYSTEMS {
+        world.add(&[b"sys/class/", *s].concat(), Node::Dir);
+        if rng.chance(2) {
+            world.add(&[b"sys/bus/", *s, b"/drivers/ahci"].concat(), Node::Dir);
+            world.add(&[b"sys/bus/", *s, b"/devices"].concat(), Node::Dir);
+        }
+    }
+    world.add(b"sys/module/loop/parameters/max_loop", Node::File(b"8\n".to_vec()));
+    // Drivers: by their path alone, or with a uevent file that says so,
+    // or says something else.
+    for s in SUBSYSTEMS {
+        let driver = [b"sys/bus/", *s, b"/drivers/ahci"].concat();
+        if !world.nodes.contains_key(&driver[..]) {
+            continue;
+        }
+        world.devices.push(driver.clone());
+        match rng.below(4) {
+            0 => {},
+            1 => world.add(&[&driver[..], b"/uevent"].concat(), Node::File(b"SUBSYSTEM=drivers\n".to_vec())),
+            _ => world.add(&[&driver[..], b"/uevent"].concat(), Node::File(gen_uevent(rng))),
+        }
+    }
+    world.add(b"sys/drivers/top/uevent", Node::File(b"DRIVER=top\n".to_vec()));
+
+    // Devices and plain directories under /sys/devices, some inside others.
+    let mut devices: Vec<Vec<u8>> = vec![b"sys/devices".to_vec()];
+    for _ in 0..4 + rng.below(10) {
+        let above = devices[rng.below(devices.len())].clone();
+        let name = NAMES[rng.below(NAMES.len())];
+        let path = [&above[..], b"/", name].concat();
+        if world.nodes.contains_key(&path[..]) {
+            continue;
+        }
+        world.add(&path, Node::Dir);
+        devices.push(path.clone());
+
+        // The uevent file, which makes the directory a device.
+        world.devices.push(path.clone());
+        match rng.below(24) {
+            0 | 1 => {},
+            2 => world.add(&[&path[..], b"/uevent"].concat(), Node::Dir),
+            3 => world.add(&[&path[..], b"/uevent"].concat(), Node::Link(b"/other/file".to_vec())),
+            4 => world.add(&[&path[..], b"/uevent"].concat(), Node::Link(b"nowhere".to_vec())),
+            5 => world.add(&[&path[..], b"/uevent"].concat(), Node::Link(b"uevent".to_vec())),
+            6 => {
+                world.add(&[&path[..], b"/real-uevent"].concat(), Node::File(gen_uevent(rng)));
+                world.add(&[&path[..], b"/uevent"].concat(), Node::Link(b"real-uevent".to_vec()));
+            },
+            _ => world.add(&[&path[..], b"/uevent"].concat(), Node::File(gen_uevent(rng))),
+        }
+
+        // subsystem and driver: links, mostly.
+        // Mostly one of a few, so that a device and those above it are
+        // often in the same.
+        let subsystem = SUBSYSTEMS[if rng.chance(3) { rng.below(SUBSYSTEMS.len()) } else { rng.below(3) }];
+        let class = [if rng.chance(2) { &b"sys/class/"[..] } else { b"sys/bus/" }, subsystem].concat();
+        match rng.below(16) {
+            0 | 1 => {},
+            2 => world.add(&[&path[..], b"/subsystem"].concat(), Node::File(gen_content(rng))),
+            3 => world.add(&[&path[..], b"/subsystem"].concat(), Node::Dir),
+            _ => {
+                let target = gen_link(rng, &world, &path, &class);
+                world.add(&[&path[..], b"/subsystem"].concat(), Node::Link(target));
+            },
+        }
+        match rng.below(8) {
+            0..=3 => {},
+            4 => world.add(&[&path[..], b"/driver"].concat(), Node::File(gen_content(rng))),
+            _ => {
+                let wanted = [b"sys/bus/", subsystem, b"/drivers/ahci"].concat();
+                let target = gen_link(rng, &world, &path, &wanted);
+                world.add(&[&path[..], b"/driver"].concat(), Node::Link(target));
+            },
+        }
+        // The class directory's link to the device.
+        if rng.chance(2) {
+            let link = [&class[..], b"/", name].concat();
+            let target = relative(&class, &path);
+            world.devices.push(link.clone());
+            world.add(&link, Node::Link(target));
+        }
+
+        // Attributes.
+        for attr in [&b"mtu"[..], b"size", b"name with space", b"power/control", b"dev", b"module", b"\xff"] {
+            let file = [&path[..], b"/", attr].concat();
+            match rng.below(16) {
+                0..=3 => {},
+                4 => world.add(&file, Node::Dir),
+                5 => {
+                    let target = gen_link(rng, &world, parent_of(&file), b"sys/module/loop/parameters/max_loop");
+                    world.add(&file, Node::Link(target));
+                },
+                _ => world.add(&file, Node::File(gen_content(rng))),
+            }
+        }
+        // Around READ_VIRTUAL_BYTES_MAX, which is two bytes less than 4 MiB.
+        if rng.chance(12) {
+            world.add(&[&path[..], b"/rom"].concat(), Node::Sparse(4 * 1024 * 1024 - 4 + rng.below(5) as u64));
+        }
+    }
+
+    // A chain of links, shorter or longer than a path may take to resolve.
+    {
+        let length = 118 + rng.below(14);
+        let target = devices[rng.below(devices.len())].clone();
+        world.add(b"sys/chain", Node::Dir);
+        world.add(b"sys/chain/l0", Node::Link(relative(b"sys/chain", &target)));
+        for i in 1..=length {
+            world.add(format!("sys/chain/l{i}").as_bytes(), Node::Link(format!("l{}", i - 1).into_bytes()));
+        }
+        world.add(b"sys/chain/end", Node::Link(format!("l{length}").into_bytes()));
+    }
+    world.add(b"sys/loop-a", Node::Link(b"loop-b".to_vec()));
+    world.add(b"sys/loop-b", Node::Link(b"loop-a".to_vec()));
+
+    // Take permissions from some of what is below /sys/devices.
+    if rng.chance(2) {
+        let below: Vec<Vec<u8>> = world
+            .nodes
+            .iter()
+            .filter(|(p, n)| p.starts_with(b"sys/devices/") && !matches!(n, Node::Link(_)))
+            .map(|(p, _)| p.clone())
+            .collect();
+        let dirs: Vec<Vec<u8>> =
+            below.iter().filter(|p| matches!(world.nodes.get(&p[..]), Some(Node::Dir))).cloned().collect();
+        for _ in 0..1 + rng.below(4) {
+            let among = if rng.chance(3) || dirs.is_empty() { &below } else { &dirs };
+            if !among.is_empty() {
+                let path = among[rng.below(among.len())].clone();
+                world.locked.insert(path, [0o000, 0o100, 0o200, 0o300, 0o400, 0o600][rng.below(6)]);
+            }
+        }
+    }
+    world
+}
+
+/// A path to ask for: one of the tree's, written this way or that, or
+/// one that is not there.
+fn gen_path(rng: &mut Rng, world: &World) -> Vec<u8> {
+    let paths = world.paths();
+    let dirs = world.dirs();
+    let pick = match rng.below(10) {
+        0 => &paths[rng.below(paths.len())],
+        1 | 2 => &dirs[rng.below(dirs.len())],
+        _ => &world.devices[rng.below(world.devices.len())],
+    };
+    let mut path = [b"/", &pick[..]].concat();
+    match rng.below(64) {
+        0 => path.push(b'/'),
+        1 => path.extend_from_slice(b"/."),
+        2 if matches!(world.nodes.get(&pick[..]), Some(Node::Dir)) => {
+            // Up and down again, from a directory: from a link that
+            // leads to the root this would go above the root, which is
+            // not the tree.
+            let name = path[path.iter().rposition(|&c| c == b'/').unwrap() + 1..].to_vec();
+            path.extend_from_slice(b"/../");
+            path.extend_from_slice(&name);
+        },
+        3 => path = path.split(|&c| c == b'/').collect::<Vec<_>>().join(&b"//"[..]),
+        4 => path.extend_from_slice(b"/nope"),
+        5 => path = [b"/sys/./", &path[5.min(path.len())..]].concat(),
+        6 => path = b"/sys".to_vec(),
+        7 => path = b"/sys/".to_vec(),
+        8 => path = b"/sysfoo".to_vec(),
+        9 => path = path[1..].to_vec(),
+        10 => path = Vec::new(),
+        11 => path.extend_from_slice(&[b"/", &vec![b'a'; 255 + rng.below(2)][..]].concat()),
+        12 | 16 | 17 => path = b"/sys/chain/end".to_vec(),
+        18 | 19 => {
+            // Through a file: nothing is under one, not even "..".
+            let files: Vec<&Vec<u8>> = world.nodes.iter().filter(|(_, n)| matches!(n, Node::File(_))).map(|(p, _)| p).collect();
+            let file = files[rng.below(files.len())];
+            let name = [b"/../", &file[file.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1)..]].concat();
+            let tail: &[u8] = match rng.below(3) {
+                0 => b"/..",
+                1 => b"/x",
+                // Back to the file itself, by way of itself.
+                _ => &name,
+            };
+            path = [b"/", &file[..], tail].concat();
+        },
+        13 => path = b"/sys/loop-a".to_vec(),
+        14 => path = b"/other/dir".to_vec(),
+        15 => path = b"/sys/class/../devices".to_vec(),
+        20..=23 => {
+            // Up from a directory that may not let the user do that.
+            let locked: Vec<&Vec<u8>> =
+                world.locked.keys().filter(|p| matches!(world.nodes.get(&p[..]), Some(Node::Dir))).collect();
+            if !locked.is_empty() {
+                let dir = locked[rng.below(locked.len())];
+                let name = dir[dir.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1)..].to_vec();
+                let tail: &[u8] = match rng.below(4) {
+                    0 => b"",
+                    1 => b"/",
+                    2 => b"/uevent/..",
+                    _ => &[b"/", &name[..]].concat(),
+                };
+                path = [b"/", &dir[..], b"/..", tail].concat();
+            }
+        },
+        _ => {},
+    }
+    path
+}
+
+fn gen_calls(rng: &mut Rng) -> String {
+    const PLAIN: &[&str] = &[
+        "syspath", "devpath", "sysname", "sysnum", "subsystem", "drvsub", "devtype", "devnum", "driver", "devname",
+        "ifindex", "diskseq", "id", "up", "up", "top",
+    ];
+    const ATTRS: &[&[u8]] = &[
+        b"mtu", b"size", b"name with space", b"power/control", b"dev", b"mtu", b"size", b"power/control", b"uevent",
+        b"mtu", b"size", b"name with space", b"power/control", b"dev", b"mtu", b"size", b"power/control", b"uevent",
+        b"uevent", b"subsystem", b"driver", b"module", b"mtu", b"size", b"name with space", b"power/control", b"dev",
+        b"\xff", b"", b".", b"..", b"../uevent", b"/uevent", b"//mtu", b"./mtu", b"mtu/", b"nope", b"power",
+        b"power/../mtu", b"subsystem/uevent", b"driver/module", b"real-uevent", b"mtu/x", b"../../sys/module",
+        b"./size", b"size/", b"power//control", b"power/./control", b"uevent/../uevent", b"uevent/../mtu",
+        b"device/../size", b"/../size", b"/size", b"/../mtu", b"/mtu", b"..//size", b"/../", b"/", b"/.",
+    ];
+    // Ways to write the name of one attribute, or of the one with the same
+    // name a directory further up: which of them are the same name to the
+    // cache, and which are not.
+    const WAYS: &[(&[u8], &[u8])] = &[
+        (b"/../", b""), (b"/", b""), (b"", b""), (b"../", b""), (b"./", b""), (b"//", b""), (b"/./", b""), (b"/.//../", b""),
+        (b"/./../", b""), (b"..//./", b""), (b"", b"/"), (b"", b"/."), (b"/", b"//"), (b"power/../", b""), (b"/power/../", b""),
+        (b"/../", b"/"), (b"./../", b"/."),
+    ];
+    // No name goes up more than two directories, and none goes up after
+    // a component that may be a link to the root: every device is at
+    // least that far below the root, and above the root is not the tree.
+    let mut out = String::new();
+    for _ in 0..2 + rng.below(12) {
+        if rng.chance(16) {
+            let name = [&b"size"[..], b"mtu", b"dev", b"nope"][rng.below(4)];
+            for _ in 0..2 + rng.below(3) {
+                let (before, after) = WAYS[rng.below(WAYS.len())];
+                out.push_str(&format!(" attr:{}", hex(&[before, name, after].concat())));
+            }
+        }
+        if rng.chance(40) {
+            // By its value as a string only, which is empty: the content is
+            // long.
+            out.push_str(&format!(" attr:{}", hex(b"rom")));
+        }
+        out.push(' ');
+        match rng.below(10) {
+            0 | 1 => out.push_str(&format!("attr:{}", hex(ATTRS[rng.below(ATTRS.len())]))),
+            2 => out.push_str(&format!("attrsize:{}", hex(ATTRS[rng.below(ATTRS.len())]))),
+            3 => {
+                let subsystem = hex(SUBSYSTEMS[rng.below(3)]);
+                let devtype = match rng.below(4) {
+                    0 => hex(b"disk"),
+                    1 => hex(b""),
+                    _ => "-".to_owned(),
+                };
+                out.push_str(&format!("pws:{subsystem}:{devtype}"));
+            },
+            _ => out.push_str(PLAIN[rng.below(PLAIN.len())]),
+        }
+    }
+    out
+}
+
+/// What a line says happened, for the tally: the result of making the
+/// device.
+fn outcome(line: &str) -> String {
+    line.split(' ').next().unwrap_or_default().to_owned()
+}
+
+#[test]
+fn matches_upstream_on_generated_trees() {
+    let Some(oracle) = Oracle::from_env(6000) else {
+        return;
+    };
+    let mut rng = Rng(oracle.seed);
+    let base = std::env::temp_dir().join(format!("sd-oxide-device-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let per_world = 60;
+    let mut cases = 0;
+    let mut differences = 0;
+    let mut tally: BTreeMap<String, usize> = BTreeMap::new();
+    let mut calls: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    let mut world_number = 0;
+    std::fs::create_dir_all(&base).unwrap();
+    if std::fs::metadata(&base).unwrap().uid() == 0 {
+        eprintln!("root may search and read everything, not comparing what other users may not");
+    }
+    while cases < oracle.cases {
+        world_number += 1;
+        let root = base.join(format!("w{world_number}"));
+        let world = gen_world(&mut rng, root.clone());
+        world.write();
+        let tree = Tree::at(root.clone());
+
+        let commands: Vec<String> =
+            (0..per_world).map(|_| format!("dev {}{}", hex(&gen_path(&mut rng, &world)), gen_calls(&mut rng))).collect();
+        let mut script = vec![format!("root {}", hex(root.as_os_str().as_encoded_bytes()))];
+        script.extend(commands.iter().cloned());
+        let theirs = oracle.run(&script);
+        assert_eq!(theirs.len(), script.len(), "the oracle answered {} of {} commands", theirs.len(), script.len());
+
+        for (command, their) in commands.iter().zip(&theirs[1..]) {
+            let our = ours(&tree, command);
+            cases += 1;
+            *tally.entry(outcome(their)).or_default() += 1;
+            for word in their.split(' ').skip(1) {
+                let (call, result) = word.split_once('=').unwrap_or((word, ""));
+                let entry = calls.entry(call.to_owned()).or_default();
+                if result.starts_with('-') {
+                    entry.1 += 1;
+                } else {
+                    entry.0 += 1;
+                }
+            }
+            if &our != their {
+                differences += 1;
+                if differences <= 10 {
+                    let words: Vec<&str> = command.split(' ').collect();
+                    eprintln!(
+                        "tree:     {}\npath:     {:?}\ncommand:  {command}\nupstream: {their}\nours:     {our}",
+                        root.display(),
+                        String::from_utf8_lossy(&unhex(words[1]))
+                    );
+                }
+            }
+        }
+        if differences == 0 {
+            world.remove();
+        }
+    }
+    if differences == 0 {
+        let _ = std::fs::remove_dir_all(&base);
+    }
+    eprintln!("  devices: {}", tally.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(", "));
+    for (call, (ok, failed)) in &calls {
+        eprintln!("  {call}: {ok} ok, {failed} errors");
+    }
+    eprintln!("sd-device, generated trees: compared {cases} cases, {differences} differences");
+    assert!(differences == 0, "{differences} differences");
+}

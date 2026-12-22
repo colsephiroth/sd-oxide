@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! `strtoull()` as glibc 2.38 and later give it to a program built with
-//! `_GNU_SOURCE`: white space, a sign, `0x`, `0b` and `0` prefixes, digits,
-//! and overflow. And the way back, a number written in digits.
+//! `strtoull()` as systemd gets it from glibc: white space, a sign, `0x`
+//! and `0` prefixes, digits, and overflow. And the way back, a number
+//! written in digits.
+//!
+//! glibc 2.38 and later also read C23's `0b` prefix in a program built with
+//! `_GNU_SOURCE`. systemd turns that off (`src/include/glibc/stdlib.h`),
+//! so there is no such prefix here; the `0b` and `0o` that its settings
+//! know are taken away before `strtoull()` is called (`mangle_base()`).
 //!
 //! The code sits in `verus!` and is checked by [Verus]. Verus proves, for
 //! all inputs:
@@ -102,10 +107,6 @@ pub open spec fn scan_spec(s: Seq<u8>, from: int, base: int) -> (int, int, bool)
     if (base == 0 || base == 16) && zero && (s[j + 1] == b'x' || s[j + 1] == b'X') && digit_spec(s[j + 2])
         < 16 {
         (j + 2, 16, negative)
-    } else if (base == 0 || base == 2) && zero && (s[j + 1] == b'b' || s[j + 1] == b'B') && digit_spec(
-        s[j + 2],
-    ) < 2 {
-        (j + 2, 2, negative)
     } else if base == 0 {
         if j < s.len() && s[j] == b'0' {
             (j, 8, negative)
@@ -210,9 +211,6 @@ pub fn strtoull(s: &[u8], from: usize, base: u64) -> (n: Number)
     let (d, b): (usize, u64) = if (base == 0 || base == 16) && zero && (s[j + 1] == b'x' || s[j + 1] == b'X')
         && digit(s[j + 2]) < 16 {
         (j + 2, 16)
-    } else if (base == 0 || base == 2) && zero && (s[j + 1] == b'b' || s[j + 1] == b'B') && digit(s[j + 2])
-        < 2 {
-        (j + 2, 2)
     } else if base == 0 {
         if j < s.len() && s[j] == b'0' {
             (j, 8)
