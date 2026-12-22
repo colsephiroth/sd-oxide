@@ -118,6 +118,15 @@ file of upstream's does (`.github/` has four new ones, and one more line in
   their functions;
 - `src/libsystemd/sd-bus/bus-internal.c`: two pairs, around
   `object_path_is_valid()` and around the three name validators.
+- `src/libsystemd/sd-journal/journal-send.c`: one pair, from
+  `sd_journal_print()` to the end of the file, around the twelve public
+  functions and the two static helpers they use
+  (`fill_iovec_sprintf()`, `fill_iovec_perror_and_send()`); the socket
+  helpers above it (`journal_fd()`, `journal_fd_nonblock()`,
+  `close_journal_fd()`) stay, since the rest of sd-journal uses them. The
+  signature of `fill_iovec_sprintf()` has its `static` moved ahead of the
+  `_printf_` attribute (same meaning), so the line begins with `static`
+  and `tools/progress.py` does not read the helper as a swapped function.
 
 What the swapped build was tested with, and how to repeat it: build two
 trees, `-Dsd-oxide=true` and without, both with `-Dtests=true`, run

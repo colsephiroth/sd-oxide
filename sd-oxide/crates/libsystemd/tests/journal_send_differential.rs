@@ -62,7 +62,7 @@ fn field(rng: &mut Rng) -> Vec<u8> {
 /// One random sending command.
 fn gen(rng: &mut Rng, s: &mut String) {
     match rng.below(10) {
-        0 | 1 | 2 => {
+        0..=2 => {
             let _ = call!(sd_journal_sendv);
             let loc = rng.chance(4);
             write!(s, "journal_sendv{}", if loc { "_loc" } else { "" }).unwrap();

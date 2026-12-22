@@ -125,6 +125,12 @@ fn sendv(fields: &[&[u8]]) -> c_int {
 use std::os::fd::AsRawFd;
 
 shim! {
+    // The variadic entry points of `variadic.c` format their arguments
+    // with `vasprintf()`, which stays C, then hand the fields to the
+    // functions here; so what they do beyond the formatting is ported.
+    // port: src/libsystemd/sd-journal/journal-send.c sd_journal_print tested=journal_send_differential
+    // port: src/libsystemd/sd-journal/journal-send.c sd_journal_printv tested=journal_send_differential
+    // port: src/libsystemd/sd-journal/journal-send.c sd_journal_send tested=journal_send_differential
     // port: src/libsystemd/sd-journal/journal-send.c sd_journal_sendv tested=journal_send_differential
     fn sd_journal_sendv<'a>(iov: IoVecsPtr<'a>, n: c_int) -> c_int {
         if iov.is_null() || n <= 0 {
@@ -138,6 +144,9 @@ shim! {
 }
 
 shim! {
+    // port: src/libsystemd/sd-journal/journal-send.c sd_journal_print_with_location tested=journal_send_differential
+    // port: src/libsystemd/sd-journal/journal-send.c sd_journal_printv_with_location tested=journal_send_differential
+    // port: src/libsystemd/sd-journal/journal-send.c sd_journal_send_with_location tested=journal_send_differential
     // port: src/libsystemd/sd-journal/journal-send.c sd_journal_sendv_with_location tested=journal_send_differential
     fn sd_journal_sendv_with_location<'a>(
         file: OptStr<'a>,

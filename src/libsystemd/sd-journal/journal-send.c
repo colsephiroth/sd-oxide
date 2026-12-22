@@ -91,6 +91,7 @@ void close_journal_fd(void) {
 #endif
 }
 
+#ifndef SD_OXIDE /* sd-oxide: with -Dsd-oxide=true these come from sd-oxide/crates/libsystemd */
 _public_ int sd_journal_print(int priority, const char *format, ...) {
         int r;
         va_list ap;
@@ -143,7 +144,7 @@ _public_ int sd_journal_printv(int priority, const char *format, va_list ap) {
         return sd_journal_sendv(iov, 2);
 }
 
-_printf_(1, 0) static int fill_iovec_sprintf(
+static _printf_(1, 0) int fill_iovec_sprintf(
                 const char *format,
                 va_list ap,
                 size_t extra,
@@ -576,3 +577,4 @@ _public_ int sd_journal_perror_with_location(
 
         return fill_iovec_perror_and_send(message, 3, iov);
 }
+#endif /* SD_OXIDE */

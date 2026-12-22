@@ -9,7 +9,8 @@
 
 use sd_libsystemd::cabi::{
     array_out, cbuf_copy, cstr_null, cstr_out, names_out, ptr_put_null, ret_out, strv_put_null, AddrLen, Arg, ArrSlot,
-    FdsPtr, Handle, Id128, NamesSlot, OptStr, Out, OutBuf, OwnedHandle, PathPtr, SockAddrPtr, StrSlot, UnixPath,
+    FdsPtr, Handle, Id128, IoVecC, IoVecsPtr, NamesSlot, OptStr, Out, OutBuf, OwnedHandle, PathPtr, SockAddrPtr,
+    StrSlot, UnixPath,
 };
 use sd_libsystemd::sd_login::{
     fd_to_monitor, monitor_to_fd, sd_login_monitor_flush, sd_login_monitor_get_events, sd_login_monitor_get_fd,
@@ -137,6 +138,23 @@ fn names_go_out_all_or_none() {
     let mut slot = NamesSlot::new();
     let mut out = slot.arg().take().unwrap();
     assert_eq!(names_out(&vec![b"x".to_vec()], &mut out), Ok(()));
+}
+
+#[test]
+fn iovecs_are_read_back_as_byte_slices() {
+    let a = b"MESSAGE=hello".as_slice();
+    let b = b"A=b".as_slice();
+    let c = b"".as_slice();
+    let v = [IoVecC::of(a), IoVecC::of(b), IoVecC::of(c)];
+    let p = IoVecsPtr::from_slice(&v);
+    assert!(!p.is_null());
+    assert_eq!(p.slices(3), Some(vec![a, b, c]));
+    // Fewer than the array holds, and the empty case.
+    assert_eq!(p.slices(1), Some(vec![a]));
+    assert_eq!(p.slices(0), Some(vec![]));
+    // Any NULL base rejects the whole set.
+    let w = [IoVecC::of(a), IoVecC::null(), IoVecC::of(b)];
+    assert_eq!(IoVecsPtr::from_slice(&w).slices(3), None);
 }
 
 #[test]

@@ -177,7 +177,8 @@ Run from `sd-oxide/`:
   `calendar.rs`, `timestamp.rs`). Must pass when that code changes.
   Then `sd-oxide-ffi` (`cmem.rs` and the verified ends of the shims).
   `VERUS` names the `verus` binary; see `docs/verified-code.md` for the version.
-  Then `libsystemd` (`daemon.rs`, `login.rs`, the verified ends of `cabi.rs`).
+  Then `libsystemd` (`daemon.rs`, `login.rs`, `journal_send.rs`, the
+  verified ends of `cabi.rs`).
 - `tools/miri.sh`: the tests of `sd-oxide-ffi` and `tests/cabi.rs` of
   `libsystemd` under Miri with its leak checker. Must pass when `cmem.rs`,
   `cabi.rs` or a shim changes. It needs a nightly toolchain; the head of

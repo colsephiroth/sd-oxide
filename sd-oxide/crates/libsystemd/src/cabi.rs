@@ -977,9 +977,21 @@ impl<'a> IoVecsPtr<'a> {
         Some(out)
     }
 
-    #[cfg(test)]
+    /// An `IoVecsPtr` over a Rust slice of `IoVecC`, for tests.
     pub fn from_slice(s: &'a [IoVecC]) -> IoVecsPtr<'a> {
         IoVecsPtr { ptr: s.as_ptr(), life: PhantomData }
+    }
+}
+
+impl IoVecC {
+    /// An `iovec` over `b`, for tests.
+    pub fn of(b: &[u8]) -> IoVecC {
+        IoVecC { base: b.as_ptr(), len: b.len() }
+    }
+
+    /// An `iovec` with a NULL base, as a field C must not pass, for tests.
+    pub fn null() -> IoVecC {
+        IoVecC { base: core::ptr::null(), len: 7 }
     }
 }
 
