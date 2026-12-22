@@ -1005,7 +1005,7 @@ nothing either way. sd-oxide follows the code in all of them; the
   there); 36: the readers' refusal confirmed against 263, the writer's
   limit read in the source. Awaits Cole's review.
 
-## 38. With `--root=`, which symlinks `disable` and `unmask` remove depends on the order of the directory listing
+## 38. With `--root=`, which symlinks `disable` removes depends on the order of the directory listing
 
 - **Where:** `src/shared/install.c`, `remove_marked_symlinks_fd()` (v263).
   A removed symlink is remembered by its path without the root
@@ -1025,7 +1025,9 @@ nothing either way. sd-oxide follows the code in all of them; the
   `DIR/etc/systemd/system/b.service`, which is not equal to the remembered
   `/etc/systemd/system/b.service`, and stays. The pass that the removal
   triggers (`restart`) cannot find it either. Without `--root=` the two
-  paths are equal and `c.service` always goes.
+  paths are equal and `c.service` always goes. (`unmask` calls the same
+  function but remembers no names, only paths, so with a root it removes
+  no further symlinks in either order.)
 - **Expected:** the same result in both orders and with or without a root:
   compare the path below the root on both sides.
 - **Status:** seen in `install_differential` (one tree in 4,000 operations
