@@ -4091,13 +4091,13 @@ src/libsystemd/sd-id128/sd-id128.c	sd_id128_randomize	7	swapped	libsystemd::sd_i
 src/libsystemd/sd-id128/sd-id128.c	sd_id128_string_equal	10	swapped	libsystemd::sd_id128::sd_id128_string_equal	id128_differential
 src/libsystemd/sd-id128/sd-id128.c	sd_id128_to_string	11	swapped	sd_verified::id128::to_string	id128_differential
 src/libsystemd/sd-id128/sd-id128.c	sd_id128_to_uuid_string	13	swapped	sd_verified::id128::to_uuid_string	id128_differential
-src/libsystemd/sd-journal/catalog.c	catalog_compare_func	11	not-started
+src/libsystemd/sd-journal/catalog.c	catalog_compare_func	11	ported	libsystemd::catalog::Catalog::compare
 src/libsystemd/sd-journal/catalog.c	catalog_entry_lang	23	not-started
 src/libsystemd/sd-journal/catalog.c	catalog_file_free	6	not-started
 src/libsystemd/sd-journal/catalog.c	catalog_file_lang	17	not-started
-src/libsystemd/sd-journal/catalog.c	catalog_file_lookup	9	not-started
-src/libsystemd/sd-journal/catalog.c	catalog_file_open	44	not-started
-src/libsystemd/sd-journal/catalog.c	catalog_get	14	not-started
+src/libsystemd/sd-journal/catalog.c	catalog_file_lookup	9	ported	libsystemd::catalog::Catalog::lookup
+src/libsystemd/sd-journal/catalog.c	catalog_file_open	44	partial	libsystemd::catalog::Catalog::open
+src/libsystemd/sd-journal/catalog.c	catalog_get	14	ported	libsystemd::sd_journal_catalog::get_for_id
 src/libsystemd/sd-journal/catalog.c	catalog_hash_func	6	not-started
 src/libsystemd/sd-journal/catalog.c	catalog_import_file	97	not-started
 src/libsystemd/sd-journal/catalog.c	catalog_list	27	not-started
@@ -4106,7 +4106,7 @@ src/libsystemd/sd-journal/catalog.c	catalog_update	55	not-started
 src/libsystemd/sd-journal/catalog.c	combine_entries	31	not-started
 src/libsystemd/sd-journal/catalog.c	dump_catalog_entry	15	not-started
 src/libsystemd/sd-journal/catalog.c	find_header	14	not-started
-src/libsystemd/sd-journal/catalog.c	find_id	53	not-started
+src/libsystemd/sd-journal/catalog.c	find_id	53	ported	libsystemd::catalog::Catalog::lookup
 src/libsystemd/sd-journal/catalog.c	finish_item	43	not-started
 src/libsystemd/sd-journal/catalog.c	next_header	12	not-started
 src/libsystemd/sd-journal/catalog.c	skip_header	6	not-started
@@ -4428,7 +4428,7 @@ src/libsystemd/sd-journal/sd-journal.c	sd_journal_enumerate_fields	49	not-starte
 src/libsystemd/sd-journal/sd-journal.c	sd_journal_enumerate_unique	43	not-started
 src/libsystemd/sd-journal/sd-journal.c	sd_journal_flush_matches	8	not-started
 src/libsystemd/sd-journal/sd-journal.c	sd_journal_get_catalog	33	not-started
-src/libsystemd/sd-journal/sd-journal.c	sd_journal_get_catalog_for_message_id	4	not-started
+src/libsystemd/sd-journal/sd-journal.c	sd_journal_get_catalog_for_message_id	4	swapped	libsystemd::sd_journal_catalog::sd_journal_get_catalog_for_message_id
 src/libsystemd/sd-journal/sd-journal.c	sd_journal_get_cursor	21	not-started
 src/libsystemd/sd-journal/sd-journal.c	sd_journal_get_cutoff_monotonic_usec	36	not-started
 src/libsystemd/sd-journal/sd-journal.c	sd_journal_get_cutoff_realtime_usec	33	not-started

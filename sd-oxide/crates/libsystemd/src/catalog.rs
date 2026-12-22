@@ -63,6 +63,7 @@ impl<'a> Catalog<'a> {
     /// Validate the header of `bytes` and bound the item array and the
     /// string store against the file's length. `-EINVAL` if it is shorter
     /// than a header, `-EBADMSG` if a field is out of range, as upstream.
+    // port: src/libsystemd/sd-journal/catalog.c catalog_file_open partial
     pub fn open(bytes: &'a [u8]) -> Result<Catalog<'a>, i32> {
         if bytes.len() < HEADER_SIZE {
             return Err(EINVAL);
@@ -119,6 +120,7 @@ impl<'a> Catalog<'a> {
     /// Compare item `i` against the key `(id, language)`: the sixteen id
     /// bytes unsigned, then the language as C `strcmp` would (a NUL sorts
     /// before any byte). Matches `catalog_compare_func()`.
+    // port: src/libsystemd/sd-journal/catalog.c catalog_compare_func
     fn compare(&self, i: usize, id: &[u8; 16], language: &[u8]) -> core::cmp::Ordering {
         let (iid, ilang, _) = self.item(i);
         match iid.cmp(id.as_slice()) {
@@ -168,6 +170,8 @@ impl<'a> Catalog<'a> {
     /// `LC_MESSAGES` value (empty for `C`/`POSIX`/unset), at most
     /// `LANGUAGE_MAX - 1` bytes; a longer one is ignored, as upstream logs
     /// and skips it.
+    // port: src/libsystemd/sd-journal/catalog.c find_id
+    // port: src/libsystemd/sd-journal/catalog.c catalog_file_lookup
     pub fn lookup(&self, id: &[u8; 16], language: &[u8]) -> Result<&'a [u8], i32> {
         let mut offset = None;
         if !language.is_empty() && language.len() < LANGUAGE_MAX {
@@ -189,6 +193,7 @@ impl<'a> Catalog<'a> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

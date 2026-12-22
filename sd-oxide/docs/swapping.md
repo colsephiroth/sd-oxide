@@ -73,6 +73,13 @@ set):
   itself (`bus-message.c`) stays C: it reaches into `struct
   sd_bus_message` from many files, so it cannot be swapped function by
   function.
+- `src/libsystemd/sd-journal/sd-journal.c`:
+  `sd_journal_get_catalog_for_message_id()`, the message-catalog lookup by
+  id. It opens the compiled database (`CATALOG_DATABASE`), resolves the
+  `LC_MESSAGES` locale and searches it through the verified reader in
+  `crates/libsystemd/src/catalog.rs`; `catalog.c` and the rest of
+  `sd-journal.c` stay C. `sd_journal_get_catalog()` is not swapped: it
+  reads the current entry, which waits on journal reading (L5).
 
 Ported but not swapped, and why:
 
@@ -118,6 +125,8 @@ file of upstream's does (`.github/` has four new ones, and one more line in
   their functions;
 - `src/libsystemd/sd-bus/bus-internal.c`: two pairs, around
   `object_path_is_valid()` and around the three name validators.
+- `src/libsystemd/sd-journal/sd-journal.c`: one pair, around
+  `sd_journal_get_catalog_for_message_id()`.
 
 What the swapped build was tested with, and how to repeat it: build two
 trees, `-Dsd-oxide=true` and without, both with `-Dtests=true`, run
