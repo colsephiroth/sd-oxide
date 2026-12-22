@@ -41,9 +41,15 @@ entry that has one.
 
 ## Contributing
 
-The standard for every change, and the gate a pull request has to pass, is
-in [`CONTRIBUTING.md`](CONTRIBUTING.md). Work open to be claimed is listed
-in [`docs/tasks.md`](docs/tasks.md).
+1. Pick an [issue](https://github.com/colsephiroth/systemd/issues) that has
+   nobody assigned and does not depend on an unfinished one.
+2. Assign yourself, or comment on the issue that you want it.
+3. Open a draft pull request into `sd-oxide`, with `Task: #NUMBER` (the
+   issue's number) in its description.
+
+[`CONTRIBUTING.md`](CONTRIBUTING.md) has the standard for every change and
+the checks it has to pass; [`docs/tasks.md`](docs/tasks.md) has more on
+tasks.
 
 ## More documentation
 
