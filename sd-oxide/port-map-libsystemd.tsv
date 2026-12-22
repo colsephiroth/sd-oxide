@@ -837,7 +837,7 @@ src/basic/hashmap.c	set_put_strdupv_full	11	not-started
 src/basic/hashmap.c	set_put_strndup_full	18	not-started
 src/basic/hashmap.c	set_put_strsplit	14	not-started
 src/basic/hashmap.c	set_remove_and_put	19	not-started
-src/basic/hashmap.c	set_strjoin	36	tested	libsystemd::device::join	device_differential
+src/basic/hashmap.c	set_strjoin	36	partial	libsystemd::device::join
 src/basic/hashmap.c	set_to_strv	11	not-started
 src/basic/hashmap.c	shared_hash_key_initialize	3	not-started
 src/basic/hashmap.c	skip_free_buckets	8	not-started
@@ -2022,7 +2022,7 @@ src/basic/string-util.c	string_extract_line	24	not-started
 src/basic/string-util.c	string_has_ansi_sequence	9	not-started
 src/basic/string-util.c	string_has_cc	10	not-started
 src/basic/string-util.c	string_is_safe	29	partial	libsystemd::device::string_is_safe,sd_unit_file::lexer::string_is_safe
-src/basic/string-util.c	string_replace_char	9	not-started
+src/basic/string-util.c	string_replace_char	9	tested	libsystemd::device::replace_char	device_differential
 src/basic/string-util.c	string_truncate_lines	38	not-started
 src/basic/string-util.c	strip_tab_ansi	81	not-started
 src/basic/string-util.c	strlevenshtein	44	not-started
@@ -3525,9 +3525,9 @@ src/libsystemd/sd-device/device-util.c	devname_from_devnum	15	not-started
 src/libsystemd/sd-device/device-util.c	devname_from_stat_rdev	4	not-started
 src/libsystemd/sd-device/device-util.c	get_arg0_or_comm	22	not-started
 src/libsystemd/sd-device/device-util.c	udev_is_running	4	not-started
-src/libsystemd/sd-device/sd-device.c	device_add_devlink	15	tested	libsystemd::sd_device::Device::add_devlink	device_differential
+src/libsystemd/sd-device/sd-device.c	device_add_devlink	15	partial	libsystemd::sd_device::Device::add_devlink
 src/libsystemd/sd-device/sd-device.c	device_add_property_aux	47	partial	libsystemd::sd_device::Device::add_property
-src/libsystemd/sd-device/sd-device.c	device_add_property_internal_from_string	16	tested	libsystemd::sd_device::Device::add_property_from_string	device_differential
+src/libsystemd/sd-device/sd-device.c	device_add_property_internal_from_string	16	partial	libsystemd::sd_device::Device::add_property_from_string
 src/libsystemd/sd-device/sd-device.c	device_add_tag	21	tested	libsystemd::sd_device::Device::add_tag	device_differential
 src/libsystemd/sd-device/sd-device.c	device_cache_sysattr_value	3	not-started
 src/libsystemd/sd-device/sd-device.c	device_cache_sysattr_value_full	34	partial	libsystemd::sd_device::Device::cache

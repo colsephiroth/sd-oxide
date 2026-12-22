@@ -84,6 +84,8 @@ pub const ENOENT: i32 = 2;
 
 pub const ENXIO: i32 = 6;
 
+pub const E2BIG: i32 = 7;
+
 pub const EBADF: i32 = 9;
 
 pub const ENOMEM: i32 = 12;
@@ -119,6 +121,10 @@ pub const CHASE_MAX: usize = 128;
 
 /// `READ_VIRTUAL_BYTES_MAX`: the largest attribute that is read.
 pub const READ_VIRTUAL_BYTES_MAX: u64 = 4 * 1024 * 1024 - 2;
+
+/// `READ_FULL_BYTES_MAX`: the most `read_full_file()` returns; more is
+/// `E2BIG`.
+pub const READ_FULL_BYTES_MAX: u64 = 64 * 1024 * 1024 - 1;
 
 /// `DEVNUM_MAJOR_MAX`
 pub const MAJOR_MAX: u32 = 0xFFF;
@@ -1120,7 +1126,7 @@ pub fn parse_usec(s: &[u8]) -> (r: Result<u64, i32>) {
 
 /// `set_strjoin()`: the items with `separator` between them, and around
 /// them if `wrap`. Nothing for no items.
-// port: src/basic/hashmap.c set_strjoin tested=device_differential
+// port: src/basic/hashmap.c set_strjoin partial
 pub fn join(items: &[Vec<u8>], separator: u8, wrap: bool) -> (r: Vec<u8>)
     ensures
         items.len() == 0 ==> r.len() == 0,
@@ -1187,6 +1193,7 @@ pub fn parse_devnum_pair(s: &[u8]) -> (r: Result<(u32, u32), i32>)
 }
 
 /// `string_replace_char()`
+// port: src/basic/string-util.c string_replace_char tested=device_differential
 pub fn replace_char(s: &[u8], from: u8, to: u8) -> (r: Vec<u8>)
     ensures
         r.len() == s.len(),
