@@ -2672,7 +2672,9 @@ mod tests {
     /// one call for each would leave of the stack.
     #[test]
     fn removes_from_directories_however_deep() {
-        const DEPTH: usize = 6000;
+        // A path of 6000 bytes, more than PATH_MAX. Under AppArmor, as in a
+        // container, no directory can be made at one of more than 8192.
+        const DEPTH: usize = 3000;
         let s = Scratch::new("deep");
         let etc = s.at("root/etc/systemd/system");
         fs::create_dir_all(to_path(&etc)).unwrap();
