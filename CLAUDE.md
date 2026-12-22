@@ -120,7 +120,8 @@ Run from `sd-oxide/`:
   `SD_ORACLE_ANALYZE` and `SD_ORACLE_SYSTEMCTL`, `SD_ORACLE_UNIT`,
   `SD_ORACLE_TIME` (see
   `docs/testing.md`). The typed
-  settings test (`settings_differential`) needs the last three together,
+  settings test (`settings_differential`) needs `SD_ORACLE_ANALYZE`,
+  `SD_ORACLE_SYSTEMCTL` and `SD_ORACLE_UNIT` together,
   and for its corpus half the unit file corpus, `sd-oxide/corpus` unless
   `SD_CORPUS` names another. The unit file state test
   (`install_differential`) needs `SD_ORACLE_SYSTEMCTL` alone.
