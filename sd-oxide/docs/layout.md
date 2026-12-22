@@ -41,7 +41,7 @@ Paths are relative to `sd-oxide/`.
   `settings_table.rs`; `parse.rs` for booleans, numbers, time spans, sizes
   and prefixes, `percent.rs` for percentages, `context.rs` for the values of
   the execution and control group context (weights, quotas, secure bits,
-  coredump filters, syslog priorities, scheduling), and `command.rs` for
+  coredump filters, syslog priorities, scheduling, log namespaces), and `command.rs` for
   `ExecStart=` command lines, all verified with Verus; follows `src/core/load-fragment.c`,
   `src/shared/conf-parser.c`, `src/core/unit.c` and `src/core/service.c`).
   The header of `settings.rs` says which keys are read and which are not.

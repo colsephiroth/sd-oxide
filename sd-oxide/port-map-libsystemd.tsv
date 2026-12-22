@@ -1612,7 +1612,7 @@ src/basic/process-util.c	namespace_fork_full	84	not-started
 src/basic/process-util.c	nice_is_valid	3	not-started
 src/basic/process-util.c	oom_score_adjust_is_valid	3	not-started
 src/basic/process-util.c	opinionated_personality	12	not-started
-src/basic/process-util.c	personality_from_string	15	tested	sd_unit_file::settings::personality_is_known	settings_differential
+src/basic/process-util.c	personality_from_string	15	tested	sd_unit_file::context::personality_is_known	settings_differential
 src/basic/process-util.c	personality_to_string	12	not-started
 src/basic/process-util.c	pid_compare_func	5	not-started
 src/basic/process-util.c	pid_get_cmdline	35	not-started
@@ -2181,7 +2181,7 @@ src/basic/syslog-util.c	log_facility_unshifted_to_string_alloc	1	not-started
 src/basic/syslog-util.c	log_level_from_string	1	not-started
 src/basic/syslog-util.c	log_level_is_valid	3	not-started
 src/basic/syslog-util.c	log_level_to_string_alloc	1	not-started
-src/basic/syslog-util.c	log_namespace_name_valid	9	tested	sd_unit_file::settings::log_namespace_name_valid	settings_differential
+src/basic/syslog-util.c	log_namespace_name_valid	9	tested	sd_unit_file::context::log_namespace_name_valid	settings_differential
 src/basic/syslog-util.c	syslog_parse_priority	35	not-started
 src/basic/terminal-util.c	acquire_terminal	93	not-started
 src/basic/terminal-util.c	any_key_to_proceed	13	not-started

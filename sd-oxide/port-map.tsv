@@ -1760,7 +1760,7 @@ src/basic/process-util.c	namespace_fork_full	84	not-started
 src/basic/process-util.c	nice_is_valid	3	not-started
 src/basic/process-util.c	oom_score_adjust_is_valid	3	not-started
 src/basic/process-util.c	opinionated_personality	12	not-started
-src/basic/process-util.c	personality_from_string	15	tested	sd_unit_file::settings::personality_is_known	settings_differential
+src/basic/process-util.c	personality_from_string	15	tested	sd_unit_file::context::personality_is_known	settings_differential
 src/basic/process-util.c	personality_to_string	12	not-started
 src/basic/process-util.c	pid_compare_func	5	not-started
 src/basic/process-util.c	pid_get_cmdline	35	not-started
@@ -2375,7 +2375,7 @@ src/basic/syslog-util.c	log_facility_unshifted_to_string_alloc	1	not-started
 src/basic/syslog-util.c	log_level_from_string	1	not-started
 src/basic/syslog-util.c	log_level_is_valid	3	not-started
 src/basic/syslog-util.c	log_level_to_string_alloc	1	not-started
-src/basic/syslog-util.c	log_namespace_name_valid	9	tested	sd_unit_file::settings::log_namespace_name_valid	settings_differential
+src/basic/syslog-util.c	log_namespace_name_valid	9	tested	sd_unit_file::context::log_namespace_name_valid	settings_differential
 src/basic/syslog-util.c	syslog_parse_priority	35	not-started
 src/basic/terminal-util.c	acquire_terminal	93	not-started
 src/basic/terminal-util.c	any_key_to_proceed	13	not-started
@@ -5110,9 +5110,9 @@ src/core/service.c	service_notify_pidref	22	not-started
 src/core/service.c	service_override_notify_access	6	not-started
 src/core/service.c	service_override_watchdog_timeout	8	not-started
 src/core/service.c	service_propagate_fd_store_mapping_upstream	47	not-started
-src/core/service.c	service_refresh_on_reload_flag_from_string	7	tested	sd_unit_file::settings::refresh_on_reload_from_string_many	settings_differential
-src/core/service.c	service_refresh_on_reload_from_string_many	22	tested	sd_unit_file::settings::refresh_on_reload_from_string_many	settings_differential
-src/core/service.c	service_refresh_on_reload_to_strv	15	tested	sd_unit_file::settings::refresh_on_reload_to_strv	settings_differential
+src/core/service.c	service_refresh_on_reload_flag_from_string	7	tested	sd_unit_file::context::refresh_on_reload_from_string_many	settings_differential
+src/core/service.c	service_refresh_on_reload_from_string_many	22	tested	sd_unit_file::context::refresh_on_reload_from_string_many	settings_differential
+src/core/service.c	service_refresh_on_reload_to_strv	15	tested	sd_unit_file::context::refresh_on_reload_to_strv	settings_differential
 src/core/service.c	service_release_extra_fds	12	not-started
 src/core/service.c	service_release_fd_store	9	not-started
 src/core/service.c	service_release_resources	15	not-started
@@ -13242,7 +13242,7 @@ src/shared/vpick.c	parse_tries	37	not-started
 src/shared/vpick.c	path_pick	56	not-started
 src/shared/vpick.c	path_pick_one	110	not-started
 src/shared/vpick.c	path_pick_update_warn	40	not-started
-src/shared/vpick.c	path_uses_vpick	25	partial	sd_unit_file::settings::path_uses_vpick
+src/shared/vpick.c	path_uses_vpick	25	partial	sd_unit_file::context::path_uses_vpick
 src/shared/vpick.c	pick_result_compare	28	not-started
 src/shared/vpick.c	pick_result_done	7	not-started
 src/shared/vpick.c	pin_choice	81	not-started

@@ -670,101 +670,6 @@ fn documentation_url_is_valid(url: &[u8]) -> bool {
     matches!(rest, Some(r) if !r.is_empty() && ascii_is_valid(r))
 }
 
-/// `service_refresh_on_reload_table`, in its order: the flag and its name.
-const REFRESH_ON_RELOAD: &[(u8, &str)] = &[(1, "extensions"), (2, "credentials")];
-/// `_SERVICE_REFRESH_ON_RELOAD_ALL`
-const REFRESH_ALL: u8 = 3;
-/// `SERVICE_REFRESH_ON_RELOAD_DEFAULT`
-const REFRESH_DEFAULT: u8 = 1;
-/// `NAME_MAX`
-const NAME_MAX: usize = 255;
-/// `LOG_NAMESPACE_MAX`: what is left of a file name after a machine ID
-/// and a dot.
-const LOG_NAMESPACE_MAX: usize = NAME_MAX - 32 - 1;
-
-/// `service_refresh_on_reload_from_string_many()`: the flags of a list
-/// of names, `None` if one of them is not a name or the list has a
-/// backslash at its end.
-// port: src/core/service.c service_refresh_on_reload_from_string_many tested=settings_differential
-// port: src/core/service.c service_refresh_on_reload_flag_from_string tested=settings_differential
-fn refresh_on_reload_from_string_many(s: &[u8]) -> Option<u8> {
-    let mut flags = 0;
-    let mut p = Some(s);
-    while let Some(word) = extract_first_word(&mut p, None, ExtractFlags::NONE).ok()? {
-        flags |= REFRESH_ON_RELOAD.iter().find(|(_, n)| n.as_bytes() == word)?.0;
-    }
-    Some(flags)
-}
-
-/// `service_refresh_on_reload_to_strv()`
-// port: src/core/service.c service_refresh_on_reload_to_strv tested=settings_differential
-fn refresh_on_reload_to_strv(flags: u8) -> Vec<Vec<u8>> {
-    REFRESH_ON_RELOAD.iter().filter(|(f, _)| flags & f != 0).map(|(_, n)| n.as_bytes().to_vec()).collect()
-}
-
-/// `path_uses_vpick()` for a path that is absolute and normalized: its
-/// last component ends in `.v`, or has `___` in it and sits in a
-/// directory whose name ends in `.v`.
-// port: src/shared/vpick.c path_uses_vpick partial
-fn path_uses_vpick(path: &[u8]) -> bool {
-    let mut parts = path.split(|&c| c == b'/').filter(|c| !c.is_empty()).rev();
-    let Some(name) = parts.next() else {
-        return false;
-    };
-    if name.ends_with(b".v") {
-        return true;
-    }
-    name.windows(3).any(|w| w == b"___") && parts.next().is_some_and(|parent| parent.ends_with(b".v"))
-}
-
-/// `log_namespace_name_valid()`: a file name without control characters,
-/// backslashes, quotes or glob characters, short enough to follow a
-/// machine ID, and good as the instance of a unit name.
-// port: src/basic/syslog-util.c log_namespace_name_valid tested=settings_differential
-fn log_namespace_name_valid(s: &[u8]) -> bool {
-    sd_verified::utf8::utf8_valid(s)
-        && crate::lexer::string_is_safe(s)
-        && crate::command::filename_is_valid(s)
-        && s.len() <= LOG_NAMESPACE_MAX
-        && crate::name::instance_is_valid_bytes(s)
-}
-
-/// The names `personality_from_string()` knows: that of the architecture
-/// this was built for (`native_architecture()`, `PER_LINUX`) and of its
-/// 32-bit companion (`ARCHITECTURE_SECONDARY`, `PER_LINUX32`), as
-/// `architecture.h` pairs them. Every other name of an architecture is
-/// refused, as an unknown word is. The name is kept as it was written,
-/// which is what `personality_to_string()` makes of the two again.
-// port: src/basic/process-util.c personality_from_string tested=settings_differential
-fn personality_is_known(name: &[u8]) -> bool {
-    let be = cfg!(target_endian = "big");
-    let (native, secondary): (&[u8], Option<&[u8]>) = if cfg!(target_arch = "x86_64") {
-        (b"x86-64", Some(b"x86"))
-    } else if cfg!(target_arch = "x86") {
-        (b"x86", None)
-    } else if cfg!(target_arch = "powerpc64") {
-        if be { (b"ppc64", Some(b"ppc")) } else { (b"ppc64-le", Some(b"ppc-le")) }
-    } else if cfg!(target_arch = "powerpc") {
-        if be { (b"ppc", None) } else { (b"ppc-le", None) }
-    } else if cfg!(target_arch = "s390x") {
-        (b"s390x", Some(b"s390"))
-    } else if cfg!(target_arch = "aarch64") {
-        if be { (b"arm64-be", None) } else { (b"arm64", Some(b"arm")) }
-    } else if cfg!(target_arch = "arm") {
-        if be { (b"arm-be", None) } else { (b"arm", None) }
-    } else if cfg!(target_arch = "riscv64") {
-        (b"riscv64", None)
-    } else if cfg!(target_arch = "riscv32") {
-        (b"riscv32", None)
-    } else if cfg!(target_arch = "loongarch64") {
-        (b"loongarch64", None)
-    } else {
-        // An architecture not listed here: no name is taken.
-        (b"", None)
-    };
-    !name.is_empty() && (name == native || secondary == Some(name))
-}
-
 /// `env_assignment_is_valid()`
 // port: src/basic/env-util.c env_assignment_is_valid tested=settings_differential
 // port: src/basic/env-util.c env_value_is_valid tested=settings_differential
@@ -1627,11 +1532,11 @@ impl Loader<'_> {
         if value.is_empty() {
             return self.set("LogNamespace", Value::Str(Vec::new()));
         }
-        let k = match self.printf(value, NAME_MAX, Table::UnitFull) {
+        let k = match self.printf(value, command::NAME_MAX, Table::UnitFull) {
             Ok(k) => k,
             Err(e) => return self.unresolved(value, e),
         };
-        if !log_namespace_name_valid(&k) {
+        if !context::log_namespace_name_valid(&k) {
             return self.warn(format!("Specified log namespace name is not valid, ignoring: {}", String::from_utf8_lossy(&k)));
         }
         self.set("LogNamespace", Value::Str(k))
@@ -1646,28 +1551,14 @@ impl Loader<'_> {
             self.refresh_on_reload_set = false;
             return Flow::Continue;
         }
-        if let Some(b) = parse::parse_boolean(value) {
-            self.refresh_on_reload_flags = if b { REFRESH_ALL } else { 0 };
-            self.refresh_on_reload_set = true;
-            return self.set("RefreshOnReload", Value::Strv(refresh_on_reload_to_strv(self.refresh_on_reload_flags)));
-        }
-        let (invert, names) = match value.strip_prefix(b"~") {
-            Some(rest) => (true, rest),
-            None => (false, value),
+        let current = self.refresh_on_reload_set.then_some(self.refresh_on_reload_flags);
+        let Some(flags) = context::refresh_on_reload_parse(current, value) else {
+            return self.parse_error(key, value.strip_prefix(b"~").unwrap_or(value));
         };
-        let Some(f) = refresh_on_reload_from_string_many(names) else {
-            return self.parse_error(key, names);
-        };
-        if !self.refresh_on_reload_set {
-            self.refresh_on_reload_flags = if invert { REFRESH_DEFAULT & !f } else { f };
-        } else if invert {
-            self.refresh_on_reload_flags &= !f;
-        } else {
-            self.refresh_on_reload_flags |= f;
-        }
+        self.refresh_on_reload_flags = flags;
         self.refresh_on_reload_set = true;
         // A unit that fails to load shows the flags as they were read.
-        self.set("RefreshOnReload", Value::Strv(refresh_on_reload_to_strv(self.refresh_on_reload_flags)))
+        self.set("RefreshOnReload", Value::Strv(context::refresh_on_reload_to_strv(self.refresh_on_reload_flags)))
     }
 
     /// `config_parse_unit_env_file()`
@@ -2100,7 +1991,7 @@ impl Loader<'_> {
                 // built for, or its 32-bit one.
                 if value.is_empty() {
                     self.set(key, Value::Str(Vec::new()))
-                } else if personality_is_known(value) {
+                } else if context::personality_is_known(value) {
                     self.set(key, Value::Str(value.to_vec()))
                 } else {
                     self.parse_error(key, value)
@@ -2989,10 +2880,10 @@ impl Loader<'_> {
         // service_add_extras(): unless set, extensions are refreshed where
         // service_can_reload_extensions() says they can be.
         if !self.refresh_on_reload_set {
-            let vpicked = matches!(self.unit.values.get("ExtensionDirectories"), Some(Value::Strv(l)) if l.iter().any(|d| path_uses_vpick(d)));
+            let vpicked = matches!(self.unit.values.get("ExtensionDirectories"), Some(Value::Strv(l)) if l.iter().any(|d| context::path_uses_vpick(d)));
             let can = vpicked && self.unit.commands.get("ExecStart").is_some_and(|l| !l.is_empty()) && self.scope == Scope::System;
-            self.refresh_on_reload_flags = if can { REFRESH_DEFAULT } else { 0 };
-            self.unit.values.insert("RefreshOnReload", Value::Strv(refresh_on_reload_to_strv(self.refresh_on_reload_flags)));
+            self.refresh_on_reload_flags = if can { context::REFRESH_DEFAULT } else { 0 };
+            self.unit.values.insert("RefreshOnReload", Value::Strv(context::refresh_on_reload_to_strv(self.refresh_on_reload_flags)));
         }
         if !self.unit.values.contains_key("OOMPolicy") {
             self.unit.values.insert("OOMPolicy", str_value(if self.flag("Delegate") { "continue" } else { "stop" }));
