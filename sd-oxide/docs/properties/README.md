@@ -66,13 +66,14 @@ when it no longer matches the tables.
 | [command](command.md) | 1 | 0 | 3 | 0 | 0 |
 | [condition](condition.md) | 4 | 0 | 1 | 0 | 0 |
 | [context](context.md) | 12 | 0 | 4 | 1 | 0 |
+| [cpu_set](cpu_set.md) | 6 | 0 | 2 | 0 | 0 |
 | [daemon](daemon.md) | 7 | 0 | 2 | 1 | 0 |
 | [env](env.md) | 8 | 0 | 0 | 0 | 0 |
 | [env_file](env_file.md) | 0 | 0 | 2 | 0 | 0 |
 | [escape](escape.md) | 7 | 0 | 1 | 2 | 0 |
 | [extract_word](extract_word.md) | 1 | 0 | 1 | 0 | 0 |
 | [fnmatch](fnmatch.md) | 0 | 0 | 2 | 0 | 0 |
-| [hex](hex.md) | 1 | 0 | 0 | 0 | 0 |
+| [hex](hex.md) | 2 | 0 | 0 | 0 | 0 |
 | [hmac](hmac.md) | 0 | 0 | 1 | 0 | 0 |
 | [id128](id128.md) | 6 | 0 | 1 | 1 | 0 |
 | [install_rules](install_rules.md) | 6 | 0 | 1 | 0 | 0 |
@@ -93,5 +94,5 @@ when it no longer matches the tables.
 | [utf8](utf8.md) | 2 | 0 | 1 | 0 | 0 |
 | [vercmp](vercmp.md) | 1 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 4 | 0 | 5 | 1 | 0 |
-| all | 162 | 0 | 80 | 23 | 14 |
+| all | 169 | 0 | 82 | 23 | 14 |
 <!-- end of index -->

@@ -997,7 +997,7 @@ src/basic/hexdecoct.c	base64char	4	not-started
 src/basic/hexdecoct.c	base64mem_full	54	not-started
 src/basic/hexdecoct.c	decchar	3	not-started
 src/basic/hexdecoct.c	hexchar	4	tested	sd_verified::hex::hexchar	escape_differential
-src/basic/hexdecoct.c	hexmem	14	not-started
+src/basic/hexdecoct.c	hexmem	14	tested	sd_verified::hex::hexmem	settings_differential
 src/basic/hexdecoct.c	maybe_line_break	12	not-started
 src/basic/hexdecoct.c	octchar	3	not-started
 src/basic/hexdecoct.c	unbase32hexchar	9	not-started
@@ -1535,7 +1535,7 @@ src/basic/parse-util.c	parse_mtu	24	not-started
 src/basic/parse-util.c	parse_nice	11	not-started
 src/basic/parse-util.c	parse_oom_score_adjust	12	not-started
 src/basic/parse-util.c	parse_pid	17	tested	libsystemd::daemon::pid_of	daemon_differential
-src/basic/parse-util.c	parse_range	27	not-started
+src/basic/parse-util.c	parse_range	27	tested	sd_unit_file::cpu_set::parse_range	settings_differential
 src/basic/parse-util.c	parse_sector_size	15	not-started
 src/basic/parse-util.c	parse_size	87	tested	sd_unit_file::parse::parse_size	settings_differential
 src/basic/parse-util.c	parse_tristate_full	14	not-started
@@ -4280,7 +4280,7 @@ src/core/load-fragment.c	config_parse_environ	60	tested	sd_unit_file::settings::
 src/core/load-fragment.c	config_parse_exec	153	tested	sd_unit_file::command::parse_exec	settings_differential
 src/core/load-fragment.c	config_parse_exec_apparmor_profile	40	not-started
 src/core/load-fragment.c	config_parse_exec_coredump_filter	29	tested	sd_unit_file::settings::Loader::apply	settings_differential
-src/core/load-fragment.c	config_parse_exec_cpu_affinity	26	not-started
+src/core/load-fragment.c	config_parse_exec_cpu_affinity	26	tested	sd_unit_file::settings::Loader::cpu_affinity	settings_differential
 src/core/load-fragment.c	config_parse_exec_cpu_sched_policy	32	tested	sd_unit_file::settings::Loader::cpu_sched_policy	settings_differential
 src/core/load-fragment.c	config_parse_exec_cpu_sched_prio	27	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_exec_directories	91	partial	sd_unit_file::settings::Loader::exec_directories
@@ -4334,7 +4334,7 @@ src/core/load-fragment.c	config_parse_mount_node	31	not-started
 src/core/load-fragment.c	config_parse_namespace_flags	46	tested	sd_unit_file::settings::Loader::namespace_flags	settings_differential
 src/core/load-fragment.c	config_parse_namespace_path_strv	61	tested	sd_unit_file::settings::Loader::namespace_paths	settings_differential
 src/core/load-fragment.c	config_parse_notify_access	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
-src/core/load-fragment.c	config_parse_numa_mask	30	not-started
+src/core/load-fragment.c	config_parse_numa_mask	30	tested	sd_unit_file::settings::Loader::numa_mask	settings_differential
 src/core/load-fragment.c	config_parse_numa_policy	1	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_obsolete_unit_deps	15	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_oom_policy	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
@@ -4392,7 +4392,7 @@ src/core/load-fragment.c	config_parse_trigger_unit	43	not-started
 src/core/load-fragment.c	config_parse_tty_size	21	ported	sd_unit_file::settings::Loader::apply
 src/core/load-fragment.c	config_parse_unit_condition_path	44	tested	sd_unit_file::settings::Loader::condition	settings_differential
 src/core/load-fragment.c	config_parse_unit_condition_string	42	tested	sd_unit_file::settings::Loader::condition	settings_differential
-src/core/load-fragment.c	config_parse_unit_cpu_set	26	not-started
+src/core/load-fragment.c	config_parse_unit_cpu_set	26	tested	sd_unit_file::settings::Loader::cpu_set	settings_differential
 src/core/load-fragment.c	config_parse_unit_deps	49	tested	sd_unit_file::settings::Loader::deps	settings_differential
 src/core/load-fragment.c	config_parse_unit_description	31	tested	sd_unit_file::settings::Loader::description	settings_differential
 src/core/load-fragment.c	config_parse_unit_env_file	36	tested	sd_unit_file::settings::Loader::environment_file	settings_differential
@@ -9476,23 +9476,23 @@ src/shared/coredump-util.c	parse_auxv	19	not-started
 src/shared/coredump-util.c	set_coredump_filter	6	not-started
 src/shared/coredump-util.c	set_dumpable	3	not-started
 src/shared/counters-file.c	counters_file_map	36	not-started
-src/shared/cpu-set-util.c	add_range	7	not-started
+src/shared/cpu-set-util.c	add_range	7	tested	sd_unit_file::cpu_set::CpuSet::to_range_string	settings_differential
 src/shared/cpu-set-util.c	cgroup_cpus_effective	18	not-started
-src/shared/cpu-set-util.c	config_parse_cpu_set	71	not-started
-src/shared/cpu-set-util.c	cpu_set_add	12	not-started
+src/shared/cpu-set-util.c	config_parse_cpu_set	71	tested	sd_unit_file::cpu_set::parse_cpu_set	settings_differential
+src/shared/cpu-set-util.c	cpu_set_add	12	tested	sd_unit_file::cpu_set::CpuSet::add_range	settings_differential
 src/shared/cpu-set-util.c	cpu_set_add_all	9	not-started
-src/shared/cpu-set-util.c	cpu_set_add_range	14	not-started
-src/shared/cpu-set-util.c	cpu_set_add_set	12	not-started
+src/shared/cpu-set-util.c	cpu_set_add_range	14	tested	sd_unit_file::cpu_set::CpuSet::add_range	settings_differential
+src/shared/cpu-set-util.c	cpu_set_add_set	12	tested	sd_unit_file::cpu_set::CpuSet::add_set	settings_differential
 src/shared/cpu-set-util.c	cpu_set_done	6	not-started
 src/shared/cpu-set-util.c	cpu_set_from_dbus	14	not-started
-src/shared/cpu-set-util.c	cpu_set_realloc	14	not-started
-src/shared/cpu-set-util.c	cpu_set_to_dbus	14	not-started
+src/shared/cpu-set-util.c	cpu_set_realloc	14	tested	sd_unit_file::cpu_set::CpuSet::realloc	settings_differential
+src/shared/cpu-set-util.c	cpu_set_to_dbus	14	tested	sd_unit_file::cpu_set::CpuSet::to_bytes	settings_differential
 src/shared/cpu-set-util.c	cpu_set_to_mask_string	24	not-started
-src/shared/cpu-set-util.c	cpu_set_to_range_string	23	not-started
+src/shared/cpu-set-util.c	cpu_set_to_range_string	23	tested	sd_unit_file::cpu_set::CpuSet::to_range_string	settings_differential
 src/shared/cpu-set-util.c	cpu_set_to_string	11	not-started
 src/shared/cpu-set-util.c	cpus_in_affinity_mask	25	not-started
 src/shared/cpu-set-util.c	cpus_online	14	not-started
-src/shared/cpu-set-util.c	parse_cpu_set	21	not-started
+src/shared/cpu-set-util.c	parse_cpu_set	21	partial	sd_unit_file::cpu_set::parse_cpu_set
 src/shared/cpu-set-util.h	cpu_set_count	7	not-started
 src/shared/creds-util.c	check_null_key_policy	23	not-started
 src/shared/creds-util.c	credential_boot_policy_accepts_null	14	not-started
@@ -11571,12 +11571,12 @@ src/shared/numa-util.c	apply_numa_policy	22	not-started
 src/shared/numa-util.c	mpol_from_string	1	not-started
 src/shared/numa-util.c	mpol_to_string	1	not-started
 src/shared/numa-util.c	numa_get_node_from_cpu	43	not-started
-src/shared/numa-util.c	numa_mask_add_all	16	not-started
-src/shared/numa-util.c	numa_max_node	22	not-started
-src/shared/numa-util.c	numa_node_get_cpus	11	not-started
+src/shared/numa-util.c	numa_mask_add_all	16	tested	sd_unit_file::settings::Loader::numa_mask	settings_differential
+src/shared/numa-util.c	numa_max_node	22	partial	sd_unit_file::settings::numa_max_node
+src/shared/numa-util.c	numa_node_get_cpus	11	partial	sd_unit_file::settings::numa_to_cpu_set
 src/shared/numa-util.c	numa_policy_is_valid	13	not-started
 src/shared/numa-util.c	numa_policy_to_mempolicy	24	not-started
-src/shared/numa-util.c	numa_to_cpu_set	19	not-started
+src/shared/numa-util.c	numa_to_cpu_set	19	partial	sd_unit_file::settings::numa_to_cpu_set
 src/shared/numa-util.h	mpol_is_valid	3	not-started
 src/shared/numa-util.h	numa_policy_get_type	3	not-started
 src/shared/numa-util.h	numa_policy_reset	5	not-started

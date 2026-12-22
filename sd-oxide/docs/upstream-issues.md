@@ -1136,6 +1136,39 @@ nothing either way. sd-oxide follows the code in all of them; the
   script yet, and not checked on main. Our port prints the same lines, to
   match.
 
+## 42. `systemctl show` fails for a unit with `CPUAffinity=numa` and a NUMA node the host does not have
+
+- **Where:** `src/core/dbus-execute.c`, `property_get_cpu_affinity()`:
+  with `cpu_affinity_from_numa` it calls `numa_to_cpu_set()` and returns
+  its error. `numa_to_cpu_set()` (`src/shared/numa-util.c`) reads
+  `/sys/devices/system/node/nodeN/cpulist` for every node of the mask
+  (`numa_node_get_cpus()`) and fails with the first one that is not
+  there. v263.
+- **Input:** a service with `CPUAffinity=numa` and `NUMAMask=5`, loaded
+  on a machine that has only node 0.
+- **Upstream:** `systemctl show x.service` prints only `Failed to get
+  properties: No such file or directory`: one property that cannot be
+  read fails `GetAll` for the unit, as in entry 16. With `NUMAMask=0` the
+  same unit shows `CPUAffinity=0-3` (the CPUs of node 0 here).
+- **Expected:** the unit can be inspected whatever its mask says; the
+  affinity of a node that is not there is empty, or the property reports
+  the mask it cannot resolve. A unit file is often written for another
+  machine than the one it is looked at on.
+- **Impact:** a unit whose `NUMAMask=` names a node the machine lacks
+  cannot be shown, and no reader of `GetAll` gets a single property of
+  it, which is when one would want to look at it. `systemctl status`
+  failed the same way in entry 16; it was not run here. Rare:
+  `CPUAffinity=numa` is unusual.
+- **Might be intended?** Unlikely, for the reasons given under entry 16:
+  the sibling getters report "unset" when a value is not available.
+- **Known upstream:** not searched.
+- **In sd-oxide:** `Unit::show_error()` gives the error for this case,
+  and `settings_differential.rs` checks that upstream fails exactly where
+  it says so, with the same error text.
+- **Status:** confirmed against 263 by the differential test (164 units
+  over seven seeds, 2026-12-22). No reproducer script, `systemctl status`
+  not run, not run against main.
+
 ## 43. A version with a byte above 0x7f after `~` is ordered by whether `char` is signed
 
 - **Where:** `src/fundamental/string-util.c`, `strverscmp_improved()`:

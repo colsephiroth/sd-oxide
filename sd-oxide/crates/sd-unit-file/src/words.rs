@@ -1209,6 +1209,15 @@ pub fn extract_at(s: &[u8], at: usize, seps: &[u8], o: &Opts) -> (r: Result<Opti
         !o.retain_separators,
     ensures
         r matches Ok(Some(w)) ==> (w.next matches Some(j) ==> at < j <= s.len()),
+        match extract_spec(s@.skip(at as int), seps@, *o) {
+            Step::Failed { error, .. } => r == Err::<Option<NextWord>, _>(error),
+            Step::Done { word: None, .. } => r == Ok::<Option<NextWord>, ExtractError>(None),
+            Step::Done { word: Some(w), next } => r matches Ok(Some(x)) && x.word@ == w && cursor(x.next)
+                == match next {
+                Some(j) => Some(at + j),
+                None => None,
+            },
+        },
         rest_spec(s@, Some(at as int), seps@, *o) == match r {
             Err(e) => Err(e),
             Ok(None) => Ok(Seq::empty()),
