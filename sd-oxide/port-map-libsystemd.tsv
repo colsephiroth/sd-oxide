@@ -4733,8 +4733,8 @@ src/libsystemd/sd-json/sd-json.c	sd_json_variant_unsigned	34	not-started
 src/libsystemd/sd-json/sd-json.c	unhex_ucs2	26	not-started
 src/libsystemd/sd-login/sd-login.c	FD_TO_MONITOR	3	not-started
 src/libsystemd/sd-login/sd-login.c	MONITOR_TO_FD	3	not-started
-src/libsystemd/sd-login/sd-login.c	file_of_seat	20	partial	libsystemd::login::seat_file
-src/libsystemd/sd-login/sd-login.c	file_of_session	20	partial	libsystemd::login::session_file
+src/libsystemd/sd-login/sd-login.c	file_of_seat	20	tested	libsystemd::login::seat_file	login_differential
+src/libsystemd/sd-login/sd-login.c	file_of_session	20	tested	libsystemd::login::session_file	login_differential
 src/libsystemd/sd-login/sd-login.c	file_of_uid	7	tested	libsystemd::login::uid_file	login_differential
 src/libsystemd/sd-login/sd-login.c	sd_get_machine_names	29	partial	libsystemd::sd_login::Login::get_machine_names
 src/libsystemd/sd-login/sd-login.c	sd_get_seats	10	partial	libsystemd::sd_login::Login::get_seats

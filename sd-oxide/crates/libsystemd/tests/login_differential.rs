@@ -108,6 +108,8 @@ fn ours(l: &Login, w: &[&str], planted: usize) -> String {
     let uid = |i: usize| w[i].parse::<u32>().unwrap();
     let int = |i: usize| w[i].parse::<i32>().unwrap();
     let name = |i: usize| unarg(w[i]);
+    // A session or a seat: "-" is upstream's NULL, the caller's own.
+    let own = |i: usize| if w[i] == "-" { None } else { Some(unarg(w[i])) };
     match w[0] {
         "uid_get_state" => {
             if planted == 1 && l.uid_get_state(uid(1)) == Ok(b"offline".to_vec()) {
@@ -117,39 +119,40 @@ fn ours(l: &Login, w: &[&str], planted: usize) -> String {
         },
         "uid_get_display" => string(l.uid_get_display(uid(1))),
         "uid_get_login_time" => line(l.uid_get_login_time(uid(1)), |_| 0, |t| format!(" t={t}")),
-        "uid_is_on_seat" => boolean(l.uid_is_on_seat(uid(1), int(2) != 0 && planted != 5, &name(3))),
+        "uid_is_on_seat" => boolean(l.uid_is_on_seat(uid(1), int(2) != 0 && planted != 5, own(3).as_deref())),
         "uid_get_sessions" => counted(l.uid_get_sessions(uid(1), int(2)), false),
         "uid_get_seats" => counted(l.uid_get_seats(uid(1), int(2)), false),
-        "session_is_active" => boolean(l.session_is_active(&name(1))),
+        "session_is_active" => boolean(l.session_is_active(own(1).as_deref())),
         "session_is_remote" => {
-            let r = l.session_is_remote(&name(1));
+            let r = l.session_is_remote(own(1).as_deref());
             boolean(if planted == 2 && r == Err(login::ENODATA) { Err(login::EIO) } else { r })
         },
         "session_get_string" => {
-            let s = name(2);
+            let s = own(2);
+            let s = s.as_deref();
             string(match w[1] {
-                "state" => l.session_get_state(&s),
-                "username" => l.session_get_username(&s),
-                "seat" => l.session_get_seat(&s),
-                "tty" => l.session_get_tty(&s),
-                "service" => l.session_get_service(&s),
-                "type" => l.session_get_type(&s),
-                "class" => l.session_get_class(&s),
-                "desktop" => l.session_get_desktop(&s),
-                "display" => l.session_get_display(&s),
-                "remote_user" => l.session_get_remote_user(&s),
-                "remote_host" => l.session_get_remote_host(&s),
+                "state" => l.session_get_state(s),
+                "username" => l.session_get_username(s),
+                "seat" => l.session_get_seat(s),
+                "tty" => l.session_get_tty(s),
+                "service" => l.session_get_service(s),
+                "type" => l.session_get_type(s),
+                "class" => l.session_get_class(s),
+                "desktop" => l.session_get_desktop(s),
+                "display" => l.session_get_display(s),
+                "remote_user" => l.session_get_remote_user(s),
+                "remote_host" => l.session_get_remote_host(s),
                 other => panic!("no field {other}"),
             })
         },
-        "session_get_uid" => line(l.session_get_uid(&name(1)), |_| 0, |u| format!(" u={u}")),
-        "session_get_start_time" => line(l.session_get_start_time(&name(1)), |_| 0, |t| format!(" t={t}")),
-        "session_get_vt" => line(l.session_get_vt(&name(1)), |_| 0, |n| format!(" n={n}")),
-        "session_get_leader" => line(l.session_get_leader(&name(1)), |_| 0, |p| format!(" p={p}")),
-        "session_get_extra_device_access" => counted(l.session_get_extra_device_access(&name(1)), false),
+        "session_get_uid" => line(l.session_get_uid(own(1).as_deref()), |_| 0, |u| format!(" u={u}")),
+        "session_get_start_time" => line(l.session_get_start_time(own(1).as_deref()), |_| 0, |t| format!(" t={t}")),
+        "session_get_vt" => line(l.session_get_vt(own(1).as_deref()), |_| 0, |n| format!(" n={n}")),
+        "session_get_leader" => line(l.session_get_leader(own(1).as_deref()), |_| 0, |p| format!(" p={p}")),
+        "session_get_extra_device_access" => counted(l.session_get_extra_device_access(own(1).as_deref()), false),
         "seat_get_active" => {
             let (s, u) = (w[2].contains('s') || planted == 3, w[2].contains('u'));
-            line(l.seat_get_active(&name(1), s, u), |_| 0, |a| {
+            line(l.seat_get_active(own(1).as_deref(), s, u), |_| 0, |a| {
                 let mut out = String::new();
                 if w[2].contains('s') {
                     out += &format!(" s={}", a.session.as_deref().map_or("-".to_owned(), arg));
@@ -162,7 +165,7 @@ fn ours(l: &Login, w: &[&str], planted: usize) -> String {
         },
         "seat_get_sessions" => {
             let (want_l, want_u, want_n) = (w[2].contains('l'), w[2].contains('u'), w[2].contains('n'));
-            line(l.seat_get_sessions(&name(1), want_u || planted == 6), |s| s.sessions.as_ref().map_or(0, Vec::len), |s| {
+            line(l.seat_get_sessions(own(1).as_deref(), want_u || planted == 6), |s| s.sessions.as_ref().map_or(0, Vec::len), |s| {
                 let mut out = String::new();
                 if want_l {
                     out += &list(&s.sessions, false);
@@ -176,9 +179,9 @@ fn ours(l: &Login, w: &[&str], planted: usize) -> String {
                 out
             })
         },
-        "seat_can_tty" => boolean(l.seat_can_tty(&name(1))),
-        "seat_can_graphical" => boolean(l.seat_can_graphical(&name(1))),
-        "seat_can_multi_session" => boolean(Ok(l.seat_can_multi_session(&name(1)))),
+        "seat_can_tty" => boolean(l.seat_can_tty(own(1).as_deref())),
+        "seat_can_graphical" => boolean(l.seat_can_graphical(own(1).as_deref())),
+        "seat_can_multi_session" => boolean(Ok(l.seat_can_multi_session(own(1).as_deref()))),
         "get_seats" => counted(l.get_seats(), true),
         "get_sessions" => counted(l.get_sessions(), true),
         "get_machine_names" => counted(l.get_machine_names(), true),
@@ -265,6 +268,13 @@ fn words(rng: &mut Rng, pool: &[&str], max: usize) -> String {
 }
 
 fn value(rng: &mut Rng, dir: &str, key: &str) -> String {
+    if key == "SEAT" && !rng.chance(4) {
+        // Mostly a seat that may have a file; sometimes what only the
+        // seat of the caller's own session shows, a value that is no
+        // file name and is joined to the directory all the same.
+        let odd = ["../sessions/c1", "../sessions/7", "/seat0", "./seat1", "seat0/", "nope", "../seats/s-2"];
+        return if rng.chance(5) { rng.pick(&odd) } else { rng.pick(&SEATS) }.to_owned();
+    }
     if rng.chance(9) {
         return rng.pick(&WILD).to_owned();
     }
@@ -464,6 +474,28 @@ fn commands(rng: &mut Rng, tree: &Path) -> Vec<String> {
         out.push(format!("seat_can_graphical {s}"));
         out.push(format!("seat_can_multi_session {s}"));
     }
+    // The caller's own session and its seat. The user ids of the seat's
+    // sessions are not asked for: see uids_can_be_asked().
+    out.push("session_is_active -".to_owned());
+    out.push("session_is_remote -".to_owned());
+    for field in [
+        "state", "username", "seat", "tty", "service", "type", "class", "desktop", "display", "remote_user",
+        "remote_host",
+    ] {
+        out.push(format!("session_get_string {field} - s"));
+    }
+    for rest in [
+        "session_get_uid - u", "session_get_start_time - t", "session_get_vt - n", "session_get_leader - p",
+        "session_get_extra_device_access - l", "seat_get_active - su", "seat_get_active - s", "seat_get_active - u",
+        "seat_get_active - -", "seat_get_sessions - l", "seat_get_sessions - ln", "seat_get_sessions - -",
+        "seat_can_tty -", "seat_can_graphical -", "seat_can_multi_session -",
+    ] {
+        out.push(rest.to_owned());
+    }
+    for active in ["0", "1"] {
+        out.push(format!("uid_is_on_seat {} {active} -", rng.pick(&UIDS)));
+        out.push(format!("uid_is_on_seat 4294967295 {active} -"));
+    }
     let long = "m".repeat(65);
     let other_machines =
         ["nope", "", ".host", "-a", "a-", "a..b", "a.", "a-.b", "a.-b", "a_b", "unit:x", long.as_str(), "A.b-c"];
@@ -581,6 +613,8 @@ fn processes(rng: &mut Rng, tree: &Path) {
         return;
     }
     std::fs::create_dir(&proc).unwrap();
+    // The root most of the files of this tree agree on.
+    let root = rng.pick(&ROOTS);
     for pid in PIDS {
         let dir = proc.join(pid);
         match rng.below(if pid == "1" { 20 } else { 8 }) {
@@ -597,6 +631,26 @@ fn processes(rng: &mut Rng, tree: &Path) {
             0 => {},
             1 => std::fs::create_dir(&file).unwrap(),
             2 => std::os::unix::fs::symlink("nowhere", &file).unwrap(),
+            // The manager at the root, and the caller in a session that
+            // may have a file.
+            3..=16 if pid == "1" => std::fs::write(&file, format!("0::{root}/init.scope\n")).unwrap(),
+            3..=14 if pid == "self" => {
+                let session = rng.pick(&SESSIONS);
+                let line = format!("0::{root}/user.slice/user-1000.slice/session-{session}.scope\n");
+                std::fs::write(&file, line).unwrap();
+                // Most of the time that session has a file that names a
+                // seat, whatever else is in it.
+                let own = tree.join("sessions").join(session);
+                if !rng.chance(4) && tree.join("sessions").is_dir() && !own.is_dir() {
+                    let _ = std::fs::remove_file(&own);
+                    let mut contents = contents(rng, "sessions");
+                    if contents.contains(&0) || std::str::from_utf8(&contents).is_err() {
+                        contents.clear();
+                    }
+                    contents.extend_from_slice(format!("\nSEAT={}\n", value(rng, "sessions", "SEAT")).as_bytes());
+                    std::fs::write(&own, contents).unwrap();
+                }
+            },
             _ => std::fs::write(&file, cgroup_file(rng, pid == "1")).unwrap(),
         }
     }
@@ -696,10 +750,18 @@ fn both(trees: &Trees, planted: usize) -> (Vec<String>, Vec<String>) {
 fn tally(commands: &[String], lines: &[String]) -> String {
     let mut by: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
     for (c, l) in commands.iter().zip(lines) {
-        let function = c.split(' ').next().unwrap();
+        let w: Vec<&str> = c.split(' ').collect();
+        // The calls about the caller's own session or seat apart.
+        let name = match w[0] {
+            "session_get_string" => 2,
+            "uid_is_on_seat" => 3,
+            f if f.starts_with("session_") || f.starts_with("seat_") => 1,
+            _ => 0,
+        };
+        let function = if name > 0 && w[name] == "-" { format!("{} (own)", w[0]) } else { w[0].to_owned() };
         let code = l.split(' ').next().unwrap();
         let result = code.strip_prefix('-').map_or("ok".to_owned(), |errno| format!("E{errno}"));
-        *by.entry(function.to_owned()).or_default().entry(result).or_default() += 1;
+        *by.entry(function).or_default().entry(result).or_default() += 1;
     }
     by.iter()
         .filter(|(f, _)| f.as_str() != "root")

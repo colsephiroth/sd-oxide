@@ -82,9 +82,11 @@ How it is built up:
   amounts to; `sd_login.rs` reads the files and lists the directories,
   as methods of `Login`, which is told the directories. Nothing of it
   is exported to C yet, so the functions are `partial` in the port map:
-  upstream takes `NULL` for a session or a seat to mean the caller's
-  own (`sd_pid_get_session(0)`, not wired in yet), and the result
-  pointers are not there. Verus proves that the file read is always
+  the result pointers are not there. A session or a seat is a name or
+  `None`, upstream's `NULL`: the caller's own session
+  (`sd_pid_get_session(0)`) and that session's seat. As upstream, the
+  seat of the caller's session is the value of `SEAT` in the session's
+  file joined to the directory as it is, not checked to be a file name. Verus proves that the file read is always
   directly in its directory, and the other properties in
   `docs/properties/login.md`. The other 26 functions of sd-login (those
   that take a pidfd or a peer socket, and the monitor) are not started.
@@ -186,7 +188,9 @@ another version answers differently):
   end `read_line()` knows, ` (deleted)`, and lines of other
   hierarchies), and links `machines/unit:UNIT`; the 10 functions that
   take a pid are asked about those processes, missing ones and invalid
-  pids. The library has `/run/systemd` and `/proc` compiled in, so the
+  pids, and the functions for sessions and seats about the caller's
+  own (`NULL`), whose session most trees give a file that names a
+  seat, sometimes one with a slash or `..` in it. The library has `/run/systemd` and `/proc` compiled in, so the
   oracle, `tools/oracle/login-oracle.c`, defines `fopen64()`,
   `opendir()`, `open64()`, `openat64()` and `readlinkat()` itself and
   puts the tree in the place of those prefixes; any other path fails

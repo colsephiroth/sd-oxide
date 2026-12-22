@@ -8,20 +8,27 @@
 //!
 //! They are methods of [`Login`], which knows the directories to read,
 //! and are not exported from the library yet, so each is `partial` in the
-//! port map. What is missing for that:
+//! port map. What is missing for that is the C functions' result
+//! pointers and the counts they return as `int`: here a function returns
+//! the value or the list itself, with `None` where upstream returns a
+//! `NULL` list.
 //!
-//! - upstream takes `NULL` for a session or a seat to mean the caller's
-//!   own, which it finds with `sd_pid_get_session(0)`. That function is
-//!   here now, but a session and a seat are still always named;
-//! - the C functions' result pointers, and the counts they return as
-//!   `int`: here a function returns the value or the list itself, with
-//!   `None` where upstream returns a `NULL` list.
+//! A session or a seat is `Some(name)` or `None`, upstream's `NULL`: the
+//! caller's own session, found through the caller's control group
+//! (`sd_pid_get_session(0)`), and the seat of that session.
 //!
 //! This module reads the files and lists the directories; every decision
 //! is in [`crate::login`]. It holds no `unsafe`.
 //!
 //! Behaviour at the edges, compared with the C code:
 //!
+//! - as upstream, the seat of the caller's session is the value of `SEAT`
+//!   in the session's file as it is, not checked to be a file name the
+//!   way a seat that is passed in is: with `SEAT=../sessions/c1` the
+//!   functions asked about the caller's seat read that session's file.
+//!   Only root can write the file, and logind writes a valid seat name;
+//!   `docs/properties/login.md` limits its first property to names that
+//!   are passed in;
 //! - nothing is logged (upstream warns about a file that is not UTF-8);
 //! - `sd_seat_get_sessions()` with more words in `UIDS` than in `SESSIONS`
 //!   fails with `EUCLEAN` or the error of a word that is no user id, where
@@ -76,7 +83,11 @@ impl Login {
     // port: src/basic/fileio.c read_full_file_full partial
     // port: src/basic/fileio.c read_full_stream_full partial
     fn read(&self, dir: &str, name: &[u8]) -> Result<Vec<u8>, i32> {
-        let path = self.run.join(dir).join(OsStr::from_bytes(name));
+        // path_join(): the name follows the directory and a slash as it is,
+        // also one that starts with a slash.
+        let mut path = self.run.join(dir).into_os_string();
+        path.push("/");
+        path.push(OsStr::from_bytes(name));
         let file = std::fs::File::open(path).map_err(|e| io_errno(&e))?;
         let mut contents = Vec::new();
         file.take(READ_FULL_BYTES_MAX + 1).read_to_end(&mut contents).map_err(|e| io_errno(&e))?;
@@ -114,13 +125,34 @@ impl Login {
         login::lookup(&self.read("users", &name), key)
     }
 
-    fn session(&self, session: &[u8], key: &[u8]) -> Value {
-        let name = login::session_file(session)?;
+    /// `file_of_session()`: the name of a session's file. `None`,
+    /// upstream's `NULL`, is the session of the caller, which
+    /// `sd_pid_get_session(0)` finds; its errors are returned as they are.
+    fn session_name(&self, session: Option<&[u8]>) -> Result<Vec<u8>, i32> {
+        match session {
+            Some(session) => login::session_file(session),
+            None => self.pid_get_session(0),
+        }
+    }
+
+    /// `file_of_seat()`: the name of a seat's file. `None`, upstream's
+    /// `NULL`, is the seat of the caller's session: the value of `SEAT`
+    /// in that session's file, which upstream joins to the directory
+    /// without looking at it. So does this; see the head of the file.
+    fn seat_name(&self, seat: Option<&[u8]>) -> Result<Vec<u8>, i32> {
+        match seat {
+            Some(seat) => login::seat_file(seat),
+            None => self.session_get_seat(None),
+        }
+    }
+
+    fn session(&self, session: Option<&[u8]>, key: &[u8]) -> Value {
+        let name = self.session_name(session)?;
         login::lookup(&self.read("sessions", &name), key)
     }
 
-    fn seat(&self, seat: &[u8], key: &[u8]) -> Value {
-        let name = login::seat_file(seat)?;
+    fn seat(&self, seat: Option<&[u8]>, key: &[u8]) -> Value {
+        let name = self.seat_name(seat)?;
         login::lookup(&self.read("seats", &name), key)
     }
 
@@ -146,8 +178,9 @@ impl Login {
     /// Whether the user has a session on the seat; with `require_active`,
     /// whether the user's session is the active one there.
     // port: src/libsystemd/sd-login/sd-login.c sd_uid_is_on_seat partial
-    pub fn uid_is_on_seat(&self, uid: u32, require_active: bool, seat: &[u8]) -> Result<bool, i32> {
-        let name = login::uid_seat_file(uid, seat)?;
+    pub fn uid_is_on_seat(&self, uid: u32, require_active: bool, seat: Option<&[u8]>) -> Result<bool, i32> {
+        login::uid_file(uid)?;
+        let name = self.seat_name(seat)?;
         let key: &[u8] = if require_active { b"ACTIVE_UID" } else { b"UIDS" };
         login::uid_on_seat(uid, login::lookup(&self.read("seats", &name), key))
     }
@@ -175,124 +208,124 @@ impl Login {
     }
 
     // port: src/libsystemd/sd-login/sd-login.c sd_session_is_active partial
-    pub fn session_is_active(&self, session: &[u8]) -> Result<bool, i32> {
+    pub fn session_is_active(&self, session: Option<&[u8]>) -> Result<bool, i32> {
         login::boolean(self.session(session, b"ACTIVE"), EIO)
     }
 
     // port: src/libsystemd/sd-login/sd-login.c sd_session_is_remote partial
-    pub fn session_is_remote(&self, session: &[u8]) -> Result<bool, i32> {
+    pub fn session_is_remote(&self, session: Option<&[u8]>) -> Result<bool, i32> {
         login::boolean(self.session(session, b"REMOTE"), ENODATA)
     }
 
     // port: src/libsystemd/sd-login/sd-login.c sd_session_get_state partial
-    pub fn session_get_state(&self, session: &[u8]) -> Result<Vec<u8>, i32> {
+    pub fn session_get_state(&self, session: Option<&[u8]>) -> Result<Vec<u8>, i32> {
         login::string(self.session(session, b"STATE"), EIO)
     }
 
     // port: src/libsystemd/sd-login/sd-login.c sd_session_get_uid partial
-    pub fn session_get_uid(&self, session: &[u8]) -> Result<u32, i32> {
+    pub fn session_get_uid(&self, session: Option<&[u8]>) -> Result<u32, i32> {
         login::session_uid(self.session(session, b"UID"))
     }
 
     // port: src/libsystemd/sd-login/sd-login.c sd_session_get_start_time partial
-    pub fn session_get_start_time(&self, session: &[u8]) -> Result<u64, i32> {
+    pub fn session_get_start_time(&self, session: Option<&[u8]>) -> Result<u64, i32> {
         login::session_start_time(self.session(session, b"REALTIME"))
     }
 
     // port: src/libsystemd/sd-login/sd-login.c sd_session_get_vt partial
-    pub fn session_get_vt(&self, session: &[u8]) -> Result<u32, i32> {
+    pub fn session_get_vt(&self, session: Option<&[u8]>) -> Result<u32, i32> {
         login::session_vt(self.session(session, b"VTNR"))
     }
 
     // port: src/libsystemd/sd-login/sd-login.c sd_session_get_leader partial
-    pub fn session_get_leader(&self, session: &[u8]) -> Result<i32, i32> {
+    pub fn session_get_leader(&self, session: Option<&[u8]>) -> Result<i32, i32> {
         login::session_leader(self.session(session, b"LEADER"))
     }
 
     // port: src/libsystemd/sd-login/sd-login.c sd_session_get_extra_device_access partial
-    pub fn session_get_extra_device_access(&self, session: &[u8]) -> Result<Option<Vec<Vec<u8>>>, i32> {
+    pub fn session_get_extra_device_access(&self, session: Option<&[u8]>) -> Result<Option<Vec<Vec<u8>>>, i32> {
         login::session_extra_device_access(self.session(session, b"EXTRA_DEVICE_ACCESS"))
     }
 
     // port: src/libsystemd/sd-login/sd-login.c sd_session_get_username partial
-    pub fn session_get_username(&self, session: &[u8]) -> Result<Vec<u8>, i32> {
+    pub fn session_get_username(&self, session: Option<&[u8]>) -> Result<Vec<u8>, i32> {
         login::string(self.session(session, b"USER"), ENODATA)
     }
 
     // port: src/libsystemd/sd-login/sd-login.c sd_session_get_seat partial
-    pub fn session_get_seat(&self, session: &[u8]) -> Result<Vec<u8>, i32> {
+    pub fn session_get_seat(&self, session: Option<&[u8]>) -> Result<Vec<u8>, i32> {
         login::string(self.session(session, b"SEAT"), ENODATA)
     }
 
     // port: src/libsystemd/sd-login/sd-login.c sd_session_get_tty partial
-    pub fn session_get_tty(&self, session: &[u8]) -> Result<Vec<u8>, i32> {
+    pub fn session_get_tty(&self, session: Option<&[u8]>) -> Result<Vec<u8>, i32> {
         login::string(self.session(session, b"TTY"), ENODATA)
     }
 
     // port: src/libsystemd/sd-login/sd-login.c sd_session_get_service partial
-    pub fn session_get_service(&self, session: &[u8]) -> Result<Vec<u8>, i32> {
+    pub fn session_get_service(&self, session: Option<&[u8]>) -> Result<Vec<u8>, i32> {
         login::string(self.session(session, b"SERVICE"), ENODATA)
     }
 
     // port: src/libsystemd/sd-login/sd-login.c sd_session_get_type partial
-    pub fn session_get_type(&self, session: &[u8]) -> Result<Vec<u8>, i32> {
+    pub fn session_get_type(&self, session: Option<&[u8]>) -> Result<Vec<u8>, i32> {
         login::string(self.session(session, b"TYPE"), ENODATA)
     }
 
     // port: src/libsystemd/sd-login/sd-login.c sd_session_get_class partial
-    pub fn session_get_class(&self, session: &[u8]) -> Result<Vec<u8>, i32> {
+    pub fn session_get_class(&self, session: Option<&[u8]>) -> Result<Vec<u8>, i32> {
         login::string(self.session(session, b"CLASS"), ENODATA)
     }
 
     // port: src/libsystemd/sd-login/sd-login.c sd_session_get_desktop partial
-    pub fn session_get_desktop(&self, session: &[u8]) -> Result<Vec<u8>, i32> {
+    pub fn session_get_desktop(&self, session: Option<&[u8]>) -> Result<Vec<u8>, i32> {
         login::string(self.session(session, b"DESKTOP"), ENODATA)
     }
 
     // port: src/libsystemd/sd-login/sd-login.c sd_session_get_display partial
-    pub fn session_get_display(&self, session: &[u8]) -> Result<Vec<u8>, i32> {
+    pub fn session_get_display(&self, session: Option<&[u8]>) -> Result<Vec<u8>, i32> {
         login::string(self.session(session, b"DISPLAY"), ENODATA)
     }
 
     // port: src/libsystemd/sd-login/sd-login.c sd_session_get_remote_user partial
-    pub fn session_get_remote_user(&self, session: &[u8]) -> Result<Vec<u8>, i32> {
+    pub fn session_get_remote_user(&self, session: Option<&[u8]>) -> Result<Vec<u8>, i32> {
         login::string(self.session(session, b"REMOTE_USER"), ENODATA)
     }
 
     // port: src/libsystemd/sd-login/sd-login.c sd_session_get_remote_host partial
-    pub fn session_get_remote_host(&self, session: &[u8]) -> Result<Vec<u8>, i32> {
+    pub fn session_get_remote_host(&self, session: Option<&[u8]>) -> Result<Vec<u8>, i32> {
         login::string(self.session(session, b"REMOTE_HOST"), ENODATA)
     }
 
     /// The seat's active session and its user, each only if asked for.
     // port: src/libsystemd/sd-login/sd-login.c sd_seat_get_active partial
-    pub fn seat_get_active(&self, seat: &[u8], want_session: bool, want_uid: bool) -> Result<SeatActive, i32> {
-        let name = login::seat_file(seat)?;
+    pub fn seat_get_active(&self, seat: Option<&[u8]>, want_session: bool, want_uid: bool) -> Result<SeatActive, i32> {
+        let name = self.seat_name(seat)?;
         let file = self.read("seats", &name);
         login::seat_active(login::lookup(&file, b"ACTIVE"), login::lookup(&file, b"ACTIVE_UID"), want_session, want_uid)
     }
 
     /// The seat's sessions and, if asked for, their users.
     // port: src/libsystemd/sd-login/sd-login.c sd_seat_get_sessions partial
-    pub fn seat_get_sessions(&self, seat: &[u8], want_uids: bool) -> Result<SeatSessions, i32> {
-        let name = login::seat_file(seat)?;
+    pub fn seat_get_sessions(&self, seat: Option<&[u8]>, want_uids: bool) -> Result<SeatSessions, i32> {
+        let name = self.seat_name(seat)?;
         let file = self.read("seats", &name);
         login::seat_sessions(login::lookup(&file, b"SESSIONS"), login::lookup(&file, b"UIDS"), want_uids)
     }
 
     // port: src/libsystemd/sd-login/sd-login.c sd_seat_can_tty partial
-    pub fn seat_can_tty(&self, seat: &[u8]) -> Result<bool, i32> {
+    pub fn seat_can_tty(&self, seat: Option<&[u8]>) -> Result<bool, i32> {
         login::boolean(self.seat(seat, b"CAN_TTY"), ENODATA)
     }
 
     // port: src/libsystemd/sd-login/sd-login.c sd_seat_can_graphical partial
-    pub fn seat_can_graphical(&self, seat: &[u8]) -> Result<bool, i32> {
+    pub fn seat_can_graphical(&self, seat: Option<&[u8]>) -> Result<bool, i32> {
         login::boolean(self.seat(seat, b"CAN_GRAPHICAL"), ENODATA)
     }
 
     /// Always true, and the seat is not looked at.
     // port: src/libsystemd/sd-login/sd-login.c sd_seat_can_multi_session partial
-    pub fn seat_can_multi_session(&self, _seat: &[u8]) -> bool {
+    pub fn seat_can_multi_session(&self, _seat: Option<&[u8]>) -> bool {
         true
     }
 

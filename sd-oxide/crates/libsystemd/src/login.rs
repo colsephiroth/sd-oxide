@@ -20,7 +20,8 @@
 //!   [`machine_class_file`]: a name that is returned is one file name
 //!   ([`inside`]): not empty, not `.` or `..`, without a slash. So the file
 //!   that is read is directly in its directory, whatever the caller
-//!   passed;
+//!   passed. (The seat of the caller's own session does not come through
+//!   here: see `sd_login`);
 //! - every error is an errno value from 1 to 4095;
 //! - [`parse_uid`] never returns one of the two ids that mean "none";
 //!   [`parse_ifindex`] returns a number above zero; a pid is above zero;
@@ -282,8 +283,8 @@ pub fn uid_file(uid: u32) -> (r: Result<Vec<u8>, i32>)
 
 /// `file_of_session()` for a session that is named: the name of its file
 /// in `/run/systemd/sessions`. The caller's own session, which upstream
-/// takes for `NULL`, is not found here.
-// port: src/libsystemd/sd-login/sd-login.c file_of_session partial
+/// takes for `NULL`, is found in `sd_login`, which can read `/proc`.
+// port: src/libsystemd/sd-login/sd-login.c file_of_session tested=login_differential
 pub fn session_file(session: &[u8]) -> (r: Result<Vec<u8>, i32>)
     ensures
         match r {
@@ -299,8 +300,8 @@ pub fn session_file(session: &[u8]) -> (r: Result<Vec<u8>, i32>)
 
 /// `file_of_seat()` for a seat that is named: the name of its file in
 /// `/run/systemd/seats`. The seat of the caller's session, which upstream
-/// takes for `NULL`, is not found here.
-// port: src/libsystemd/sd-login/sd-login.c file_of_seat partial
+/// takes for `NULL`, is found in `sd_login`.
+// port: src/libsystemd/sd-login/sd-login.c file_of_seat tested=login_differential
 pub fn seat_file(seat: &[u8]) -> (r: Result<Vec<u8>, i32>)
     ensures
         match r {
@@ -315,20 +316,6 @@ pub fn seat_file(seat: &[u8]) -> (r: Result<Vec<u8>, i32>)
     assert(seat@.len() == 1 && seat@[0] == b'.' ==> seat@ =~= seq![b'.']);
     assert(seat@.len() == 2 && seat@[0] == b'.' && seat@[1] == b'.' ==> seat@ =~= seq![b'.', b'.']);
     Ok(to_vec(seat))
-}
-
-/// The file `sd_uid_is_on_seat()` reads: the user id is checked first.
-pub fn uid_seat_file(uid: u32, seat: &[u8]) -> (r: Result<Vec<u8>, i32>)
-    ensures
-        match r {
-            Ok(name) => inside(name@),
-            Err(e) => e == EINVAL,
-        },
-{
-    if !uid_is_valid(uid) {
-        return Err(EINVAL);
-    }
-    seat_file(seat)
 }
 
 /// The name of a machine's file in `/run/systemd/machines`.
