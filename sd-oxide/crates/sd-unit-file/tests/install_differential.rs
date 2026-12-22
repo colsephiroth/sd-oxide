@@ -20,7 +20,8 @@
 //! - `SD_INSTALL_KEEP=1`: keep the trees.
 //!
 //! `matches_upstream_on_changes` makes each tree twice and runs a few
-//! random `mask`, `unmask`, `link`, `disable`, `enable` and `reenable`
+//! random `mask`, `unmask`, `link`, `disable`, `enable`, `reenable`,
+//! `add-wants`, `add-requires`, `set-default` and `get-default`
 //! operations, v263's
 //! `systemctl` on one copy and `install::mask()` and the others on the
 //! other. After each
@@ -48,7 +49,7 @@
 mod common;
 
 use common::{report, Rng};
-use sd_unit_file::install::{self, unit_file_state, Change, Flags, InstallPaths};
+use sd_unit_file::install::{self, unit_file_state, Change, Dependency, Flags, InstallPaths};
 use sd_unit_file::lookup::LookupPaths;
 use sd_unit_file::resolve::Scope;
 use std::collections::BTreeMap;
@@ -330,6 +331,7 @@ const NAMES: &[&str] = &[
     "al.service",
     "a-al.service",
     "t@def.service",
+    "default.target",
 ];
 
 const TARGETS: &[&str] =
@@ -910,10 +912,28 @@ fn long_name() -> String {
 fn gen_operation(rng: &mut Rng, world: &World) -> Operation {
     let verb = rng.pick(&[
         "mask", "unmask", "unmask", "link", "disable", "disable", "disable", "enable", "enable", "enable", "enable", "enable",
-        "reenable", "reenable",
+        "reenable", "reenable", "add-wants", "add-wants", "add-requires", "set-default", "set-default", "get-default",
     ]);
-    let enabling = verb == "enable" || verb == "reenable";
+    if verb == "get-default" {
+        return Operation { verb, runtime: false, force: false, names: Vec::new() };
+    }
+    if verb == "set-default" {
+        let name = rng.pick(&["d.target", "multi-user.target", "multi-user.target", "multi-user.target", "u@.target", "u@i.target", "default.target", "a.service", "missing.target"]);
+        return Operation { verb, runtime: rng.below(4) == 0, force: false, names: vec![name.to_string()] };
+    }
     let mut names = Vec::new();
+    let adding = verb == "add-wants" || verb == "add-requires";
+    let enabling = verb == "enable" || verb == "reenable" || adding;
+    if adding {
+        // The unit that gets the dependency comes first.
+        // Sometimes one that is there under whatever name, an alias too.
+        let present = world.present();
+        names.push(if rng.below(3) == 0 && !present.is_empty() {
+            present[rng.below(present.len())].clone()
+        } else {
+            rng.pick(&["d.target", "multi-user.target", "multi-user.target", "multi-user.target", "multi-user.target", "u@.target", "u@i.target", "b.service", "al.service", "missing.target", "t@.service"]).to_string()
+        });
+    }
     for _ in 0..1 + rng.below(3) {
         names.push(if verb == "link" {
             match rng.below(8) {
@@ -951,6 +971,12 @@ fn gen_operation(rng: &mut Rng, world: &World) -> Operation {
 
 /// What both copies of a tree get besides the random part.
 fn gen_fixtures(world: &World) {
+    // A target that is there, unless the random part put something in
+    // its place.
+    let target = format!("{}/multi-user.target", world.dirs()[3]);
+    if world.at(&target).symlink_metadata().is_err() {
+        world.write(&target, "[Unit]\n");
+    }
     world.write("/opt/l.service", "[Service]\nExecStart=/bin/true\n");
     world.write("/opt/a.service", "[Install]\nWantedBy=d.target\nAlias=l2.service\nAlso=b.service\n");
     world.write("/opt/t@.service", "[Unit]\n");
@@ -989,7 +1015,7 @@ impl World {
         // What `install_changes_dump()` and the notice say is compared.
         // The warnings of the parser and of the lookup about the unit
         // files themselves, which `systemctl` logs in between, are not.
-        let failed = format!("Failed to {} unit", op.verb);
+        let failed = format!("Failed to {} unit", dump_verb(op.verb));
         let ours = |l: &&str| {
             [
                 "Created symlink '",
@@ -998,6 +1024,8 @@ impl World {
                 "Unmasked dependency '",
                 "Unit ",
                 "Failed to enable auxiliary unit ",
+                "Failed to get default target",
+                "Note: \"",
                 failed.as_str(),
                 NOTICE,
             ]
@@ -1005,6 +1033,7 @@ impl World {
                 .any(|p| l.starts_with(p))
         };
         let mut lines: Vec<String> = stderr.lines().filter(ours).map(|l| self.neutral(l)).collect();
+        lines.extend(String::from_utf8_lossy(&out.stdout).lines().map(|l| format!("stdout: {l}")));
         self.other_lines.fetch_add(stderr.lines().count() - lines.len(), std::sync::atomic::Ordering::Relaxed);
         lines.sort();
         (lines, out.status.success())
@@ -1029,18 +1058,52 @@ impl World {
             "disable" => install::disable(&paths, flags, &names, &getenv, &mut changes).map(|info| notice = !info),
             "enable" => install::enable(&paths, flags, &names, &getenv, &mut changes).map(|info| notice = !info),
             "reenable" => install::reenable(&paths, flags, &names, &getenv, &mut changes).map(|info| notice = !info),
+            "add-wants" | "add-requires" => {
+                let dependency = if op.verb == "add-wants" { Dependency::Wants } else { Dependency::Requires };
+                install::add_dependency(&paths, flags, &names[1..], &names[0], dependency, &getenv, &mut changes)
+            }
+            // `systemctl set-default` always forces, and has no --runtime.
+            "set-default" => {
+                let flags = Flags { runtime: false, force: mutation != Some("flag-force"), dry_run: false };
+                install::set_default(&paths, flags, &names[0], &getenv, &mut changes)
+            }
+            "get-default" => Ok(()),
             other => panic!("unknown verb {other}"),
         };
         if mutation == Some("silent") {
             changes.clear();
         }
-        let (lines, result) = install::changes_dump(result, op.verb, &changes, false);
+        let (lines, mut result) = install::changes_dump(result, dump_verb(op.verb), &changes, false);
         let mut lines: Vec<String> = lines.iter().map(|l| self.neutral(l)).collect();
+        // What `systemctl` does around the default target: it prints it,
+        // or after setting it says so when another unit is the default.
+        if result.is_ok() && (op.verb == "get-default" || op.verb == "set-default") {
+            match install::get_default(&paths, &getenv) {
+                Ok(name) if op.verb == "get-default" => lines.push(format!("stdout: {}", String::from_utf8_lossy(&name))),
+                Ok(name) if name != names[0] => {
+                    lines.push(format!("Note: \"{}\" is the default unit (possibly a runtime override).", String::from_utf8_lossy(&name)));
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    lines.push(format!("Failed to get default target: {}", install::strerror(e)));
+                    result = Err(e);
+                }
+            }
+        }
         if notice && result.is_ok() && mutation != Some("no-notice") {
             lines.push(NOTICE.to_owned());
         }
         lines.sort();
         (lines, result.is_ok())
+    }
+}
+
+/// The word `systemctl` gives `install_changes_dump()` for a verb.
+fn dump_verb(verb: &str) -> &str {
+    match verb {
+        "add-wants" | "add-requires" => "add dependency on",
+        "set-default" => "set default",
+        other => other,
     }
 }
 
@@ -1140,7 +1203,7 @@ fn matches_upstream_on_changes() {
     let total = run_changes(&systemctl, &scratch.dir, seed, cases.div_ceil(5).max(1), None);
     eprintln!("changes: {:?}, {} lines compared, {} other lines of systemctl not compared", total.outcomes, total.lines, total.other_lines);
     if std::env::var_os("SD_ORACLE_CASES").is_none() {
-        for outcome in ["mask ok", "mask failed", "unmask ok", "link ok", "link failed", "disable ok", "disable failed", "enable ok", "enable failed", "reenable ok", "reenable failed"] {
+        for outcome in ["mask ok", "mask failed", "unmask ok", "link ok", "link failed", "disable ok", "disable failed", "enable ok", "enable failed", "reenable ok", "reenable failed", "add-wants ok", "add-wants failed", "add-requires ok", "set-default ok", "set-default failed", "get-default ok", "get-default failed"] {
             assert!(total.outcomes.get(outcome).copied().unwrap_or(0) > 0, "no operation with the outcome {outcome:?}");
         }
     }

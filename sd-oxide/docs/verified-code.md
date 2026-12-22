@@ -48,7 +48,7 @@ precedence match written specifications, and so does the reading of a
 symlink in a unit directory. `install.rs`, the file system access around
 them, is plain Rust and compared with 263's `systemctl --root=DIR
 is-enabled` on generated trees; for `mask`, `unmask`, `link`, `disable`,
-`enable` and `reenable` the trees after each operation and the lines that report a
+`enable`, `reenable`, `add-wants`, `add-requires` and `set-default` the trees after each operation and the lines that report a
 change are compared (not the warnings `systemctl` logs while it reads a
 unit file).
 

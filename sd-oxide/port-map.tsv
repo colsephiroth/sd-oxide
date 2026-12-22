@@ -10875,11 +10875,11 @@ src/shared/install.c	split_pattern_into_name_and_instances	21	not-started
 src/shared/install.c	symlink_cache_build	19	not-started
 src/shared/install.c	symlink_cache_done	7	not-started
 src/shared/install.c	underneath_search_path	5	tested	sd_unit_file::install::link	install_differential
-src/shared/install.c	unit_file_add_dependency	55	not-started
+src/shared/install.c	unit_file_add_dependency	55	partial	sd_unit_file::install::add_dependency
 src/shared/install.c	unit_file_disable	20	partial	sd_unit_file::install::disable
 src/shared/install.c	unit_file_enable	20	partial	sd_unit_file::install::enable
 src/shared/install.c	unit_file_exists_full	38	partial	sd_unit_file::install::Context::symlink_wants
-src/shared/install.c	unit_file_get_default	20	not-started
+src/shared/install.c	unit_file_get_default	20	tested	sd_unit_file::install::get_default	install_differential
 src/shared/install.c	unit_file_get_list	70	not-started
 src/shared/install.c	unit_file_get_state	15	partial	sd_unit_file::install::unit_file_state
 src/shared/install.c	unit_file_link	68	tested	sd_unit_file::install::link	install_differential
@@ -10900,7 +10900,7 @@ src/shared/install.c	unit_file_query_preset	12	not-started
 src/shared/install.c	unit_file_reenable	27	partial	sd_unit_file::install::reenable
 src/shared/install.c	unit_file_revert	115	not-started
 src/shared/install.c	unit_file_search	82	tested	sd_unit_file::install::Context::search	install_differential
-src/shared/install.c	unit_file_set_default	30	not-started
+src/shared/install.c	unit_file_set_default	30	partial	sd_unit_file::install::set_default
 src/shared/install.c	unit_file_state_from_string	1	not-started
 src/shared/install.c	unit_file_state_to_string	1	tested	sd_unit_file::install_rules::UnitFileState::as_str	install_differential
 src/shared/install.c	unit_file_unmask	89	tested	sd_unit_file::install::unmask	install_differential
