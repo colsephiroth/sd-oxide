@@ -59,6 +59,42 @@ own systemd.
 Nothing from this project is filed, commented on or posted at
 systemd/systemd for now. Only Cole sets an entry to `ready to file`.
 
+### Bugs that stay private
+
+Some bugs in upstream's code could be used to do harm, and those get no entry
+and no reproducer here:
+
+- memory corruption, such as a read or write out of bounds or a use after free
+- a crash or a hang that somebody else can cause, with a message, a file or an
+  image they control
+- writing or deleting outside the directory a command was given
+- gaining privileges, or getting out of a sandbox
+- anything you are not sure about
+
+This repository is public, and what is pushed stays readable even after it is
+removed. So do not describe such a bug, or hint at it, in code, comments,
+tests, commit messages, branch names, pull requests, reviews, issues,
+`docs/upstream-issues.md` or `upstream-repro/`. Instead:
+
+1. **Report it to Cole privately.** If Cole gave you a private place for these
+   bugs, add it there. Otherwise, on
+   [`colsephiroth/systemd`](https://github.com/colsephiroth/systemd/security),
+   press **Report a vulnerability**, or run `gh api --method POST
+   repos/colsephiroth/systemd/security-advisories/reports -f summary=TEXT
+   -F description=@FILE`. Give the upstream file and function, the input, what
+   happens and how you ran it. If GitHub does not offer or accept the report,
+   tell Cole directly, and do not open an issue to ask where to send it. A
+   coding agent tells the person it works for first and sends the report with
+   their yes.
+2. **Keep it out of the change.** If code or a test would show the bug, do not
+   push that part. Port the safe behaviour, leave out the case that shows the
+   difference, and say what you left out in the private report, not in the
+   pull request. If the rest makes no sense without it, keep the branch on
+   your machine until Cole has answered.
+3. **If it is already public,** report that privately too and change nothing
+   until Cole has answered. Editing or deleting it draws attention, and the
+   history keeps it.
+
 ## Branches and pull requests
 
 - `sd-oxide` is the main branch and the repository's default. `main` tracks

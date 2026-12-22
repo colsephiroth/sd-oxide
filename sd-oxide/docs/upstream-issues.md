@@ -4,6 +4,9 @@ Things in upstream systemd that look like bugs, inconsistencies or
 undocumented oddities, found while porting. Nothing here has been reported
 upstream; Cole verifies each one first.
 
+A bug that could be used to do harm does not go here: see "Bugs that stay
+private" in [`../CONTRIBUTING.md`](../CONTRIBUTING.md) before you add an entry.
+
 Each entry names the upstream file and function, the input that shows it,
 what upstream does against what its docs or the rest of its code lead one to
 expect, the version, and a status.
