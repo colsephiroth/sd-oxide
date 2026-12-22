@@ -66,6 +66,9 @@
     clippy::manual_unwrap_or_default
 )]
 
+use crate::cgroup::{mask_from_string, MASK_MEMORY};
+#[cfg(verus_keep_ghost)]
+use crate::cgroup::memory_name;
 use crate::command::{filename_is_valid, NAME_MAX};
 #[cfg(verus_keep_ghost)]
 use crate::command::filename_is_valid_spec;
@@ -1593,35 +1596,23 @@ pub open spec fn first_line(s: Seq<u8>) -> Seq<u8> {
 }
 
 /// Whether the memory controller is in the list that `file`, the contents
-/// of `cgroup.controllers`, has on its first line
-/// (`cg_mask_from_string()`, with `CGROUP_MASK_MEMORY` of the result).
-// port: src/basic/cgroup-util.c cg_mask_from_string partial
+/// of `cgroup.controllers`, has on its first line.
 pub fn has_memory_controller(file: &[u8]) -> (r: Result<bool, i32>)
     ensures
         list_words(first_line(file@), false) matches Ok(words) ==> r == Ok::<bool, i32>(
-            words.contains(seq![b'm', b'e', b'm', b'o', b'r', b'y']),
+            words.contains(memory_name()),
         ),
 {
     let end = find_first(file, file.len(), b'\n');
     assert(file@.subrange(0, file.len() as int) =~= file@);
-    let controllers = match end {
+    let line = match end {
         Some(i) => slice_subrange(file, 0, i),
         None => file,
     };
-    let memory: &[u8] = &[b'm', b'e', b'm', b'o', b'r', b'y'];
-    let names: [&[u8]; 1] = [memory];
-    let f = listed_flags(controllers, &names, false);
-    proof {
-        assert(memory@ =~= seq![b'm', b'e', b'm', b'o', b'r', b'y']);
-        let bits = f.bits;
-        assert(bits < 1u64 << 1u64 ==> (bits != 0 <==> (bits >> 0u64) & 1 == 1)) by (bit_vector);
-        assert(has_bit(bits, 0) == (bits != 0));
-        assert(names@[0]@ == memory@);
+    match mask_from_string(line) {
+        Err(e) => Err(e),
+        Ok(m) => Ok(m & MASK_MEMORY != 0),
     }
-    if f.failed {
-        return Err(EINVAL);
-    }
-    Ok(f.bits != 0)
 }
 
 } // verus!
