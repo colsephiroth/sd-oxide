@@ -8,15 +8,15 @@ the form the coding agents read; `README.md` and the files it links explain the 
 Work is claimed and tracked in the
 [GitHub project](https://github.com/users/colsephiroth/projects/2) and its
 [issues](https://github.com/colsephiroth/systemd/issues), one for each
-task. Names such as U1 or L3 in commits and documents are the start of an
+task. Names such as U1 or L3 in commits and pull requests are the start of an
 issue's title.
 
 ## Tasks
 
-- **Claiming.** Pick an issue that is Ready and has no assignee, and check
-  that no open pull request already ports the same upstream file. Assign
-  yourself and set it to In progress; if you cannot, say in a comment that you
-  want it. The first claim on the issue holds. Have one claim at a time
+- **Claiming.** Pick an issue that is Ready in the project and has no
+  assignee, and check that no open pull request already ports the same upstream
+  file. Assign yourself and set it to In progress; if you cannot, say in a
+  comment that you want it. The first claim on the issue holds. Have one claim at a time
   unless agreed; a claim with no pushed work for two weeks is free again. To
   share a large task, split it into one issue for each part, each naming its
   upstream files.
@@ -25,17 +25,18 @@ issue's title.
   progress again when asking for changes.
 - **After the merge.** The merge does not close the issue, and the pull
   request must not say `Closes #NUMBER`, which would close it even with part
-  of the task left. Close it when nothing is left; the project then sets Done.
-  Otherwise narrow it to what is left and correct its size, and if you are not
+  of the task left. Close it when nothing is left; the project then sets Done
+  (and setting Done in the project closes the issue). Otherwise narrow it to what is left and correct its size, and if you are not
   going on with it, unassign yourself and set it to Ready.
 - **New tasks.** Work uncovered on the way gets its own issue, with an `area:`
-  and a `size:` label and the tasks it depends on. The project adds it as
+  and a `size:` label, and names in its text the tasks it depends on. The project adds it as
   Ready; set it to Blocked if it waits for another task.
 - **Size** goes by the lines of upstream C in scope, from the port maps: S
-  under 500, M up to 1500, L up to 5000, XL above.
+  under 500, M up to 1500, L up to 5000, XL above. Without a
+  line count, judge it.
 
-Only people Cole invited can change the project itself, but labels on an issue
-set these fields of it, spelled exactly like this:
+Only people Cole invited can change the project itself, but whoever can label an
+issue sets these fields of it with labels, spelled exactly like this:
 
 | Label | Values |
 |---|---|
@@ -43,13 +44,24 @@ set these fields of it, spelled exactly like this:
 | `area:` | `Unit files and manager`, `Public library`, `Upstream evidence`, `Tests and tooling`, `Specification and design` |
 | `size:` | `S`, `M`, `L`, `XL` |
 
+To claim issue 84, for example:
+
     gh issue edit 84 --add-assignee @me --add-label 'status:In progress' --remove-label status:Ready
 
-Keep one label of a kind: with two, the `sd-oxide board` workflow fails and
-changes nothing. Removing a label leaves the project as it is. Once an issue has
-a label, change the label and not the project, or the two disagree. A
-`status:` label on a closed issue is ignored, so set it again if you reopen the
-issue. Dependencies and Pull requests are set on the project only.
+or, in a session where only `gh api` works (a 404 from the second line means
+that the issue had no such label):
+
+    gh api repos/colsephiroth/systemd/issues/84/assignees -f 'assignees[]=YOUR_LOGIN'
+    gh api -X DELETE repos/colsephiroth/systemd/issues/84/labels/status:Ready
+    gh api repos/colsephiroth/systemd/issues/84/labels -f 'labels[]=status:In progress'
+
+Most issues have no label of a kind, and the project then keeps its own value;
+removing a label changes nothing there. Keep one of a kind: with two, the
+`sd-oxide board` workflow fails and says so. Once an issue has a label, change
+the label and not the project, or the two disagree. A `status:` label on a
+closed issue is ignored: if you reopen the issue, remove the label and add the
+one that holds. The fields Dependencies and Pull requests are set on the project
+only.
 
 ## What a change must be
 
