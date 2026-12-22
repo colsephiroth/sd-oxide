@@ -1028,6 +1028,50 @@ nothing either way. sd-oxide follows the code in all of them; the
   there); 36: the readers' refusal confirmed against 263, the writer's
   limit read in the source. Awaits Cole's review.
 
+## 37. Days counted from the end of the month: every further value of a list may be 3 less
+
+- **Where:** `src/shared/calendarspec.c:169-210`, `chain_valid()` (v263;
+  the same lines at main `0f21734f61`): `if (end_of_month) to -= 3;` at
+  `:176-177` changes the parameter, and `:207` passes it on, `return
+  chain_valid(c->next, from, to, end_of_month);`, so the bound of the day
+  falls by 3 for each component of the chain: 28 for the first, 25 for the
+  second, 22 for the third. The chain is sorted by then
+  (`normalize_chain()`), so the first is the smallest value.
+- **Input:** `*-*~27,28`, `*-*~1,26`, `*-*~1,2,23` as `OnCalendar=` or
+  with `systemd-analyze calendar`.
+- **Upstream:** `Failed to parse calendar specification '*-*~27,28':
+  Invalid argument`. `*-*~27`, `*-*~28` and the range `*-*~27..28` are
+  accepted, and so is the list counted from the start, `*-*-27,28`.
+  `*-*~1,25` and `*-*~1,2,22` are the largest lists of their length that
+  are accepted.
+- **Why it is a bug:** the comment on the line says what is meant,
+  "Forbid dates more than 28 days from the end of the month", one bound
+  for all values. systemd.time(7), "Calendar Events", describes `~` and
+  lists (",") without any tie between them. The function's other
+  parameters are the same at every step; only this one is changed in
+  place before the recursion.
+- **Impact:** a timer for, say, the last and the second-last day of the
+  month written as a list up to 25 works, and from 26 on the unit fails to
+  load with "Failed to parse calendar specification"; the limit depends on
+  how many values the list has, which nothing explains. Rare: `~` is
+  seldom used with lists.
+- **Might be intended?** No reason for it is visible in the code or the
+  page.
+- **Known upstream:** not checked: the session that found this cannot
+  search systemd/systemd. To do before anything else.
+- **Reproducer:** `upstream-repro/37-calendar-end-of-month-list.sh`
+  (`systemd-analyze calendar` of the build, with `TZ=UTC`). Transcript:
+  `results/37-calendar-end-of-month-list.v263.txt` (this tree's build
+  without `-Dsd-oxide=true`). Not run against a build of main; main's
+  source has the same lines.
+- **Candidate fix:** take the 3 off in `calendar_spec_valid()`, or in a
+  local variable; not written or tested as a patch here.
+- **In sd-oxide:** `calendar::chain_valid()` follows the code
+  (`valid_to_spec()`); `docs/properties/calendar.md` has the row as
+  contradicted. Found by `tests/calendar_differential.rs`.
+- **Status:** reproduced on v263; main read, not run. Awaits Cole's
+  review.
+
 ## 38. With `--root=`, which symlinks `disable` removes depends on the order of the directory listing
 
 - **Where:** `src/shared/install.c`, `remove_marked_symlinks_fd()` (v263).
