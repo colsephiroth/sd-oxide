@@ -5,6 +5,7 @@
 //! source file it follows.
 #![forbid(unsafe_code)]
 
+pub mod cgroup;
 pub mod command;
 mod dir_fd;
 pub mod env_file;
