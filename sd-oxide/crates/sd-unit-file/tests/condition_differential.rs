@@ -327,9 +327,21 @@ struct HostFacts {
     machine_id: String,
     boot_id: String,
     kernel: String,
+    /// The user this process runs as, by number, and those of /etc/passwd.
     users: Vec<String>,
+    /// The groups this process is in, by number, and those of /etc/group.
     groups: Vec<String>,
     modules: Vec<String>,
+}
+
+/// The numbers after `key` in /proc/self/status.
+fn own_ids(key: &str) -> Vec<String> {
+    std::fs::read_to_string("/proc/self/status")
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.strip_prefix(key))
+        .flat_map(|l| l.split_whitespace().map(str::to_owned))
+        .collect()
 }
 
 fn host_facts() -> HostFacts {
@@ -352,8 +364,10 @@ fn host_facts() -> HostFacts {
         machine_id: read("/etc/machine-id"),
         boot_id: read("/proc/sys/kernel/random/boot_id"),
         kernel: read("/proc/sys/kernel/osrelease"),
-        users: names("/etc/passwd"),
-        groups: names("/etc/group"),
+        // The process's own come first and are always there: an ordinary user
+        // is rarely among the first of /etc/passwd and /etc/group.
+        users: own_ids("Uid:").into_iter().take(1).chain(names("/etc/passwd")).collect(),
+        groups: own_ids("Gid:").into_iter().take(1).chain(own_ids("Groups:").into_iter().take(4)).chain(names("/etc/group")).collect(),
         modules,
     }
 }

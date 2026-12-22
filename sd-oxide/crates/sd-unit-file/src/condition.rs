@@ -149,7 +149,7 @@ pub fn parse_compare_operator(s: &[u8], p: usize, flags: CompareFlags) -> (r: Op
         p <= s.len(),
     ensures
         match r {
-            Some((_, q)) => p < q && q <= s.len(),
+            Some((_, q)) => p < q && q <= p + 3 && q <= s.len(),
             None => true,
         },
 {
