@@ -51,9 +51,10 @@ Paths are relative to `sd-oxide/`.
   for the symlinks that enable it, `install_rules.rs`, verified with
   Verus, for what they add up to; follows `src/shared/install.c`; system
   and `--global` scope). Of what changes the file system, `mask`, `unmask`,
-  `link`, `disable`, `enable`, `reenable`, `add-wants`, `add-requires` and
-  `set-default` are there, with the list of changes `systemctl` reports,
-  and `get-default`.
+  `link`, `disable`, `enable`, `reenable`, `add-wants`, `add-requires`,
+  `set-default` and `revert` are there, with the list of changes
+  `systemctl` reports, and `get-default`. `rm_rf.rs` is the removal of a
+  directory that `revert` needs (`src/shared/rm-rf.c`).
   Dependencies: `sd-verified`, and `vstd`, which erases the Verus
   annotations in a plain build.
 - `crates/sd-oxide-ffi`: the C interface: finished ports exported under

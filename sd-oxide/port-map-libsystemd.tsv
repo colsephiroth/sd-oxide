@@ -553,7 +553,7 @@ src/basic/fd-util.c	is_literal_root	6	not-started
 src/basic/fd-util.c	move_fd	28	not-started
 src/basic/fd-util.c	nonblock_resetp	6	not-started
 src/basic/fd-util.c	pack_fds	25	not-started
-src/basic/fd-util.c	path_is_root_at	17	not-started
+src/basic/fd-util.c	path_is_root_at	17	partial	sd_unit_file::rm_rf::is_root
 src/basic/fd-util.c	proc_fd_enoent_errno	9	not-started
 src/basic/fd-util.c	read_nr_open	10	not-started
 src/basic/fd-util.c	rearrange_stdio	61	not-started
@@ -665,7 +665,7 @@ src/basic/fs-util.c	fchmod_and_chown_with_fallback	43	not-started
 src/basic/fs-util.c	fchmod_opath	15	not-started
 src/basic/fs-util.c	fchmod_umask	4	not-started
 src/basic/fs-util.c	futimens_opath	4	not-started
-src/basic/fs-util.c	get_files_in_directory	25	not-started
+src/basic/fs-util.c	get_files_in_directory	25	partial	sd_unit_file::install::revert
 src/basic/fs-util.c	getenv_tmp_dir	34	tested	sd_unit_file::facts::tmp_dir	specifier_differential
 src/basic/fs-util.c	link_fd	13	not-started
 src/basic/fs-util.c	linkat_replace	54	not-started
@@ -1284,7 +1284,7 @@ src/basic/mountpoint-util.c	fstype_is_network	13	not-started
 src/basic/mountpoint-util.c	fstype_is_ro	8	not-started
 src/basic/mountpoint-util.c	fstype_needs_quota	9	not-started
 src/basic/mountpoint-util.c	fstype_norecovery_option	18	not-started
-src/basic/mountpoint-util.c	is_mount_point_at	32	not-started
+src/basic/mountpoint-util.c	is_mount_point_at	32	partial	sd_unit_file::rm_rf::OpenDir::remove_entry
 src/basic/mountpoint-util.c	is_name_to_handle_at_fatal_error	8	ported	libsystemd::sd_daemon::handle_error_is_fatal
 src/basic/mountpoint-util.c	mount_fd	16	not-started
 src/basic/mountpoint-util.c	mount_new_api_supported	10	not-started
