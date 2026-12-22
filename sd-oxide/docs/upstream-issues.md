@@ -1028,7 +1028,7 @@ nothing either way. sd-oxide follows the code in all of them; the
   there); 36: the readers' refusal confirmed against 263, the writer's
   limit read in the source. Awaits Cole's review.
 
-## 46. systemd.exec(5) says repeated `SecureBits=` are ORed; the last one replaces the others
+## 47. systemd.exec(5) says repeated `SecureBits=` are ORed; the last one replaces the others
 
 - **Where:** `man/systemd.exec.xml`, `SecureBits=`: "This option may appear
   more than once, in which case the secure bits are ORed. If the empty
