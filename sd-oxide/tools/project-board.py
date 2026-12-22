@@ -155,8 +155,12 @@ class Sync:
         if not board or not board["field"]:
             raise Failure(f"no board {PROJECT} with a field {self.field} that this token can read")
 
+        item = next((i for i in issue["projectItems"]["nodes"] if i and i["project"]["id"] == board["id"]), None)
+        value = item and item["value"] and item["value"].get("optionId")
+
         closed = self.group == "status" and issue["state"] == "CLOSED"
-        if closed and self.writes:
+        done = next((o["id"] for o in board["field"]["options"] if o["name"] == "Done"), None)
+        if closed and self.writes and value != done:
             raise Failure("the issue was closed at the same moment: set its Status to Done on the board")
         if closed:
             return "the issue is closed, so the board keeps its Status"
@@ -164,7 +168,6 @@ class Sync:
         if option is None:
             return f"no {self.group}: label, so the board keeps its {self.field}"
 
-        item = next((i for i in issue["projectItems"]["nodes"] if i and i["project"]["id"] == board["id"]), None)
         if item and item["isArchived"]:
             return "the issue is archived on the board, nothing to do"
         new = not item or (self.group == "status" and not item["status"])
@@ -174,7 +177,7 @@ class Sync:
         if not item:
             raise Failure("the issue is not on the board: add it there, then remove the label and set it again")
 
-        if item["value"] and item["value"].get("optionId") == option["id"]:
+        if value == option["id"]:
             return f"{self.field} is {ascii(option['name'])}"
         if self.writes == WRITES:
             raise Failure(f"{self.field} did not stay as written; does something else set it?")
