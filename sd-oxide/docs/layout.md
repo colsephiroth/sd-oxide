@@ -52,8 +52,11 @@ Paths are relative to `sd-oxide/`.
   table of keys converted to `settings_table.rs`, and the 20 unit files
   the system manager carries for when none is on disk to
   `builtin_units.rs`; `parse.rs` for booleans, numbers, time spans, sizes
-  and prefixes, and `command.rs` for `ExecStart=` command lines, both
-  verified with Verus; follows `src/core/load-fragment.c`,
+  and prefixes, `percent.rs` for percentages, `context.rs` for the values of
+  the execution and control group context (weights, quotas, secure bits,
+  coredump filters, syslog priorities, scheduling), and `command.rs` for
+  `ExecStart=` command lines, all verified with Verus; follows
+  `src/core/load-fragment.c`,
   `src/shared/conf-parser.c`, `src/core/unit.c` and `src/core/service.c`).
   The header of `settings.rs` says which keys are read and which are not.
   Control group paths: escaping of names, the path of a slice, and the

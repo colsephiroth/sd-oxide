@@ -39,6 +39,13 @@
 //!   itself prints the first 40). `SD_SETTINGS_KEEP=1` keeps the scratch
 //!   directories.
 //!
+//! The generated units assign a setting again now and then, often with
+//! nothing, and take lines from `COMBINATIONS`, settings that act on each
+//! other. A setting that the table marks as left out of the build
+//! (`SELinuxContext=`, `AppArmorProfile=`) is not generated when the
+//! oracle's `--version` says that it was built with the feature; the test
+//! prints which.
+//!
 //! `planted_bugs_are_noticed` runs the comparison with our result changed
 //! in one way at a time (see `mutate()`), and fails unless every such bug
 //! shows up as a difference.
@@ -59,6 +66,7 @@ use std::io::{BufRead, BufReader, Write as _};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::{Mutex, OnceLock};
 
 fn hex(b: &[u8]) -> String {
     if b.is_empty() {
@@ -600,10 +608,13 @@ fn compare(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>], mutati
         if let Some((_, error)) = theirs.iter().find(|(n, _)| n == UNSHOWABLE) {
             // Reading {State,Cache,Logs}DirectoryQuotaUsage opens the
             // directory, which is not there before the unit ran
-            // (docs/upstream-issues.md, entry 16).
+            // (docs/upstream-issues.md, entry 16), with accounting or
+            // with a quota.
             let accounted = ["State", "Cache", "Logs"].iter().any(|d| {
                 let has = |k: String| ours.show().iter().any(|(n, v)| *n == k && !v.is_empty() && v != b"no");
-                has(format!("{d}Directory")) && has(format!("{d}DirectoryAccounting"))
+                has(format!("{d}Directory"))
+                    && (has(format!("{d}DirectoryAccounting"))
+                        || ours.show().iter().any(|(n, v)| *n == format!("{d}DirectoryQuota") && v != b"[not set]"))
             });
             if accounted && lossy(error).contains("No such file or directory") {
                 *tally.states.entry("not shown by systemctl, not compared".to_owned()).or_default() += 1;
@@ -641,7 +652,7 @@ fn compare(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>], mutati
             let (t, o) = (pick(&theirs), pick(&our_lines));
             // Without a setting, these are what the manager itself runs with.
             if o.is_empty()
-                && (matches!(prop.as_str(), "Nice" | "OOMScoreAdjust" | "IOSchedulingClass" | "IOSchedulingPriority" | "TasksMax")
+                && (matches!(prop.as_str(), "Nice" | "OOMScoreAdjust" | "IOSchedulingClass" | "IOSchedulingPriority" | "TasksMax" | "CoredumpFilter")
                     || prop.starts_with("Limit"))
             {
                 continue;
@@ -825,6 +836,12 @@ const URLS: &[&str] = &[
     "man:foo(1) http://x/ bad", "", "%n", "man:%p(8)", "http://caf\u{e9}/", "'https://x/y z'",
 ];
 
+/// The syslog facilities by name.
+const FACILITIES: &[&str] = &[
+    "kern", "user", "mail", "daemon", "auth", "syslog", "lpr", "news", "uucp", "cron", "authpriv", "ftp", "local0", "local1", "local2",
+    "local3", "local4", "local5", "local6", "local7",
+];
+
 fn pick<'a>(rng: &mut Rng, pool: &[&'a str]) -> &'a str {
     pool[rng.below(pool.len())]
 }
@@ -861,13 +878,97 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
         | "config_parse_service_timeout_abort"
         | "config_parse_job_timeout_sec"
         | "config_parse_job_running_timeout_sec" => pick(rng, SECS).to_owned(),
-        "config_parse_unsigned" | "config_parse_exit_status" | "config_parse_exec_io_priority" | "config_parse_exec_cpu_sched_prio" => {
+        "config_parse_unsigned" | "config_parse_exit_status" | "config_parse_exec_io_priority" | "config_parse_tty_size" => {
             pick(rng, NUMBERS).to_owned()
         }
         "config_parse_exec_nice" | "config_parse_exec_oom_score_adjust" => {
             pick(rng, &["0", "-20", "19", "20", "-21", "5", "-1000", "1000", "1001", "x", "", "+3", "99999999999", " 4", "0x5"]).to_owned()
         }
         "config_parse_mode" => pick(rng, MODES).to_owned(),
+        "config_parse_log_level" => pick(
+            rng,
+            &["emerg", "alert", "crit", "err", "warning", "notice", "info", "debug", "0", "7", "8", "3", "+4", " 5", "05", "0x6", "error", "WARNING",
+              "-1", "x", "4294967296", "1.5"],
+        )
+        .to_owned(),
+        "config_parse_log_facility" => match rng.below(3) {
+            0 => pick(rng, &["0", "12", "15", "23", "24", "127", "128", "-1", "local8", "DAEMON", "0x10", "x"]).to_owned(),
+            _ => pick(rng, FACILITIES).to_owned(),
+        },
+        "config_parse_cg_cpu_weight" | "config_parse_cg_weight" => {
+            pick(rng, &["1", "100", "10000", "10001", "0", "idle", "IDLE", "-1", "50%", "0x64", "+7", " 9", "x", "1.5", "18446744073709551616", "010"]).to_owned()
+        }
+        "config_parse_cpu_quota" => pick(
+            rng,
+            &["50%", "150%", "0%", "0.01%", "100%", "1000%", "5\u{2030}", "5.5\u{2030}", "77\u{2031}", "12.34%", "12.345%", "50", "x", "-5%", "+5%",
+              "21474836%", "21474837%", "99999999999%", "05%", "%", "1%%", " 5%", "0\u{2031}", "1\u{2031}"],
+        )
+        .to_owned(),
+        "config_parse_sec_def_infinity" | "config_parse_managed_oom_mem_pressure_duration_sec" => {
+            if rng.below(3) == 0 {
+                pick(rng, &["1s", "999ms", "1000ms", "0", "infinity", "1us", "1h", "999999us", "1000001us"]).to_owned()
+            } else {
+                pick(rng, SECS).to_owned()
+            }
+        }
+        "config_parse_managed_oom_mem_pressure_limit" => pick(
+            rng,
+            &["50%", "55.5%", "0%", "100%", "101%", "0.01%", "5\u{2030}", "77\u{2031}", "10000\u{2031}", "10001\u{2031}", "50", "x", "12.345%", "1G", "+5%"],
+        )
+        .to_owned(),
+        "config_parse_exec_cpu_sched_policy" => pick(
+            rng,
+            &["other", "batch", "idle", "fifo", "rr", "ext", "0", "1", "2", "3", "4", "5", "6", "7", "8", "99", "2147483647", "2147483648",
+              "-1", "RR", "deadline", "x", "0x2", " 1"],
+        )
+        .to_owned(),
+        "config_parse_exec_cpu_sched_prio" => {
+            pick(rng, &["0", "1", "50", "99", "100", "-1", "x", "+5", "0x10", " 7", "1.5", "99999999999", "010"]).to_owned()
+        }
+        "config_parse_exec_secure_bits" => {
+            let n = 1 + rng.below(3);
+            (0..n)
+                .map(|_| {
+                    pick(
+                        rng,
+                        &["keep-caps", "keep-caps-locked", "no-setuid-fixup", "no-setuid-fixup-locked", "noroot", "noroot-locked",
+                          "no-cap-ambient-raise", "no-cap-ambient-raise-locked", "exec-restrict-file", "exec-restrict-file-locked",
+                          "exec-deny-interactive", "exec-deny-interactive-locked", "bogus", "\"noroot\"", "'keep-caps'", "\"open", "KEEP-CAPS",
+                          "5", "no\\root"],
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
+        "config_parse_exec_mount_propagation_flag" => {
+            pick(rng, &["shared", "slave", "private", "SHARED", "yes", "no", "rshared", "x", "shared slave", "0"]).to_owned()
+        }
+        "config_parse_exec_coredump_filter" => {
+            let n = 1 + rng.below(3);
+            (0..n)
+                .map(|_| {
+                    pick(
+                        rng,
+                        &["default", "all", "private-anonymous", "shared-anonymous", "private-file-backed", "shared-file-backed", "elf-headers",
+                          "private-huge", "shared-huge", "private-dax", "shared-dax", "0x100", "0", "33", "ff", "0xffffffffffffffff",
+                          "0x10000000000000000", "100000000", "bogus", "-1", "ALL", "\"all\"", "+1", "0X2"],
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
+        "config_parse_exec_quota" => pick(
+            rng,
+            &["off", "OFF", "10%", "55.5%", "0%", "100%", "101%", "0.4%", "0.5%", "99.5%", "5\u{2030}", "77\u{2031}", "1G", "1K", "0", "4096", "1.5M",
+              "x", "infinity", "-1", "16E", "17E", "18446744073709551615", "18446744073709551614", "1k", "no", "12.345%", "+5%", " 5%"],
+        )
+        .to_owned(),
+        "config_parse_delegate_subgroup" => pick(
+            rng,
+            &["sub", "foo.bar", "_x", ".x", ".", "..", "a/b", "cgroup.procs", "cgroupx", "cpu.max", "cpux", "cpu", "memory.", "bpf-firewall.x",
+              "tasks", "notify_on_release", "release_agent", "task", "%n", "a b", "\u{e9}", "x\\y", "io.stat", "pids"],
+        )
+        .to_owned(),
         "config_parse_memory_limit" | "config_parse_tasks_max" => pick(
             rng,
             &["1G", "512M", "infinity", "0", "50%", "5.5%", "12.34%", "100%", "101%", "5\u{2030}", "5.5\u{2030}", "77\u{2031}", "1.5G", "4096", "1K 5", "x",
@@ -941,7 +1042,6 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
         ),
         "config_parse_kill_mode" => enumeration(rng, &["control-group", "process", "mixed", "none"]),
         "config_parse_exec_io_class" => enumeration(rng, &["none", "realtime", "best-effort", "idle", "0", "1", "2", "3", "4", "8"]),
-        "config_parse_exec_cpu_sched_policy" => enumeration(rng, &["other", "batch", "idle", "fifo", "rr", "ext", "0", "1", "7"]),
         "NULL" if key == "DefaultInstance" => pick(rng, TEXTS).to_owned(),
         "NULL" => several(rng, NAMES),
         _ => {
@@ -971,6 +1071,13 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
                 "config_parse_exec_utmp_mode" => words(&["init", "login", "user"]),
                 "config_parse_oom_policy" => words(&["continue", "stop", "kill"]),
                 "config_parse_device_policy" => words(&["auto", "closed", "strict"]),
+                "config_parse_pressure_watch" => words(&["no", "yes", "auto", "skip"]),
+                "config_parse_managed_oom_preference" => words(&["none", "avoid", "omit"]),
+                "config_parse_exec_memory_thp" => words(&["inherit", "disable", "madvise", "system"]),
+                "config_parse_cpuset_partition" => words(&["member", "root", "isolated"]),
+                "config_parse_numa_policy" => {
+                    words(&["default", "preferred", "bind", "interleave", "local", "preferred-many", "weighted-interleave", "0", "2"])
+                }
                 _ => words(&["yes", "no"]),
             };
             let all: Vec<&str> = all.iter().map(String::as_str).collect();
@@ -979,18 +1086,108 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
     }
 }
 
+/// What a build of systemd has to have (`systemctl --version`) to read a
+/// setting that it can leave out.
+fn feature_of(key: &str) -> &'static str {
+    match key {
+        "SELinuxContext" | "SELinuxContextFromNet" => "+SELINUX",
+        "AppArmorProfile" => "+APPARMOR",
+        "SmackProcessLabel" | "SmackLabel" | "SmackLabelIPIn" | "SmackLabelIPOut" => "+SMACK",
+        "PAMName" => "+PAM",
+        _ => "+SECCOMP",
+    }
+}
+
+/// Whether to leave `item` out of the generated units. The table of
+/// settings is that of a build without SELinux and AppArmor, whose settings
+/// it marks `DISABLED_CONFIGURATION`: they are warned about and ignored.
+/// An oracle that has the feature reads the setting for real, and only then
+/// the two cannot be compared.
+fn oracle_reads_disabled(item: &sd_unit_file::settings_table::Item) -> bool {
+    static VERSION: OnceLock<String> = OnceLock::new();
+    static REPORTED: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+    if item.ltype != "DISABLED_CONFIGURATION" {
+        return false;
+    }
+    let version = VERSION.get_or_init(|| {
+        let analyze = tools().expect("units are generated for an oracle").analyze;
+        let out = Command::new(&analyze).arg("--version").output().unwrap();
+        assert!(out.status.success(), "{} --version failed", analyze.to_string_lossy());
+        lossy(&out.stdout)
+    });
+    let feature = feature_of(item.key);
+    let skipped = version.split_whitespace().any(|w| w == feature);
+    if skipped && REPORTED.lock().unwrap().insert(item.key) {
+        eprintln!("not generated: {}=, which the table has as left out and the oracle ({feature}) reads", item.key);
+    }
+    skipped
+}
+
 /// The covered settings of a section.
 fn covered_items(section: &str) -> Vec<&'static sd_unit_file::settings_table::Item> {
     sd_unit_file::settings_table::ITEMS
         .iter()
         .filter(|i| i.section == section && covers(i.section, i.key) == Some(true))
+        .filter(|i| !oracle_reads_disabled(i))
         .collect()
 }
 
-/// Assignments for one section.
+/// Settings that act on each other, which chance seldom puts into one
+/// unit: (section, lines).
+const COMBINATIONS: &[(&str, &str)] = &[
+    ("Service", "CPUSchedulingPriority=50\nCPUSchedulingPolicy=\n"),
+    ("Service", "CPUSchedulingPriority=50\nCPUSchedulingPolicy=batch\n"),
+    ("Service", "CPUSchedulingPolicy=fifo\nCPUSchedulingPriority=0\n"),
+    ("Service", "CPUSchedulingPriority=99\nCPUSchedulingPolicy=rr\nCPUSchedulingPolicy=4\n"),
+    ("Service", "CoredumpFilter=0x100000000\nCoredumpFilter=all\n"),
+    ("Service", "CoredumpFilter=0x100000000 all\n"),
+    ("Service", "CoredumpFilter=all 0x100000000\n"),
+    ("Service", "CPUQuota=50%\nCPUQuota=\n"),
+    ("Service", "SecureBits=noroot\nSecureBits=keep-caps\n"),
+    ("Service", "SecureBits=noroot\nSecureBits=\n"),
+    ("Service", "SecureBits=noroot keep-caps \"open\nSyslogLevel=err\n"),
+    // Without the directory itself: with it, and a quota, systemctl show fails.
+    ("Service", "StateDirectoryQuota=5%\nStateDirectoryQuota=18446744073709551615\nLogsDirectoryQuota=16777216T\n"),
+    ("Service", "CacheDirectoryQuota=18446744073709551615\nLogsDirectoryQuota=18446744073709551614\n"),
+    ("Service", "MountFlags=slave\nWorkingDirectory=/proc/x\n"),
+    ("Service", "MountFlags=private\nWorkingDirectory=/sys\n"),
+    ("Service", "MountFlags=shared\nWorkingDirectory=/dev/x\n"),
+    ("Service", "RootDirectory=/run/x\nWorkingDirectory=/dev/x\n"),
+    ("Service", "WorkingDirectory=/dev/x\nMountAPIVFS=yes\n"),
+    ("Service", "WorkingDirectory=/dev/x\nMountAPIVFS=yes\nBindLogSockets=no\n"),
+    ("Service", "WorkingDirectory=/dev/x\nBindLogSockets=yes\n"),
+    ("Service", "WorkingDirectory=/dev/x\nBindLogSockets=no\nLogsDirectory=foo:link:ro\n"),
+    ("Service", "WorkingDirectory=/dev/x\nBindLogSockets=no\nStateDirectory=a::ro\nStateDirectory=\n"),
+    ("Service", "WorkingDirectory=/dev/x\nBindLogSockets=no\nCacheDirectory=a\nCacheDirectory=a::ro b\n"),
+    ("Service", "RootDirectory=/run/x\nWorkingDirectory=/proc\nMountAPIVFS=no\nPrivateDevices=yes\nBindLogSockets=no\n"),
+    ("Service", "RootDirectory=/run/x\nWorkingDirectory=/proc\nMountAPIVFS=no\nBindLogSockets=\n"),
+    ("Service", "RootDirectory=/run/x\nWorkingDirectory=/proc\nMountAPIVFS=no\n"),
+    ("Service", "RootDirectory=/run/x\nWorkingDirectory=/sys/x\nMountAPIVFS=no\nMountAPIVFS=\n"),
+    ("Service", "RootDirectory=/run/x\nWorkingDirectory=/proc\nMountAPIVFS=no\nStateDirectory=x\n"),
+    ("Service", "LogsDirectoryMode=0700\nLogsDirectory=\n"),
+    ("Service", "StateDirectory=\nStateDirectoryMode=0700\n"),
+    ("Service", "CacheDirectory=x\nCacheDirectoryMode=0700\nCacheDirectory=\n"),
+    ("Service", "SyslogFacility=local3\nSyslogLevel=err\nSyslogFacility=mail\n"),
+    ("Service", "LogLevelMax=debug\nLogLevelMax=emerg\n"),
+    ("Unit", "OnSuccess=a.service b.service\nOnSuccessJobMode=isolate\n"),
+    ("Unit", "OnSuccess=a.service a.service\nOnSuccessJobMode=isolate\n"),
+    ("Unit", "OnFailure=a.service\nOnFailure=b.service\nOnFailureJobMode=isolate\n"),
+    ("Unit", "OnFailure=a.service b.service\nOnFailureJobMode=isolate\nOnFailure=\n"),
+    ("Unit", "OnFailure=a.service b.service\nOnSuccessJobMode=isolate\n"),
+];
+
+/// Assignments for one section. Now and then a setting is assigned again,
+/// since many of them add to, reset or depend on what they held before.
 fn gen_section(rng: &mut Rng, section: &str, n: usize, out: &mut String) {
     let items = covered_items(section);
     writeln!(out, "[{section}]").unwrap();
+    let mut used: Vec<&'static sd_unit_file::settings_table::Item> = Vec::new();
+    if rng.below(12) == 0 {
+        let fitting: Vec<&str> = COMBINATIONS.iter().filter(|(sec, _)| *sec == section).map(|(_, lines)| *lines).collect();
+        if !fitting.is_empty() {
+            out.push_str(fitting[rng.below(fitting.len())]);
+        }
+    }
     for _ in 0..n {
         match rng.below(40) {
             0 => out.push_str("Bogus=1\n"),
@@ -998,8 +1195,11 @@ fn gen_section(rng: &mut Rng, section: &str, n: usize, out: &mut String) {
             2 => out.push_str("not an assignment\n"),
             3 => out.push_str("# comment\n\n"),
             _ => {
-                let item = items[rng.below(items.len())];
-                let value = gen_value(rng, item.parser, item.key);
+                let again = !used.is_empty() && rng.below(5) == 0;
+                let item = if again { used[rng.below(used.len())] } else { items[rng.below(items.len())] };
+                used.push(item);
+                // Assigned again, it is often to reset it.
+                let value = if again && rng.below(3) == 0 { String::new() } else { gen_value(rng, item.parser, item.key) };
                 // Now and then over two lines.
                 match value.find(' ') {
                     Some(at) if rng.below(12) == 0 => {
@@ -1145,6 +1345,19 @@ fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
     names
 }
 
+/// A service for each word that chance does not bring up often enough for
+/// every one of them to be compared in a run.
+fn word_services(world: &World) -> Vec<Vec<u8>> {
+    FACILITIES
+        .iter()
+        .map(|word| {
+            let name = format!("facility-{word}.service");
+            world.write(&name, format!("[Service]\nExecStart=/bin/true\nSyslogFacility={word}\n").as_bytes());
+            name.into_bytes()
+        })
+        .collect()
+}
+
 fn summary(what: &str, tally: &Tally) {
     if let Some(path) = std::env::var_os("SD_SETTINGS_FAILURES") {
         std::fs::write(path, tally.failures.join("\n")).unwrap();
@@ -1179,7 +1392,10 @@ fn matches_upstream_on_generated_units() {
     common::parallel(&worlds, |&w| {
         let mut rng = Rng(seed ^ (w as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let world = World::new(&scratch.dir.join(format!("w{w}")));
-        let names = gen_world(&mut rng, &world, PER_WORLD);
+        let mut names = gen_world(&mut rng, &world, PER_WORLD);
+        if w == 0 {
+            names.extend(word_services(&world));
+        }
         let mut tally = compare(&tools, &world, Scope::System, &names, None);
         tally.add(compare(&tools, &world, Scope::User, &names, None));
         total.lock().unwrap().add(tally);
