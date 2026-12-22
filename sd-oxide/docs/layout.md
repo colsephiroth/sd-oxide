@@ -118,7 +118,8 @@ Paths are relative to `sd-oxide/`.
   `sd_id128.rs` and `sd_bus.rs` the exported functions; `bus_message.rs`
   is the parser and reader of D-Bus messages, in `verus!`, not exported
   to C yet; `device.rs` (in `verus!`) and `sd_device.rs` are the start of
-  sd-device, a device from its path under `/sys`, not exported either;
+  sd-device, a device from its path under `/sys`, from a device number,
+  from a subsystem and name, or from a device id, not exported either;
   `login.rs` (decisions, in `verus!`) and `sd_login.rs` are the sd-login
   functions, exported at the end of `sd_login.rs`;
   `paths.rs` (tables, and decisions in `verus!`) and `sd_path.rs` are

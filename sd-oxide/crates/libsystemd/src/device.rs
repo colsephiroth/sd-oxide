@@ -101,7 +101,10 @@ pub const EFBIG: i32 = 27;
 pub const ELOOP: i32 = 40;
 
 pub const ENOANO: i32 = 55;
-
+/// `ERANGE`
+pub const ERANGE: i32 = 34;
+/// `ETOOMANYREFS`
+pub const ETOOMANYREFS: i32 = 109;
 pub const ENODATA: i32 = 61;
 
 pub const EREMOTE: i32 = 66;
@@ -1165,6 +1168,137 @@ pub fn join(items: &[Vec<u8>], separator: u8, wrap: bool) -> (r: Vec<u8>)
         out.push(separator);
     }
     out
+}
+
+// ---------------------------------------------------------------------------
+// Other names of a device.
+// ---------------------------------------------------------------------------
+/// `parse_devnum()` of `src/basic/devnum-util.c`: `MAJOR:MINOR` as a
+/// device id has it. Major 0 is a number here; no device has it.
+// port: src/basic/devnum-util.c parse_devnum tested=device_differential
+pub fn parse_devnum_pair(s: &[u8]) -> (r: Result<(u32, u32), i32>)
+    ensures
+        r matches Ok((maj, min)) ==> maj <= MAJOR_MAX && min <= MINOR_MAX,
+        // Two decimals without leading zeros, with a colon between them, are
+        // those two numbers.
+        forall|k: int|
+            0 < k <= 21 && k < s.len() && #[trigger] s[k] == b':' && plain_decimal(s@.subrange(0, k))
+                && plain_decimal(s@.subrange(k + 1, s.len() as int)) ==> r == {
+                let maj = digits_value(s@.subrange(0, k), 0, k, 10);
+                let min = digits_value(s@.subrange(k + 1, s.len() as int), 0, s.len() - k - 1, 10);
+                if maj <= MAJOR_MAX && min <= MINOR_MAX {
+                    Ok((maj as u32, min as u32))
+                } else {
+                    Err(ERANGE)
+                }
+            },
+{
+    let mut n: usize = 0;
+    while n < s.len() && b'0' <= s[n] && s[n] <= b'9'
+        invariant
+            n <= s.len(),
+            forall|j: int| 0 <= j < n ==> b'0' <= #[trigger] s[j] && s[j] <= b'9',
+        decreases s.len() - n,
+    {
+        n += 1;
+    }
+    proof {
+        // The colon of such a pair is where the digits stop.
+        assert forall|k: int|
+            0 < k < s.len() && #[trigger] s[k] == b':' && plain_decimal(s@.subrange(0, k)) implies k == n by {
+            let major = s@.subrange(0, k);
+            if n < k {
+                assert(major[n as int] == s[n as int]);
+            }
+        }
+    }
+    // DECIMAL_STR_MAX(dev_t)
+    if n == 0 || n > 21 || n >= s.len() || s[n] != b':' {
+        return Err(EINVAL);
+    }
+    let maj = match safe_atou(slice_subrange(s, 0, n), 0, &plain(), 0xFFFF_FFFF) {
+        Err(e) => return Err(e),
+        Ok(v) => v,
+    };
+    let min = match safe_atou(slice_subrange(s, n + 1, s.len()), 0, &plain(), 0xFFFF_FFFF) {
+        Err(e) => return Err(e),
+        Ok(v) => v,
+    };
+    proof {
+        lemma_digits_value_nonneg(s@.subrange(0, n as int), 0, n as int, 10);
+        lemma_digits_value_nonneg(s@.subrange(n + 1, s.len() as int), 0, s.len() - n - 1, 10);
+    }
+    if maj > MAJOR_MAX as u64 || min > MINOR_MAX as u64 {
+        return Err(ERANGE);
+    }
+    Ok((maj as u32, min as u32))
+}
+
+/// `s` with every `from` made a `to`.
+pub open spec fn replaced(s: Seq<u8>, from: u8, to: u8) -> Seq<u8> {
+    Seq::new(s.len(), |i: int| if s[i] == from { to } else { s[i] })
+}
+
+/// The name of a device, which has no `!`, comes back from the name of its
+/// directory: `/` made `!` and `!` made `/` again.
+pub proof fn lemma_replaced_back(s: Seq<u8>, from: u8, to: u8)
+    requires
+        forall|i: int| 0 <= i < s.len() ==> s[i] != to,
+    ensures
+        replaced(replaced(s, from, to), to, from) == s,
+{
+    assert(replaced(replaced(s, from, to), to, from) =~= s);
+}
+
+/// `string_replace_char()`
+// port: src/basic/string-util.c string_replace_char tested=device_differential
+pub fn replace_char(s: &[u8], from: u8, to: u8) -> (r: Vec<u8>)
+    ensures
+        r@ == replaced(s@, from, to),
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < s.len()
+        invariant
+            i <= s.len(),
+            out.len() == i,
+            forall|k: int| 0 <= k < i ==> out[k] == (if s[k] == from { to } else { s[k] }),
+        decreases s.len() - i,
+    {
+        out.push(if s[i] == from { to } else { s[i] });
+        i += 1;
+    }
+    assert(out@ =~= replaced(s@, from, to));
+    out
+}
+
+/// The two parts of `A:B` at the first colon, where `B` is not empty.
+pub fn split_colon(s: &[u8]) -> (r: Option<(usize, usize)>)
+    ensures
+        r matches Some((a, b)) ==> {
+            &&& b == a + 1 && b < s.len()
+            &&& s[a as int] == b':'
+            &&& forall|k: int| 0 <= k < a ==> s[k] != b':'
+        },
+        // No colon, or none with anything after it.
+        r is None <==> forall|k: int| 0 <= k < s.len() - 1 ==> s[k] != b':',
+{
+    let mut i: usize = 0;
+    while i < s.len()
+        invariant
+            i <= s.len(),
+            forall|k: int| 0 <= k < i ==> s[k] != b':',
+        decreases s.len() - i,
+    {
+        if s[i] == b':' {
+            if i + 1 < s.len() {
+                return Some((i, i + 1));
+            }
+            return None;
+        }
+        i += 1;
+    }
+    None
 }
 
 } // verus!

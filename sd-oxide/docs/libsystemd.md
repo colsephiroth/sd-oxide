@@ -79,8 +79,14 @@ How it is built up:
   id, the entries of a database file (`docs/properties/device.md`). `sd_device.rs` reads the tree and
   resolves paths as `chase()` does for sd-device, through a `Tree` that
   is the system's `/sys` or, for the tests, a directory that stands for
-  `/`. `sd_device_get_usec_since_initialized()`, listing and writing
-  attributes, the other constructors, the enumerator and the monitor are not there, and no
+  `/`. A device is also made from its device number
+  (`sd_device_new_from_devnum()`), from subsystem and name
+  (`sd_device_new_from_subsystem_sysname()`) and from its id
+  (`sd_device_new_from_device_id()`, but not yet the id of a network
+  interface, `n3`, which needs the kernel's answer for the interface's
+  name). `sd_device_get_usec_since_initialized()`, listing and writing
+  attributes, the constructors from a device node, an interface or a
+  `struct stat`, the enumerator and the monitor are not there, and no
   `sd_device_*` symbol is exported or swapped until the whole of
   sd-device is: udev uses one `sd_device` object through public and
   private functions alike.
@@ -263,7 +269,9 @@ another version answers differently):
   the 128 steps a path may take, and in half of the trees directories and
   files without some permissions, and in a quarter files of the database,
   which count when the tests are not run as root), and on
-  each tree paths written every way with random sequences of calls,
+  each tree paths written every way, devices named by their number, by a
+  subsystem and name and by a device id (`b8:1`, `+SUBSYSTEM:NAME`, `nx`),
+  with random sequences of calls,
   through v263's library and through ours. v263's runs in
   `tools/oracle/device-oracle.c` (`build-device-oracle.sh`), which is
   linked against the reference build's `libsystemd.so.0` and redirects
