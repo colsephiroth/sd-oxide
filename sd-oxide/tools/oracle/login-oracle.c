@@ -145,7 +145,11 @@ int getsockopt(int fd, int level, int name, void *value, socklen_t *size) {
                 errno = no_peerpidfd;
                 return -1;
         }
-        return real(fd, level, name, value, size);
+        int r = real(fd, level, name, value, size);
+        /* A kernel that has none itself: the pid is asked for once, too. */
+        if (r < 0 && level == SOL_SOCKET && name == 77 && errno == ENOPROTOOPT && ask_changed == 2)
+                ask_changed = 1;
+        return r;
 }
 
 int ioctl(int fd, unsigned long request, ...) {
