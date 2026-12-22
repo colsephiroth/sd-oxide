@@ -42,6 +42,12 @@ commands, is proved not to panic; what it returns is compared with 263.
 `settings.rs`, which applies them key by key, is plain Rust and only
 compared.
 
+`cgroup.rs` holds the cgroup path helpers. Proved: `cg_escape()` gives the
+name or `_` and the name, always a valid file name, and `cg_unescape()`
+gives the name back; the path up to a unit is a prefix of the path it was
+read from. Which unit, slice or session a path gives is compared with 263
+(`cgroup_differential`).
+
 `install_rules.rs` holds the decisions behind the state of a unit file:
 each turn of upstream's loop over the search path and its order of
 precedence match written specifications, and so does the reading of a

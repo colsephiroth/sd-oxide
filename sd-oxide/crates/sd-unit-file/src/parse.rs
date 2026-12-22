@@ -133,6 +133,8 @@ pub const EINVAL: i32 = 22;
 
 pub const ERANGE: i32 = 34;
 
+pub const ENXIO: i32 = 6;
+
 /// `USEC_INFINITY`
 pub const USEC_INFINITY: u64 = u64::MAX;
 
@@ -2025,6 +2027,112 @@ pub proof fn lemma_exec_separator(s: Seq<u8>, p: int)
         exec_separator_spec(s, p) == Separator::Escaped ==> s[p] == b'\\' && s[p + 1] == b';',
         0 <= p < s.len() && s[p] != b';' && s[p] != b'\\' ==> exec_separator_spec(s, p) == Separator::No,
 {
+}
+
+/// `parse_uid()`: decimal, no sign, no leading zero or white space, and
+/// neither of the two IDs that mean "none".
+// port: src/basic/user-util.c parse_uid tested=settings_differential
+pub fn parse_uid(s: &[u8]) -> (r: Result<u32, i32>)
+{
+    let flags = AtoFlags { refuse_plus_minus: true, refuse_leading_zero: true, refuse_leading_whitespace: true };
+    match safe_atou(s, 10, &flags, 0xFFFF_FFFF) {
+        Err(e) => Err(e),
+        Ok(v) => {
+            if v == 0xFFFF_FFFF || v == 0xFFFF {
+                Err(ENXIO)
+            } else {
+                Ok(v as u32)
+            }
+        },
+    }
+}
+
+fn alpha(c: u8) -> bool
+{
+    (c >= b'a' && c <= b'z') || (c >= b'A' && c <= b'Z')
+}
+
+/// Every byte of `s` from `from` on is an ASCII digit: `in_charset(s,
+/// DIGITS)`, which holds for the empty string.
+fn all_digits_from(s: &[u8], from: usize) -> bool
+{
+    let mut i = from;
+    while i < s.len()
+        invariant
+            from <= i,
+        decreases s.len() - i,
+    {
+        if !(s[i] >= b'0' && s[i] <= b'9') {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// `valid_user_group_name()`. `allow_numeric` is `VALID_USER_ALLOW_NUMERIC`
+/// and `relax` is `VALID_USER_RELAX`; `VALID_USER_WARN` only logs. The
+/// strict rule's three length limits come to the smallest, the 31 bytes
+/// that fit `ut_user`.
+// port: src/basic/user-util.c valid_user_group_name tested=settings_differential
+pub fn valid_user_group_name(u: &[u8], allow_numeric: bool, relax: bool) -> bool
+{
+    let n = u.len();
+    if n == 0 {
+        return false;
+    }
+    if parse_uid(u).is_ok() {
+        return allow_numeric;
+    }
+    if relax {
+        if u[0] == b' ' || u[n - 1] == b' ' {
+            return false;
+        }
+        if !sd_verified::utf8::utf8_valid(u) {
+            return false;
+        }
+        let mut i = 0;
+        while i < n
+            invariant
+                i <= n,
+                n == u.len(),
+            decreases n - i,
+        {
+            // string_has_cc(), and the separators of /etc/passwd and of paths
+            if u[i] < 32 || u[i] == 127 || u[i] == b':' || u[i] == b'/' {
+                return false;
+            }
+            i += 1;
+        }
+        if all_digits_from(u, 0) {
+            return false;
+        }
+        if u[0] == b'-' && all_digits_from(u, 1) {
+            return false;
+        }
+        if (n == 1 && u[0] == b'.') || (n == 2 && u[0] == b'.' && u[1] == b'.') {
+            return false;
+        }
+        true
+    } else {
+        if !(alpha(u[0]) || u[0] == b'_') {
+            return false;
+        }
+        let mut i = 1;
+        while i < n
+            invariant
+                1 <= i <= n,
+                n == u.len(),
+            decreases n - i,
+        {
+            let c = u[i];
+            if !(alpha(c) || (c >= b'0' && c <= b'9') || c == b'_' || c == b'-') {
+                return false;
+            }
+            i += 1;
+        }
+        n <= 31
+    }
 }
 
 } // verus!
