@@ -8,5 +8,5 @@ The columns and the statuses are explained in [README.md](README.md).
 | With a root directory, the part of a path below it starts at a `/` inside the path | code only | `install_rules::skip_root` | `install_rules::skip_root` | proved |
 | A name is a dependency directory's exactly when it ends in `.wants`, `.requires` or `.upholds`, and the suffix found is one of the three | code only | `install_rules::dependency_dir_suffix` | `install_rules::dependency_dir_suffix` | proved |
 | A unit's own name is always one of the names enabling gives it | code only | `install_rules::known_name` | `install_rules::known_name` | proved |
-| A symlink to /dev/null or an empty file is a mask wherever it leads | systemd.unit(5), Description | `install_rules::symlink_mode` | `install_rules::symlink_mode` | proved |
+| A symlink that was found to be a mask counts as one whether its target is in the search path or not. That it leads to /dev/null or to an empty file is found by `install.rs`, outside the proof | code only | `install_rules::symlink_mode` | `install_rules::symlink_mode` | proved |
 | A symlink in the persistent configuration directory outweighs one in a runtime directory, and that one the vendor's | code only | | `install_rules::ScopeFindings::add`, `install_rules::ScopeFindings::state` | wanted |
