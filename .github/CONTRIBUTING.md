@@ -8,7 +8,48 @@ the form the coding agents read; `README.md` and the files it links explain the 
 Work is claimed and tracked in the
 [GitHub project](https://github.com/users/colsephiroth/projects/2) and its
 [issues](https://github.com/colsephiroth/systemd/issues), one for each
-task. [`docs/tasks.md`](/sd-oxide/docs/tasks.md) says how.
+task. Names such as U1 or L3 in commits and documents are the start of an
+issue's title.
+
+## Tasks
+
+- **Claiming.** Pick an issue that is Ready and has no assignee, and check
+  that no open pull request already ports the same upstream file. Assign
+  yourself and set it to In progress; if you cannot, say in a comment that you
+  want it. The first claim on the issue holds. Have one claim at a time
+  unless agreed; a claim with no pushed work for two weeks is free again. To
+  share a large task, split it into one issue for each part, each naming its
+  upstream files.
+- **Review.** When you take the pull request out of draft, set the task to
+  Waiting for review. The reviewer sets In review on starting, and In
+  progress again when asking for changes.
+- **After the merge.** The merge does not close the issue, and the pull
+  request must not say `Closes #NUMBER`, which would close it even with part
+  of the task left. Close it when nothing is left; the project then sets Done.
+  Otherwise narrow it to what is left and correct its size, and if you are not
+  going on with it, unassign yourself and set it to Ready.
+- **New tasks.** Work uncovered on the way gets its own issue, with an `area:`
+  and a `size:` label and the tasks it depends on. The project adds it as
+  Ready; set it to Blocked if it waits for another task.
+- **Size** goes by the lines of upstream C in scope, from the port maps: S
+  under 500, M up to 1500, L up to 5000, XL above.
+
+Only people Cole invited can change the project itself, but labels on an issue
+set these fields of it, spelled exactly like this:
+
+| Label | Values |
+|---|---|
+| `status:` | `Ready`, `Blocked`, `In progress`, `Waiting for review`, `In review` |
+| `area:` | `Unit files and manager`, `Public library`, `Upstream evidence`, `Tests and tooling`, `Specification and design` |
+| `size:` | `S`, `M`, `L`, `XL` |
+
+    gh issue edit 84 --add-assignee @me --add-label 'status:In progress' --remove-label status:Ready
+
+Keep one label of a kind: with two, the `sd-oxide board` workflow fails and
+changes nothing. Removing a label leaves the project as it is. Once an issue has
+a label, change the label and not the project, or the two disagree. A
+`status:` label on a closed issue is ignored, so set it again if you reopen the
+issue. Dependencies and Pull requests are set on the project only.
 
 ## What a change must be
 

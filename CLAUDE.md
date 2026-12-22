@@ -18,7 +18,7 @@ list every changed upstream file in `sd-oxide/docs/swapping.md`.
 Four more files outside `sd-oxide/` are ours: `.github/workflows/sd-oxide-gate.yml`,
 `.github/workflows/sd-oxide-board.yml`, `.github/README.md` and
 `.github/CONTRIBUTING.md`. The second copies issue labels to the project board
-(`sd-oxide/docs/tasks.md`) with a token of Cole's: never let it run on anything
+(`sd-oxide/CONTRIBUTING.md`, "Tasks") with a token of Cole's: never let it run on anything
 but issue labels, and read its header before you change it. GitHub shows the
 last two as the repository's front page and contributing guide. The front page
 is a symlink to `sd-oxide/README.md`. The guide is a copy of `sd-oxide/CONTRIBUTING.md`, because
@@ -133,8 +133,8 @@ there is no long-running work branch.
   for people and sessions alike. Keep it and this file in agreement.
 - The remaining work and who has each piece is in the GitHub project
   <https://github.com/users/colsephiroth/projects/2> and in the issues of
-  `colsephiroth/systemd`, one for each task; `sd-oxide/docs/tasks.md` says
-  how they are used. Before starting a task, check that its issue has no
+  `colsephiroth/systemd`, one for each task; `sd-oxide/CONTRIBUTING.md`,
+  "Tasks", says how they are used. Before starting a task, check that its issue has no
   assignee, assign it, set it to In progress (label `status:In progress`, in
   place of the `status:` label it has), and name the issue in the
   pull request (`Task: #NUMBER`). Do not keep a list of tasks in a file.

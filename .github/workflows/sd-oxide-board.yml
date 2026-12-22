@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Copies the labels status:, area: and size: of an issue to the project board,
 # for people and sessions that can label an issue but not write to the board
-# (sd-oxide/docs/tasks.md). Not one of upstream's workflows.
+# (sd-oxide/CONTRIBUTING.md, "Tasks"). Not one of upstream's workflows.
 #
 # It holds a token of Cole's that can write to every project Cole can. So:
 #   - it runs on labels of issues only, which takes write or triage access,
