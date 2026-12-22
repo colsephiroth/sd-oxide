@@ -62,6 +62,7 @@ when it no longer matches the tables.
 | [cmem](cmem.md) | 3 | 0 | 1 | 0 | 7 |
 | [command](command.md) | 1 | 0 | 3 | 0 | 0 |
 | [daemon](daemon.md) | 7 | 0 | 2 | 1 | 0 |
+| [dropin](dropin.md) | 5 | 0 | 3 | 0 | 0 |
 | [env_file](env_file.md) | 0 | 0 | 2 | 0 | 0 |
 | [escape](escape.md) | 7 | 0 | 1 | 2 | 0 |
 | [extract_word](extract_word.md) | 1 | 0 | 1 | 0 | 0 |
@@ -81,5 +82,5 @@ when it no longer matches the tables.
 | [unit_name](unit_name.md) | 2 | 0 | 1 | 0 | 0 |
 | [utf8](utf8.md) | 2 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 3 | 0 | 5 | 1 | 0 |
-| all | 105 | 0 | 51 | 20 | 14 |
+| all | 110 | 0 | 54 | 20 | 14 |
 <!-- end of index -->

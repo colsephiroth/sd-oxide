@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod command;
+pub mod dropin;
 pub mod env_file;
 pub mod escape;
 pub mod facts;

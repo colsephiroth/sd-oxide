@@ -29,7 +29,11 @@ Paths are relative to `sd-oxide/`.
   `.upholds` directories (`resolve.rs` for the decisions, verified with Verus;
   `lookup.rs` for the file system access around them; follows
   `src/libsystemd/sd-path/path-lookup.c`, `src/shared/unit-file.c`,
-  `src/shared/dropin.c` and `src/basic/conf-files.c`). Specifier
+  `src/shared/dropin.c` and `src/basic/conf-files.c`). Writing a drop-in:
+  its path, the escaping of the setting in it, and the file written so
+  that a reader never sees a part of it (`dropin.rs`, verified with Verus
+  but for the file system calls; follows `src/shared/dropin.c`,
+  `src/core/unit.c` and `src/basic/escape.c`). Specifier
   expansion, `%n`, `%i`, `%h` and the rest, for unit settings, unit names,
   `[Install]` and the generic table (`specifier.rs`, verified with Verus;
   `facts.rs` for reading what the host, the user and the manager look like;

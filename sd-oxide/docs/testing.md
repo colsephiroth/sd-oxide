@@ -14,6 +14,7 @@ tests below with them, as part of the gate (see "The gate" in
         cargo test --test resolve_differential
     SD_ORACLE_UNIT=build/sd-oxide-unit-oracle cargo test --test specifier_differential
                                                 # SD_CORPUS=/path names another corpus
+    SD_ORACLE_UNIT=build/sd-oxide-unit-oracle cargo test --test dropin_differential
     SD_ORACLE_UNIT=build/sd-oxide-unit-oracle SD_ORACLE_ANALYZE=build/systemd-analyze \
         SD_ORACLE_SYSTEMCTL=build/systemctl cargo test --test settings_differential
                                                 # needs all three
@@ -31,6 +32,14 @@ verify` with its warnings about the entries of `.wants`, `.requires` and
 `.upholds` directories, for generated units and for every unit of the
 corpus, the enablement symlinks packages ship included. It also plants ten
 kinds of bugs in our result and expects each to be noticed.
+
+The drop-in test compares the escapes of a setting and the path of a
+drop-in on generated strings, and then writes drop-ins: the oracle with
+upstream's `write_drop_in()` and we with ours, each into its own copy of a
+prepared directory below the temporary directory (nothing there, parts
+there, a file or a symlink in the way, a file to replace), under four
+umasks. The results and every name, kind, mode and content afterwards
+have to agree. It writes nowhere else.
 
 The oracle should be systemd 263. Older versions differ: 255 accepts `\x00`
 in `systemd-escape --unescape`, for example. To build 263 oracles from this
