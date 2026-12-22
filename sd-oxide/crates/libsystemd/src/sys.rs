@@ -407,9 +407,13 @@ pub fn stat_no_automount(path: &CStr) -> Result<Stat, i32> {
 
 /// `getpwuid_malloc()` as far as the home directory: `pw_dir` of the
 /// entry the user database (NSS) has for `uid`, `None` where the entry
-/// has no such field. `ESRCH` when there is no such user.
+/// has no such field. `ESRCH` when there is no such user, `EINVAL` for a
+/// `uid` that cannot be one.
 // port: src/basic/user-util.c getpwuid_malloc partial
 pub fn passwd_dir(uid: u32) -> Result<Option<Vec<u8>>, i32> {
+    if !crate::login::uid_is_valid(uid) {
+        return Err(EINVAL);
+    }
     let mut size: usize = 4096;
     loop {
         let mut buf = vec![0u8; size];

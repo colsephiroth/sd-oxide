@@ -8296,7 +8296,7 @@ src/libsystemd/sd-path/path-lookup.h	xdg_user_config_dir	3	not-started
 src/libsystemd/sd-path/path-lookup.h	xdg_user_data_dir	3	not-started
 src/libsystemd/sd-path/path-lookup.h	xdg_user_runtime_dir	3	not-started
 src/libsystemd/sd-path/path-lookup.h	xdg_user_state_dir	3	not-started
-src/libsystemd/sd-path/sd-path.c	from_environment	16	not-started
+src/libsystemd/sd-path/sd-path.c	from_environment	16	partial	libsystemd::sd_path::secure_absolute
 src/libsystemd/sd-path/sd-path.c	from_home_dir	27	tested	libsystemd::sd_path::from_home_dir,sd_unit_file::facts::from_home_dir	path_differential,specifier_differential
 src/libsystemd/sd-path/sd-path.c	from_xdg_user_dir	62	tested	libsystemd::sd_path::from_xdg_user_dir	path_differential
 src/libsystemd/sd-path/sd-path.c	get_path	172	tested	libsystemd::paths::source	path_differential

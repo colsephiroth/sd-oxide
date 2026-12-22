@@ -112,7 +112,9 @@ file of upstream's does (`.github/` has four new ones, and one more line in
   (`tools/build-ffi-object.sh ... libsystemd`), its object,
   `sd-oxide/crates/libsystemd/src/variadic.c` as a source and
   `-DSD_OXIDE=1` for `libsystemd_static`, all under the option. The step
-  gets the build's `libdir` and `split-bin`, which sd-path answers with;
+  gets the build's `libdir` and `split-bin`, which sd-path answers with.
+  A prefix other than `/usr` and `-Dextra-exec-search-path` do not reach
+  it: such a build answers with `/usr` and without the extra entries;
 - `src/libsystemd/sd-daemon/sd-daemon.c`: one pair around all of its
   functions;
 - `src/libsystemd/sd-id128/sd-id128.c`: three pairs around its public

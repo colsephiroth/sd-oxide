@@ -35,7 +35,7 @@
 use core::ffi::CStr;
 use sd_unit_file::path::{join, simplify};
 #[cfg(verus_keep_ghost)]
-use sd_unit_file::path::is_absolute_spec;
+use sd_unit_file::path::{is_absolute_spec, join_spec};
 #[cfg(verus_keep_ghost)]
 use sd_verified::bytes::{lemma_views_push, views};
 use sd_unit_file::resolve::split_colon;
@@ -589,6 +589,19 @@ fn is_absolute(p: &[u8]) -> (r: bool)
     p.len() > 0 && p[0] == b'/'
 }
 
+/// The user's own directory in front of a search list, if there is one:
+/// the home variable if that is an absolute path, else `suffix` below
+/// `$HOME` if that is one.
+pub open spec fn front_spec(env_home: Option<&[u8]>, home: Option<&[u8]>, suffix: Option<&[u8]>) -> Option<Seq<u8>> {
+    if env_home matches Some(e) && is_absolute_spec(e@) {
+        Some(env_home->0@)
+    } else if home matches Some(h) && is_absolute_spec(h@) && suffix is Some {
+        Some(join_spec(home->0@, suffix->0@))
+    } else {
+        None
+    }
+}
+
 /// `search_from_environment()`. The list is `env_search` (the value of
 /// the variable of that name, if there is one and it is set) split at
 /// colons, and that alone if it is `sufficient`; without the variable it
@@ -605,11 +618,10 @@ pub fn search_from_env(
     home_suffix: Option<&[u8]>,
 ) -> (r: Vec<Vec<u8>>)
     ensures
-        env_search is None ==> match env_home {
-            Some(h) => is_absolute_spec(h@) ==> r.len() == defaults.len() + 1 && r[0]@ == h@,
-            None => true,
+        env_search is None ==> views(r@) == match front_spec(env_home, home, home_suffix) {
+            Some(h) => seq![h] + views(defaults@),
+            None => views(defaults@),
         },
-        env_search is None && env_home is None && home_suffix is None ==> views(r@) == views(defaults@),
 {
     let l = match env_search {
         Some(e) => {
@@ -643,8 +655,13 @@ pub fn search_from_env(
             None => {},
         }
     }
+    assert(match h {
+        Some(v) => front_spec(env_home, home, home_suffix) == Some(v@),
+        None => front_spec(env_home, home, home_suffix) is None,
+    });
     match h {
         Some(first) => {
+            let ghost front = first@;
             // strv_consume_prepend()
             let mut out: Vec<Vec<u8>> = Vec::new();
             out.push(first);
@@ -653,12 +670,18 @@ pub fn search_from_env(
                 invariant
                     i <= l.len(),
                     out.len() == i + 1,
-                    out[0] == first,
+                    views(out@) =~= seq![front] + views(l@).subrange(0, i as int),
                 decreases l.len() - i,
             {
-                out.push(l[i].clone());
+                let ghost before = out@;
+                let item = to_vec(l[i].as_slice());
+                out.push(item);
+                proof {
+                    lemma_views_push(before, item);
+                }
                 i += 1;
             }
+            assert(views(l@).subrange(0, l.len() as int) =~= views(l@));
             out
         },
         None => l,

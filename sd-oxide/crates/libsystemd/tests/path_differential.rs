@@ -94,6 +94,15 @@ fn user_dirs_files(rng: &mut Rng, top: &Path) -> Vec<Vec<u8>> {
         b"XDG_MUSIC_DIR=\"relative\"\nXDG_MUSIC_DIR=\"$HOMER\"\nXDG_MUSIC_DIR=$HOME/x\nXDG_MUSIC_DIR=\"/unterminated\nXDG_MUSIC_DIRS=\"/other\"\nXDG_MUSIC_DIR=\"/second\" \"tail\"\nXDG_MUSIC_DIR=\"/third\"\n".to_vec(),
         b"XDG_DOCUMENTS_DIR=\"/doc\"\0XDG_PICTURES_DIR=\"/pic\"\rXDG_VIDEOS_DIR\t=\t\"/vid\"\n\rXDG_DOWNLOAD_DIR=\"\"\nXDG_PUBLICSHARE_DIR=\"/\"\nXDG_TEMPLATES_DIR=\"/t\" # \"quoted\" comment".to_vec(),
     ];
+    // answers beyond the first piece that is read, and the end of a line on
+    // the border between two
+    for before in [4093, 4094, 4095, 4096, 8191, 20000] {
+        let mut far = vec![b'#'; before];
+        far.extend_from_slice(b"\r\n\0XDG_MUSIC_DIR=\"/far\"\r\nXDG_VIDEOS_DIR=\"$HOME/far\"\n");
+        far.extend(b"# filler\n".repeat(500));
+        far.extend_from_slice(b"XDG_PICTURES_DIR=\"/farther\"");
+        files.push(far);
+    }
     // a line that is too long, behind one field and in front of another
     let mut long = b"XDG_MUSIC_DIR=\"/before\"\nXDG_VIDEOS_DIR=\"/".to_vec();
     long.extend(std::iter::repeat_n(b'x', 1024 * 1024 + 10));
@@ -237,28 +246,73 @@ fn types() -> Vec<u64> {
     t
 }
 
+/// A case that is not left to chance: the variables that are set, and
+/// whether the working directory is gone. The user is the first of the
+/// list the test makes, one that has to be looked up.
+#[derive(Default)]
+struct Fixed {
+    vars: Vec<(&'static str, Vec<u8>)>,
+    gone: bool,
+}
+
+/// What each way to fail needs, so that every seed has it.
+fn fixed_cases(tree: &Tree) -> Vec<Fixed> {
+    let under = |name: &str| [tree.top.as_os_str().as_bytes(), b"/", name.as_bytes()].concat();
+    let mut cases = vec![Fixed::default()];
+    // every file of user_dirs_files() that is not random, and the ones that cannot be read
+    let configs = (0..12).map(|i| format!("cfg{i}")).chain(["cfgdir", "cfgloop", "cfgnone", "file"].map(str::to_owned));
+    for config in configs {
+        cases.push(Fixed { vars: vec![("HOME", b"/home/u".to_vec()), ("XDG_CONFIG_HOME", under(&config))], gone: false });
+    }
+    let long = [b"/x/".as_slice(), &[b'y'; 300]].concat();
+    cases.push(Fixed { vars: vec![("HOME", b"/home/u".to_vec()), ("XDG_CONFIG_HOME", long)], gone: false });
+    for var in ["SYSTEMD_UNIT_PATH", "SYSTEMD_GENERATOR_PATH", "XDG_CONFIG_DIRS"] {
+        for (gone, pwd) in [(true, None), (false, Some(".")), (false, Some("cwdlink"))] {
+            let mut vars = vec![("HOME", b"/home/u".to_vec()), (var, b"rel:/abs:".to_vec())];
+            vars.extend(pwd.map(|p| ("PWD", if p == "." { b".".to_vec() } else { under(p) })));
+            cases.push(Fixed { vars, gone });
+        }
+    }
+    cases
+}
+
 /// The commands of one case: an environment, a user, a working directory,
 /// and then both functions for every type.
-fn case(rng: &mut Rng, tree: &Tree, root: bool, uids: &[u32], out: &mut Vec<String>) {
+fn case(rng: &mut Rng, tree: &Tree, root: bool, uids: &[u32], fixed: Option<&Fixed>, out: &mut Vec<String>) {
+    // the value of a fixed case, else a random one
+    let set = |var: &str, random: Option<&[u8]>| match fixed {
+        Some(f) => f.vars.iter().find(|(name, _)| *name == var).map(|(_, value)| value.clone()),
+        None => random.map(<[u8]>::to_vec),
+    };
     for var in PATH_VARS {
         // mostly unset, so that the fallbacks behind a variable are reached
         let value = if rng.chance(3) { Some(tree.dirs[rng.below(tree.dirs.len())].as_slice()) } else { None };
+        let value = set(var, value);
+        let value = value.as_deref();
         out.push(format!("env {var} {}", arg(value)));
     }
     for var in LIST_VARS {
         let value = if rng.chance(3) { Some(tree.lists[rng.below(tree.lists.len())].as_slice()) } else { None };
+        let value = set(var, value);
+        let value = value.as_deref();
         out.push(format!("env {var} {}", arg(value)));
     }
     if root {
-        let uid = if rng.chance(2) { 0 } else { uids[rng.below(uids.len())] };
+        let uid = match fixed {
+            Some(_) => uids[0],
+            None if rng.chance(2) => 0,
+            None => uids[rng.below(uids.len())],
+        };
         out.push(format!("uid {uid}"));
     }
     let value = if rng.chance(2) { Some(tree.pwds[rng.below(tree.pwds.len())].as_slice()) } else { None };
-    out.push(format!("env PWD {}", arg(value)));
-    if rng.chance(6) {
+    out.push(format!("env PWD {}", arg(set("PWD", value).as_deref())));
+    let gone = rng.chance(6);
+    if fixed.map_or(gone, |f| f.gone) {
         out.push(format!("gone {}", arg(Some(&tree.gone))));
     } else {
-        out.push(format!("cd {}", arg(Some(&tree.cwds[rng.below(tree.cwds.len())]))));
+        let cwd = if fixed.is_some() { 1 } else { rng.below(tree.cwds.len()) };
+        out.push(format!("cd {}", arg(Some(&tree.cwds[cwd]))));
     }
     for t in types() {
         let suffix = SUFFIXES[rng.below(SUFFIXES.len())];
@@ -292,16 +346,19 @@ fn matches_upstream() {
     let mut rng = Rng(oracle.seed);
     let tree = make_tree(&mut rng, "main");
     let root = std::fs::metadata("/proc/self").map(|m| m.uid() == 0).unwrap_or(false);
-    // nobody, a user that is not in the database, and one that is
-    let mut uids = vec![65534, 4_242_424];
+    // a user that is not in the database, nobody, one that cannot be, and one that is there
+    let mut uids = vec![4_242_424, 65534, 65535];
     uids.extend(host_user());
     if !root {
         eprintln!("sd-path: not root, so the user database is asked for this user only");
     }
 
     let mut commands = Vec::new();
+    for fixed in &fixed_cases(&tree) {
+        case(&mut rng, &tree, root, &uids, Some(fixed), &mut commands);
+    }
     for _ in 0..oracle.cases {
-        case(&mut rng, &tree, root, &uids, &mut commands);
+        case(&mut rng, &tree, root, &uids, None, &mut commands);
     }
     let script: String = commands.iter().map(|c| format!("{c}\n")).collect();
     let theirs = oracle.run(&script);
@@ -335,15 +392,13 @@ fn matches_upstream() {
     }
     eprintln!("sd-path: return values seen: {results:?}");
     // every way to fail has to be among the cases
-    let mut wanted = vec!["0", "-2", "-6", "-12", "-20", "-22", "-40", "-95", "-105", "-123"];
+    let mut wanted = vec!["0", "-2", "-6", "-12", "-20", "-21", "-22", "-36", "-40", "-95", "-105", "-123"];
     if root {
         wanted.push("-3");
     }
-    if oracle.cases >= 300 {
-        for r in wanted {
-            assert!(results.contains_key(r), "no case returned {r}");
-        }
-    }
     eprintln!("sd-path: compared {cases} cases, {differences} differences");
     assert_eq!(differences, 0);
+    for r in wanted {
+        assert!(results.contains_key(r), "no case returned {r}");
+    }
 }

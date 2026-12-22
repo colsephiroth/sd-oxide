@@ -27,7 +27,7 @@ use crate::paths::{
 use crate::sd_daemon::inode_same;
 use crate::sd_login::{errno, io_errno};
 use crate::shim;
-use crate::sys::{self, EINTR, EINVAL, ENOENT, ENXIO, EOPNOTSUPP};
+use crate::sys::{self, EINVAL, ENOENT, ENXIO, EOPNOTSUPP};
 use core::ffi::{c_int, CStr};
 use sd_unit_file::facts::{synthesize_nobody, tmp_dir};
 use sd_unit_file::lexer::read_line;
@@ -43,7 +43,9 @@ use std::os::unix::ffi::OsStrExt;
 /// `UID_NOBODY`
 const UID_NOBODY: u32 = 65534;
 
-/// `secure_getenv(name)` if the value is an absolute path.
+/// `secure_getenv(name)` if the value is an absolute path:
+/// `from_environment()` without a fallback.
+// port: src/libsystemd/sd-path/sd-path.c from_environment partial
 fn secure_absolute(name: &CStr) -> Option<Vec<u8>> {
     sys::secure_env(name).filter(|e| e.first() == Some(&b'/'))
 }
@@ -114,7 +116,6 @@ impl Lines {
         match self.file.read(&mut chunk) {
             Ok(0) => self.eof = true,
             Ok(n) => self.buf.extend_from_slice(chunk.get(..n).unwrap_or_default()),
-            Err(e) if e.raw_os_error() == Some(EINTR) => {},
             Err(e) => return Err(io_errno(&e)),
         }
         Ok(())
@@ -133,9 +134,6 @@ impl Lines {
                 break;
             }
             self.fill()?;
-        }
-        if self.pos > self.buf.len() {
-            return Ok(None);
         }
         match read_line(&self.buf, self.pos, LONG_LINE_MAX) {
             Ok(Some((line, next))) => {
