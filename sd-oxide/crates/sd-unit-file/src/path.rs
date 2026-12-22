@@ -224,7 +224,7 @@ pub open spec fn join_spec(a: Seq<u8>, b: Seq<u8>) -> Seq<u8> {
 
 /// `path_join()` of two strings.
 // port: src/basic/path-util.c path_extend_internal partial
-pub(crate) fn join(a: &[u8], b: &[u8]) -> (r: Vec<u8>)
+pub fn join(a: &[u8], b: &[u8]) -> (r: Vec<u8>)
     ensures
         r@ == join_spec(a@, b@),
 {

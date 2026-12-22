@@ -1762,7 +1762,7 @@ def swapped_functions():
     sides: the functions that crates/sd-oxide-ffi and crates/libsystemd
     export (one per `shim!`, as tools/ffi-symbols.sh and
     tools/libsystemd-symbols.sh --public list them for the linker, the
-    latter with the three of variadic.c), and per upstream
+    latter with those of variadic.c), and per upstream
     file the functions defined between `#ifndef SD_OXIDE` and its `#endif`.
     A function is swapped when it is in both; port_map() reports the rest."""
     exported = set()
@@ -1790,7 +1790,7 @@ def swapped_functions():
         if "#ifndef SD_OXIDE" not in text:
             continue
         for block in re.findall(r"^#ifndef SD_OXIDE\b.*?^#endif /\* SD_OXIDE \*/", text, re.S | re.M):
-            for m in re.finditer(r"^(?!static\b)[A-Za-z_][^\n;{}#]*?\b([a-z_0-9]+)\(", block, re.M):
+            for m in re.finditer(r"^(?!(?:_printf_\([^)]*\) )?static\b)[A-Za-z_][^\n;{}#]*?\b([a-z_0-9]+)\(", block, re.M):
                 guarded.setdefault(file, set()).add(m.group(1))
     return exported, guarded
 

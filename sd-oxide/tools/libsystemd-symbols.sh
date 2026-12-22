@@ -5,7 +5,7 @@
 # in its Rust, and with --public instead the functions of libsystemd.so.0
 # among them (those that upstream's libsystemd.sym names: not the internal
 # sd_oxide_*, and not the functions that are internal to systemd, like
-# signature_is_valid()) plus the three in variadic.c.
+# signature_is_valid()) plus those in variadic.c.
 # tools/build-libsystemd.sh exports exactly the --public list;
 # tools/build-ffi-object.sh keeps the plain list global in the object for
 # systemd's build; tools/progress.py marks the --public list as swapped.
