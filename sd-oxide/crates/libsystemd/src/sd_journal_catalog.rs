@@ -126,6 +126,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)] // reads the real file system, which Miri isolates
     fn a_missing_database_is_an_error_not_a_panic() {
         // With no catalog at the fixed path (the test environment), the
         // lookup returns a negative errno rather than crashing.
