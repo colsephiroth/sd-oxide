@@ -58,6 +58,6 @@ evidence bar.
 
 | # | Task | Depends on | Claimed by |
 |---|---|---|---|
-| E1 | A reproducer for entry 8 (`unit_file_build_name_map()` and the root directory). | none | |
+| E1 | A reproducer for entry 8 (`unit_file_build_name_map()` and the root directory). | none | Cole's sessions (branch `evidence/entry-8-root-symlink`) |
 | E2 | A candidate patch for entry 21 under `upstream-repro/patches/`, tested on v263 and on main. | none | |
 | E3 | Check the documentation-only entries 22 to 27 against current main and batch them into one write-up. | none | |
