@@ -43,7 +43,7 @@ Each of these adds to `crates/libsystemd` behind the existing C ABI
 
 | # | Task | Size | Oracle | Depends on | Claimed by |
 |---|---|---|---|---|---|
-| L1 | **sd-json:** parser, builder, formatter, variant accessors. | 256 fn, 6589 lines | `tools/oracle/libsystemd-driver.c` extended to round-trip JSON through 263 | none | |
+| L1 | **sd-json:** parser, builder, formatter, variant accessors. | 256 fn, 6589 lines | `tools/oracle/libsystemd-driver.c` extended to round-trip JSON through 263 | none |Cole's sessions (branch `libsystemd/sd-json-parse`: the text layer first, parsing and formatting) |
 | L2 | **sd-varlink:** message framing and IDL validation first, then client and server. | 278 fn, 6002 lines | driver against 263's `varlinkctl` and a 263 server | L1; L3 for the asynchronous parts | |
 | L3 | **sd-event:** event loop with io, time, signal, child, defer and exit sources and priorities. | 255 fn, 4595 lines | a driver that runs the same scripted sources against both libraries and compares dispatch order | none | |
 | L4 | **sd-login:** the query functions that read `/run/systemd/{sessions,seats,users,machines}` and cgroup paths. | 79 fn, 1007 lines | driver with a fake `/run` tree, both libraries | U7 helps for the cgroup-based calls | |
