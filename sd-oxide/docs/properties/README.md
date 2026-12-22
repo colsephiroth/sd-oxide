@@ -61,7 +61,7 @@ when it no longer matches the tables.
 | [cabi](cabi.md) | 2 | 0 | 1 | 0 | 4 |
 | [cmem](cmem.md) | 3 | 0 | 1 | 0 | 7 |
 | [command](command.md) | 1 | 0 | 3 | 0 | 0 |
-| [context](context.md) | 13 | 0 | 5 | 1 | 0 |
+| [context](context.md) | 17 | 0 | 5 | 1 | 0 |
 | [cpu_set](cpu_set.md) | 6 | 0 | 2 | 0 | 0 |
 | [daemon](daemon.md) | 7 | 0 | 2 | 1 | 0 |
 | [env_file](env_file.md) | 0 | 0 | 2 | 0 | 0 |
@@ -84,5 +84,5 @@ when it no longer matches the tables.
 | [unit_name](unit_name.md) | 2 | 0 | 1 | 0 | 0 |
 | [utf8](utf8.md) | 2 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 4 | 0 | 5 | 1 | 0 |
-| all | 130 | 0 | 59 | 22 | 14 |
+| all | 134 | 0 | 59 | 22 | 14 |
 <!-- end of index -->

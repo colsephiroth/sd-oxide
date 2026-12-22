@@ -389,9 +389,24 @@ impl UnitFiles {
             }
         }
 
+        let dropins = self.dropins(&names);
+
+        Ok(ResolvedUnit {
+            fragment: fragment.map(|p| PathBuf::from(OsString::from_vec(p))),
+            masked: false,
+            names,
+            dropins,
+        })
+    }
+
+    /// `unit_file_find_dropin_paths()`: the drop-ins of a unit with these
+    /// names, in the order they apply. A masked unit has none in what
+    /// [`UnitFiles::find`] returns; the manager reads them for the few units
+    /// that a mask does nothing to.
+    pub fn dropins(&self, names: &[Vec<u8>]) -> Vec<PathBuf> {
         let root = self.lookup.root.as_deref();
         let follow = ChaseFlags { nofollow: false, nonexistent: false };
-        let dirs: Vec<Vec<u8>> = resolve::dropin_dirs(&self.lookup.search_path, &names, b".d")
+        let dirs: Vec<Vec<u8>> = resolve::dropin_dirs(&self.lookup.search_path, &names.to_vec(), b".d")
             .iter()
             .filter_map(|dir| chase(dir, root, follow).ok())
             .collect();
@@ -416,20 +431,13 @@ impl UnitFiles {
                     .collect()
             })
             .collect();
-        let dropins = resolve::merge_dropins(&listings)
+        resolve::merge_dropins(&listings)
             .into_iter()
             .filter_map(|d| {
                 let dir = dirs.get(d.dir)?;
                 Some(PathBuf::from(OsString::from_vec([dir.as_slice(), b"/", &d.name].concat())))
             })
-            .collect();
-
-        Ok(ResolvedUnit {
-            fragment: fragment.map(|p| PathBuf::from(OsString::from_vec(p))),
-            masked: false,
-            names,
-            dropins,
-        })
+            .collect()
     }
 }
 

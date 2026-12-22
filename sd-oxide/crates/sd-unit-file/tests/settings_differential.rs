@@ -383,18 +383,6 @@ const INTERFERENCE: &[(&str, &[&str])] = &[
     ("ExtensionImages", &["RefreshOnReload"]),
 ];
 
-/// With "kill" in one of these, `unit_add_oomd_dependencies()` asks which
-/// controllers the host has, and the unit fails to load where that cannot
-/// be told (no control group file system, as in a container). Upstream's
-/// "error" for a unit that assigns one is then the host's doing.
-const HOST_DECIDES_LOAD: &[&str] = &["ManagedOOMSwap", "ManagedOOMMemoryPressure"];
-
-fn assigns(unit: &Unit, keys: &[&str]) -> bool {
-    unit.fragment.iter().chain(&unit.dropins).any(|file| {
-        std::fs::read(file).is_ok_and(|data| lex(&data, Sections::Any).entries.iter().any(|e| keys.contains(&e.key.as_str())))
-    })
-}
-
 /// The properties not to compare for `unit`, by `INTERFERENCE`.
 fn interference(unit: &Unit) -> Vec<&'static str> {
     let mut out = Vec::new();
@@ -604,9 +592,10 @@ fn compare(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>], mutati
         }
         let state = state_of(&theirs);
         *tally.states.entry(state).or_default() += 1;
-        // The units the manager makes itself (-.slice, -.mount, init.scope)
-        // are not what their files say.
-        if theirs.iter().any(|(n, v)| n == "Perpetual" && v == b"yes") {
+        // -.mount and init.scope, which the manager makes itself, are not
+        // what their files say. The slices it makes are, but for what
+        // slice_load() gives them first.
+        if theirs.iter().any(|(n, v)| n == "Perpetual" && v == b"yes") && !name.ends_with(b".slice") {
             *tally.states.entry("perpetual, not compared".to_owned()).or_default() += 1;
             continue;
         }
@@ -636,10 +625,6 @@ fn compare(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>], mutati
                     || matches!(prop.as_str(), "IOSchedulingClass" | "IOSchedulingPriority")
                     || prop.starts_with("Limit"))
             {
-                continue;
-            }
-            if prop == "LoadState" && t == ["error"] && o == ["loaded"] && assigns(&ours, HOST_DECIDES_LOAD) {
-                *tally.states.entry("not loaded for want of control groups, not compared".to_owned()).or_default() += 1;
                 continue;
             }
             tally.properties += 1;
@@ -875,6 +860,14 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
             } else {
                 pick(rng, SECS).to_owned()
             }
+        }
+        // Units that ask for "kill" fail to load on some hosts: a few do.
+        "config_parse_managed_oom_mode" => pick(rng, &["auto", "auto", "auto", "kill", "Kill", "no", "none", "0", "kill x", "x"]).to_owned(),
+        "config_parse_managed_oom_rules" => {
+            if rng.below(2) == 0 {
+                return pick(rng, &["a/b", "*", ".", "\"open", "x\\y", "''"]).to_owned();
+            }
+            several(rng, &["a", "b.c", "a/b", "\"q q\"", "x\\y", "*", "caf\u{e9}", "..", "a", "'b.c'", "d\\", "%n", "\"open"])
         }
         "config_parse_managed_oom_mem_pressure_limit" => pick(
             rng,
@@ -1230,6 +1223,11 @@ const COMBINATIONS: &[(&str, &str)] = &[
     ("Service", "CacheDirectory=x\nCacheDirectoryMode=0700\nCacheDirectory=\n"),
     ("Service", "SyslogFacility=local3\nSyslogLevel=err\nSyslogFacility=mail\n"),
     ("Service", "LogLevelMax=debug\nLogLevelMax=emerg\n"),
+    ("Service", "ManagedOOMMemoryPressure=kill\nManagedOOMMemoryPressure=bogus\nManagedOOMSwap=auto\n"),
+    ("Service", "ManagedOOMMemoryPressure=kill\nManagedOOMMemoryPressure=\nOOMRules=a\nOOMRules=\n"),
+    ("Service", "OOMRules=a b\nOOMRules=b c a/b c\nOOMRules=d \"open\n"),
+    ("Slice", "ManagedOOMSwap=kill\nManagedOOMSwap=auto\nManagedOOMMemoryPressure=Kill\n"),
+    ("Slice", "ManagedOOMSwap=kill\nMemoryMax=1G\n"),
     ("Slice", "ConcurrencySoftMax=3\nConcurrencySoftMax=infinity\nConcurrencyHardMax=4294967295\nActivatingConcurrencyMax=0\n"),
     ("Slice", "ConcurrencySoftMax=3\nConcurrencySoftMax=x\nConcurrencyHardMax=7\nConcurrencyHardMax=\n"),
     ("Slice", "Delegate=yes\nDelegateSubgroup=x\nDelegate=cpu bogus\n"),
@@ -1310,6 +1308,18 @@ fn gen_file(rng: &mut Rng, name: &str, dropin: bool) -> String {
     out
 }
 
+/// What a file may say about a slice that is always there: enough to undo
+/// or to add to what the manager starts it with.
+const SPECIAL_SLICES: &[&str] = &[
+    "[Unit]\nDescription=Mine\nDocumentation=man:mine(1)\n",
+    "[Unit]\nDescription=\n",
+    "[Unit]\nDocumentation=\n",
+    "[Unit]\nDescription=\nDocumentation=\nDocumentation=man:mine(1)\nDefaultDependencies=yes\n",
+    "[Unit]\nDefaultDependencies=yes\n[Slice]\nManagedOOMSwap=kill\n",
+    "[Slice]\nManagedOOMMemoryPressure=kill\nMemoryAccounting=no\n",
+    "[Slice]\nMemoryMax=1G\nbogus\n",
+];
+
 /// Fills `world` with unit files and returns the units to load.
 fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
     let mut names = Vec::new();
@@ -1359,6 +1369,30 @@ fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
     // "Dropping dependency ... that likely leads to infinite recursion").
     world.write("nf.slice.d/50-x.conf", b"[Unit]\nWants=nf@%n-y.slice nf@z.slice\nAfter=nf@pre-%N.slice nf@%i.slice\n");
     names.push(b"nf.slice".to_vec());
+    // The two slices the manager has whether or not there is a file, and
+    // which a mask does nothing to: with nothing, a mask, a file of their
+    // own, and drop-ins. To a user manager only the first one is special.
+    for file in ["-.slice", "system.slice"] {
+        match rng.below(4) {
+            0 => {}
+            1 => world.write(file, b""),
+            2 => world.write(file, pick(rng, SPECIAL_SLICES).as_bytes()),
+            _ => world.write(file, gen_file(rng, file, false).as_bytes()),
+        }
+        if rng.below(3) == 0 {
+            world.write(&format!("{file}.d/50-x.conf"), pick(rng, SPECIAL_SLICES).as_bytes());
+        }
+        names.push(file.as_bytes().to_vec());
+    }
+    // Units that systemd-oomd may kill. Where the host's control group
+    // controllers cannot be read, those with default dependencies fail to
+    // load.
+    world.write("kill.service", b"[Service]\nExecStart=/bin/true\nManagedOOMSwap=kill\n");
+    world.write("kill-nodeps.service", b"[Unit]\nDefaultDependencies=no\n[Service]\nExecStart=/bin/true\nManagedOOMSwap=kill\n");
+    world.write("kill-rules.slice", b"[Slice]\nOOMRules=a\n");
+    names.push(b"kill.service".to_vec());
+    names.push(b"kill-nodeps.service".to_vec());
+    names.push(b"kill-rules.slice".to_vec());
     names.push(b"a.service".to_vec());
     names.push(b"foo@bar.service".to_vec());
     names.push(b"not-there.service".to_vec());
@@ -1415,7 +1449,7 @@ fn matches_upstream_on_generated_units() {
     for name in [
         "CPUWeight", "StartupCPUWeight", "IOWeight", "StartupIOWeight", "CPUQuotaPerSecUSec", "CPUQuotaPeriodUSec",
         "ManagedOOMMemoryPressureLimit", "ManagedOOMMemoryPressureDurationUSec", "ManagedOOMPreference", "MemoryPressureWatch",
-        "CPUPressureWatch", "IOPressureWatch", "AllowedCPUs", "DevicePolicy", "CoredumpReceive", "IOAccounting", "IPAccounting",
+        "ManagedOOMSwap", "ManagedOOMMemoryPressure", "OOMRules", "CPUPressureWatch", "IOPressureWatch", "AllowedCPUs", "DevicePolicy", "CoredumpReceive", "IOAccounting", "IPAccounting",
         "MemoryAccounting", "MemoryZSwapWriteback", "TasksAccounting", "Delegate", "MemoryMin", "MemoryLow", "StartupMemoryLow",
         "MemoryHigh", "StartupMemoryHigh", "MemoryMax", "StartupMemoryMax", "MemorySwapMax", "StartupMemorySwapMax",
         "MemoryZSwapMax", "StartupMemoryZSwapMax", "TasksMax", "ConcurrencySoftMax", "ConcurrencyHardMax", "ActivatingConcurrencyMax",
