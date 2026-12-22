@@ -13,9 +13,9 @@
 # libsystemd.so.0. The script fails unless the exported symbols are
 # exactly those of tools/libsystemd-symbols.sh --public.
 #
-# The library is PARTIAL: sd-daemon, sd-id128, a part of sd-login and four
-# functions of sd-bus. A program that needs any other symbol of libsystemd
-# does not start with it.
+# The library is PARTIAL: sd-daemon, sd-id128, sd-login and four functions
+# of sd-bus. A program that needs any other symbol of libsystemd does not
+# start with it.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$here/..

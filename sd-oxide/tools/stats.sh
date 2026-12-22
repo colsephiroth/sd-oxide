@@ -510,7 +510,7 @@ PY
 fi
 
 # 5c. The libsystemd track: the Rust libsystemd.so.0 (sd-daemon, sd-id128
-#     and a part of sd-login so far) against v263's, by the same generated
+#     and sd-login so far) against v263's, by the same generated
 #     calls into both (tools/oracle/libsystemd-driver.c, login-oracle.c), by
 #     its ELF interface, and by real programs run on both.
 if [ -n "${SD_ORACLE_LIBSYSTEMD:-}" ]; then

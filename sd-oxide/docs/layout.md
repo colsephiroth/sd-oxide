@@ -111,16 +111,15 @@ Paths are relative to `sd-oxide/`.
   `src/basic/extract-word.c`). `cmem.rs` is its only module with
   `unsafe` code; see [`c-interface.md`](c-interface.md).
 - `crates/libsystemd`: the start of a replacement for the public library
-  `libsystemd.so.0`: sd-daemon, sd-id128, 65 functions of sd-login and
-  the first four of sd-bus, under upstream's names, prototypes and
-  symbol versions.
+  `libsystemd.so.0`: sd-daemon, sd-id128, sd-login and the first four
+  functions of sd-bus, under upstream's names, prototypes and symbol
+  versions.
   `daemon.rs` has the decisions, in `verus!`; `sd_daemon.rs`,
   `sd_id128.rs` and `sd_bus.rs` the exported functions; `bus_message.rs`
   is the parser and reader of D-Bus messages, in `verus!`, not exported
   to C yet;
   `login.rs` (decisions, in `verus!`) and `sd_login.rs` are the sd-login
-  functions that read the files under `/run/systemd` or a process's
-  control group in `/proc`, exported at the end of `sd_login.rs`;
+  functions, exported at the end of `sd_login.rs`;
   `cabi.rs` and `sys.rs` are the two modules with `unsafe`, towards the C
   caller and towards the C library; `variadic.c` has the three
   printf-style functions. See [`libsystemd.md`](libsystemd.md).
