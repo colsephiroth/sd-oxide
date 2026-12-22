@@ -59,7 +59,9 @@ when it no longer matches the tables.
 | [bus_wire](bus_wire.md) | 5 | 0 | 0 | 1 | 0 |
 | [bytes](bytes.md) | 4 | 0 | 1 | 0 | 0 |
 | [cabi](cabi.md) | 2 | 0 | 1 | 0 | 4 |
+| [calendar](calendar.md) | 4 | 0 | 4 | 1 | 0 |
 | [cgroup](cgroup.md) | 5 | 0 | 4 | 0 | 0 |
+| [civil](civil.md) | 4 | 0 | 3 | 0 | 0 |
 | [cmem](cmem.md) | 3 | 0 | 1 | 0 | 7 |
 | [command](command.md) | 1 | 0 | 3 | 0 | 0 |
 | [condition](condition.md) | 4 | 0 | 1 | 0 | 0 |
@@ -83,9 +85,11 @@ when it no longer matches the tables.
 | [siphash](siphash.md) | 0 | 0 | 1 | 0 | 0 |
 | [specifier](specifier.md) | 2 | 0 | 3 | 0 | 0 |
 | [sys](sys.md) | 1 | 0 | 1 | 0 | 2 |
+| [timestamp](timestamp.md) | 1 | 0 | 3 | 0 | 0 |
+| [tz](tz.md) | 0 | 0 | 4 | 0 | 0 |
 | [unit_name](unit_name.md) | 2 | 0 | 1 | 0 | 0 |
 | [utf8](utf8.md) | 2 | 0 | 1 | 0 | 0 |
 | [vercmp](vercmp.md) | 1 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 3 | 0 | 5 | 1 | 0 |
-| all | 127 | 0 | 63 | 20 | 14 |
+| all | 136 | 0 | 77 | 21 | 14 |
 <!-- end of index -->
