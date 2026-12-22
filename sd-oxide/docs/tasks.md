@@ -31,12 +31,17 @@ for two weeks is free again.
 ## Keeping it true
 
 - Pull request ready for review: **In review**.
-- Merged, and the task is finished: close the issue and set **Done**.
+- Merged, and the task is finished: close the issue. The project then sets
+  it to **Done** by itself. The merge does not close it.
 - Merged, and part of the task is left: narrow the issue to that part and
   correct its size. If you are not going on with it, unassign yourself and
   set it back to **Ready**.
-- Work uncovered on the way gets an issue of its own, added to the project
-  with area, size and dependencies.
+- Work uncovered on the way gets an issue of its own. The project adds it
+  by itself as **Ready**; fill in its area, size and dependencies there,
+  and set it to **Blocked** if it waits for another task.
+
+Setting a task to **Done** in the project closes its issue, so do that only
+when nothing of it is left.
 
 Size is by upstream C in scope, from `port-map.tsv` and
 `port-map-libsystemd.tsv`: S under 500 lines, M up to 1500, L up to 5000,

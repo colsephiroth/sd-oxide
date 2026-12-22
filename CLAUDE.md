@@ -93,9 +93,11 @@ branch.
   how they are used. Before starting a task, check that its issue has no
   assignee, assign it, set it to In progress, and name the issue in the
   pull request (`Task: #NUMBER`). Do not keep a list of tasks in a file.
-- When the work merges, update the issue: close it, or narrow it to what
-  is left and correct its size, and open issues for follow-up tasks the
-  work uncovered.
+- When the work merges, update the issue, since the merge does not close
+  it: close it (the project then sets it to Done), or narrow it to what is
+  left and correct its size. Open issues for follow-up tasks the work
+  uncovered; the project adds them as Ready, so set one that waits for
+  another task to Blocked.
 
 ## Commands
 

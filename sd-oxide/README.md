@@ -3,6 +3,9 @@
 An independent, piece-by-piece reimplementation of the systemd service manager
 in Rust. Placeholder name. This is not an upstream effort.
 
+This project is entirely me ([Cole](https://github.com/colsephiroth)) in tandem
+with my strongest Claude bot.
+
 The branch this lives on is based on the upstream `v263` tag, which is the
 compatibility reference. Everything outside `sd-oxide/` is upstream's tree
 and serves as read-only reference: source, tests and fuzz corpora. It is
@@ -38,9 +41,15 @@ entry that has one.
 
 ## Contributing
 
-The standard for every change, and the gate a pull request has to pass, is
-in [`CONTRIBUTING.md`](CONTRIBUTING.md). Work open to be claimed is listed
-in [`docs/tasks.md`](docs/tasks.md).
+1. Pick an [issue](https://github.com/colsephiroth/systemd/issues) that has
+   nobody assigned and does not depend on an unfinished one.
+2. Assign yourself, or comment on the issue that you want it.
+3. Open a draft pull request into `sd-oxide`, with `Task: #NUMBER` (the
+   issue's number) in its description.
+
+[`CONTRIBUTING.md`](CONTRIBUTING.md) has the standard for every change and
+the checks it has to pass; [`docs/tasks.md`](docs/tasks.md) has more on
+tasks.
 
 ## More documentation
 
