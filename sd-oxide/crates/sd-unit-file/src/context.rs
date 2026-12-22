@@ -14,8 +14,7 @@
 //!   facilities, scheduling policies and mount propagation flags;
 //! - the syslog priority, which two settings share ([`set_syslog_level`],
 //!   [`set_syslog_facility`], [`format_syslog_parts`]);
-//! - the weights of `src/shared/cgroup-setup.c` ([`cg_weight_parse`]) and
-//!   the name of a control group ([`cg_needs_escape`]);
+//! - the weights of `src/shared/cgroup-setup.c` ([`cg_weight_parse`]);
 //! - from `src/core/load-fragment.c` what `CPUQuota=`, `StateDirectoryQuota=`
 //!   and `ManagedOOMMemoryPressureDurationSec=` take ([`cpu_quota_parse`],
 //!   [`exec_quota_parse`], [`managed_oom_duration_parse`]), and the range
@@ -77,9 +76,6 @@ use crate::percent::{percent_text, spelled, INT_MAX};
 use crate::words::{extract_at, NextWord, Opts};
 #[cfg(verus_keep_ghost)]
 use crate::words::{cursor, lemma_prepend, prepend, rest_spec, split_spec, ExtractError};
-use sd_verified::ascii::starts_with;
-#[cfg(verus_keep_ghost)]
-use sd_verified::ascii::has_prefix;
 use sd_verified::bytes::{bytes_eq, find_word, to_vec};
 use sd_verified::num::{number, push_number};
 #[cfg(verus_keep_ghost)]
@@ -1081,72 +1077,6 @@ pub fn exec_quota_parse(s: &[u8]) -> (r: Result<ExecQuota, i32>)
             Err(e) => Err(e),
         },
     }
-}
-
-/// `cgroup_controller_to_string()` for every controller.
-fn controllers() -> (r: [&'static [u8]; 14])
-    ensures
-        r@.len() == 14,
-{
-    [
-        b"cpu",
-        b"cpuacct",
-        b"cpuset",
-        b"io",
-        b"blkio",
-        b"memory",
-        b"devices",
-        b"pids",
-        b"bpf-firewall",
-        b"bpf-devices",
-        b"bpf-foreign",
-        b"bpf-socket-bind",
-        b"bpf-restrict-network-interfaces",
-        b"bpf-bind-network-interface",
-    ]
-}
-
-/// `cg_needs_escape()`: whether a name is not one a control group of ours
-/// may have as it stands: no file name, or one the kernel uses or might
-/// use.
-// port: src/basic/cgroup-util.c cg_needs_escape tested=settings_differential
-pub fn cg_needs_escape(p: &[u8]) -> (r: bool)
-    ensures
-        !r ==> filename_is_valid_spec(p@) && p[0] != b'_' && p[0] != b'.' && !has_prefix(
-            p@,
-            0,
-            seq![b'c', b'g', b'r', b'o', b'u', b'p', b'.'],
-        ),
-{
-    if !filename_is_valid(p) {
-        return true;
-    }
-    if p[0] == b'_' || p[0] == b'.' {
-        return true;
-    }
-    let files: [&[u8]; 3] = [b"notify_on_release", b"release_agent", b"tasks"];
-    if find_word(&files, p).is_some() {
-        return true;
-    }
-    let prefix = [b'c', b'g', b'r', b'o', b'u', b'p', b'.'];
-    assert(prefix@ =~= seq![b'c', b'g', b'r', b'o', b'u', b'p', b'.']);
-    if starts_with(p, 0, &prefix) {
-        return true;
-    }
-    let controllers = &controllers();
-    let mut c = 0;
-    while c < controllers.len()
-        invariant
-            c <= controllers.len(),
-        decreases controllers.len() - c,
-    {
-        let k = controllers[c];
-        if starts_with(p, 0, k) && k.len() < p.len() && p[k.len()] == b'.' {
-            return true;
-        }
-        c += 1;
-    }
-    false
 }
 
 // ---------------------------------------------------------------------------

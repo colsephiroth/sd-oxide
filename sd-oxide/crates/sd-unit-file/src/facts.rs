@@ -27,11 +27,12 @@
 //!   what `unit_default_cgroup_path()` gives for the slice and control
 //!   group root the caller names, not a path the manager has realized.
 
+use crate::cgroup;
 use crate::lookup::{chase, ChaseFlags};
 use crate::path;
 use crate::resolve::{self, Scope};
 use crate::specifier::{self, Fact, Facts, Names, EINVAL, ENOENT, EUNATCH};
-use crate::{env_file, name};
+use crate::env_file;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
@@ -153,7 +154,9 @@ fn path_join(a: &[u8], b: &[u8]) -> Vec<u8> {
 
 /// `getuid()` and `getgid()`: the real IDs in `/proc/self/status`.
 fn real_ids() -> (u32, u32) {
-    let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
+    // The name of the process is in there, and need not be UTF-8.
+    let status = fs::read("/proc/self/status").unwrap_or_default();
+    let status = String::from_utf8_lossy(&status);
     let id = |key: &str| {
         status
             .lines()
@@ -176,13 +179,13 @@ fn database_entry(file: &str, id: u32) -> Option<Vec<Vec<u8>>> {
 
 /// `synthesize_nobody()`
 // port: src/basic/user-util.c synthesize_nobody
-fn synthesize_nobody() -> bool {
+pub(crate) fn synthesize_nobody() -> bool {
     !Path::new("/etc/systemd/dont-synthesize-nobody").exists()
 }
 
 /// `uid_to_name()` and `gid_to_name()`: the name, or the number when there
 /// is no entry.
-fn id_to_name(file: &str, id: u32) -> Vec<u8> {
+pub(crate) fn id_to_name(file: &str, id: u32) -> Vec<u8> {
     if id == 0 {
         return b"root".to_vec();
     }
@@ -286,7 +289,7 @@ fn tmp_dir(getenv: Getenv, def: &[u8]) -> Fact {
 /// `sd_id128_from_string()`: 32 hex digits, or the same with the dashes of
 /// a UUID.
 // port: src/libsystemd/sd-id128/sd-id128.c sd_id128_from_string tested=specifier_differential
-fn id128_from_string(s: &[u8]) -> Option<[u8; 16]> {
+pub(crate) fn id128_from_string(s: &[u8]) -> Option<[u8; 16]> {
     let (mut s, mut is_guid) = (s, false);
     if s.len() >= 9 && s.get(..9).is_some_and(|p| p.eq_ignore_ascii_case(b"urn:uuid:")) {
         s = s.get(9..)?;
@@ -320,7 +323,7 @@ fn id128_from_string(s: &[u8]) -> Option<[u8; 16]> {
 /// digits. `uuid` chooses between `ID128_FORMAT_UUID` and
 /// `ID128_FORMAT_PLAIN`.
 // port: src/libsystemd/sd-id128/id128-util.c id128_read_fd partial
-fn id128_read(contents: &[u8], uuid: bool) -> Fact {
+pub(crate) fn id128_read(contents: &[u8], uuid: bool) -> Fact {
     // we expect a short read of either 32/33 or 36/37 chars
     let buffer = contents.get(..38).unwrap_or(contents);
     let body = match buffer.len() {
@@ -381,7 +384,7 @@ fn boot_id() -> Fact {
 /// `open_os_release()` and reading the file: `$SYSTEMD_OS_RELEASE`, else
 /// `/etc/os-release`, else `/usr/lib/os-release`. A file with a NUL byte is
 /// refused, as `read_full_file()` does when the caller wants a string.
-fn os_release(getenv: Getenv, root: Option<&[u8]>) -> Result<Vec<u8>, i32> {
+pub(crate) fn os_release(getenv: Getenv, root: Option<&[u8]>) -> Result<Vec<u8>, i32> {
     let contents = match getenv("SYSTEMD_OS_RELEASE") {
         Some(e) => read_below(root, &e),
         None => match read_below(root, b"/etc/os-release") {
@@ -455,78 +458,6 @@ fn architecture() -> Fact {
 // Control groups, for the deprecated %c and %r.
 // ---------------------------------------------------------------------------
 
-/// `filename_is_valid()`
-// port: src/basic/path-util.c filename_is_valid
-fn filename_is_valid(p: &[u8]) -> bool {
-    !p.is_empty() && p != b"." && p != b".." && !p.contains(&b'/') && p.len() <= path::NAME_MAX
-}
-
-/// `cg_escape()`: a `_` in front of a name the kernel might use.
-// port: src/basic/cgroup-util.c cg_escape
-// port: src/basic/cgroup-util.c cg_needs_escape
-fn cg_escape(p: &[u8]) -> Result<Vec<u8>, i32> {
-    const CONTROLLERS: [&[u8]; 14] = [
-        b"cpu",
-        b"cpuacct",
-        b"cpuset",
-        b"io",
-        b"blkio",
-        b"memory",
-        b"devices",
-        b"pids",
-        b"bpf-firewall",
-        b"bpf-devices",
-        b"bpf-foreign",
-        b"bpf-socket-bind",
-        b"bpf-restrict-network-interfaces",
-        b"bpf-bind-network-interface",
-    ];
-    let needs_escape = !filename_is_valid(p)
-        || matches!(p.first(), Some(b'_' | b'.'))
-        || [&b"notify_on_release"[..], b"release_agent", b"tasks"].contains(&p)
-        || p.starts_with(b"cgroup.")
-        || CONTROLLERS.iter().any(|c| p.strip_prefix(*c).is_some_and(|q| q.first() == Some(&b'.')));
-    if !needs_escape {
-        return Ok(p.to_vec());
-    }
-    let mut n = b"_".to_vec();
-    n.extend_from_slice(p);
-    if filename_is_valid(&n) {
-        Ok(n)
-    } else {
-        Err(EINVAL)
-    }
-}
-
-/// `cg_slice_to_path()`: `a-b.slice` is `a.slice/a-b.slice`.
-// port: src/basic/cgroup-util.c cg_slice_to_path
-fn cg_slice_to_path(unit: &[u8]) -> Result<Vec<u8>, i32> {
-    if unit == b"-.slice" {
-        return Ok(Vec::new());
-    }
-    let s = std::str::from_utf8(unit).map_err(|_| EINVAL)?;
-    if !name::is_valid(s, name::NameFlags::PLAIN) {
-        return Err(EINVAL);
-    }
-    let p = s.strip_suffix(".slice").ok_or(EINVAL)?.as_bytes();
-    let mut out = Vec::new();
-    for (dash, _) in p.iter().enumerate().filter(|(_, &c)| c == b'-') {
-        // Don't allow initial, trailing or double dashes
-        if dash == 0 || matches!(p.get(dash + 1), None | Some(b'-')) {
-            return Err(EINVAL);
-        }
-        let mut n = p.get(..dash).unwrap_or(p).to_vec();
-        n.extend_from_slice(b".slice");
-        if !std::str::from_utf8(&n).is_ok_and(|n| name::is_valid(n, name::NameFlags::PLAIN)) {
-            return Err(EINVAL);
-        }
-        out.extend_from_slice(&cg_escape(&n)?);
-        out.push(b'/');
-    }
-    out.extend_from_slice(&cg_escape(unit)?);
-    Ok(out)
-}
-
 /// `unit_default_cgroup_path()` of the unit (`%c`) and of its slice (`%r`).
 // port: src/core/cgroup.c unit_default_cgroup_path partial
 // port: src/core/unit-printf.c specifier_cgroup partial
@@ -535,7 +466,7 @@ fn cg_slice_to_path(unit: &[u8]) -> Result<Vec<u8>, i32> {
 fn cgroup_paths(unit: &UnitInput) -> (Fact, Fact) {
     let root: &[u8] = if unit.cgroup_root.is_empty() { b"/" } else { unit.cgroup_root };
     let slice_path = match unit.slice {
-        Some(s) if s != b"-.slice" => Some(cg_slice_to_path(s)),
+        Some(s) if s != b"-.slice" => Some(cgroup::slice_to_path(s)),
         _ => None,
     };
     let slice = match &slice_path {
@@ -545,7 +476,7 @@ fn cgroup_paths(unit: &UnitInput) -> (Fact, Fact) {
     let own = if unit.id == b"-.slice" {
         Ok(unit.cgroup_root.to_vec())
     } else {
-        slice_path.unwrap_or(Ok(Vec::new())).and_then(|sp| Ok(path_join(&path_join(root, &sp), &cg_escape(unit.id)?)))
+        slice_path.unwrap_or(Ok(Vec::new())).and_then(|sp| Ok(path_join(&path_join(root, &sp), &cgroup::escape(unit.id)?)))
     };
     (own, slice)
 }
@@ -832,8 +763,8 @@ mod tests {
     /// From `test_slice_to_path()` in upstream's `src/test/test-cgroup-util.c`.
     #[test]
     fn slice_paths() {
-        let ok = |s: &str, want: &str| assert_eq!(cg_slice_to_path(s.as_bytes()), Ok(want.as_bytes().to_vec()), "{s}");
-        let bad = |s: &str| assert_eq!(cg_slice_to_path(s.as_bytes()), Err(EINVAL), "{s}");
+        let ok = |s: &str, want: &str| assert_eq!(cgroup::slice_to_path(s.as_bytes()), Ok(want.as_bytes().to_vec()), "{s}");
+        let bad = |s: &str| assert_eq!(cgroup::slice_to_path(s.as_bytes()), Err(EINVAL), "{s}");
         ok("foobar.slice", "foobar.slice");
         ok("foobar-waldo.slice", "foobar.slice/foobar-waldo.slice");
         bad("foobar-waldo.service");

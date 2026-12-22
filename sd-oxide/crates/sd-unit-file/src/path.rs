@@ -18,6 +18,7 @@ use sd_verified::utf8::utf8_valid;
 #[cfg(verus_keep_ghost)]
 use sd_verified::utf8::utf8_valid_spec;
 use vstd::prelude::*;
+use vstd::slice::slice_subrange;
 
 
 verus! {
@@ -269,15 +270,24 @@ pub(crate) fn is_valid(p: &[u8]) -> (r: bool)
     is_valid_full(p, true)
 }
 
+/// `path_is_safe()`: a valid path without a `..` component.
+// port: src/basic/path-util.h path_is_safe tested=cgroup_differential
+pub(crate) fn is_safe(p: &[u8]) -> (r: bool)
+    ensures
+        r ==> 0 < p.len() < PATH_MAX,
+        r ==> no_dot_dot_from(p@, 0, p.len() as int),
+{
+    is_valid_full(p, false)
+}
+
 /// `path_is_normalized()`.
 // port: src/basic/path-util.c path_is_normalized tested=escape_differential
-// port: src/basic/path-util.h path_is_safe tested=escape_differential
 pub(crate) fn is_normalized(p: &[u8]) -> (r: bool)
     ensures
         r ==> plain_path(p@),
 {
     let n = p.len();
-    if !is_valid_full(p, false) {
+    if !is_safe(p) {
         return false;
     }
     // ".", a leading "./" and a trailing "/."
@@ -308,8 +318,19 @@ pub(crate) fn is_normalized(p: &[u8]) -> (r: bool)
 /// component. Both must be absolute or both relative. The rest is empty
 /// when the two are equivalent.
 // port: src/basic/path-util.h path_startswith tested=resolve_differential
-// port: src/basic/path-util.c path_startswith_full partial
 pub(crate) fn startswith_at(path: &[u8], prefix: &[u8]) -> (r: Option<usize>)
+    ensures
+        r matches Some(i) ==> i <= path.len(),
+{
+    startswith_full_at(path, prefix, false, false)
+}
+
+/// `path_startswith_full()`. `leading_slash` is
+/// `PATH_STARTSWITH_RETURN_LEADING_SLASH`: the rest starts at the slash in
+/// front of it, and there has to be one. `refuse_dot_dot` is
+/// `PATH_STARTSWITH_REFUSE_DOT_DOT`.
+// port: src/basic/path-util.c path_startswith_full tested=cgroup_differential
+pub(crate) fn startswith_full_at(path: &[u8], prefix: &[u8], leading_slash: bool, refuse_dot_dot: bool) -> (r: Option<usize>)
     ensures
         r matches Some(i) ==> i <= path.len(),
 {
@@ -326,14 +347,23 @@ pub(crate) fn startswith_at(path: &[u8], prefix: &[u8]) -> (r: Option<usize>)
             qp <= prefix.len(),
         decreases path.len() - pp,
     {
-        let m = find_first_component(path, pp, true);
-        let n = find_first_component(prefix, qp, true);
+        let m = find_first_component(path, pp, !refuse_dot_dot);
+        let n = find_first_component(prefix, qp, !refuse_dot_dot);
         match n {
             Component::Invalid => return None,
-            Component::End { .. } => match m {
-                Component::Invalid => return None,
-                Component::Found { start, .. } => return Some(start),
-                Component::End { next } => return Some(next),
+            Component::End { .. } => {
+                let at = match m {
+                    Component::Invalid => return None,
+                    Component::Found { start, .. } => start,
+                    Component::End { next } => next,
+                };
+                if !leading_slash {
+                    return Some(at);
+                }
+                if at == 0 || at > path.len() || path[at - 1] != b'/' {
+                    return None;
+                }
+                return Some(at - 1);
             },
             Component::Found { start: b, len: bl, next: bn } => match m {
                 Component::Found { start: a, len: al, next: an } => {
@@ -461,6 +491,49 @@ pub(crate) fn find_last_component(p: &[u8], accept_dot_dot: bool) -> (r: Result<
         return Err(());
     }
     Ok(Some((begin, len)))
+}
+
+/// `path_extract_directory()`: the directory part of a path, simplified.
+/// `EADDRNOTAVAIL` (99) for the root directory and `.`, `EINVAL` (22) for
+/// a path that is not valid, `EDESTADDRREQ` (89) for a bare file name.
+// port: src/basic/path-util.h path_extract_directory tested=install_differential
+pub(crate) fn extract_directory(p: &[u8]) -> (r: Result<Vec<u8>, i32>)
+    ensures
+        r matches Err(e) ==> e == 22 || e == 99 || e == 89,
+{
+    let (start, _len) = match extract_filename(p) {
+        Ok(range) => range,
+        Err(e) => return Err(if e == 99 { 99 } else { 22 }),
+    };
+    let dir = simplify(slice_subrange(p, 0, start));
+    if dir.len() == 0 || (dir.len() == 1 && dir[0] == b'.') {
+        return Err(89);
+    }
+    Ok(dir)
+}
+
+/// `path_equal()`: the same components, both absolute or both relative.
+/// Paths with a component that is too long are compared as they are
+/// written, where upstream compares what follows that component.
+// port: src/basic/path-util.c path_compare partial
+pub(crate) fn equal(a: &[u8], b: &[u8]) -> bool {
+    bytes_eq(simplify(a).as_slice(), simplify(b).as_slice())
+}
+
+/// `path_equal_filename()`: both have a file name, and it is the same.
+/// Two paths without one are equal when both are the root directory or
+/// `.`, or when both are invalid and written the same.
+// port: src/basic/path-util.c path_compare_filename tested=install_differential
+pub(crate) fn equal_filename(a: &[u8], b: &[u8]) -> bool {
+    match (extract_filename(a), extract_filename(b)) {
+        (Ok((sa, la)), Ok((sb, lb))) => bytes_eq(slice_subrange(a, sa, sa + la), slice_subrange(b, sb, sb + lb)),
+        (Err(ea), Err(eb)) => if ea == 99 || eb == 99 {
+            ea == eb
+        } else {
+            bytes_eq(a, b)
+        },
+        _ => false,
+    }
 }
 
 /// `path_extract_filename()`: where the file name of a path starts and how

@@ -261,6 +261,8 @@ pub enum LoadError {
     InvalidName,
     /// The facts for specifier expansion could not be gathered.
     Facts(FactsError),
+    /// `parse_conditions()`: this line is not a condition or an assert.
+    NotACondition(String),
 }
 
 impl std::fmt::Display for LoadError {
@@ -268,6 +270,7 @@ impl std::fmt::Display for LoadError {
         match self {
             LoadError::InvalidName => f.write_str("not a unit name a manager can load"),
             LoadError::Facts(e) => write!(f, "{e}"),
+            LoadError::NotACondition(line) => write!(f, "Cannot parse \"{line}\"."),
         }
     }
 }
@@ -708,10 +711,6 @@ fn has_control(s: &[u8]) -> bool {
     s.iter().any(|&c| c < 32 || c == 127)
 }
 
-fn all_digits(s: &[u8]) -> bool {
-    s.iter().all(u8::is_ascii_digit)
-}
-
 /// `string_is_safe()` with `STRING_ALLOW_BACKSLASHES|STRING_ALLOW_QUOTES|
 /// STRING_ALLOW_GLOBS`, for a string that may be empty.
 fn description_is_valid(s: &[u8]) -> bool {
@@ -727,38 +726,10 @@ fn documentation_url_is_valid(url: &[u8]) -> bool {
     matches!(rest, Some(r) if !r.is_empty() && ascii_is_valid(r))
 }
 
-/// `parse_uid()`: decimal, no sign, no leading zero or white space, and
-/// neither of the two IDs that mean "none".
-// port: src/basic/user-util.c parse_uid tested=settings_differential
-fn parse_uid(s: &[u8]) -> Result<u32, i32> {
-    let flags = AtoFlags { refuse_plus_minus: true, refuse_leading_zero: true, refuse_leading_whitespace: true };
-    let v = parse::safe_atou(s, 10, &flags, u64::from(u32::MAX))?;
-    if v == 0xFFFF_FFFF || v == 0xFFFF {
-        return Err(ENXIO);
-    }
-    u32::try_from(v).map_err(|_| ERANGE)
-}
-const ENXIO: i32 = 6;
 
 /// `valid_user_group_name()` with `VALID_USER_ALLOW_NUMERIC|VALID_USER_RELAX`.
-// port: src/basic/user-util.c valid_user_group_name partial
 fn valid_user_group_name(u: &[u8]) -> bool {
-    if u.is_empty() {
-        return false;
-    }
-    if parse_uid(u).is_ok() {
-        return true;
-    }
-    !(u.starts_with(b" ")
-        || u.ends_with(b" ")
-        || !sd_verified::utf8::utf8_valid(u)
-        || has_control(u)
-        || u.contains(&b':')
-        || u.contains(&b'/')
-        || all_digits(u)
-        || (u.first() == Some(&b'-') && all_digits(u.get(1..).unwrap_or_default()))
-        || u == b"."
-        || u == b"..")
+    parse::valid_user_group_name(u, true, true)
 }
 
 /// `fdname_is_valid()`
@@ -797,49 +768,8 @@ fn bus_service_name_is_valid(p: &[u8]) -> bool {
 
 /// `format_timespan()` with an accuracy of 0, into a buffer of
 /// `FORMAT_TIMESPAN_MAX` bytes.
-// port: src/basic/time-util.c format_timespan partial
-pub fn format_timespan(mut t: u64) -> String {
-    const TABLE: [(&str, u64); 9] = [
-        ("y", parse::USEC_PER_YEAR),
-        ("month", parse::USEC_PER_MONTH),
-        ("w", parse::USEC_PER_WEEK),
-        ("d", parse::USEC_PER_DAY),
-        ("h", parse::USEC_PER_HOUR),
-        ("min", parse::USEC_PER_MINUTE),
-        ("s", USEC_PER_SEC),
-        ("ms", USEC_PER_MSEC),
-        ("us", 1),
-    ];
-    if t == USEC_INFINITY {
-        return "infinity".to_owned();
-    }
-    if t == 0 {
-        return "0".to_owned();
-    }
-    let mut out = String::new();
-    for (suffix, usec) in TABLE {
-        if t == 0 {
-            break;
-        }
-        if t < usec {
-            continue;
-        }
-        let (a, b) = (t / usec, t % usec);
-        let space = if out.is_empty() { "" } else { " " };
-        // The digits of the unit: 6 for a second, 3 for a millisecond.
-        let digits = usec.ilog10() as usize;
-        let piece = if t < parse::USEC_PER_MINUTE && b > 0 && digits > 0 {
-            t = 0;
-            format!("{space}{a}.{b:0digits$}{suffix}")
-        } else {
-            t = b;
-            format!("{space}{a}{suffix}")
-        };
-        // snprintf() into what is left of 64 bytes.
-        let room = 63usize.saturating_sub(out.len());
-        out.push_str(piece.get(..piece.len().min(room)).unwrap_or(&piece));
-    }
-    out
+pub fn format_timespan(t: u64) -> String {
+    String::from_utf8_lossy(&crate::timestamp::format_timespan(t, 0)).into_owned()
 }
 
 /// `cescape_char()`
@@ -1007,6 +937,43 @@ struct Loader<'a> {
 
 fn str_value(s: &str) -> Value {
     Value::Str(s.as_bytes().to_vec())
+}
+
+impl<'a> Loader<'a> {
+    /// A unit with nothing set yet.
+    fn new(name: &[u8], fragment: Option<PathBuf>, scope: Scope, facts: Facts, files: &'a UnitFiles) -> Loader<'a> {
+        Loader {
+            unit: Unit {
+                name: name.to_vec(),
+                load_state: LoadState::Loaded,
+                load_error: 0,
+                fragment,
+                dropins: Vec::new(),
+                values: BTreeMap::new(),
+                dependencies: Vec::new(),
+                mounts_for: Vec::new(),
+                conditions: Vec::new(),
+                asserts: Vec::new(),
+                commands: BTreeMap::new(),
+                environment_files: Vec::new(),
+                install: Install::default(),
+                diagnostics: Vec::new(),
+                dependency_warnings: Vec::new(),
+            },
+            scope,
+            facts,
+            files,
+            file: PathBuf::new(),
+            line: 0,
+            start_timeout_defined: false,
+            job_running_timeout_set: false,
+            ioprio: (2, 4),
+            read_only_directories: std::collections::BTreeSet::new(),
+            refresh_on_reload_flags: 0,
+            refresh_on_reload_set: false,
+            status_sets: BTreeMap::new(),
+        }
+    }
 }
 
 impl Loader<'_> {
@@ -2237,7 +2204,7 @@ impl Loader<'_> {
                     self.unit.values.remove(key);
                     return Flow::Continue;
                 }
-                if context::cg_needs_escape(value) {
+                if crate::cgroup::needs_escape(value) {
                     return self.warn(format!("Invalid control group name, ignoring: {}", String::from_utf8_lossy(value)));
                 }
                 self.set(key, Value::Str(value.to_vec()))
@@ -3399,6 +3366,42 @@ fn contains_instance_specifier_superset(s: &[u8]) -> bool {
     false
 }
 
+/// `parse_condition()` of `systemd-analyze condition`: the conditions and
+/// asserts that `lines` (`ConditionPathExists=/etc`, as in a unit file)
+/// give the unit `test.service`, which has no unit file. The unit comes
+/// back with its `conditions`, `asserts` and `diagnostics` filled in; a
+/// line that is no condition is the error.
+// (`src/analyze/analyze-condition.c` is outside the port map's scope, so
+// this carries no `port:` annotation.)
+pub fn parse_conditions(scope: Scope, lines: &[Vec<u8>], getenv: Getenv) -> Result<Unit, LoadError> {
+    const NAME: &[u8] = b"test.service";
+    let facts = facts::unit(scope, &UnitInput::named(NAME), getenv).map_err(LoadError::Facts)?;
+    let files = UnitFiles::load(&crate::LookupPaths { search_path: Vec::new(), root: None });
+    let mut l = Loader::new(NAME, None, scope, facts, &files);
+    l.file = PathBuf::from("(cmdline)");
+    let blank = |c: &u8| crate::words::WHITESPACE.contains(c);
+    for line in lines {
+        let cannot = || LoadError::NotACondition(String::from_utf8_lossy(line).into_owned());
+        let start = line.iter().position(|c| !blank(c)).unwrap_or(line.len());
+        let text = line.get(start..).unwrap_or_default();
+        let eq = text.iter().position(|&c| c == b'=').ok_or_else(cannot)?;
+        let key = text.get(..eq).unwrap_or_default();
+        let key = key.get(..key.iter().rposition(|c| !blank(c)).map_or(0, |i| i + 1)).unwrap_or_default();
+        let key = std::str::from_utf8(key).map_err(|_| cannot())?;
+        // condition_type_from_string() and assert_type_from_string(): the
+        // settings of [Unit] that are conditions, and the old names of
+        // ConditionVersion=.
+        let item = find_item("Unit", key)
+            .filter(|i| i.parser.starts_with("config_parse_unit_condition_"))
+            .ok_or_else(cannot)?;
+        let kind = condition_name(item.ltype).ok_or_else(cannot)?;
+        let value = text.get(eq + 1..).unwrap_or_default();
+        let value = value.get(value.iter().position(|c| !blank(c)).unwrap_or(value.len())..).unwrap_or_default();
+        l.condition(key, kind, item.parser.ends_with("path"), value);
+    }
+    Ok(l.unit)
+}
+
 /// The contents of the unit file the manager itself carries for `name`.
 // port: src/core/load-fragment.c builtin_unit_lookup tested=settings_differential
 pub fn builtin_unit_lookup(name: &[u8]) -> Option<&'static str> {
@@ -3432,37 +3435,7 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
     let input = UnitInput { fragment_path: fragment_bytes.as_deref(), ..UnitInput::named(name) };
     let facts = facts::unit(scope, &input, getenv).map_err(LoadError::Facts)?;
 
-    let mut l = Loader {
-        unit: Unit {
-            name: name.to_vec(),
-            load_state: LoadState::Loaded,
-            load_error: 0,
-            fragment: found.fragment.clone(),
-            dropins: Vec::new(),
-            values: BTreeMap::new(),
-            dependencies: Vec::new(),
-            mounts_for: Vec::new(),
-            conditions: Vec::new(),
-            asserts: Vec::new(),
-            commands: BTreeMap::new(),
-            environment_files: Vec::new(),
-            install: Install::default(),
-            diagnostics: Vec::new(),
-            dependency_warnings: Vec::new(),
-        },
-        scope,
-        facts,
-        files,
-        file: PathBuf::new(),
-        line: 0,
-        start_timeout_defined: false,
-        job_running_timeout_set: false,
-        ioprio: (2, 4),
-        read_only_directories: std::collections::BTreeSet::new(),
-        refresh_on_reload_flags: 0,
-        refresh_on_reload_set: false,
-        status_sets: BTreeMap::new(),
-    };
+    let mut l = Loader::new(name, found.fragment.clone(), scope, facts, files);
 
     if suffix == "scope" {
         // scope_load(): a scope is made at run time, never read from a file.

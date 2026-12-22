@@ -135,6 +135,8 @@ pub const EINVAL: i32 = 22;
 
 pub const ERANGE: i32 = 34;
 
+pub const ENXIO: i32 = 6;
+
 /// `USEC_INFINITY`
 pub const USEC_INFINITY: u64 = u64::MAX;
 
@@ -1987,16 +1989,26 @@ proof fn lemma_exec_prefix_opt(s: Seq<u8>, i: int, b: bool, c: u8, st: ExecPrefi
 {
 }
 
-/// Command prefixes: reading back what was written. The prefixes of a
-/// consistent state, written out and followed by anything that does not
-/// start with a prefix character, are read as that state and that length.
-pub proof fn lemma_exec_prefix_round_trip(st: ExecPrefix, rest: Seq<u8>)
-    requires
-        exec_prefix_consistent(st),
-        st.len == 0,
-        rest.len() == 0 || !exec_prefix_char(rest[0]),
+/// Where the prefixes of `st` stand in what was written: each that is set
+/// at the place that those before it leave, then `rest`.
+proof fn lemma_exec_prefix_string_bytes(st: ExecPrefix, rest: Seq<u8>)
     ensures
-        exec_prefix_spec(exec_prefix_string(st) + rest) == (exec_prefix_string(st).len() as int, st),
+        ({
+            let s = exec_prefix_string(st) + rest;
+            let i1 = opt_char(st.ignore_failure, b'-').len();
+            let i2 = i1 + opt_char(st.separate_argv0, b'@').len();
+            let i3 = i2 + opt_char(st.no_env_expand, b':').len();
+            let i4 = i3 + opt_char(st.via_shell, b'|').len();
+            let i5 = i4 + exec_privilege_string(st).len();
+            &&& exec_prefix_string(st).len() == i5
+            &&& s.len() == i5 + rest.len()
+            &&& st.ignore_failure ==> s[0] == b'-'
+            &&& st.separate_argv0 ==> s[i1 as int] == b'@'
+            &&& st.no_env_expand ==> s[i2 as int] == b':'
+            &&& st.via_shell ==> s[i3 as int] == b'|'
+            &&& forall|k: int| 0 <= k < i5 - i4 ==> s[i4 + k] == #[trigger] exec_privilege_string(st)[k]
+            &&& rest.len() > 0 ==> s[i5 as int] == rest[0]
+        }),
 {
     let a = opt_char(st.ignore_failure, b'-');
     let b = opt_char(st.separate_argv0, b'@');
@@ -2004,23 +2016,11 @@ pub proof fn lemma_exec_prefix_round_trip(st: ExecPrefix, rest: Seq<u8>)
     let d = opt_char(st.via_shell, b'|');
     let e = exec_privilege_string(st);
     let s = exec_prefix_string(st) + rest;
-    let s0 = exec_prefix_none();
-    let s1 = ExecPrefix { ignore_failure: st.ignore_failure, ..s0 };
-    let s2 = ExecPrefix { separate_argv0: st.separate_argv0, ..s1 };
-    let s3 = ExecPrefix { no_env_expand: st.no_env_expand, ..s2 };
-    let s4 = ExecPrefix { via_shell: st.via_shell, ..s3 };
     let i1 = a.len() as int;
     let i2 = i1 + b.len();
     let i3 = i2 + c.len();
     let i4 = i3 + d.len();
     let i5 = i4 + e.len();
-    assert(s.len() == i5 + rest.len());
-    assert(forall|k: int| 0 <= k < i1 ==> s[k] == a[k]);
-    assert(forall|k: int| 0 <= k < b.len() ==> s[i1 + k] == b[k]);
-    assert(forall|k: int| 0 <= k < c.len() ==> s[i2 + k] == c[k]);
-    assert(forall|k: int| 0 <= k < d.len() ==> s[i3 + k] == d[k]);
-    assert(forall|k: int| 0 <= k < e.len() ==> s[i4 + k] == e[k]);
-    assert(forall|k: int| 0 <= k < rest.len() ==> s[i5 + k] == rest[k]);
     if st.ignore_failure {
         assert(s[0] == a[0]);
     }
@@ -2033,28 +2033,70 @@ pub proof fn lemma_exec_prefix_round_trip(st: ExecPrefix, rest: Seq<u8>)
     if st.via_shell {
         assert(s[i3 + 0int] == d[0]);
     }
+    if rest.len() > 0 {
+        assert(s[i5 + 0int] == rest[0]);
+    }
+}
+
+/// The last of the prefixes, `+`, `!` or `!!`, read from `s[i]` on where
+/// the other four are read already, as `st` has them.
+proof fn lemma_exec_prefix_privilege(s: Seq<u8>, i: int, before: ExecPrefix, st: ExecPrefix)
+    requires
+        exec_prefix_consistent(st),
+        before == (ExecPrefix { fully_privileged: false, no_setuid: false, ambient_hack: false, ..st }),
+        0 <= i,
+        i + exec_privilege_string(st).len() <= s.len(),
+        forall|k: int| 0 <= k < exec_privilege_string(st).len() ==> s[i + k] == #[trigger] exec_privilege_string(st)[k],
+    ensures
+        exec_prefix_from(s, i, before) == exec_prefix_from(s, i + exec_privilege_string(st).len(), st),
+{
+    let e = exec_privilege_string(st);
+    if st.ambient_hack {
+        let half = ExecPrefix { no_setuid: true, ..before };
+        assert(s[i + 0int] == e[0] && s[i + 1] == e[1]);
+        lemma_exec_prefix_opt(s, i, true, b'!', before, half);
+        lemma_exec_prefix_opt(s, i + 1, true, b'!', half, st);
+    } else if st.fully_privileged {
+        assert(s[i + 0int] == e[0]);
+        lemma_exec_prefix_opt(s, i, true, b'+', before, st);
+    } else if st.no_setuid {
+        assert(s[i + 0int] == e[0]);
+        lemma_exec_prefix_opt(s, i, true, b'!', before, st);
+    } else {
+        assert(before == st);
+    }
+}
+
+/// Command prefixes: reading back what was written. The prefixes of a
+/// consistent state, written out and followed by anything that does not
+/// start with a prefix character, are read as that state and that length.
+pub proof fn lemma_exec_prefix_round_trip(st: ExecPrefix, rest: Seq<u8>)
+    requires
+        exec_prefix_consistent(st),
+        st.len == 0,
+        rest.len() == 0 || !exec_prefix_char(rest[0]),
+    ensures
+        exec_prefix_spec(exec_prefix_string(st) + rest) == (exec_prefix_string(st).len() as int, st),
+{
+    let s = exec_prefix_string(st) + rest;
+    let s0 = exec_prefix_none();
+    let s1 = ExecPrefix { ignore_failure: st.ignore_failure, ..s0 };
+    let s2 = ExecPrefix { separate_argv0: st.separate_argv0, ..s1 };
+    let s3 = ExecPrefix { no_env_expand: st.no_env_expand, ..s2 };
+    let s4 = ExecPrefix { via_shell: st.via_shell, ..s3 };
+    let i1 = opt_char(st.ignore_failure, b'-').len() as int;
+    let i2 = i1 + opt_char(st.separate_argv0, b'@').len();
+    let i3 = i2 + opt_char(st.no_env_expand, b':').len();
+    let i4 = i3 + opt_char(st.via_shell, b'|').len();
+    let i5 = i4 + exec_privilege_string(st).len();
+    lemma_exec_prefix_string_bytes(st, rest);
     lemma_exec_prefix_opt(s, 0, st.ignore_failure, b'-', s0, s1);
     lemma_exec_prefix_opt(s, i1, st.separate_argv0, b'@', s1, s2);
     lemma_exec_prefix_opt(s, i2, st.no_env_expand, b':', s2, s3);
     lemma_exec_prefix_opt(s, i3, st.via_shell, b'|', s3, s4);
-    assert(exec_prefix_spec(s) == exec_prefix_from(s, i4, s4));
-    if st.ambient_hack {
-        let s5 = ExecPrefix { no_setuid: true, ..s4 };
-        assert(s[i4 + 0int] == e[0] && s[i4 + 1] == e[1]);
-        lemma_exec_prefix_opt(s, i4, true, b'!', s4, s5);
-        lemma_exec_prefix_opt(s, i4 + 1, true, b'!', s5, st);
-    } else if st.fully_privileged {
-        assert(s[i4 + 0int] == e[0]);
-        lemma_exec_prefix_opt(s, i4, true, b'+', s4, st);
-    } else if st.no_setuid {
-        assert(s[i4 + 0int] == e[0]);
-        lemma_exec_prefix_opt(s, i4, true, b'!', s4, st);
-    } else {
-        assert(s4 == st);
-    }
+    lemma_exec_prefix_privilege(s, i4, s4, st);
     assert(exec_prefix_spec(s) == exec_prefix_from(s, i5, st));
     if i5 < s.len() {
-        assert(s[i5 + 0int] == rest[0]);
         assert(exec_prefix_step(s[i5], st).is_none());
     }
 }
@@ -2092,6 +2134,112 @@ pub proof fn lemma_exec_separator(s: Seq<u8>, p: int)
         exec_separator_spec(s, p) == Separator::Escaped ==> s[p] == b'\\' && s[p + 1] == b';',
         0 <= p < s.len() && s[p] != b';' && s[p] != b'\\' ==> exec_separator_spec(s, p) == Separator::No,
 {
+}
+
+/// `parse_uid()`: decimal, no sign, no leading zero or white space, and
+/// neither of the two IDs that mean "none".
+// port: src/basic/user-util.c parse_uid tested=settings_differential
+pub fn parse_uid(s: &[u8]) -> (r: Result<u32, i32>)
+{
+    let flags = AtoFlags { refuse_plus_minus: true, refuse_leading_zero: true, refuse_leading_whitespace: true };
+    match safe_atou(s, 10, &flags, 0xFFFF_FFFF) {
+        Err(e) => Err(e),
+        Ok(v) => {
+            if v == 0xFFFF_FFFF || v == 0xFFFF {
+                Err(ENXIO)
+            } else {
+                Ok(v as u32)
+            }
+        },
+    }
+}
+
+fn alpha(c: u8) -> bool
+{
+    (c >= b'a' && c <= b'z') || (c >= b'A' && c <= b'Z')
+}
+
+/// Every byte of `s` from `from` on is an ASCII digit: `in_charset(s,
+/// DIGITS)`, which holds for the empty string.
+fn all_digits_from(s: &[u8], from: usize) -> bool
+{
+    let mut i = from;
+    while i < s.len()
+        invariant
+            from <= i,
+        decreases s.len() - i,
+    {
+        if !(s[i] >= b'0' && s[i] <= b'9') {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// `valid_user_group_name()`. `allow_numeric` is `VALID_USER_ALLOW_NUMERIC`
+/// and `relax` is `VALID_USER_RELAX`; `VALID_USER_WARN` only logs. The
+/// strict rule's three length limits come to the smallest, the 31 bytes
+/// that fit `ut_user`.
+// port: src/basic/user-util.c valid_user_group_name tested=settings_differential
+pub fn valid_user_group_name(u: &[u8], allow_numeric: bool, relax: bool) -> bool
+{
+    let n = u.len();
+    if n == 0 {
+        return false;
+    }
+    if parse_uid(u).is_ok() {
+        return allow_numeric;
+    }
+    if relax {
+        if u[0] == b' ' || u[n - 1] == b' ' {
+            return false;
+        }
+        if !sd_verified::utf8::utf8_valid(u) {
+            return false;
+        }
+        let mut i = 0;
+        while i < n
+            invariant
+                i <= n,
+                n == u.len(),
+            decreases n - i,
+        {
+            // string_has_cc(), and the separators of /etc/passwd and of paths
+            if u[i] < 32 || u[i] == 127 || u[i] == b':' || u[i] == b'/' {
+                return false;
+            }
+            i += 1;
+        }
+        if all_digits_from(u, 0) {
+            return false;
+        }
+        if u[0] == b'-' && all_digits_from(u, 1) {
+            return false;
+        }
+        if (n == 1 && u[0] == b'.') || (n == 2 && u[0] == b'.' && u[1] == b'.') {
+            return false;
+        }
+        true
+    } else {
+        if !(alpha(u[0]) || u[0] == b'_') {
+            return false;
+        }
+        let mut i = 1;
+        while i < n
+            invariant
+                1 <= i <= n,
+                n == u.len(),
+            decreases n - i,
+        {
+            let c = u[i];
+            if !(alpha(c) || (c >= b'0' && c <= b'9') || c == b'_' || c == b'-') {
+                return false;
+            }
+            i += 1;
+        }
+        n <= 31
+    }
 }
 
 } // verus!
