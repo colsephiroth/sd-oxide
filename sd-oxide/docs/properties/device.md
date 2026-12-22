@@ -4,8 +4,8 @@ The columns and the statuses are explained in [README.md](README.md).
 
 `device` (in `libsystemd`) is the pure part of sd-device, as far as it is
 ported: what a line of a uevent file means, which values a device takes
-from it, the names and numbers derived from a path under `/sys`, and the
-device id. Reading `/sys` is in `libsystemd::sd_device`, outside Verus.
+from it, the names and numbers derived from a path under `/sys`, the
+device id, and the entries of a file of udev's database. Reading `/sys` is in `libsystemd::sd_device`, outside Verus.
 
 | Property | Source | Proved by | Covers | Status |
 |---|---|---|---|---|
@@ -18,5 +18,9 @@ device id. Reading `/sys` is in `libsystemd::sd_device`, outside Verus.
 | The value of an attribute read as a string has no NUL, and with its end stripped does not end in a newline or carriage return | sd_device_get_sysattr_value(3), Description | `device::c_str`, `device::stripped` | `device::c_str`, `device::stripped` | proved |
 | A property has a name that is not empty | code only | `device::property_is_valid` | `device::property_is_valid` | proved |
 | The subsystem of a driver, taken from its path, is not empty | code only | `device::drivers_subsystem` | `device::drivers_subsystem` | proved |
+| An entry of a database file has a value of at least one character, inside the file | code only | `device::db_lines` | `device::db_lines` | proved |
+| A tag is not empty | code only | `device::is_valid_tag` | `device::is_valid_tag` | proved |
+| A device without tags or device links gets no `TAGS`, `CURRENT_TAGS` or `DEVLINKS` property: the joined list of nothing is empty | code only | `device::join` | `device::join` | proved |
+| A tag has only letters, digits, `-` and `_` | code only | | `device::is_valid_tag` | wanted |
 | A property name has only letters, digits, `_` and `.`; a value is empty or a string without control characters that is valid UTF-8 | code only | | `device::property_name_is_valid`, `device::string_is_safe` | wanted |
 | A device id names its device: `sd_device_new_from_device_id()` of it is the same device | sd_device_get_syspath(3), Description | | `device::id_of_devnum`, `device::id_of_ifindex`, `device::id_of_name` | wanted |

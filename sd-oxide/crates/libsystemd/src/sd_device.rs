@@ -6,11 +6,16 @@
 //!
 //! A [`Device`] is upstream's `sd_device` as far as it is ported: the
 //! syspath, the values of the uevent file, subsystem, driver, name and
-//! number, the id, the parent, and the cache of attribute values. Not
-//! there yet: the udev database (tags, device links, properties from
-//! rules), the other ways to make a device, enumeration, the monitor, and
+//! number, the id, the parent, the cache of attribute values, and what
+//! udev's database under `/run/udev/data` says about the device: its
+//! properties, tags and device links, and when it was set up. Not there
+//! yet: the other ways to make a device, enumeration, the monitor, and
 //! the C interface. Until that is there, nothing of this is exported from
 //! `libsystemd.so.0`.
+//!
+//! Upstream keeps tags and device links in hash sets, whose order changes
+//! from one process to the next. Here they are sorted, and so are the
+//! lists in the properties `TAGS`, `CURRENT_TAGS` and `DEVLINKS`.
 //!
 //! Paths are resolved by [`chase`], which follows upstream's `chase()`
 //! step by step but by path, where upstream keeps a descriptor on each
@@ -25,7 +30,7 @@
 
 use crate::device::{
     self, c_str, cache_key, make_relative, path_join, path_startswith, stripped, Implicit, Key, CHASE_MAX, EBADF,
-    EFBIG, EINVAL, ELOOP, ENOANO, ENODEV, ENOENT, ENOMEM, ENOTDIR, ENXIO, EREMOTE, ESTALE,
+    EBUSY, EFBIG, EINVAL, ELOOP, ENOANO, ENODATA, ENODEV, ENOENT, ENOMEM, ENOTDIR, ENXIO, EREMOTE, ESTALE,
     READ_VIRTUAL_BYTES_MAX,
 };
 use crate::sys;
@@ -294,6 +299,24 @@ pub struct Device {
     device_id: Option<Vec<u8>>,
     /// In the order they were first set.
     properties: Vec<(Vec<u8>, Vec<u8>)>,
+    /// Counts the changes, so that an iteration notices one.
+    properties_generation: u64,
+    properties_iterator: (u64, usize),
+    db_loaded: bool,
+    is_initialized: bool,
+    usec_initialized: u64,
+    /// Sorted.
+    all_tags: Vec<Vec<u8>>,
+    current_tags: Vec<Vec<u8>>,
+    tags_generation: u64,
+    tags_outdated: bool,
+    all_tags_iterator: (u64, usize),
+    current_tags_iterator: (u64, usize),
+    /// Sorted.
+    devlinks: Vec<Vec<u8>>,
+    devlinks_generation: u64,
+    devlinks_outdated: bool,
+    devlinks_iterator: (u64, usize),
     sysattrs: HashMap<Vec<u8>, Attr>,
 }
 
@@ -330,6 +353,21 @@ impl Device {
             devgid: None,
             device_id: None,
             properties: Vec::new(),
+            properties_generation: 0,
+            properties_iterator: (0, 0),
+            db_loaded: false,
+            is_initialized: false,
+            usec_initialized: 0,
+            all_tags: Vec::new(),
+            current_tags: Vec::new(),
+            tags_generation: 0,
+            tags_outdated: false,
+            all_tags_iterator: (0, 0),
+            current_tags_iterator: (0, 0),
+            devlinks: Vec::new(),
+            devlinks_generation: 0,
+            devlinks_outdated: false,
+            devlinks_iterator: (0, 0),
             sysattrs: HashMap::new(),
         };
         device.set_syspath(syspath)?;
@@ -410,6 +448,7 @@ impl Device {
             (None, true) => {},
             (None, false) => self.properties.push((key.to_vec(), value.to_vec())),
         }
+        self.properties_generation += 1;
         Ok(())
     }
 
@@ -926,6 +965,271 @@ impl Device {
         }
         Ok(device)
     }
+
+    // -----------------------------------------------------------------------
+    // The udev database.
+    // -----------------------------------------------------------------------
+
+    /// `device_add_tag()`
+    // port: src/libsystemd/sd-device/sd-device.c device_add_tag tested=device_differential
+    fn add_tag(&mut self, tag: &[u8], both: bool) -> Result<(), i32> {
+        if !device::is_valid_tag(tag) {
+            return Err(EINVAL);
+        }
+        insert_sorted(&mut self.all_tags, tag);
+        if both {
+            insert_sorted(&mut self.current_tags, tag);
+        }
+        self.tags_generation += 1;
+        self.tags_outdated = true;
+        Ok(())
+    }
+
+    /// `device_add_devlink()`
+    // port: src/libsystemd/sd-device/sd-device.c device_add_devlink tested=device_differential
+    fn add_devlink(&mut self, devlink: &[u8]) -> Result<(), i32> {
+        let name = device::mangle_devname(devlink)?;
+        insert_sorted(&mut self.devlinks, &name);
+        self.devlinks_generation += 1;
+        self.devlinks_outdated = true;
+        Ok(())
+    }
+
+    /// `handle_db_line()`: one entry of the database file. The priority
+    /// of the device links (`L`) and the version of the database (`V`)
+    /// have no reader here yet.
+    // port: src/libsystemd/sd-device/sd-device.c handle_db_line partial
+    fn db_line(&mut self, key: u8, value: &[u8]) -> Result<(), i32> {
+        match key {
+            b'G' | b'Q' => self.add_tag(value, key == b'Q'),
+            // Put together as they are: a value that starts with a slash
+            // makes a name that is refused.
+            b'S' => self.add_devlink(&[b"/dev/", value].concat()),
+            b'E' => self.add_property_from_string(value),
+            b'I' => {
+                let when = device::parse_usec(value)?;
+                self.set_usec_initialized(when)
+            },
+            _ => Ok(()),
+        }
+    }
+
+    /// `device_add_property_internal_from_string()`: `NAME=value`, where
+    /// no value takes the property away.
+    // port: src/libsystemd/sd-device/sd-device.c device_add_property_internal_from_string tested=device_differential
+    fn add_property_from_string(&mut self, s: &[u8]) -> Result<(), i32> {
+        let eq = s.iter().position(|&c| c == b'=').ok_or(EINVAL)?;
+        self.add_property(s.get(..eq).unwrap_or_default(), s.get(eq + 1..))
+    }
+
+    /// `device_set_usec_initialized()`
+    // port: src/libsystemd/sd-device/sd-device.c device_set_usec_initialized tested=device_differential
+    fn set_usec_initialized(&mut self, when: u64) -> Result<(), i32> {
+        self.add_property(b"USEC_INITIALIZED", Some(when.to_string().as_bytes()))?;
+        self.usec_initialized = when;
+        Ok(())
+    }
+
+    /// `device_read_db()`: reads the device's file under
+    /// `/run/udev/data` once. A device without one is not set up yet, and
+    /// is asked again the next time.
+    // port: src/libsystemd/sd-device/device-private.c device_read_db_internal partial
+    // port: src/libsystemd/sd-device/device-private.c device_get_db_path tested=device_differential
+    fn read_db(&mut self) -> Result<(), i32> {
+        if self.db_loaded {
+            return Ok(());
+        }
+        let path = path_join(b"/run/udev/data/", self.device_id()?);
+        let db = match std::fs::read(self.tree.real(&path)) {
+            Err(e) if errno(&e) == ENOENT => return Ok(()),
+            Err(e) => return Err(errno(&e)),
+            Ok(db) => db,
+        };
+        self.is_initialized = true;
+        self.db_loaded = true;
+        for line in device::db_lines(&db) {
+            // What C sees of the value: up to a NUL.
+            let value = c_str(db.get(line.start..line.end).unwrap_or_default());
+            // An entry that cannot be used is left out.
+            let _ = self.db_line(line.key, value);
+        }
+        Ok(())
+    }
+
+    /// `device_properties_prepare()`: everything that makes properties
+    /// is read, and the lists of tags and device links are properties
+    /// too.
+    // port: src/libsystemd/sd-device/sd-device.c device_properties_prepare tested=device_differential
+    fn properties_prepare(&mut self) -> Result<(), i32> {
+        self.read_uevent_file()?;
+        self.read_db()?;
+        if self.devlinks_outdated {
+            let devlinks = device::join(&self.devlinks, b' ', false);
+            if !devlinks.is_empty() {
+                self.add_property(b"DEVLINKS", Some(&devlinks))?;
+            }
+            self.devlinks_outdated = false;
+        }
+        if self.tags_outdated {
+            let tags = device::join(&self.all_tags, b':', true);
+            if !tags.is_empty() {
+                self.add_property(b"TAGS", Some(&tags))?;
+            }
+            let tags = device::join(&self.current_tags, b':', true);
+            if !tags.is_empty() {
+                self.add_property(b"CURRENT_TAGS", Some(&tags))?;
+            }
+            self.tags_outdated = false;
+        }
+        Ok(())
+    }
+
+    /// `sd_device_get_property_value()`: a property from the uevent file
+    /// or from udev's database. `ENOENT` if the device has none of that
+    /// name.
+    // port: src/libsystemd/sd-device/sd-device.c sd_device_get_property_value tested=device_differential
+    pub fn property_value(&mut self, key: &[u8]) -> Result<&[u8], i32> {
+        self.properties_prepare()?;
+        self.properties.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_slice()).ok_or(ENOENT)
+    }
+
+    /// `sd_device_get_property_first()`: the first property, name and
+    /// value, in the order they were set; `None` for a device without
+    /// any, or whose properties cannot be read.
+    // port: src/libsystemd/sd-device/sd-device.c sd_device_get_property_first tested=device_differential
+    pub fn property_first(&mut self) -> Option<(&[u8], &[u8])> {
+        self.properties_prepare().ok()?;
+        self.properties_iterator = (self.properties_generation, 0);
+        self.property_step()
+    }
+
+    /// `sd_device_get_property_next()`: the property after the last one
+    /// returned; `None` after the last, and once the properties have
+    /// changed since `property_first()`.
+    // port: src/libsystemd/sd-device/sd-device.c sd_device_get_property_next tested=device_differential
+    pub fn property_next(&mut self) -> Option<(&[u8], &[u8])> {
+        self.properties_prepare().ok()?;
+        if self.properties_iterator.0 != self.properties_generation {
+            return None;
+        }
+        self.property_step()
+    }
+
+    fn property_step(&mut self) -> Option<(&[u8], &[u8])> {
+        let (k, v) = self.properties.get(self.properties_iterator.1)?;
+        self.properties_iterator.1 += 1;
+        Some((k, v))
+    }
+
+    /// `sd_device_get_tag_first()`: the first of all tags the device has
+    /// or had.
+    // port: src/libsystemd/sd-device/sd-device.c sd_device_get_tag_first tested=device_differential
+    pub fn tag_first(&mut self) -> Option<&[u8]> {
+        let _ = self.read_db();
+        self.all_tags_iterator = (self.tags_generation, 0);
+        step(&self.all_tags, &mut self.all_tags_iterator)
+    }
+
+    /// `sd_device_get_tag_next()`
+    // port: src/libsystemd/sd-device/sd-device.c sd_device_get_tag_next tested=device_differential
+    pub fn tag_next(&mut self) -> Option<&[u8]> {
+        let _ = self.read_db();
+        if self.all_tags_iterator.0 != self.tags_generation {
+            return None;
+        }
+        step(&self.all_tags, &mut self.all_tags_iterator)
+    }
+
+    /// `sd_device_get_current_tag_first()`: the first of the tags the
+    /// device has now.
+    // port: src/libsystemd/sd-device/sd-device.c sd_device_get_current_tag_first tested=device_differential
+    pub fn current_tag_first(&mut self) -> Option<&[u8]> {
+        let _ = self.read_db();
+        self.current_tags_iterator = (self.tags_generation, 0);
+        step(&self.current_tags, &mut self.current_tags_iterator)
+    }
+
+    /// `sd_device_get_current_tag_next()`
+    // port: src/libsystemd/sd-device/sd-device.c sd_device_get_current_tag_next tested=device_differential
+    pub fn current_tag_next(&mut self) -> Option<&[u8]> {
+        let _ = self.read_db();
+        if self.current_tags_iterator.0 != self.tags_generation {
+            return None;
+        }
+        step(&self.current_tags, &mut self.current_tags_iterator)
+    }
+
+    /// `sd_device_get_devlink_first()`: the first device link, a path
+    /// under `/dev`.
+    // port: src/libsystemd/sd-device/sd-device.c sd_device_get_devlink_first tested=device_differential
+    pub fn devlink_first(&mut self) -> Option<&[u8]> {
+        let _ = self.read_db();
+        self.devlinks_iterator = (self.devlinks_generation, 0);
+        step(&self.devlinks, &mut self.devlinks_iterator)
+    }
+
+    /// `sd_device_get_devlink_next()`
+    // port: src/libsystemd/sd-device/sd-device.c sd_device_get_devlink_next tested=device_differential
+    pub fn devlink_next(&mut self) -> Option<&[u8]> {
+        let _ = self.read_db();
+        if self.devlinks_iterator.0 != self.devlinks_generation {
+            return None;
+        }
+        step(&self.devlinks, &mut self.devlinks_iterator)
+    }
+
+    /// `sd_device_has_tag()`
+    // port: src/libsystemd/sd-device/sd-device.c sd_device_has_tag tested=device_differential
+    pub fn has_tag(&mut self, tag: &[u8]) -> bool {
+        let _ = self.read_db();
+        self.all_tags.iter().any(|t| t == tag)
+    }
+
+    /// `sd_device_has_current_tag()`
+    // port: src/libsystemd/sd-device/sd-device.c sd_device_has_current_tag tested=device_differential
+    pub fn has_current_tag(&mut self, tag: &[u8]) -> bool {
+        let _ = self.read_db();
+        self.current_tags.iter().any(|t| t == tag)
+    }
+
+    /// `sd_device_get_is_initialized()`: whether udev has set the device
+    /// up, which is whether it has a database file.
+    // port: src/libsystemd/sd-device/sd-device.c sd_device_get_is_initialized tested=device_differential
+    pub fn is_initialized(&mut self) -> Result<bool, i32> {
+        match self.read_db() {
+            Err(ENOENT) => Ok(false),
+            Err(e) => Err(e),
+            Ok(()) => Ok(self.is_initialized),
+        }
+    }
+
+    /// `sd_device_get_usec_initialized()`: when udev set the device up,
+    /// in microseconds of the monotonic clock. `EBUSY` before that, and
+    /// `ENODATA` where the database does not say.
+    // port: src/libsystemd/sd-device/sd-device.c sd_device_get_usec_initialized tested=device_differential
+    pub fn usec_initialized(&mut self) -> Result<u64, i32> {
+        if !self.is_initialized()? {
+            return Err(EBUSY);
+        }
+        if self.usec_initialized == 0 {
+            return Err(ENODATA);
+        }
+        Ok(self.usec_initialized)
+    }
+}
+
+/// Adds to a sorted list what it does not have.
+fn insert_sorted(list: &mut Vec<Vec<u8>>, item: &[u8]) {
+    if let Err(at) = list.binary_search_by(|have| have.as_slice().cmp(item)) {
+        list.insert(at, item.to_vec());
+    }
+}
+
+/// `set_iterate()`: the item an iteration is at, and one step on.
+fn step<'a>(list: &'a [Vec<u8>], iterator: &mut (u64, usize)) -> Option<&'a [u8]> {
+    let item = list.get(iterator.1)?;
+    iterator.1 += 1;
+    Some(item)
 }
 
 /// The bytes of a C string in a buffer, for callers that hold a value

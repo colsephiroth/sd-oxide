@@ -62,15 +62,24 @@ How it is built up:
   `sd_device_get_*()` functions for syspath, devpath, sysname, sysnum,
   subsystem, driver subsystem, devtype, devnum, driver, devname, ifindex,
   diskseq and device id, `sd_device_get_sysattr_value()` with its cache),
-  and its parents (`sd_device_get_parent()`,
-  `sd_device_get_parent_with_subsystem_devtype()`). `device.rs` has what
+  its parents (`sd_device_get_parent()`,
+  `sd_device_get_parent_with_subsystem_devtype()`), and what udev's
+  database under `/run/udev/data` says about it: properties
+  (`sd_device_get_property_value()`, `_first()`, `_next()`), tags and
+  current tags (`sd_device_get_tag_first()` and the like,
+  `sd_device_has_tag()`, `sd_device_has_current_tag()`), device links
+  (`sd_device_get_devlink_first()`, `_next()`),
+  `sd_device_get_is_initialized()` and
+  `sd_device_get_usec_initialized()`. Upstream keeps tags and device
+  links in hash sets, in an order that changes from process to process;
+  here they are sorted. `device.rs` has what
   is a function of bytes: the lines and keys of a uevent file, the
   numbers and names taken from it, the names derived from a path, the
-  id (`docs/properties/device.md`). `sd_device.rs` reads the tree and
+  id, the entries of a database file (`docs/properties/device.md`). `sd_device.rs` reads the tree and
   resolves paths as `chase()` does for sd-device, through a `Tree` that
   is the system's `/sys` or, for the tests, a directory that stands for
-  `/`. The udev database, properties, tags and devlinks, the other
-  constructors, the enumerator and the monitor are not there, and no
+  `/`. `sd_device_get_usec_since_initialized()`, listing and writing
+  attributes, the other constructors, the enumerator and the monitor are not there, and no
   `sd_device_*` symbol is exported or swapped until the whole of
   sd-device is: udev uses one `sd_device` object through public and
   private functions alike.
@@ -177,15 +186,18 @@ another version answers differently):
 - `tests/device_differential.rs`: generated trees that stand for `/sys`
   (devices in devices, uevent files of good, bad and boundary lines,
   `subsystem` and `driver` links that are right, absolute, dangling,
-  files or directories, attributes of every kind, links out of `/sys`,
+  files or directories, attributes of every kind, database files with
+  entries of every kind, links out of `/sys`,
   in circles and in chains around the 128 steps a path may take), and on
   each tree paths written every way with random sequences of calls,
   through v263's library and through ours. v263's runs in
   `tools/oracle/device-oracle.c` (`build-device-oracle.sh`), which is
   linked against the reference build's `libsystemd.so.0` and redirects
-  the library's file system calls on `/`, `/sys` and `/other` into the
+  the library's file system calls on `/`, `/sys`, `/run` and `/other` into the
   generated directory; ours runs in the test, on `Tree::at()`. The
-  results, the values and the order of errors must be the same.
+  results, the values and the order of errors must be the same; tags,
+  device links and the three properties that list them are compared
+  sorted.
 - `tests/cabi.rs`: the argument types and the functions that make no
   system call, from Rust. `tools/miri.sh` runs it under Miri. Miri cannot
   run `sys.rs` (calls into the C library), so the system call wrappers

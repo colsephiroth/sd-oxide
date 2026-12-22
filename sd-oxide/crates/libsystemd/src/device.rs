@@ -83,6 +83,10 @@ pub const EFBIG: i32 = 27;
 pub const ELOOP: i32 = 40;
 
 pub const ENOANO: i32 = 55;
+/// `EBUSY`
+pub const EBUSY: i32 = 16;
+/// `ENODATA`
+pub const ENODATA: i32 = 61;
 
 pub const EREMOTE: i32 = 66;
 
@@ -869,6 +873,134 @@ pub fn id_checked(id: Vec<u8>) -> (r: Result<Vec<u8>, i32>)
     } else {
         Err(EINVAL)
     }
+}
+
+// ---------------------------------------------------------------------------
+// The udev database.
+// ---------------------------------------------------------------------------
+/// One entry of a database file: the character before the colon, and
+/// where its value starts and ends.
+#[derive(Clone, Copy)]
+pub struct DbLine {
+    pub key: u8,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// `strchr(NEWLINE, c)`: true for the two line ends, and for a NUL, which
+/// `strchr()` finds at the end of the string it searches.
+fn ends_line(c: u8) -> (r: bool) {
+    c == b'\n' || c == b'\r' || c == 0
+}
+
+/// The entries of a database file under `/run/udev/data`, as
+/// `device_read_db_internal_filename()` walks it: one character, a colon,
+/// and a value up to the end of the line. A line whose second character
+/// is no colon is skipped. The first character after the colon belongs
+/// to the value whatever it is, so `E:` and an end of line is an entry
+/// whose value starts with that line end and goes on to the next one. An
+/// entry at the end of the file with no line end after it is not one.
+// port: src/libsystemd/sd-device/sd-device.c device_read_db_internal_filename partial
+pub fn db_lines(db: &[u8]) -> (r: Vec<DbLine>)
+    ensures
+        forall|k: int| 0 <= k < r.len() ==> (#[trigger] r[k]).start < r[k].end <= db.len(),
+{
+    let mut out: Vec<DbLine> = Vec::new();
+    // 0: before a key, 1: after it, 2: before a value, 3: in one, 4: in a
+    // line that is skipped.
+    let mut state: u8 = 0;
+    let mut key: u8 = 0;
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    while i < db.len()
+        invariant
+            i <= db.len(),
+            state == 3 ==> start < i,
+            forall|k: int| 0 <= k < out.len() ==> (#[trigger] out[k]).start < out[k].end <= db.len(),
+        decreases db.len() - i,
+    {
+        let c = db[i];
+        if state == 0 {
+            if !ends_line(c) {
+                key = c;
+                state = 1;
+            }
+        } else if state == 1 {
+            state = if c == b':' { 2 } else { 4 };
+        } else if state == 2 {
+            start = i;
+            state = 3;
+        } else if state == 3 {
+            if ends_line(c) {
+                out.push(DbLine { key, start, end: i });
+                state = 0;
+            }
+        } else if ends_line(c) {
+            state = 0;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// `is_valid_tag()`: letters, digits, `-` and `_`, and a file name.
+// port: src/libsystemd/sd-device/sd-device.c is_valid_tag tested=device_differential
+pub fn is_valid_tag(tag: &[u8]) -> (r: bool)
+    ensures
+        r ==> tag.len() > 0,
+{
+    let mut i: usize = 0;
+    while i < tag.len()
+        invariant
+            i <= tag.len(),
+        decreases tag.len() - i,
+    {
+        let c = tag[i];
+        let ok = (b'a' <= c && c <= b'z') || (b'A' <= c && c <= b'Z') || (b'0' <= c && c <= b'9') || c == b'-' || c
+            == b'_';
+        if !ok {
+            return false;
+        }
+        i += 1;
+    }
+    tag.len() > 0 && filename_is_valid(tag)
+}
+
+/// The time a database entry `I:` gives, in microseconds.
+pub fn parse_usec(s: &[u8]) -> (r: Result<u64, i32>) {
+    safe_atou(s, 0, &plain(), u64::MAX)
+}
+
+/// `set_strjoin()`: the items with `separator` between them, and around
+/// them if `wrap`. Nothing for no items.
+// port: src/basic/hashmap.c set_strjoin tested=device_differential
+pub fn join(items: &[Vec<u8>], separator: u8, wrap: bool) -> (r: Vec<u8>)
+    ensures
+        items.len() == 0 ==> r.len() == 0,
+{
+    let mut out: Vec<u8> = Vec::new();
+    if items.len() == 0 {
+        return out;
+    }
+    if wrap {
+        out.push(separator);
+    }
+    let mut i: usize = 0;
+    while i < items.len()
+        invariant
+            i <= items.len(),
+        decreases items.len() - i,
+    {
+        if i > 0 {
+            out.push(separator);
+        }
+        append(&mut out, items[i].as_slice());
+        i += 1;
+    }
+    if wrap {
+        out.push(separator);
+    }
+    out
 }
 
 } // verus!
