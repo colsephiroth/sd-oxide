@@ -46,6 +46,7 @@ the ported share of all functions in scope.
     tools/progress.py             # both summaries, by directory
     tools/progress.py --check     # annotations, port map and property list agree with the code
     tools/progress.py --write     # regenerate port-map.tsv
+    tools/progress.py --inspections # who last inspected each property, and when
     tools/progress.py --functions # every Rust function and how it counts
     tools/progress.py --api       # every exported symbol of libsystemd.so.0 with its API and status
 
