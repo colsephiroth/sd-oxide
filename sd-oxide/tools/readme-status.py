@@ -8,7 +8,8 @@ README.md, generated from stats/history.jsonl and docs/upstream-issues.md.
                                    of README.md, and stats/progress-*.svg
   tools/readme-status.py --check   fail if any of them is out of date
   tools/readme-status.py --links   fail if a link of README.md or CONTRIBUTING.md
-                                   does not work where GitHub shows the file
+                                   does not work where GitHub shows the file,
+                                   or .github/ does not have the same text
   tools/readme-status.py --of FILE print the figures of the rows in FILE,
                                    wherever they were measured
   tools/readme-status.py --totals FILE
@@ -209,8 +210,8 @@ def broken_links(path):
     """The targets in a file that are neither a URL, nor an anchor, nor an
     existing path from the root of the repository.
 
-    .github/ has symlinks to README.md and CONTRIBUTING.md, and GitHub reads
-    relative links from where the symlink is."""
+    .github/ has a symlink to README.md and a copy of CONTRIBUTING.md, and
+    GitHub reads relative links from there."""
     with open(path, encoding="utf-8") as f:
         text = f.read()
     targets = re.findall(r'''\]\(\s*([^)\s]+)|^\[[^\]]+\]:\s*(\S+)|\b(?:href|src|srcset)=["']([^"']+)''', text, re.M)
@@ -237,7 +238,13 @@ def main():
         for name, target in bad:
             print(f"error: {name}: {target}: not a path from the repository root (/sd-oxide/...) that exists",
                   file=sys.stderr)
-        return 1 if bad else 0
+        stale = [n for n in map(os.path.basename, (README, CONTRIBUTING))
+                 if read(os.path.join(ROOT, "..", ".github", n)) != read(os.path.join(ROOT, n))]
+        for name in stale:
+            print(f"error: .github/{name} differs from sd-oxide/{name}, which is the one to edit", file=sys.stderr)
+        if "CONTRIBUTING.md" in stale:
+            print("  run: cp sd-oxide/CONTRIBUTING.md .github/", file=sys.stderr)
+        return 1 if bad or stale else 0
     new = block()
     if arg == "":
         print("\n".join(new))

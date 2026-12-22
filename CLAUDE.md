@@ -16,11 +16,14 @@ changes minimal, never change what the build does with the option off, and
 list every changed upstream file in `sd-oxide/docs/swapping.md`.
 
 Three more files outside `sd-oxide/` are ours: `.github/workflows/sd-oxide-gate.yml`,
-`.github/README.md` and `.github/CONTRIBUTING.md`. The last two are symlinks to
-the files of that name in `sd-oxide/`: GitHub shows them as the repository's front
-page and contributing guide, and reads relative links from where the symlink
-is. So every link in those two files starts at the repository root
-(`/sd-oxide/docs/testing.md`); `tools/readme-status.py --links` checks it.
+`.github/README.md` and `.github/CONTRIBUTING.md`. GitHub shows the last two as
+the repository's front page and contributing guide. The first of them is a symlink
+to `sd-oxide/README.md`. The second is a copy of `sd-oxide/CONTRIBUTING.md`, because
+the page GitHub links on new issues and pull requests does not follow symlinks:
+edit the one in `sd-oxide/`, then copy it (`cp sd-oxide/CONTRIBUTING.md .github/`).
+GitHub reads relative links from `.github/`, so every link in the two files starts
+at the repository root (`/sd-oxide/docs/testing.md`). `tools/readme-status.py
+--links` checks all of this.
 
 ## Scope
 

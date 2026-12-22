@@ -85,7 +85,7 @@ A pull request merges only when all of this passes on its head commit
 | Lints | `cargo clippy --all-targets` | no warnings |
 | Tests and differentials | `cargo test --release` with every `SD_ORACLE_*` variable set to the 263 build ([`docs/testing.md`](/sd-oxide/docs/testing.md)) | all pass, 0 differences |
 | Port maps | `tools/progress.py --check` | exit 0 |
-| Links of `README.md` and this file | `tools/readme-status.py --links` | exit 0 |
+| Links of `README.md` and this file, and its copy in `.github/` | `tools/readme-status.py --links` | exit 0 |
 | Undefined behaviour | `tools/miri.sh` | exit 0 |
 | Swapped C tests | upstream unit tests with `-Dsd-oxide=true` and without, when the change touches a swapped function or the C interface | same results both ways |
 
