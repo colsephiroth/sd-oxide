@@ -180,6 +180,7 @@ Run from `sd-oxide/`:
   (`tools/readme-status.py --write`). Only on what `sd-oxide` holds, never
   in a pull request that changes code: after merging one or a batch, run
   `tools/stats.sh --counts` (seconds, needs no tools) on a branch from
-  `sd-oxide` and open a pull request with the result. The full rows come
-  from the gate workflow's run on `sd-oxide`, with `tools/stats.sh --add`
+  `sd-oxide` and open a pull request with the result. The totals of the
+  tests and of Verus come from the gate workflow's run on `sd-oxide` once it
+  has finished, with `tools/stats.sh --from-gate`
   (`sd-oxide/docs/progress.md`, "Keeping the numbers current").

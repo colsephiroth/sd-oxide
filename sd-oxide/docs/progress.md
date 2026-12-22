@@ -22,11 +22,14 @@ down.
   the findings up to date. The README then says that the figures of Verus
   and of the comparisons are older.
 - Those come from a full run. The gate workflow does one on `sd-oxide` after
-  a merge (only the last of a batch finishes) and shows its figures in the
-  run's summary. Its rows go into the same or a later pull request:
+  a merge (only the last of a batch finishes) and prints their totals as a
+  notice. Once it has finished, this adds the totals, in the same or a later
+  pull request:
 
-      gh run download RUN_ID -n stats -D /tmp/stats
-      sd-oxide/tools/stats.sh --add /tmp/stats/stats.jsonl
+      sd-oxide/tools/stats.sh --from-gate
+
+  The rows of every single comparison are in the run's `stats` artifact, for
+  `tools/stats.sh --add` where they are wanted.
 
   Without the workflow, `tools/gate.sh` and then `tools/stats.sh`, on a clean
   checkout of `sd-oxide`, do the same.
