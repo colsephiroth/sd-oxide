@@ -177,9 +177,11 @@ static int journal_printv(int priority, bool location, const char *file, const c
         iov[n++] = string_iovec(buffer);
         iov[n++] = string_iovec(p);
         if (location) {
+                const char *f = CODE_FUNC(func);
+
                 iov[n++] = string_iovec(file);
                 iov[n++] = string_iovec(line);
-                iov[n++] = string_iovec(CODE_FUNC(func));
+                iov[n++] = string_iovec(f);
         }
 
         return sd_journal_sendv(iov, n);
@@ -345,6 +347,7 @@ _public_ int sd_journal_send(const char *format, ...) {
 }
 
 _public_ int sd_journal_send_with_location(const char *file, const char *line, const char *func, const char *format, ...) {
+        const char *f;
         struct iovec *iov;
         va_list ap;
         size_t n;
@@ -356,9 +359,10 @@ _public_ int sd_journal_send_with_location(const char *file, const char *line, c
         if (r < 0)
                 return r;
 
+        f = CODE_FUNC(func);
         iov[0] = string_iovec(file);
         iov[1] = string_iovec(line);
-        iov[2] = string_iovec(CODE_FUNC(func));
+        iov[2] = string_iovec(f);
 
         r = sd_journal_sendv(iov, n);
         free_fields(iov, 3, n);

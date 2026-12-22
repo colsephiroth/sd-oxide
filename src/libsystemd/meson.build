@@ -151,10 +151,10 @@ sources += libsystemd_sources
 
 libsystemd_c_args = ['-fvisibility=default']
 
-# sd-oxide (not upstream): with -Dsd-oxide=true the public functions of
-# sd-daemon and sd-id128 come from sd-oxide/crates/libsystemd, as one
-# object built by cargo plus variadic.c for the three printf-style
-# functions, and their C definitions are compiled out (#ifndef SD_OXIDE).
+# sd-oxide (not upstream): with -Dsd-oxide=true the public functions ported
+# in sd-oxide/crates/libsystemd come from there, as one object built by
+# cargo plus variadic.c for the printf-style functions, and their C
+# definitions are compiled out (#ifndef SD_OXIDE).
 sd_oxide_libsystemd_objects = []
 sd_oxide_libsystemd_sources = []
 if get_option('sd-oxide')

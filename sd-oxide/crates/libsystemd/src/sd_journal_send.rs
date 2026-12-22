@@ -17,9 +17,9 @@
 //!   (sd_journal_print(3), sd_journal_stream_fd(3)), so they allocate no
 //!   memory and take no lock. `sd_journal_perror()` allocates none either.
 //!   Where upstream uses `alloca()`, the arrays here come in a few sizes
-//!   ([`sendv`], [`with_joined`]): one field needs about as much stack as
-//!   there, many need up to three times and a long string up to four times
-//!   as much. The one exception is a string of more than 512 KiB, a function
+//!   ([`sendv`], [`with_joined`]): one field needs some 500 bytes more of
+//!   the stack than there, many need up to three times and a long string up
+//!   to four times as much. The one exception is a string of more than 512 KiB, a function
 //!   name or the message of `sd_journal_perror()`, which is joined on the
 //!   heap.
 //! - The sending functions leave `errno` as it was ([`ErrnoGuard`]).
@@ -224,8 +224,8 @@ fn sendv(all: &Fields<'_>) -> c_int {
         65..=128 => sendv_sized::<128, 643>(all),
         129..=256 => sendv_sized::<256, IOV_MAX>(all),
         257..=512 => sendv_sized::<512, IOV_MAX>(all),
-        // Two pieces each at the least. (Upstream ends the process for some
-        // 47000 fields and more, whose arrays are over ALLOCA_MAX.)
+        // Two pieces each at the least. (Upstream ends the process where the
+        // list of pieces would be over ALLOCA_MAX, from 52429 fields on.)
         n => {
             if (0..n).all(|i| check_field(all.get(i)).is_some()) {
                 Err(too_many_pieces())

@@ -153,8 +153,9 @@ fn gen(rng: &mut Rng, s: &mut String) {
         let e = |rng: &mut Rng| *rng.pick(&[&0, &1, &2, &4, &EAGAIN, &EMSGSIZE, &EMSGSIZE, &ENOBUFS, &104, &111]);
         writeln!(s, "journal_fail {} {}", e(rng), e(rng)).unwrap();
     }
-    if rng.chance(40) {
-        writeln!(s, "journal_nomem {}", rng.below(2)).unwrap();
+    let nomem = rng.chance(20);
+    if nomem {
+        writeln!(s, "journal_nomem 1").unwrap();
     }
     match rng.below(12) {
         0..=3 => {
@@ -188,6 +189,9 @@ fn gen(rng: &mut Rng, s: &mut String) {
             let name: &[&[u8]] = &[b"driver", b"driver", b"", b"with space", b"quo'te", b"back\\slash", b"glob*", b"\xff", b"\xc3\xa4", b"a\nb", b"a=b", b"\x7f", b"(sd-pam)"];
             writeln!(s, "progname {}", hex(rng.pick(name))).unwrap();
         },
+    }
+    if nomem {
+        writeln!(s, "journal_nomem 0").unwrap();
     }
 }
 
@@ -272,7 +276,7 @@ fn limits_and_failures() {
         writeln!(s, "journal_perror {e} -- x6869").unwrap();
     }
     // A stream takes the header in parts.
-    for n in [1, 3, 8] {
+    for n in [1, 2, 3, 4, 8, 14] {
         writeln!(s, "journal_short {n}\njournal_stream x616263 4 1\njournal_short {n}\njournal_stream x 4 1").unwrap();
     }
 

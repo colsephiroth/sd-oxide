@@ -693,10 +693,16 @@ ssize_t write(int fd, const void *p, size_t n) {
 }
 
 ssize_t writev(int fd, const struct iovec *iov, int n) {
-        if (short_write > 0)
+        if (short_write > 0) {
+                char bytes[64];
+                size_t k = 0;
+
+                /* As many bytes, from as many entries as it takes. */
                 for (int i = 0; i < n; i++)
-                        if (iov[i].iov_len > 0)
-                                return write(fd, iov[i].iov_base, iov[i].iov_len);
+                        for (size_t j = 0; j < iov[i].iov_len && k < sizeof bytes; j++)
+                                bytes[k++] = ((const char*) iov[i].iov_base)[j];
+                return write(fd, bytes, k);
+        }
         return syscall(SYS_writev, fd, iov, n);
 }
 
