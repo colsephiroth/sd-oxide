@@ -56,6 +56,29 @@
  *         show UNIT...` talks to this manager, the system one included.
  *         DIR/systemd must exist. A second "serve" keeps the first socket.
  *
+ * These need no unit:
+ *
+ *     xescape BAD TEXT
+ *         xescape(TEXT, BAD).
+ *     cescape TEXT
+ *         cescape(TEXT).
+ *     shell-escape BAD TEXT
+ *         shell_escape(TEXT, BAD).
+ *     escape FLAGS TEXT
+ *         unit_escape_setting(TEXT, FLAGS). FLAGS is decimal, the bits of
+ *         UnitWriteFlags.
+ *     concat FLAGS [TEXT...]
+ *         unit_concat_strv() of the strings.
+ *     continuations TEXT
+ *         unit_escape_line_continuations(TEXT).
+ *     dropin-file DIR UNIT LEVEL NAME
+ *         drop_in_file(). LEVEL is decimal, or "-" for UINT_MAX. Answers
+ *         "ok UNIT_DIR PATH", both hex encoded.
+ *     umask MODE
+ *         umask(MODE), MODE in octal. Answers "ok -".
+ *     write-dropin DIR UNIT LEVEL NAME DATA
+ *         write_drop_in(). Answers "ok -" or "err ERRNO".
+ *
  * Output, one line per command: "ok HEX" ("ok -" for the empty string) or
  * "err ERRNO" with the positive errno value; "unit" and "load" answer
  * "ok -" or "err ERRNO". A command that needs a unit when none is selected
@@ -66,12 +89,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "sd-bus.h"
 
 #include "alloc-util.h"
 #include "condition.h"
 #include "dbus.h"
+#include "dropin.h"
+#include "escape.h"
 #include "execute.h"
 #include "fileio.h"
 #include "hashmap.h"
@@ -374,6 +400,79 @@ int main(int argc, char *argv[]) {
                                 if (sd_event_run(m->event, UINT64_MAX) < 0)
                                         return EXIT_FAILURE;
                         sd_event_source_disable_unref(source);
+
+                } else if (streq(cmd, "xescape")) {
+                        _cleanup_free_ char *bad = unhex(field(&p)), *text = unhex(field(&p));
+                        _cleanup_free_ char *out = xescape(text, bad);
+
+                        answer(out ? 0 : -ENOMEM, out);
+
+                } else if (streq(cmd, "cescape")) {
+                        _cleanup_free_ char *text = unhex(field(&p));
+                        _cleanup_free_ char *out = cescape(text);
+
+                        answer(out ? 0 : -ENOMEM, out);
+
+                } else if (streq(cmd, "shell-escape")) {
+                        _cleanup_free_ char *bad = unhex(field(&p)), *text = unhex(field(&p));
+                        _cleanup_free_ char *out = shell_escape(text, bad);
+
+                        answer(out ? 0 : -ENOMEM, out);
+
+                } else if (streq(cmd, "escape")) {
+                        UnitWriteFlags flags = (UnitWriteFlags) strtoul(field(&p), NULL, 10);
+                        _cleanup_free_ char *text = unhex(field(&p)), *buf = NULL;
+                        const char *out = unit_escape_setting(text, flags, &buf);
+
+                        answer(out ? 0 : -ENOMEM, out);
+
+                } else if (streq(cmd, "concat")) {
+                        UnitWriteFlags flags = (UnitWriteFlags) strtoul(field(&p), NULL, 10);
+                        char *l[65] = {};
+                        size_t n = 0;
+
+                        while (p && n < 64)
+                                l[n++] = unhex(field(&p));
+                        _cleanup_free_ char *out = unit_concat_strv(l, flags);
+                        answer(out ? 0 : -ENOMEM, out);
+                        while (n > 0)
+                                free(l[--n]);
+
+                } else if (streq(cmd, "continuations")) {
+                        _cleanup_free_ char *text = unhex(field(&p));
+                        _cleanup_free_ char *out = unit_escape_line_continuations(text);
+
+                        answer(out ? 0 : -ENOMEM, out);
+
+                } else if (streq(cmd, "dropin-file") || streq(cmd, "write-dropin")) {
+                        _cleanup_free_ char *dir = unhex(field(&p)), *unit = unhex(field(&p));
+                        const char *l = field(&p);
+                        unsigned level = streq(l, "-") ? UINT_MAX : (unsigned) strtoul(l, NULL, 10);
+                        _cleanup_free_ char *name = unhex(field(&p));
+
+                        if (streq(cmd, "write-dropin")) {
+                                _cleanup_free_ char *data = unhex(field(&p));
+
+                                answer(write_drop_in(dir, unit, level, name, data), NULL);
+                        } else {
+                                _cleanup_free_ char *unit_dir = NULL, *path = NULL;
+
+                                r = drop_in_file(dir, unit, level, name, &unit_dir, &path);
+                                if (r < 0)
+                                        answer(r, NULL);
+                                else {
+                                        printf("ok ");
+                                        print_hex(unit_dir);
+                                        printf(" ");
+                                        print_hex(path);
+                                        printf("\n");
+                                        fflush(stdout);
+                                }
+                        }
+
+                } else if (streq(cmd, "umask")) {
+                        umask((mode_t) strtoul(field(&p), NULL, 8));
+                        answer(0, NULL);
 
                 } else
                         return EXIT_FAILURE;

@@ -4,6 +4,9 @@ Things in upstream systemd that look like bugs, inconsistencies or
 undocumented oddities, found while porting. Nothing here has been reported
 upstream; Cole verifies each one first.
 
+A bug that could be used to do harm does not go here: see "Bugs that stay
+private" in [`../CONTRIBUTING.md`](../CONTRIBUTING.md) before you add an entry.
+
 Each entry names the upstream file and function, the input that shows it,
 what upstream does against what its docs or the rest of its code lead one to
 expect, the version, and a status.
@@ -45,8 +48,11 @@ kept so that it is not found again.
 Entries that are probably intentional are kept too, marked as such, so they
 can be checked once and then dropped.
 
-Several threads append to this file. Re-read it before each edit and add new
-entries at the end.
+Several people and their sessions append to this file. Re-read it before each
+edit and add new entries at the end. A new entry takes the number after the
+highest one used here or in an open pull request. If two pull requests still
+use the same number, the one that merges second takes a new one, in the entry,
+the names of its files in `upstream-repro/` and every place that cites it.
 
 ---
 
@@ -1130,6 +1136,102 @@ nothing either way. sd-oxide follows the code in all of them; the
   script yet, and not checked on main. Our port prints the same lines, to
   match.
 
+## 40. A real number does not survive `sd_json_variant_format()` and `sd_json_parse()`
+
+- **Where:** `src/libsystemd/sd-json/sd-json.c`, `json_parse_number()`:
+  the digits before the point, the digits after it and the exponent are
+  each summed up in a `double` and combined as
+  `(x + (y / shift)) * xexp10i(exponent)`; and `json_format()`, which
+  writes a real with `"%.*e"` and `DECIMAL_DIG` digits. v263.
+- **Input:** `0.3`, parsed, formatted, and the result parsed and
+  formatted again.
+- **Upstream:** the first text is `2.999999999999999888978e-01` (the
+  `double` nearest to 0.3, in full). Reading that back gives
+  `3.000000000000000444089e-01`, the next `double` up: 22 digits go
+  through `10.0 * x + digit` and a division, and each step rounds.
+  `2136771246065e-142` moves down by a few units in the last place on
+  every pass: `2.136771246064998776408e-130`, then `…7575158e-130`, then
+  `…6774325e-130`.
+- **Expected:** the formatter prints more digits than are needed to tell
+  two `double`s apart (17), which only serves to get the same value back;
+  the parser does not give it back. A value that is exact in a few
+  digits (`1.5`, `0.1` as first read, `1e23`) is stable.
+- **Impact:** a real that is relayed or stored and re-read through
+  sd-json (Varlink messages, JSON records rewritten by a tool) can change
+  in its last bits each time. Small, and silent.
+- **Might be intended?** The parser's comment and history were not read
+  for this; a correctly rounding parser (`strtod()` in the C locale) is
+  more code, and the imprecision may be a known trade.
+- **In sd-oxide:** `json::real_value()` follows the code, operation by
+  operation; `json_differential.rs` compares it with v263 and its
+  round-trip test allows the last bits of a real to differ.
+- **Status:** confirmed against 263, by hand through
+  `tools/oracle/json-oracle.c` (2026-12-22). No reproducer script, not run
+  against main, upstream's tracker not searched.
+
+## 41. sd-json writes a DEL character raw in a string and refuses to read it back
+
+- **Where:** `src/libsystemd/sd-json/sd-json.c`: `json_parse_string()`
+  refuses a raw byte 0x7f along with the control characters below 0x20
+  (a check of its own, "Check for control character 0x7f"), while `json_format_string()`
+  escapes only those below 0x20 and writes 0x7f as it is. v263.
+- **Input:** `"a\u007fb"`: parsed (the escape is accepted), formatted,
+  and the result parsed again.
+- **Upstream:** the first `sd_json_parse()` returns 0; the text of
+  `sd_json_variant_format()` is the five bytes `22 61 7f 62 22`; a second
+  `sd_json_parse()` of that text returns `-EINVAL`.
+- **Expected:** what sd-json writes, sd-json reads. RFC 8259 does not
+  require DEL to be escaped, so the writer is within the grammar and the
+  reader is stricter than it; either the reader accepts a raw DEL or the
+  writer writes `\u007f`.
+- **Impact:** a value with a DEL in a string (a file name, a field of a
+  log record) that passes through sd-json twice, such as a Varlink reply
+  that is re-read or a JSON file rewritten by a tool, fails the second
+  time with `-EINVAL` for the whole document. Rare: DEL is unusual in
+  text.
+- **Might be intended?** The reader has a separate check for this one
+  byte, so its strictness looks deliberate, though no comment says why;
+  that the writer does not match looks like an oversight.
+- **In sd-oxide:** `json::parse_string()` and `json::format_string()`
+  follow the code; `docs/properties/json.md` has the row as contradicted,
+  and the round-trip test of `json_differential.rs` expects the failure.
+- **Status:** confirmed against 263, by hand through
+  `tools/oracle/json-oracle.c` (2026-12-22). No reproducer script, not run
+  against main, upstream's tracker not searched.
+
+## 42. `systemctl show` fails for a unit with `CPUAffinity=numa` and a NUMA node the host does not have
+
+- **Where:** `src/core/dbus-execute.c`, `property_get_cpu_affinity()`:
+  with `cpu_affinity_from_numa` it calls `numa_to_cpu_set()` and returns
+  its error. `numa_to_cpu_set()` (`src/shared/numa-util.c`) reads
+  `/sys/devices/system/node/nodeN/cpulist` for every node of the mask
+  (`numa_node_get_cpus()`) and fails with the first one that is not
+  there. v263.
+- **Input:** a service with `CPUAffinity=numa` and `NUMAMask=5`, loaded
+  on a machine that has only node 0.
+- **Upstream:** `systemctl show x.service` prints only `Failed to get
+  properties: No such file or directory`: one property that cannot be
+  read fails `GetAll` for the unit, as in entry 16. With `NUMAMask=0` the
+  same unit shows `CPUAffinity=0-3` (the CPUs of node 0 here).
+- **Expected:** the unit can be inspected whatever its mask says; the
+  affinity of a node that is not there is empty, or the property reports
+  the mask it cannot resolve. A unit file is often written for another
+  machine than the one it is looked at on.
+- **Impact:** a unit whose `NUMAMask=` names a node the machine lacks
+  cannot be shown, and no reader of `GetAll` gets a single property of
+  it, which is when one would want to look at it. `systemctl status`
+  failed the same way in entry 16; it was not run here. Rare:
+  `CPUAffinity=numa` is unusual.
+- **Might be intended?** Unlikely, for the reasons given under entry 16:
+  the sibling getters report "unset" when a value is not available.
+- **Known upstream:** not searched.
+- **In sd-oxide:** `Unit::show_error()` gives the error for this case,
+  and `settings_differential.rs` checks that upstream fails exactly where
+  it says so, with the same error text.
+- **Status:** confirmed against 263 by the differential test (164 units
+  over seven seeds, 2026-12-22). No reproducer script, `systemctl status`
+  not run, not run against main.
+
 ## 43. A version with a byte above 0x7f after `~` is ordered by whether `char` is signed
 
 - **Where:** `src/fundamental/string-util.c`, `strverscmp_improved()`:
@@ -1246,43 +1348,25 @@ nothing either way. sd-oxide follows the code in all of them; the
 - **Status:** confirmed against 263, by hand and in that test. No
   reproducer script yet, and not checked on main.
 
-## 47. `sd_seat_get_sessions()` writes past its allocation when a seat's `UIDS=` has more words than its `SESSIONS=`
+## 47. systemd.exec(5) says repeated `SecureBits=` are ORed; the last one replaces the others
 
-- **Where:** `src/libsystemd/sd-login/sd-login.c`, `sd_seat_get_sessions()`
-  (v263). With `ret_uids` given it allocates `uids = new(uid_t,
-  n_sessions)`, `n_sessions` being the number of words of `SESSIONS=`,
-  then stores a user id for every word of `UIDS=` (`parse_uid(word,
-  &uids[n++])`), and only after the loop compares: `if (n != n_sessions)
-  return -EUCLEAN;`.
-- **Input:** a file `/run/systemd/seats/seat0` with `SESSIONS=c1` and
-  `UIDS=` of 200 words, and `sd_seat_get_sessions("seat0", &sessions,
-  &uids, &n)`.
-- **Upstream:** 796 bytes are written behind an allocation of 4. With
-  glibc the process then aborts in `free()`: `free(): invalid size`. With
-  one word too many the write stays inside what `malloc()` rounded the
-  allocation up to, and the call returns `-EUCLEAN`.
-- **Expected:** `-EUCLEAN` without the write, which is what the function
-  returns for fewer words in `UIDS=` than in `SESSIONS=`.
-- **Why it is a bug:** a write outside an allocation. The check that
-  follows the loop shows the mismatch was thought of.
-- **Impact:** small. logind writes these files, as root, and writes both
-  keys from the same list (`seat_save()` in `src/login/logind-seat.c`), so
-  a reader sees the mismatch only if something else can write below
-  `/run/systemd/seats`, and that is root.
-- **Might be intended?** No.
-- **Known upstream:** not searched yet.
-- **Reproducer:** `upstream-repro/47-seat-get-sessions-uids-overflow.sh`
-  (the build's `libsystemd.so.0` through `tools/oracle/login-oracle.c`,
-  which redirects the library's `fopen()` from `/run/systemd` to a
-  scratch directory). Transcript:
-  `results/47-seat-get-sessions-uids-overflow.v263.txt`.
-- **Candidate fix:** refuse the word that would be one too many, inside
-  the loop (`if (n >= n_sessions) return -EUCLEAN;`); not written or
-  tested as a patch here.
-- **In sd-oxide:** `login::seat_sessions()` returns `EUCLEAN`, or the
-  error of a word that is no user id, and writes nothing; Verus proves
-  that user ids are returned only in the number of the sessions
-  (`docs/properties/login.md`). `login_differential` does not ask upstream
-  for the user ids of such a seat.
-- **Status:** reproduced on 263. Not checked on main. Awaits Cole's
-  review.
+- **Where:** `man/systemd.exec.xml`, `SecureBits=`: "This option may appear
+  more than once, in which case the secure bits are ORed. If the empty
+  string is assigned to this option, the bits are reset to 0." Against
+  `src/core/load-fragment.c`, `config_parse_exec_secure_bits()`, which is
+  `DEFINE_CONFIG_PARSE(…, secure_bits_from_string)`: the macro
+  (`src/shared/conf-parser.h`) stores what the parser returns, `*i = r`, and
+  `secure_bits_from_string()` starts from 0. v263.
+- **Input:** a service with `SecureBits=noroot` and, on the next line,
+  `SecureBits=keep-caps`.
+- **Upstream:** `systemctl show -p SecureBits` gives 16, `keep-caps` alone.
+- **Expected:** 17 by the page. `CoredumpFilter=`, which the same page
+  describes in the same words, does add to what is there
+  (`config_parse_exec_coredump_filter()`: `c->coredump_filter |= f`).
+- **Impact:** a drop-in that adds a secure bit takes away the ones of the
+  unit file, such as `noroot-locked`, without a word.
+- **Might be intended?** Unlikely: the page is explicit.
+- **Known upstream:** not searched.
+- **In sd-oxide:** replaced, as upstream does.
+- **Status:** confirmed against 263 by the differential test (2026-12-22).
+  No reproducer script, not run against main.

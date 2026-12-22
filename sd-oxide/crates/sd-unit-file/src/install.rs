@@ -23,11 +23,14 @@
 //!
 //! What differs from upstream: symlinks are removed through the descriptor
 //! of the directory they are in, and without `/proc` that fails with
-//! `ENOSYS`, for the reason `dir_fd.rs` gives. Upstream needs no `/proc`.
+//! `ENOSYS`, for the reason `dir_fd.rs` gives. So does giving a new
+//! directory its mode where the umask kept it from having it at once.
+//! Upstream needs no `/proc` for the first, and for the second only on
+//! kernels before 6.6.
 //!
 //! Errors are `errno` values, as upstream returns them.
 
-use crate::dir_fd::{self, DirFd};
+use crate::dir_fd::DirFd;
 use crate::facts::{self, Getenv};
 use crate::install_rules::{self, DirFindings, InstallMode, UnitFileState};
 use crate::lexer::{lex, Sections};
@@ -38,10 +41,11 @@ use crate::resolve::{self, PathInput, Scope};
 use crate::rm_rf::remove_tree;
 use crate::specifier::{self, PrintfError, Table};
 use crate::words::{extract_first_word, ExtractFlags};
+use std::ffi::OsString;
 use std::fs;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io;
-use std::os::unix::ffi::OsStringExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
@@ -1217,6 +1221,7 @@ const DIRECTORY_MODE: u32 = 0o755;
 /// that and not what the umask leaves of it. What is there already is left
 /// as it is, whatever it is.
 // port: src/basic/mkdir.c mkdirat_safe_internal partial
+// port: src/basic/fs-util.c chmod_and_chown_at partial
 fn mkdir_exact(dir: &Path) -> Result<(), i32> {
     match fs::DirBuilder::new().mode(DIRECTORY_MODE).create(dir) {
         Ok(()) => {}
@@ -1224,15 +1229,12 @@ fn mkdir_exact(dir: &Path) -> Result<(), i32> {
         Err(e) => return Err(errno(&e)),
     }
     // chmod_and_chown_at(), through a file descriptor as upstream, so that
-    // no symlink in its place is followed. Upstream's is an `O_PATH` one.
-    // Ours has to be readable, which a umask of 0400 keeps it from being
-    // for everyone but root: EACCES then.
+    // no symlink in its place is followed.
     let meta = fs::symlink_metadata(dir).map_err(|e| errno(&e))?;
     if meta.is_symlink() || meta.permissions().mode() & 0o7777 == DIRECTORY_MODE {
         return Ok(());
     }
-    let made = dir_fd::open_seen(dir, &meta)?;
-    made.set_permissions(fs::Permissions::from_mode(DIRECTORY_MODE)).map_err(|e| errno(&e))
+    DirFd::chmod_seen(dir, &meta, DIRECTORY_MODE)
 }
 
 /// `mkdir_parents_label()` with mode 0755: make the directories above
@@ -1240,7 +1242,7 @@ fn mkdir_exact(dir: &Path) -> Result<(), i32> {
 /// `fs::create_dir_all()` makes would be writable for everyone.
 // port: src/shared/mkdir.h mkdir_parents_label partial
 // port: src/basic/mkdir.c mkdirat_parents_internal partial
-fn mkdir_parents(path: &[u8]) -> Result<(), i32> {
+pub(crate) fn mkdir_parents(path: &[u8]) -> Result<(), i32> {
     if !path::is_safe(path) {
         return Err(ENOTDIR);
     }
@@ -1272,20 +1274,29 @@ fn random_u64() -> u64 {
     RandomState::new().build_hasher().finish()
 }
 
-/// `symlink_atomic()`: make `new_path` a symlink to `old_path` in place of
-/// what is there: under a hidden, random name first, then renamed over it.
-// port: src/basic/fs-util.c symlinkat_atomic_full_label partial
-fn symlink_atomic(old_path: &[u8], new_path: &[u8]) -> Result<(), i32> {
-    let (start, len) = path::extract_filename(new_path)?;
-    let name = install_rules::temporary_name(new_path.get(start..start + len).unwrap_or_default(), random_u64());
-    let temporary = match path::extract_directory(new_path) {
-        Ok(dir) => join(&dir, &name),
+/// `tempfn_random()`: the path of what stands in for the file `path` while
+/// it is replaced, next to it. `EINVAL` when that is too long for a path.
+// port: src/basic/tmpfile-util.c tempfn_random partial
+// port: src/basic/tmpfile-util.c tempfn_build partial
+pub(crate) fn temporary_path(path: &[u8]) -> Result<Vec<u8>, i32> {
+    let (start, len) = path::extract_filename(path)?;
+    let name = install_rules::temporary_name(path.get(start..start + len).unwrap_or_default(), random_u64());
+    let temporary = match path::extract_directory(path) {
+        Ok(dir) => path::simplify(&join(&dir, &name)),
         Err(EDESTADDRREQ) => name,
         Err(e) => return Err(e),
     };
     if !path::is_valid(&temporary) {
         return Err(EINVAL);
     }
+    Ok(temporary)
+}
+
+/// `symlink_atomic()`: make `new_path` a symlink to `old_path` in place of
+/// what is there: under a hidden, random name first, then renamed over it.
+// port: src/basic/fs-util.c symlinkat_atomic_full_label partial
+fn symlink_atomic(old_path: &[u8], new_path: &[u8]) -> Result<(), i32> {
+    let temporary = temporary_path(new_path)?;
     std::os::unix::fs::symlink(to_path(old_path), to_path(&temporary)).map_err(|e| errno(&e))?;
     fs::rename(to_path(&temporary), to_path(new_path)).map_err(|e| {
         let _ = fs::remove_file(to_path(&temporary));
@@ -1337,6 +1348,36 @@ impl PathSet {
     fn contains_symlink(&self, name: &[u8], template: Option<&[u8]>, dest: Option<&[u8]>, dest_name: Option<&[u8]>) -> bool {
         self.contains(name) || [template, dest, dest_name].iter().flatten().any(|p| self.contains(p))
     }
+}
+
+/// A directory that `remove_marked_in()` is in the middle of.
+struct OpenDir {
+    /// None for the one it was given.
+    fd: Option<DirFd>,
+    path: Vec<u8>,
+    /// What is still to be looked at, in the order the file system gives, as
+    /// upstream: with a symlink to a symlink, which of the two is met first
+    /// decides whether the first still resolves, and so whether it goes.
+    entries: std::vec::IntoIter<(OsString, fs::FileType)>,
+    /// The error that ended the list, or that ends the work on it.
+    end: Result<(), i32>,
+    /// The first error of an entry.
+    result: Result<(), i32>,
+}
+
+impl OpenDir {
+    fn list(fd: Option<DirFd>, given: &DirFd, path: Vec<u8>) -> OpenDir {
+        let (entries, end) = fd.as_ref().unwrap_or(given).list();
+        OpenDir { fd, path, entries: entries.into_iter(), end, result: Ok(()) }
+    }
+}
+
+/// What an error of one symlink ends.
+enum Stop {
+    /// The work on that symlink.
+    Entry(i32),
+    /// The work on the directory it is in.
+    Directory(i32),
 }
 
 impl InstallPaths {
@@ -1441,6 +1482,11 @@ impl InstallPaths {
     /// like something in `marked` or lead to it go, and are marked
     /// themselves. An error does not keep the rest from going. The first is
     /// returned, or the one that ended the list of the directory.
+    ///
+    /// Upstream calls itself for each directory. The directories that are
+    /// open are a list here, so that how deep they may go is a matter of
+    /// how many files may be open, as it is upstream (`EMFILE`), and not of
+    /// the stack.
     // port: src/shared/install.c remove_marked_symlinks_fd partial
     fn remove_marked_in(
         &self,
@@ -1451,78 +1497,96 @@ impl InstallPaths {
         restart: &mut bool,
         changes: &mut Vec<Change>,
     ) -> Result<(), i32> {
-        let mut ret = Ok(());
-        // In the order the file system gives, as upstream: with a symlink
-        // to a symlink, which of the two is met first decides whether the
-        // first still resolves, and so whether it goes.
-        let (entries, end) = fd.list();
-        for (entry, file_type) in entries {
-            // By the descriptor and not by `dir`, in whose place there may
-            // be a symlink to another directory by now.
-            let by_fd = fd.entry(&entry);
-            let entry = entry.into_vec();
-            if path::hidden_or_backup_file(&entry) {
+        let mut above: Vec<OpenDir> = Vec::new();
+        let mut current = OpenDir::list(None, fd, dir.to_vec());
+        loop {
+            let at = current.fd.as_ref().unwrap_or(fd);
+            let Some((entry, file_type)) = current.entries.next() else {
+                let result = current.end.and(current.result);
+                let Some(parent) = above.pop() else {
+                    return result;
+                };
+                current = parent;
+                gather(&mut current.result, result);
+                continue;
+            };
+            if path::hidden_or_backup_file(entry.as_bytes()) {
                 continue;
             }
+            // By the descriptor and not by the path, in whose place there
+            // may be a symlink to another directory by now.
+            let by_fd = at.entry(&entry);
+            let entry = entry.into_vec();
             if file_type.is_dir() {
                 match DirFd::open_nofollow(&by_fd) {
                     Ok(sub) => {
-                        let r = self.remove_marked_in(marked, (&sub, &join(dir, &entry)), config_path, dry_run, restart, changes);
-                        gather(&mut ret, r);
+                        let sub = OpenDir::list(Some(sub), fd, join(&current.path, &entry));
+                        above.push(std::mem::replace(&mut current, sub));
                     }
                     // Gone, or something else by now.
                     Err(ENOENT | ENOTDIR | ELOOP) => {}
-                    Err(e) => gather(&mut ret, Err(e)),
+                    Err(e) => gather(&mut current.result, Err(e)),
                 }
-                continue;
-            }
-            if !file_type.is_symlink() || resolve::parse(&entry).is_none() {
-                continue;
-            }
-            let p = path::simplify(&join(dir, &entry));
-            let template = name::template_bytes(&entry).ok();
-            let mut found = marked.contains_symlink(&entry, template.as_deref(), None, None);
-            if !found {
-                // Only now is the symlink followed.
-                let dest = match chase(&p, self.root(), ChaseFlags { nofollow: false, nonexistent: true }) {
-                    Ok(d) => d,
-                    Err(e) if errno(&e) == ENOENT => continue,
-                    Err(e) => {
-                        gather(&mut ret, Err(failure(changes, errno(&e), &p, None)));
-                        continue;
-                    }
-                };
-                let (start, len) = path::extract_filename(&dest)?;
-                let dest_name = dest.get(start..start + len);
-                found = marked.contains_symlink(&entry, template.as_deref(), Some(&dest), dest_name);
-            }
-            if !found {
-                continue;
-            }
-            // Masks stay: removing one would unmask the unit or enable it.
-            if self.path_is_mask(&p)? {
-                continue;
-            }
-            if !dry_run {
-                match fs::remove_file(&by_fd) {
-                    Ok(()) => {}
-                    Err(e) if errno(&e) == ENOENT => {}
-                    Err(e) => {
-                        gather(&mut ret, Err(failure(changes, errno(&e), &p, None)));
-                        continue;
+            } else if file_type.is_symlink() && resolve::parse(&entry).is_some() {
+                let p = path::simplify(&join(&current.path, &entry));
+                if let Err(stop) = self.remove_marked_symlink(marked, (&by_fd, &p, &entry), config_path, dry_run, restart, changes) {
+                    match stop {
+                        Stop::Entry(e) => gather(&mut current.result, Err(e)),
+                        // Nothing more of this directory is looked at.
+                        Stop::Directory(e) => {
+                            current.entries = Vec::new().into_iter();
+                            current.end = Err(e);
+                        }
                     }
                 }
-                if path::startswith(&p, config_path).is_some() {
-                    rmdir_parents(&p, config_path);
-                }
-            }
-            change(changes, ChangeKind::Unlink, &p, None);
-            // What led to the symlink that is gone goes too.
-            if marked.mark(self.below_root(&p)) && !dry_run {
-                *restart = true;
             }
         }
-        end.and(ret)
+    }
+
+    /// The symlink at `p`, called `entry` and named by the descriptor of its
+    /// directory in `by_fd`, for `remove_marked_in()`.
+    fn remove_marked_symlink(
+        &self,
+        marked: &mut PathSet,
+        (by_fd, p, entry): (&Path, &[u8], &[u8]),
+        config_path: &[u8],
+        dry_run: bool,
+        restart: &mut bool,
+        changes: &mut Vec<Change>,
+    ) -> Result<(), Stop> {
+        let template = name::template_bytes(entry).ok();
+        let mut found = marked.contains_symlink(entry, template.as_deref(), None, None);
+        if !found {
+            // Only now is the symlink followed.
+            let dest = match chase(p, self.root(), ChaseFlags { nofollow: false, nonexistent: true }) {
+                Ok(d) => d,
+                Err(e) if errno(&e) == ENOENT => return Ok(()),
+                Err(e) => return Err(Stop::Entry(failure(changes, errno(&e), p, None))),
+            };
+            let (start, len) = path::extract_filename(&dest).map_err(Stop::Directory)?;
+            let dest_name = dest.get(start..start + len);
+            found = marked.contains_symlink(entry, template.as_deref(), Some(&dest), dest_name);
+        }
+        // Masks stay: removing one would unmask the unit or enable it.
+        if !found || self.path_is_mask(p).map_err(Stop::Directory)? {
+            return Ok(());
+        }
+        if !dry_run {
+            match fs::remove_file(by_fd) {
+                Ok(()) => {}
+                Err(e) if errno(&e) == ENOENT => {}
+                Err(e) => return Err(Stop::Entry(failure(changes, errno(&e), p, None))),
+            }
+            if path::startswith(p, config_path).is_some() {
+                rmdir_parents(p, config_path);
+            }
+        }
+        change(changes, ChangeKind::Unlink, p, None);
+        // What led to the symlink that is gone goes too.
+        if marked.mark(self.below_root(p)) && !dry_run {
+            *restart = true;
+        }
+        Ok(())
     }
 
     /// `remove_marked_symlinks()` for the administrator's directories.
@@ -2502,7 +2566,8 @@ pub fn revert(paths: &InstallPaths, names: &[Vec<u8>], changes: &mut Vec<Change>
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 mod tests {
     use super::*;
-    use std::os::unix::ffi::OsStrExt;
+
+    const EMFILE: i32 = 24;
 
     /// A directory for one test, removed with it.
     struct Scratch(PathBuf);
@@ -2601,6 +2666,39 @@ mod tests {
         let mut changes = Vec::new();
         assert_eq!(paths.remove_marked(&mut marked, &etc, false, &mut changes), Ok(()));
         assert!(changes.is_empty() && is_there(&s.at("outside/a.service")));
+    }
+
+    /// Directories that are nested deeper than files may be open, or than
+    /// one call for each would leave of the stack.
+    #[test]
+    fn removes_from_directories_however_deep() {
+        const DEPTH: usize = 6000;
+        let s = Scratch::new("deep");
+        let etc = s.at("root/etc/systemd/system");
+        fs::create_dir_all(to_path(&etc)).unwrap();
+        // The path is longer than a path may be: each is made in the last.
+        let mut fd = DirFd::open(to_path(&etc)).unwrap();
+        for depth in 0..DEPTH {
+            if depth == 10 {
+                std::os::unix::fs::symlink("/a.service", fd.entry("a.service".as_ref())).unwrap();
+            }
+            let sub = fd.entry("d".as_ref());
+            fs::create_dir(&sub).unwrap();
+            fd = DirFd::open_nofollow(&sub).unwrap();
+        }
+        let input = LookupPaths::input_with(Scope::System, Some(&s.0.join("root")), |_| None).unwrap();
+        let paths = InstallPaths::new(&input).unwrap();
+        let etc = etc.clone();
+        let run = move || {
+            let (mut marked, mut changes) = (PathSet::default(), Vec::new());
+            marked.mark(b"a.service");
+            (paths.remove_marked(&mut marked, &etc, false, &mut changes), changes.len())
+        };
+        let (result, changes) = std::thread::Builder::new().stack_size(256 << 10).spawn(run).unwrap().join().unwrap();
+        // Which of the two is up to the limit this runs with.
+        assert!(matches!(result, Ok(()) | Err(EMFILE)), "{result:?}");
+        assert_eq!(changes, 1);
+        assert!(std::process::Command::new("rm").arg("-rf").arg(&s.0).status().unwrap().success());
     }
 
     #[test]

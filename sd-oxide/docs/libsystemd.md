@@ -161,6 +161,17 @@ another version answers differently):
   five bugs in our answers, three of them rules of the D-Bus
   specification that v263 does not follow, and fails unless the
   comparison notices each.
+- `tests/json_differential.rs`: the JSON text layer
+  (`sd_verified::json`, not yet behind an entry point of the library).
+  Generated values in JSON text, with every kind of escape, number and
+  white space, nesting around the limit of 2048, names that come twice,
+  and one text in five damaged, go through v263's `sd_json_parse()` and
+  back out through `sd_json_variant_format()` with seven sets of flags
+  (`tools/oracle/json-oracle.c`, built like the bus oracle by
+  `tools/oracle/build-json-oracle.sh`), and through ours. Compared are
+  the return value, the line and column where reading stopped, and every
+  byte of the text written. A second test reads each value back from our
+  own text.
 - `tests/bus_message_differential.rs`: messages through v263's
   `bus_message_from_malloc()` and its reading functions (the same
   oracle, command `parse`) and through `bus_message`. Both print the
@@ -184,9 +195,8 @@ another version answers differently):
   name, through v263's `libsystemd.so.0` and through `sd_login`. Each
   tree also has a `proc` with `cgroup` files for pid 1, `self` and four
   more processes (paths of slices, units, sessions and user managers
-  in and out of order, below the root of pid 1 or not, with every line
-  end `read_line()` knows, ` (deleted)`, and lines of other
-  hierarchies), and links `machines/unit:UNIT`; the 10 functions that
+  in and out of order, below the root of pid 1 or not, with
+  ` (deleted)`, and with lines of other hierarchies), and links `machines/unit:UNIT`; the 10 functions that
   take a pid are asked about those processes, missing ones and invalid
   pids, and the functions for sessions and seats about the caller's
   own (`NULL`), whose session most trees give a file that names a
@@ -196,10 +206,9 @@ another version answers differently):
   puts the tree in the place of those prefixes; any other path fails
   with `EXDEV`. It needs no privileges
   and reads nothing of the host. It uses the public interface only
-  (`tools/oracle/build-login-oracle.sh`). Not asked: the user ids of a
-  seat whose `UIDS=` has more words than its `SESSIONS=`, where upstream
-  writes past an allocation (`upstream-issues.md`, 47). Six planted bugs
-  have to be noticed.
+  (`tools/oracle/build-login-oracle.sh`). Files of about 64 MiB, the
+  most upstream reads, are compared too. Seven planted bugs have to be
+  noticed.
 - `tests/cabi.rs`: the argument types and the functions that make no
   system call, from Rust. `tools/miri.sh` runs it under Miri. Miri cannot
   run `sys.rs` (calls into the C library), so the system call wrappers

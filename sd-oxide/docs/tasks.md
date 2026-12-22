@@ -16,9 +16,11 @@ the start of the issue's title.
 ## Claiming a task
 
 1. Pick an issue that is **Ready** and has no assignee. **Blocked** ones
-   wait for the task they name.
+   wait for the task they name. Look through the open pull requests as
+   well: one of them may already port the same upstream file.
 2. Assign yourself, and set its status to **In progress**. If you cannot,
-   say in a comment on the issue that you want it.
+   say in a comment on the issue that you want it. If two people claim it
+   at the same time, the first claim on the issue holds.
 3. Open a draft pull request against `sd-oxide` early, with a line
    `Task: #NUMBER` in its description, and add its number to the issue's
    list of pull requests and to the project's Pull requests field. Do not
@@ -27,7 +29,9 @@ the start of the issue's title.
    task is left.
 
 One claim per person at a time unless agreed. A claim with no pushed work
-for two weeks is free again.
+for two weeks is free again. To share a large task, split it first: one
+issue for each part, naming the upstream files in it, each with its own
+assignee.
 
 ## Keeping it true
 
