@@ -16,7 +16,11 @@
 //!   and its test for a `;` or `\;` that stands alone ([`exec_separator`]);
 //! - the `|` and `!` prefixes of a condition, from
 //!   `config_parse_unit_condition_path()` and
-//!   `config_parse_unit_condition_string()` ([`condition_prefix`]).
+//!   `config_parse_unit_condition_string()` ([`condition_prefix`]);
+//! - `parse_uid()` and the rule for user and group names in
+//!   `src/basic/user-util.c` ([`parse_uid`], [`valid_user_group_name`]);
+//! - `hostname_is_valid()` without flags in `src/basic/hostname-util.c`
+//!   ([`hostname_is_valid`]).
 //!
 //! The loops over bytes and numbers this is built from (character classes,
 //! literal prefixes, `strtoull()`) are in the `sd-verified` crate, proved
@@ -45,7 +49,10 @@
 //!   `:`, `|`, `+`, `!` is taken once, `+` and `!` exclude each other, and a
 //!   second `!` is the retired `!!` that turns the first one off again;
 //! - [`exec_separator`] and [`condition_prefix`] return exactly their
-//!   specifications.
+//!   specifications;
+//! - [`parse_uid`] never returns one of the two ids that mean "none";
+//! - a name that [`hostname_is_valid`] accepts has 1 to 64 bytes, does not
+//!   start with a dot and has no slash.
 //!
 //! Those specifications follow the C code step by step. Beside them stand
 //! properties that say what is true of the results, taken from the manual
@@ -98,6 +105,7 @@
 //!   to panic, and to return a number within the bounds they were given.
 //!   Only for a plain decimal number is it said that [`safe_atou`] returns
 //!   what the digits spell (`plain_decimal()`);
+//! - that [`hostname_is_valid`] accepts exactly the names upstream does;
 //! - that the specifications say what upstream does. They are a reading of
 //!   the C code; the differential test (`tests/settings_differential.rs`)
 //!   compares the results with v263.
@@ -1197,7 +1205,10 @@ pub fn safe_atou(s: &[u8], base: u64, flags: &AtoFlags, max: u64) -> (r: Result<
     requires
         base == 0 || base == 2 || base == 8 || base == 10 || base == 16,
     ensures
-        r matches Ok(v) ==> v <= max,
+        match r {
+            Ok(v) => v <= max,
+            Err(e) => e == EINVAL || e == ERANGE,
+        },
         (base == 0 || base == 10) && plain_decimal(s@) ==> r == {
             let v = digits_value(s@, 0, s.len() as int, 10);
             if v <= max {
@@ -2140,6 +2151,11 @@ pub proof fn lemma_exec_separator(s: Seq<u8>, p: int)
 /// neither of the two IDs that mean "none".
 // port: src/basic/user-util.c parse_uid tested=settings_differential
 pub fn parse_uid(s: &[u8]) -> (r: Result<u32, i32>)
+    ensures
+        match r {
+            Ok(uid) => uid != 0xFFFF_FFFF && uid != 0xFFFF,
+            Err(e) => e == EINVAL || e == ERANGE || e == ENXIO,
+        },
 {
     let flags = AtoFlags { refuse_plus_minus: true, refuse_leading_zero: true, refuse_leading_whitespace: true };
     match safe_atou(s, 10, &flags, 0xFFFF_FFFF) {
@@ -2154,9 +2170,66 @@ pub fn parse_uid(s: &[u8]) -> (r: Result<u32, i32>)
     }
 }
 
-fn alpha(c: u8) -> bool
+fn alpha(c: u8) -> (r: bool)
+    ensures
+        r ==> c != b'/' && c != b'.',
 {
     (c >= b'a' && c <= b'z') || (c >= b'A' && c <= b'Z')
+}
+
+/// `LINUX_HOST_NAME_MAX`
+pub const HOST_NAME_MAX: usize = 64;
+
+/// `hostname_is_valid()` without flags: labels of letters, digits and
+/// hyphens, with single dots between, no hyphen at either end of a label,
+/// and at most 64 bytes.
+// port: src/basic/hostname-util.c hostname_is_valid partial
+// port: src/basic/hostname-util.c valid_ldh_char tested=login_differential
+pub fn hostname_is_valid(s: &[u8]) -> (r: bool)
+    ensures
+        r ==> 0 < s.len() <= HOST_NAME_MAX && s[0] != b'.' && (forall|k: int|
+            0 <= k < s.len() ==> s[k] != b'/'),
+{
+    if s.len() == 0 {
+        return false;
+    }
+    let mut dot = true;
+    let mut hyphen = true;
+    let mut i: usize = 0;
+    while i < s.len()
+        invariant
+            i <= s.len(),
+            i == 0 ==> dot,
+            i > 0 ==> s[0] != b'.',
+            forall|k: int| 0 <= k < i ==> s[k] != b'/',
+        decreases s.len() - i,
+    {
+        let c = s[i];
+        if c == b'.' {
+            if dot || hyphen {
+                return false;
+            }
+            dot = true;
+            hyphen = false;
+        } else if c == b'-' {
+            if dot {
+                return false;
+            }
+            dot = false;
+            hyphen = true;
+        } else {
+            if !(alpha(c) || (c >= b'0' && c <= b'9')) {
+                return false;
+            }
+            dot = false;
+            hyphen = false;
+        }
+        i += 1;
+    }
+    if dot || hyphen {
+        return false;
+    }
+    s.len() <= HOST_NAME_MAX
 }
 
 /// Every byte of `s` from `from` on is an ASCII digit: `in_charset(s,

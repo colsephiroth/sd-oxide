@@ -63,6 +63,7 @@
 use crate::command::{self, ExecEnd};
 use crate::context::{self, ExecQuota, OomRules, Refused};
 use crate::cpu_set::{self, CpuSet, ParsedCpuSet, Problem};
+use crate::dropin::cescape_char;
 use crate::env::{self, ARG_MAX};
 use crate::facts::{self, FactsError, Getenv, UnitInput};
 use crate::lexer::{lex, Sections};
@@ -789,31 +790,6 @@ fn bus_service_name_is_valid(p: &[u8]) -> bool {
 /// `FORMAT_TIMESPAN_MAX` bytes.
 pub fn format_timespan(t: u64) -> String {
     String::from_utf8_lossy(&crate::timestamp::format_timespan(t, 0)).into_owned()
-}
-
-/// `cescape_char()`
-// port: src/basic/escape.c cescape_char tested=settings_differential
-fn cescape_char(c: u8, out: &mut Vec<u8>) {
-    let short = match c {
-        7 => Some(b'a'),
-        8 => Some(b'b'),
-        12 => Some(b'f'),
-        b'\n' => Some(b'n'),
-        b'\r' => Some(b'r'),
-        b'\t' => Some(b't'),
-        11 => Some(b'v'),
-        b'\\' => Some(b'\\'),
-        b'"' => Some(b'"'),
-        b'\'' => Some(b'\''),
-        _ => None,
-    };
-    match short {
-        Some(s) => out.extend_from_slice(&[b'\\', s]),
-        None if !(32..127).contains(&c) => {
-            out.extend_from_slice(&[b'\\', b'0' + (c >> 6), b'0' + ((c >> 3) & 7), b'0' + (c & 7)]);
-        }
-        None => out.push(c),
-    }
 }
 
 /// The length of the UTF-8 sequence at the start of `s`, if it is valid.
@@ -2775,11 +2751,11 @@ impl Loader<'_> {
         let mut hostname = false;
         if let Some(at) = colon {
             let rest = value.get(at + 1..).unwrap_or_default();
-            let h = match self.printf(rest, HOST_NAME_MAX, Table::UnitFull) {
+            let h = match self.printf(rest, parse::HOST_NAME_MAX, Table::UnitFull) {
                 Ok(h) => h,
                 Err(e) => return self.unresolved(rest, e),
             };
-            if !hostname_is_valid(&h) {
+            if !parse::hostname_is_valid(&h) {
                 return self.warn(format!("Invalid hostname is specified to {key}=, ignoring"));
             }
             hostname = true;
@@ -3441,39 +3417,8 @@ fn sec_property(key: &'static str) -> &'static str {
     }
 }
 
-/// `LINUX_HOST_NAME_MAX`
-const HOST_NAME_MAX: usize = 64;
 const EILSEQ: i32 = 84;
 const PAGE_SIZE: u64 = 4096;
-
-/// `hostname_is_valid()` without flags.
-// port: src/basic/hostname-util.c hostname_is_valid partial
-fn hostname_is_valid(s: &[u8]) -> bool {
-    if s.is_empty() || s.len() > HOST_NAME_MAX {
-        return false;
-    }
-    let (mut dot, mut hyphen) = (true, true);
-    for &c in s {
-        if c == b'.' {
-            if dot || hyphen {
-                return false;
-            }
-            (dot, hyphen) = (true, false);
-        } else if c == b'-' {
-            if dot {
-                return false;
-            }
-            (dot, hyphen) = (false, true);
-        } else {
-            // valid_ldh_char() without the hyphen.
-            if !c.is_ascii_alphanumeric() {
-                return false;
-            }
-            (dot, hyphen) = (false, false);
-        }
-    }
-    !dot && !hyphen
-}
 
 /// `physical_memory_scale()` and `system_tasks_max_scale()` for parts of
 /// ten thousand: `None` on overflow.

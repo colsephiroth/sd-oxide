@@ -15,35 +15,39 @@
 
 use crate::install::errno;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, File, FileType, Metadata};
+use std::fs::{self, File, FileType, Metadata, OpenOptions, Permissions};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 const ENOENT: i32 = 2;
 const ENOSYS: i32 = 38;
 const ELOOP: i32 = 40;
 
+/// From `asm-generic/fcntl.h`; Alpha, PA-RISC and SPARC have other values.
+const O_PATH: i32 = 0o10000000;
+
 pub(crate) fn same_inode(a: &Metadata, b: &Metadata) -> bool {
     a.dev() == b.dev() && a.ino() == b.ino()
 }
 
-/// `open()` with `O_DIRECTORY`: symlinks are followed.
-fn open(path: &Path) -> Result<File, i32> {
+/// `open()` with `O_DIRECTORY` and `flags`: symlinks are followed.
+fn open(path: &Path, flags: i32) -> Result<File, i32> {
     // With a slash at the end nothing but a directory can be opened. Unlike
-    // "/." it asks for no more than the right to read it.
-    File::open(path.join("")).map_err(|e| errno(&e))
+    // "/." it asks for no more than the right to read it, and with `O_PATH`
+    // for no right at all.
+    OpenOptions::new().read(true).custom_flags(flags).open(path.join("")).map_err(|e| errno(&e))
 }
 
 /// `open()` with `O_DIRECTORY|O_NOFOLLOW` for a path of which `meta` is
 /// what `lstat()` said: `ELOOP` for a symlink. What is opened has to be what
 /// was looked at, so a symlink or another directory that has taken its place
-/// gives `ELOOP` too. This needs no `/proc`.
-pub(crate) fn open_seen(path: &Path, meta: &Metadata) -> Result<File, i32> {
+/// gives `ELOOP` too.
+fn open_seen(path: &Path, meta: &Metadata, flags: i32) -> Result<File, i32> {
     if meta.is_symlink() {
         return Err(ELOOP);
     }
-    let file = open(path)?;
+    let file = open(path, flags)?;
     if same_inode(&file.metadata().map_err(|e| errno(&e))?, meta) {
         Ok(file)
     } else {
@@ -66,7 +70,7 @@ impl DirFd {
 
     /// Open the directory at `path`. Symlinks are followed.
     pub(crate) fn open(path: &Path) -> Result<DirFd, i32> {
-        DirFd::new(open(path)?)
+        DirFd::new(open(path, 0)?)
     }
 
     /// Open the directory at `path`, and `ELOOP` for a symlink.
@@ -78,7 +82,16 @@ impl DirFd {
     /// As `open_nofollow()`, for a path of which `meta` is what `lstat()`
     /// said.
     pub(crate) fn open_seen(path: &Path, meta: &Metadata) -> Result<DirFd, i32> {
-        DirFd::new(open_seen(path, meta)?)
+        DirFd::new(open_seen(path, meta, 0)?)
+    }
+
+    /// `fchmod_opath()` for the directory at `path`, of which `meta` is
+    /// what `lstat()` said. The descriptor is an `O_PATH` one: a directory
+    /// whose mode is to be put right may be one that cannot be read yet.
+    // port: src/basic/fs-util.c fchmod_opath partial
+    pub(crate) fn chmod_seen(path: &Path, meta: &Metadata, mode: u32) -> Result<(), i32> {
+        let dir = DirFd::new(open_seen(path, meta, O_PATH)?)?;
+        fs::set_permissions(dir.path(), Permissions::from_mode(mode)).map_err(|e| errno(&e))
     }
 
     /// The directory itself, by its descriptor.
@@ -120,7 +133,7 @@ impl DirFd {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 pub(crate) mod tests {
     use super::*;
-    use std::os::unix::fs::{symlink, PermissionsExt};
+    use std::os::unix::fs::symlink;
     use std::process::Command;
 
     const ENOTDIR: i32 = 20;
@@ -191,6 +204,26 @@ pub(crate) mod tests {
         assert!(DirFd::open_nofollow(&at("dir")).is_ok());
     }
 
+    /// The mode of a directory that nobody may read changes, and that of
+    /// what a symlink in its place leads to does not.
+    #[test]
+    fn changes_the_mode_of_what_was_seen() {
+        let s = Scratch::new("chmod");
+        let at = |name: &str| s.0.join(name);
+        let mode = |name: &str| fs::symlink_metadata(at(name)).unwrap().permissions().mode() & 0o7777;
+        fs::create_dir(at("dir")).unwrap();
+        fs::set_permissions(at("dir"), Permissions::from_mode(0o000)).unwrap();
+        let seen = fs::symlink_metadata(at("dir")).unwrap();
+        assert_eq!(DirFd::chmod_seen(&at("dir"), &seen, 0o755), Ok(()));
+        assert_eq!(mode("dir"), 0o755);
+        fs::rename(at("dir"), at("moved")).unwrap();
+        fs::create_dir(at("outside")).unwrap();
+        fs::set_permissions(at("outside"), Permissions::from_mode(0o700)).unwrap();
+        symlink("outside", at("dir")).unwrap();
+        assert_eq!(DirFd::chmod_seen(&at("dir"), &seen, 0o711), Err(ELOOP));
+        assert_eq!((mode("outside"), mode("moved")), (0o700, 0o755));
+    }
+
     /// A symlink takes the place of a directory after it was looked at, and
     /// after it was opened.
     #[test]
@@ -225,7 +258,9 @@ pub(crate) mod tests {
         assert!(Command::new("mount").args(["-t", "tmpfs", "tmpfs", "/proc"]).status().unwrap().success());
         assert_eq!(DirFd::open(&s.0).map(|_| ()), Err(ENOSYS));
         assert_eq!(DirFd::open_nofollow(&s.0).map(|_| ()), Err(ENOSYS));
-        assert!(open_seen(&s.0, &fs::symlink_metadata(&s.0).unwrap()).is_ok());
+        let seen = fs::symlink_metadata(&s.0).unwrap();
+        assert_eq!(DirFd::chmod_seen(&s.0, &seen, 0o700), Err(ENOSYS));
+        assert_eq!(fs::symlink_metadata(&s.0).unwrap().mode(), seen.mode());
         assert!(Command::new("umount").arg("/proc").status().unwrap().success());
     }
 }
