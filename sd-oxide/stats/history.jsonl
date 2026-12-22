@@ -920,3 +920,4 @@
 {"time":"2026-12-22T19:41:06Z","commit":"a567c538973e","kind":"exported-api","corpus":"upstream v263 libsystemd.sym","oracle":"port annotations","api":"sd-login","exported":71,"ported":71,"tested":71,"swapped":71,"merged":true}
 {"time":"2026-12-22T19:41:06Z","commit":"a567c538973e","kind":"exported-api","corpus":"upstream v263 libsystemd.sym","oracle":"port annotations","api":"sd-path","exported":2,"ported":0,"tested":0,"swapped":0,"merged":true}
 {"time":"2026-12-22T19:41:06Z","commit":"a567c538973e","kind":"exported-api","corpus":"upstream v263 libsystemd.sym","oracle":"port annotations","api":"sd-varlink","exported":131,"ported":0,"tested":0,"swapped":0,"merged":true}
+{"time":"2026-12-22T20:34:19Z","commit":"b3f3b4839fdf","kind":"totals","corpus":"all of the run","oracle":"systemd 263 and verus","verus":"ok 1723 verified","cases":482016,"differences":0,"rows":93,"merged":true}
