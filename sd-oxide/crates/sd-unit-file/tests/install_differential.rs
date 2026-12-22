@@ -483,7 +483,18 @@ fn gen_world(rng: &mut Rng, world: &World, absolute: bool) {
                 let mut text = String::from("[Install]\n");
                 gen_install(rng, &mut text);
                 let file = rng.pick(&["10-x.conf", "10-x.conf", "20-y.conf", "z.txt", "old.conf~", ".hidden.conf"]);
-                match rng.below(8) {
+                match rng.below(11) {
+                    // What reverting has to remove with the directory, or
+                    // must not follow.
+                    8 => world.write(&format!("{dir}/{name}.d/sub/deeper/{file}"), &text),
+                    9 => {
+                        world.write(&format!("{dir}/{name}.d/sub/{file}"), &text);
+                        world.symlink(&format!("{dir}/{name}.d/sub/up"), "../..");
+                    }
+                    10 => {
+                        world.write("/opt/kept/file", "x");
+                        world.symlink_to_dir(&format!("{dir}/{name}.d/link"), "/opt/kept", false);
+                    }
                     0 => world.symlink(&format!("{dir}/{name}.d/{file}"), "/dev/null"),
                     1 => world.write(&format!("{dir}/{name}.d/{file}"), ""),
                     2 => world.symlink(&format!("{dir}/{name}.d/{file}"), "missing.conf"),
@@ -1188,6 +1199,100 @@ fn disabling_a_link_to_a_link_changes_nothing() {
         said.push(result);
     }
     assert_eq!(said[0], said[1]);
+}
+
+/// Whether a program can have a mount namespace of its own here, with
+/// these arguments of `unshare`.
+fn mount_namespace() -> Option<&'static [&'static str]> {
+    let ways: [&'static [&'static str]; 2] =
+        [&["--mount", "--propagation=private"], &["--user", "--map-root-user", "--mount"]];
+    ways.into_iter().find(|flags| {
+        Command::new("unshare")
+            .args(*flags)
+            .args(["mount", "-t", "tmpfs", "tmpfs", "/tmp"])
+            .output()
+            .is_ok_and(|o| o.status.success())
+    })
+}
+
+/// Reverting a unit with something mounted in its drop-in directories:
+/// neither removes what is behind a mount point, and both remove the rest,
+/// fail, and say the same (entries 39 and 45 of `docs/upstream-issues.md`
+/// for what they say). In a mount namespace, on a tmpfs of its own.
+#[test]
+fn reverting_leaves_mounts_alone() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    if std::env::var_os("SD_TEST_MOUNT_NAMESPACE").is_none() {
+        let Some(flags) = mount_namespace() else {
+            eprintln!("no mount namespace can be made here, not reverting units with mounts in their directories");
+            return;
+        };
+        let status = Command::new("unshare")
+            .args(flags)
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", "reverting_leaves_mounts_alone", "--nocapture"])
+            .env("SD_TEST_MOUNT_NAMESPACE", "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "in a mount namespace");
+        return;
+    }
+    let run = |program: &str, args: &[&str]| {
+        let out = Command::new(program).args(args).output().unwrap();
+        assert!(out.status.success(), "{program} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    let scratch = Scratch::new("mnt");
+    let dir = scratch.dir.to_str().unwrap().to_owned();
+    run("mount", &["-t", "tmpfs", "tmpfs", &dir]);
+    let etc = "/etc/systemd/system";
+    let mut said = Vec::new();
+    for which in ["u", "o"] {
+        let world = World::new(scratch.dir.join(which), Scope::System);
+        for name in ["a.service", "b.service", "c.service", "d.target"] {
+            world.write(&format!("/usr/lib/systemd/system/{name}"), "[Unit]\n");
+        }
+        for name in ["file", "sub/file", "one-file", "behind/x.conf"] {
+            world.write(&format!("/srv/{name}"), "kept");
+        }
+        let at = |path: &str| world.at(path).to_str().unwrap().to_owned();
+        // a: a bind mount of the same file system between other things, and
+        // a tmpfs further down.
+        for name in ["10.conf", "bind/hidden", "more/tmpfs/hidden", "more/x", "zz/z"] {
+            world.write(&format!("{etc}/a.service.d/{name}"), "x");
+        }
+        run("mount", &["--bind", &at("/srv"), &at(&format!("{etc}/a.service.d/bind"))]);
+        run("mount", &["-t", "tmpfs", "tmpfs", &at(&format!("{etc}/a.service.d/more/tmpfs"))]);
+        std::fs::write(at(&format!("{etc}/a.service.d/more/tmpfs/file")), "kept").unwrap();
+        // b: a file that is mounted over.
+        for name in ["20.conf", "30.conf"] {
+            world.write(&format!("{etc}/b.service.d/{name}"), "x");
+        }
+        run("mount", &["--bind", &at("/srv/one-file"), &at(&format!("{etc}/b.service.d/20.conf"))]);
+        // c: the directory is itself a mount point.
+        world.write(&format!("{etc}/c.service.d/hidden"), "x");
+        run("mount", &["--bind", &at("/srv/behind"), &at(&format!("{etc}/c.service.d"))]);
+        // d: nothing special.
+        world.write(&format!("{etc}/d.target.d/40.conf"), "x");
+        world.assert_contained();
+        for names in [vec!["a.service"], vec!["b.service"], vec!["c.service"], vec!["a.service", "b.service", "d.target"]] {
+            let op = Operation { verb: "revert", runtime: false, force: false, names: names.iter().map(|n| n.to_string()).collect() };
+            let result = if which == "u" { world.upstream_change(&systemctl, &op) } else { world.our_change(&op, None) };
+            let mut tree = Vec::new();
+            snapshot(&world.root, "", &mut tree);
+            assert!(!result.1, "{which} {names:?} {result:?}");
+            for kept in ["/srv/file", "/srv/sub/file", "/srv/one-file", &format!("{etc}/a.service.d/more/tmpfs/file")] {
+                assert!(tree.iter().any(|l| l.starts_with(&format!("{kept} "))), "{which} {names:?}: {kept} is gone");
+            }
+            said.push((names, result, tree));
+        }
+        assert!(!said.last().unwrap().2.iter().any(|l| l.contains("10.conf") || l.contains("30.conf") || l.contains("d.target.d")));
+    }
+    let (theirs, ours) = said.split_at(said.len() / 2);
+    eprintln!("reverting with mounts: {:?}", theirs.iter().map(|(names, result, _)| (names, result)).collect::<Vec<_>>());
+    assert_eq!(theirs, ours);
+    run("umount", &["--recursive", &dir]);
 }
 
 /// `matches_upstream_on_changes` once more in processes with another umask,
