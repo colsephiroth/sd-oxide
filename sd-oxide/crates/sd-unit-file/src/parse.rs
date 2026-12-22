@@ -95,7 +95,9 @@
 //!   specification only names its result;
 //! - [`safe_atou`], [`safe_atoi`] and [`parse_mode`] have no functional
 //!   specification beyond what `strtoull()` gives them: they are proved not
-//!   to panic, and to return a number within the bounds they were given;
+//!   to panic, and to return a number within the bounds they were given.
+//!   Only for a plain decimal number is it said that [`safe_atou`] returns
+//!   what the digits spell (`plain_decimal()`);
 //! - that the specifications say what upstream does. They are a reading of
 //!   the C code; the differential test (`tests/settings_differential.rs`)
 //!   compares the results with v263.
@@ -737,6 +739,22 @@ pub fn parse_sec(s: &[u8]) -> (r: Result<u64, i32>)
     parse_time(s, USEC_PER_SEC)
 }
 
+/// `parse_sec_def_infinity()`: nothing at all is no limit.
+// port: src/basic/time-util.c parse_sec_def_infinity tested=settings_differential
+pub fn parse_sec_def_infinity(s: &[u8]) -> (r: Result<u64, i32>)
+    ensures
+        number_view(r) == if s.len() == 0 {
+            Ok(u64::MAX as int)
+        } else {
+            time_spec(s@, USEC_PER_SEC as int)
+        },
+{
+    if s.len() == 0 {
+        return Ok(USEC_INFINITY);
+    }
+    parse_time(s, USEC_PER_SEC)
+}
+
 /// `parse_sec_fix_0()`: 0 means no limit.
 // port: src/basic/time-util.c parse_sec_fix_0 tested=settings_differential
 pub fn parse_sec_fix_0(s: &[u8]) -> (r: Result<u64, i32>)
@@ -1120,6 +1138,7 @@ fn mangle_base(s: &[u8], i: usize, base: u64) -> (r: (usize, u64))
     ensures
         i <= r.0 <= s.len(),
         r.1 == 0 || r.1 == 2 || r.1 == 8 || r.1 == 10 || r.1 == 16,
+        s.len() - i < 2 || s[i as int] != b'0' ==> r == (i, base),
 {
     if base != 0 || s.len() - i < 2 || s[i] != b'0' {
         (i, base)
@@ -1132,6 +1151,41 @@ fn mangle_base(s: &[u8], i: usize, base: u64) -> (r: (usize, u64))
     }
 }
 
+/// A number as it is mostly written: decimal digits, the first of them not
+/// `0` unless it is the only one.
+pub open spec fn plain_decimal(s: Seq<u8>) -> bool {
+    &&& s.len() > 0
+    &&& forall|i: int| 0 <= i < s.len() ==> b'0' <= #[trigger] s[i] && s[i] <= b'9'
+    &&& s[0] != b'0' || s.len() == 1
+}
+
+/// A plain decimal is read as what it spells, in C's guess of the base as
+/// in base 10.
+proof fn lemma_plain_decimal(s: Seq<u8>, base: int)
+    requires
+        plain_decimal(s),
+        base == 0 || base == 10,
+    ensures
+        skip_space(s, 0) == 0,
+        ({
+            let (d, b, negative) = scan_spec(s, 0, base);
+            &&& d == 0
+            &&& !negative
+            &&& digits_end(s, 0, b) == s.len()
+            &&& digits_value(s, 0, s.len() as int, b) == digits_value(s, 0, s.len() as int, 10)
+        }),
+{
+    assert(b'0' <= s[0] && s[0] <= b'9');
+    let b = scan_spec(s, 0, base).1;
+    if b == 8 {
+        assert(s.len() == 1);
+        assert(digits_value(s, 0, 0, 8) == 0 && digits_value(s, 0, 0, 10) == 0);
+    } else {
+        assert(b == 10);
+    }
+    lemma_digits_end(s, 0, s.len() as int, b);
+}
+
 /// `safe_atou_full()`, `safe_atollu_full()` and the variants for narrower
 /// types: an unsigned number of at most `max`, in `base` (0 for C's
 /// guess).
@@ -1142,7 +1196,20 @@ pub fn safe_atou(s: &[u8], base: u64, flags: &AtoFlags, max: u64) -> (r: Result<
         base == 0 || base == 2 || base == 8 || base == 10 || base == 16,
     ensures
         r matches Ok(v) ==> v <= max,
+        (base == 0 || base == 10) && plain_decimal(s@) ==> r == {
+            let v = digits_value(s@, 0, s.len() as int, 10);
+            if v <= max {
+                Ok(v as u64)
+            } else {
+                Err(ERANGE)
+            }
+        },
 {
+    proof {
+        if (base == 0 || base == 10) && plain_decimal(s@) {
+            lemma_plain_decimal(s@, base as int);
+        }
+    }
     if flags.refuse_leading_whitespace && s.len() > 0 && space(s[0]) {
         return Err(EINVAL);
     }

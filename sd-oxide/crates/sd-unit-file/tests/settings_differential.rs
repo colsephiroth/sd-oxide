@@ -40,9 +40,10 @@
 //! slices (some below another one) and devices among them. They assign a
 //! setting again now and then, often with
 //! nothing, and take lines from `COMBINATIONS`, settings that act on each
-//! other. Settings a build can leave out (`SELinuxContext=`, …) are not
-//! generated: the table says what the build it was made from does with
-//! them, and the oracle may be built otherwise.
+//! other. A setting that the table marks as left out of the build
+//! (`SELinuxContext=`, `AppArmorProfile=`) is not generated when the
+//! oracle's `--version` says that it was built with the feature; the test
+//! prints which.
 //!
 //! `planted_bugs_are_noticed` runs the comparison with our result changed
 //! in one way at a time (see `mutate()`), and fails unless every such bug
@@ -64,6 +65,7 @@ use std::io::{BufRead, BufReader, Write as _};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::{Mutex, OnceLock};
 
 fn hex(b: &[u8]) -> String {
     if b.is_empty() {
@@ -923,7 +925,7 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
         "config_parse_exec_quota" => pick(
             rng,
             &["off", "OFF", "10%", "55.5%", "0%", "100%", "101%", "0.4%", "0.5%", "99.5%", "5\u{2030}", "77\u{2031}", "1G", "1K", "0", "4096", "1.5M",
-              "x", "infinity", "-1", "16E", "17E", "1k", "no", "12.345%", "+5%", " 5%"],
+              "x", "infinity", "-1", "16E", "17E", "18446744073709551615", "18446744073709551614", "1k", "no", "12.345%", "+5%", " 5%"],
         )
         .to_owned(),
         "config_parse_delegate_subgroup" => pick(
@@ -1115,15 +1117,49 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
     }
 }
 
+/// What a build of systemd has to have (`systemctl --version`) to read a
+/// setting that it can leave out.
+fn feature_of(key: &str) -> &'static str {
+    match key {
+        "SELinuxContext" | "SELinuxContextFromNet" => "+SELINUX",
+        "AppArmorProfile" => "+APPARMOR",
+        "SmackProcessLabel" | "SmackLabel" | "SmackLabelIPIn" | "SmackLabelIPOut" => "+SMACK",
+        "PAMName" => "+PAM",
+        _ => "+SECCOMP",
+    }
+}
+
+/// Whether to leave `item` out of the generated units. The table of
+/// settings is that of a build without SELinux and AppArmor, whose settings
+/// it marks `DISABLED_CONFIGURATION`: they are warned about and ignored.
+/// An oracle that has the feature reads the setting for real, and only then
+/// the two cannot be compared.
+fn oracle_reads_disabled(item: &sd_unit_file::settings_table::Item) -> bool {
+    static VERSION: OnceLock<String> = OnceLock::new();
+    static REPORTED: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+    if item.ltype != "DISABLED_CONFIGURATION" {
+        return false;
+    }
+    let version = VERSION.get_or_init(|| {
+        let analyze = tools().expect("units are generated for an oracle").analyze;
+        let out = Command::new(&analyze).arg("--version").output().unwrap();
+        assert!(out.status.success(), "{} --version failed", analyze.to_string_lossy());
+        lossy(&out.stdout)
+    });
+    let feature = feature_of(item.key);
+    let skipped = version.split_whitespace().any(|w| w == feature);
+    if skipped && REPORTED.lock().unwrap().insert(item.key) {
+        eprintln!("not generated: {}=, which the table has as left out and the oracle ({feature}) reads", item.key);
+    }
+    skipped
+}
+
 /// The covered settings of a section.
 fn covered_items(section: &str) -> Vec<&'static sd_unit_file::settings_table::Item> {
     sd_unit_file::settings_table::ITEMS
         .iter()
         .filter(|i| i.section == section && covers(i.section, i.key) == Some(true))
-        // What a build leaves out (SELinux, AppArmor, …) is in the table as
-        // it was for the build the table was made from. The oracle may
-        // be built otherwise, and then reads these settings for real.
-        .filter(|i| i.ltype != "DISABLED_CONFIGURATION")
+        .filter(|i| !oracle_reads_disabled(i))
         .collect()
 }
 
@@ -1168,6 +1204,12 @@ const COMBINATIONS: &[(&str, &str)] = &[
     ("Service", "CoredumpFilter=0x100000000 all\n"),
     ("Service", "CoredumpFilter=all 0x100000000\n"),
     ("Service", "CPUQuota=50%\nCPUQuota=\n"),
+    ("Service", "SecureBits=noroot\nSecureBits=keep-caps\n"),
+    ("Service", "SecureBits=noroot\nSecureBits=\n"),
+    ("Service", "SecureBits=noroot keep-caps \"open\nSyslogLevel=err\n"),
+    // Without the directory itself: with it, and a quota, systemctl show fails.
+    ("Service", "StateDirectoryQuota=5%\nStateDirectoryQuota=18446744073709551615\nLogsDirectoryQuota=16777216T\n"),
+    ("Service", "CacheDirectoryQuota=18446744073709551615\nLogsDirectoryQuota=18446744073709551614\n"),
     ("Service", "MountFlags=slave\nWorkingDirectory=/proc/x\n"),
     ("Service", "MountFlags=private\nWorkingDirectory=/sys\n"),
     ("Service", "MountFlags=shared\nWorkingDirectory=/dev/x\n"),
@@ -1188,9 +1230,6 @@ const COMBINATIONS: &[(&str, &str)] = &[
     ("Service", "CacheDirectory=x\nCacheDirectoryMode=0700\nCacheDirectory=\n"),
     ("Service", "SyslogFacility=local3\nSyslogLevel=err\nSyslogFacility=mail\n"),
     ("Service", "LogLevelMax=debug\nLogLevelMax=emerg\n"),
-    // Without the directory itself: with it, and a quota, systemctl show fails.
-    ("Service", "StateDirectoryQuota=5%\nStateDirectoryQuota=18446744073709551615\nLogsDirectoryQuota=16777216T\n"),
-    ("Service", "CacheDirectoryQuota=18446744073709551615\nLogsDirectoryQuota=18446744073709551614\n"),
     ("Slice", "ConcurrencySoftMax=3\nConcurrencySoftMax=infinity\nConcurrencyHardMax=4294967295\nActivatingConcurrencyMax=0\n"),
     ("Slice", "ConcurrencySoftMax=3\nConcurrencySoftMax=x\nConcurrencyHardMax=7\nConcurrencyHardMax=\n"),
     ("Slice", "Delegate=yes\nDelegateSubgroup=x\nDelegate=cpu bogus\n"),

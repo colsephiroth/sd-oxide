@@ -1,0 +1,68 @@
+# Verified code
+
+`escape.rs` and the path functions it needs in `path.rs` are written inside
+`verus!` and checked by [Verus](https://github.com/verus-lang/verus): no
+panics, `unescape(escape(x)) == x`, and the character set of escaped names.
+The top of `escape.rs` lists exactly what is proved.
+
+`resolve.rs` is written the same way: the search path without duplicates,
+unit names, the name map with alias following and template fallback, drop-in
+name expansion and the merge of drop-in directories each match a written
+specification, and nothing panics. Its header lists what is proved and what
+is only compared with upstream by the differential test. The file system
+access in `lookup.rs`, which includes following symlinks below a root
+directory, is not verified.
+
+`specifier.rs` is written the same way: expansion matches a written
+specification of `specifier_printf()` (what `%%`, a known, an unknown and a
+trailing `%` do, and when the length limit strikes), each table has exactly
+its specifiers, the system and the user manager differ where the
+specification says, the name specifiers are the pieces of the unit name the
+specification names, and expanding an escaped string gives it back. The
+facts about the host, the user and the manager are inputs to all of that;
+`facts.rs`, which reads them, is not verified. `env_file.rs` is only proved
+not to panic.
+
+`name.rs`, `words.rs` and `lexer.rs` have their logic in `verus!` on byte
+slices, under thin `&str` wrappers that are not verified. Proved, besides no
+panics: unit name validation is equivalent to a written grammar, and the
+name operations match their specifications; word extraction matches a
+specification that covers every flag, and splitting is repeated extraction;
+reading, stripping and joining lines, and the UTF-8 and "safe string"
+checks, match theirs. Each header lists what is proved and what is not: the
+lexer's driver loop, names built from paths and `siphash.rs` are proved not
+to panic and no more.
+
+`parse.rs` holds the parsers for single values: `parse_boolean()`,
+`strtoull()`, `parse_time()` and `parse_size()` match written
+specifications (a size's fraction, which upstream computes in floating
+point, is left open), and so do the prefixes of command lines and
+conditions. `percent.rs`, `context.rs` and `cpu_set.rs` hold the parsers and
+printers for percentages, for the values of the execution and control group
+context and for sets of CPUs; they have no step by step specifications, only the properties listed for
+them. `command.rs`, the loop that splits an `ExecStart=` line into
+commands, is proved not to panic; what it returns is compared with 263.
+`settings.rs`, which applies them key by key, is plain Rust and only
+compared.
+
+`cargo build` does not need Verus: the `vstd` crate's macro drops
+specifications and proofs.
+
+To check the proofs, get the Verus release that matches the pinned `vstd`
+version (0.2026.12.13.c2ee748; it bundles Z3 and names the Rust toolchain
+to install with rustup), then:
+
+    VERUS=/path/to/verus tools/verus.sh
+
+It takes about six seconds. A change to the code inside `verus!` must keep this
+passing as well as `cargo test`.
+
+The script checks the crates one after the other, in the order of their
+dependencies. This release ships `cargo verus`, but the script uses Verus
+directly, which needs no cargo registry for the Verus toolchain: a crate
+that others build on is verified with `--export target/verus/NAME.vir
+--compile --out-dir target/verus`, which writes its specifications and an
+`.rlib`, and a crate that uses it is verified with `--import
+NAME=target/verus/NAME.vir --extern NAME=target/verus/libNAME.rlib`. Verus
+prints one result line per crate and the script a last line with the sum,
+which is the number `tools/progress.py` records.
