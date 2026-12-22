@@ -8,9 +8,9 @@ name, prototype, behaviour and symbol version; and of the 308 functions
 of sd-bus the four that validate a name
 (`sd_bus_interface_name_is_valid()`, `sd_bus_service_name_is_valid()`,
 `sd_bus_member_name_is_valid()`, `sd_bus_object_path_is_valid()`); and
-all 71 functions of sd-login. The other 803 symbols
-(the rest of sd-bus, sd-event, sd-journal, sd-device,
-sd-json, sd-varlink, sd-hwdb, sd-path) are not there.
+all 71 functions of sd-login; and the two of sd-path. The other 801
+symbols (the rest of sd-bus, sd-event, sd-journal, sd-device,
+sd-json, sd-varlink, sd-hwdb) are not there.
 
 **The library is partial.** A program that needs any symbol outside
 these does not start with it, and it must not be
@@ -71,6 +71,22 @@ How it is built up:
   `sd_bus_message_read()` and `readv()` (variadic), `read_array()`,
   `read_strv()`, `copy()`, `verify_type()`, and all of building a
   message.
+- `paths.rs` (tables, and the decisions in `verus!`) and `sd_path.rs` are
+  sd-path: `sd_path_lookup()` and `sd_path_lookup_strv()`, which give the
+  directory or the search list of one of the 78 types of `sd-path.h`,
+  with a suffix below it. They follow `sd-path.c` and what it calls:
+  `get_home_dir()` (`$HOME`, else the user database through
+  `getpwuid_r()`), `tmp_dir()`, the parser of `user-dirs.dirs`,
+  `search_from_environment()`, `default_PATH()`,
+  `generator_binary_paths_internal()`, and for the two unit search paths
+  `sd_unit_file::resolve::search_path()`, the port of
+  `lookup_paths_init()`. `path_differential` runs
+  `tools/oracle/path-oracle.c` on both libraries under generated
+  environments, users and `user-dirs.dirs` files and compares every
+  type. The library directory of the architecture (`LIBDIR`), the prefix
+  and `HAVE_SPLIT_BIN` are those of the reference build, Debian's
+  layout; a distribution with `/usr/lib64` has to change
+  `paths::LIBDIR`. `sd_path.rs` lists the other differences;
 - `login.rs` (in `verus!`) and `sd_login.rs` are the 71 sd-login
   functions: the 35 that read the files of logind and machined under
   `/run/systemd` for a user, session, seat or machine the caller names
@@ -321,7 +337,11 @@ hangs. What else was looked at, in all of the crate and what it calls of
   else: no environment, no allocation, no lock;
 - the sd-login functions of `sd_login.rs` read files, directories and
   links with `std::fs` and allocate, where upstream reads them with
-  stdio and allocates too.
+  stdio and allocates too;
+- the sd-path functions of `sd_path.rs` read the environment with the C
+  library's `secure_getenv()` and `getenv()`, ask the user database
+  with `getpwuid_r()`, which may take locks of the C library as it does
+  under upstream's code, and allocate.
 
 So all 32 functions of sd-daemon and sd-id128 are as safe after `fork()`
 as upstream's with glibc, with the one difference in the use of

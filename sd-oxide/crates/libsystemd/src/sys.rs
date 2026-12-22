@@ -89,6 +89,19 @@ unsafe extern "C" {
     safe fn kill(pid: c_int, sig: c_int) -> c_int;
     safe fn usleep(usec: c_uint) -> c_int;
     fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int;
+    fn getpwuid_r(uid: c_uint, pwd: *mut Passwd, buf: *mut c_char, buflen: usize, result: *mut *mut Passwd) -> c_int;
+}
+
+/// `struct passwd` of glibc on Linux.
+#[repr(C)]
+struct Passwd {
+    name: *mut c_char,
+    passwd: *mut c_char,
+    uid: c_uint,
+    gid: c_uint,
+    gecos: *mut c_char,
+    dir: *mut c_char,
+    shell: *mut c_char,
 }
 
 #[repr(C)]
@@ -130,6 +143,7 @@ struct FileHandle {
 
 pub const EPERM: i32 = 1;
 pub const ENOENT: i32 = 2;
+pub const ESRCH: i32 = 3;
 pub const EINTR: i32 = 4;
 pub const EIO: i32 = 5;
 pub const ENXIO: i32 = 6;
@@ -189,6 +203,7 @@ const F_SETFD: c_int = 2;
 const FD_CLOEXEC: c_int = 1;
 const AT_FDCWD: c_int = -100;
 const AT_EMPTY_PATH: c_int = 0x1000;
+const AT_NO_AUTOMOUNT: c_int = 0x800;
 const STATX_BASIC_STATS: c_uint = 0x7ff;
 const SHUT_WR: c_int = 1;
 const GRND_INSECURE: c_uint = 4;
@@ -382,6 +397,52 @@ pub fn fstat(fd: &Fd) -> Result<Stat, i32> {
 /// `stat(path)`, following symlinks.
 pub fn stat(path: &CStr) -> Result<Stat, i32> {
     statx_call(AT_FDCWD, path, 0)
+}
+
+/// `fstatat(AT_FDCWD, path, AT_NO_AUTOMOUNT)`: as [`stat`], and an
+/// automount point on the way is not mounted for it.
+pub fn stat_no_automount(path: &CStr) -> Result<Stat, i32> {
+    statx_call(AT_FDCWD, path, AT_NO_AUTOMOUNT)
+}
+
+/// `getpwuid_malloc()` as far as the home directory: `pw_dir` of the
+/// entry the user database (NSS) has for `uid`, `None` where the entry
+/// has no such field. `ESRCH` when there is no such user.
+// port: src/basic/user-util.c getpwuid_malloc partial
+pub fn passwd_dir(uid: u32) -> Result<Option<Vec<u8>>, i32> {
+    let mut size: usize = 4096;
+    loop {
+        let mut buf = vec![0u8; size];
+        let null = core::ptr::null_mut::<c_char>();
+        let mut pw = Passwd { name: null, passwd: null, uid: 0, gid: 0, gecos: null, dir: null, shell: null };
+        let mut found = core::ptr::null_mut::<Passwd>();
+        // SAFETY: `pw` and `found` are writable for the call, and `buf` is
+        // writable storage of the length passed.
+        let r = unsafe { getpwuid_r(uid, &mut pw, buf.as_mut_ptr().cast::<c_char>(), buf.len(), &mut found) };
+        if r == 0 {
+            if found.is_null() {
+                return Err(ESRCH);
+            }
+            if pw.dir.is_null() {
+                return Ok(None);
+            }
+            // SAFETY: getpwuid_r() succeeded and found the entry, so
+            // `pw.dir` points to a NUL-terminated string inside `buf`,
+            // which is alive and unchanged until the end of this block.
+            return Ok(Some(unsafe { CStr::from_ptr(pw.dir) }.to_bytes().to_vec()));
+        }
+        // errno_is_user_doesnt_exist()
+        if r == ENOENT || r == ESRCH || r == EBADF || r == EPERM {
+            return Err(ESRCH);
+        }
+        if r != ERANGE {
+            return Err(clamp(r));
+        }
+        if size > usize::MAX / 4 {
+            return Err(ENOMEM);
+        }
+        size *= 2;
+    }
 }
 
 /// `f_type` of `fstatfs(fd)`.

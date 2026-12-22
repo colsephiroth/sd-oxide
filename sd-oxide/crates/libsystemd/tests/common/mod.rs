@@ -255,6 +255,14 @@ impl BusOracle {
         BusOracle::tool("login-oracle", "sd-login", &BUILT, default_cases)
     }
 
+    /// `tools/oracle/path-oracle.c`: what `sd_path_lookup()` and
+    /// `sd_path_lookup_strv()` answer, from a program linked against the
+    /// `libsystemd.so.0` of the build `SD_ORACLE_LIBSYSTEMD` names.
+    pub fn path(default_cases: usize) -> Option<BusOracle> {
+        static BUILT: OnceLock<PathBuf> = OnceLock::new();
+        BusOracle::tool("path-oracle", "sd-path", &BUILT, default_cases)
+    }
+
     /// `tools/oracle/NAME.c`, built by `tools/oracle/build-NAME.sh`.
     fn tool(name: &str, what: &str, built: &'static OnceLock<PathBuf>, default_cases: usize) -> Option<BusOracle> {
         if std::env::var_os("SD_ORACLE_SKIP").is_some() {

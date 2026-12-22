@@ -152,7 +152,7 @@ shim! {
 
 /// `stat_inode_same()`.
 // port: src/basic/stat-util.c stat_inode_same
-fn inode_same(a: &Stat, b: &Stat) -> bool {
+pub(crate) fn inode_same(a: &Stat, b: &Stat) -> bool {
     a.dev != (0, 0) && b.dev != (0, 0) && (a.mode ^ b.mode) & S_IFMT == 0 && a.dev == b.dev && a.ino == b.ino
 }
 

@@ -147,7 +147,7 @@ pub(crate) fn find_first_component(p: &[u8], from: usize, accept_dot_dot: bool) 
 /// path also loses leading `..` components.
 // port: src/basic/path-util.h path_simplify tested=escape_differential
 // port: src/basic/path-util.c path_simplify_full partial
-pub(crate) fn simplify(path: &[u8]) -> (out: Vec<u8>)
+pub fn simplify(path: &[u8]) -> (out: Vec<u8>)
     ensures
         out.len() <= path.len(),
         is_absolute_spec(out@) == is_absolute_spec(path@),
@@ -224,7 +224,7 @@ pub open spec fn join_spec(a: Seq<u8>, b: Seq<u8>) -> Seq<u8> {
 
 /// `path_join()` of two strings.
 // port: src/basic/path-util.c path_extend_internal partial
-pub(crate) fn join(a: &[u8], b: &[u8]) -> (r: Vec<u8>)
+pub fn join(a: &[u8], b: &[u8]) -> (r: Vec<u8>)
     ensures
         r@ == join_spec(a@, b@),
 {
@@ -293,7 +293,7 @@ fn contains_pair(p: &[u8], a: u8, b: u8) -> (r: bool)
 
 /// `path_is_valid()`.
 // port: src/basic/path-util.h path_is_valid
-pub(crate) fn is_valid(p: &[u8]) -> (r: bool)
+pub fn is_valid(p: &[u8]) -> (r: bool)
     ensures
         r ==> 0 < p.len() < PATH_MAX,
 {
@@ -312,7 +312,7 @@ pub(crate) fn is_safe(p: &[u8]) -> (r: bool)
 
 /// `path_is_normalized()`.
 // port: src/basic/path-util.c path_is_normalized tested=escape_differential
-pub(crate) fn is_normalized(p: &[u8]) -> (r: bool)
+pub fn is_normalized(p: &[u8]) -> (r: bool)
     ensures
         r ==> plain_path(p@),
 {

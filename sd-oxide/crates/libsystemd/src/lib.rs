@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! The start of a Rust `libsystemd.so.0`: sd-daemon, sd-id128,
-//! sd-login and the validators of sd-bus of systemd v263's public library,
+//! sd-login, sd-path and the validators of sd-bus of systemd v263's public library,
 //! under upstream's names, prototypes and symbol versions
 //! (`src/libsystemd/libsystemd.sym`).
 //!
-//! - [`sd_id128`], [`sd_daemon`], [`sd_login`] and [`sd_bus`] hold the
-//!   exported functions. Each is a `shim!` with a body in safe Rust.
+//! - [`sd_id128`], [`sd_daemon`], [`sd_login`], [`sd_path`] and [`sd_bus`]
+//!   hold the exported functions. Each is a `shim!` with a body in safe Rust.
 //! - [`daemon`] holds the decisions of sd-daemon as verified functions of
 //!   values; the ID logic is `sd_verified::id128`, with `sha256` and
 //!   `hmac` under it.
 //! - [`login`] holds the decisions of sd-login, verified as well.
+//! - [`paths`] holds the tables and the decisions of sd-path.
 //! - [`bus_message`] is the parser and reader of D-Bus messages, verified
 //!   and not exported to C yet.
 //! - [`cabi`] is the edge to the C caller and [`sys`] the edge to the
@@ -37,8 +38,10 @@ pub mod bus_message;
 pub mod cabi;
 pub mod daemon;
 pub mod login;
+pub mod paths;
 pub mod sd_bus;
 pub mod sd_daemon;
 pub mod sd_id128;
 pub mod sd_login;
+pub mod sd_path;
 pub mod sys;

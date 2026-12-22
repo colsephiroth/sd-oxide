@@ -56,6 +56,11 @@ set):
   six of `sd_login_monitor`, and the static helpers. So
   `loginctl`, `systemd-logind`'s clients and everything else in the
   tree that asks about sessions through the library calls the Rust;
+- `src/libsystemd/sd-path/sd-path.c`: both exported functions,
+  `sd_path_lookup()` and `sd_path_lookup_strv()`, and the static helpers.
+  So `systemd-path`, and `lookup_paths_init()` in PID 1 and everything
+  else, which asks them for the user's configuration, data and runtime
+  directories, call the Rust;
 - of sd-bus, the functions that look at a string or a type code and
   nothing else: all 10 of `src/libsystemd/sd-bus/bus-type.c`
   (`bus_type_is_valid()`, `_is_basic()`, `_is_trivial()`,
@@ -112,6 +117,8 @@ file of upstream's does (`.github/` has four new ones, and one more line in
 - `src/libsystemd/sd-id128/sd-id128.c`: three pairs around its public
   functions and the two static helpers of `sd_id128_get_invocation()`;
 - `src/libsystemd/sd-login/sd-login.c`: one pair, around every function
+  of the file;
+- `src/libsystemd/sd-path/sd-path.c`: one pair, around every function
   of the file;
 - `src/libsystemd/sd-bus/bus-type.c` and
   `src/libsystemd/sd-bus/bus-signature.c`: one pair each around all of

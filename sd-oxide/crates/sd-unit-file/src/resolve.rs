@@ -80,7 +80,7 @@
 )]
 
 use crate::path;
-use sd_verified::bytes::{append, bytes_eq, ends_with, find_first, find_last, tail_eq, to_vec, uniq};
+use sd_verified::bytes::{append, bytes_eq, contains, ends_with, find_first, find_last, tail_eq, to_vec, uniq};
 #[cfg(verus_keep_ghost)]
 use sd_verified::bytes::{index, lemma_views_push, no_dups, opt_int, rindex, views};
 use vstd::prelude::*;
@@ -1593,6 +1593,47 @@ fn default_dirs(input: &PathInput) -> Result<Vec<Vec<u8>>, PathError> {
             Ok(make_absolute(&add, input.cwd.as_slice()))
         },
     }
+}
+
+/// `generator_binary_paths_internal()`: where the generators of a manager
+/// are looked for. `env` is `$SYSTEMD_GENERATOR_PATH` (or
+/// `$SYSTEMD_ENVIRONMENT_GENERATOR_PATH`), which replaces `defaults`, or
+/// goes in front of them if it ends in a colon; a default that is already
+/// in the list is not added again. `get_paths_from_environ()` is the first
+/// half: a list that starts with a colon or has an empty entry is refused,
+/// and relative entries are made absolute with `cwd`.
+// port: src/libsystemd/sd-path/path-lookup.c get_paths_from_environ tested=path_differential
+// port: src/libsystemd/sd-path/path-lookup.c generator_binary_paths_internal tested=path_differential
+pub fn generator_paths(env: Option<&[u8]>, cwd: &[u8], defaults: &Vec<Vec<u8>>) -> (r: Result<Vec<Vec<u8>>, PathError>)
+    ensures
+        env is None ==> r is Ok,
+{
+    let mut paths: Vec<Vec<u8>> = Vec::new();
+    let mut add = true;
+    match env {
+        Some(e) => {
+            if !valid_search_path(e) {
+                return Err(PathError::Invalid);
+            }
+            add = e.len() > 0 && e[e.len() - 1] == b':';
+            paths = make_absolute(&split_colon(e), cwd);
+        },
+        None => {},
+    }
+    if add {
+        let mut i = 0;
+        while i < defaults.len()
+            invariant
+                i <= defaults.len(),
+            decreases defaults.len() - i,
+        {
+            if !contains(&paths, defaults[i].as_slice()) {
+                paths.push(to_vec(defaults[i].as_slice()));
+            }
+            i += 1;
+        }
+    }
+    Ok(paths)
 }
 
 /// `lookup_paths_init()`'s `search_path`: the directories to look for unit

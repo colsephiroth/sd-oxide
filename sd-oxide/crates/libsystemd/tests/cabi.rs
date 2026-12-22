@@ -18,6 +18,8 @@ use sd_libsystemd::sd_login::{
     sd_pid_get_session, sd_pidfd_get_owner_uid, sd_pidfd_get_session, sd_seat_can_multi_session, sd_session_get_seat,
     sd_session_is_active, sd_uid_get_sessions, sd_uid_get_state,
 };
+use sd_libsystemd::paths;
+use sd_libsystemd::sd_path::{sd_path_lookup, sd_path_lookup_strv};
 use sd_libsystemd::sd_id128::{
     sd_id128_from_string, sd_id128_get_app_specific, sd_id128_string_equal, sd_id128_to_string, sd_id128_to_uuid_string,
 };
@@ -311,6 +313,43 @@ fn a_monitor_is_closed_once() {
     assert_eq!(sd_login_monitor_unref(OwnedHandle::from_fd(writer.into())), 0);
     // The end of the pipe: its only writer is gone.
     assert_eq!(std::io::Read::read(&mut reader, &mut [0]).unwrap(), 0);
+}
+
+/// The entry points of sd-path for the types that are compiled in, which
+/// read neither the environment nor a file and so run under Miri: the
+/// result pointer is checked first, the string and the list are handed
+/// over whole, and an error leaves the caller's variable alone. The rest
+/// is `path_differential`.
+#[test]
+fn sd_path_through_its_entry_points() {
+    let c = |s: &str| CString::new(s).unwrap();
+    let none = || OptStr::from_cstr(None);
+
+    assert_eq!(sd_path_lookup(paths::SYSTEM_BINARIES, none(), StrSlot::null()), -EINVAL);
+    assert_eq!(sd_path_lookup_strv(paths::SYSTEM_BINARIES, none(), NamesSlot::null()), -EINVAL);
+
+    let mut slot = StrSlot::new();
+    assert_eq!(sd_path_lookup(paths::SYSTEM_BINARIES, none(), slot.arg()), 0);
+    assert_eq!(slot.take().unwrap(), b"/usr/bin");
+    assert_eq!(sd_path_lookup(paths::SYSTEM_CONFIGURATION, OptStr::from_cstr(Some(&c("//a/./b/"))), slot.arg()), 0);
+    assert_eq!(slot.take().unwrap(), b"/etc/a/b/");
+    assert_eq!(sd_path_lookup(paths::SYSTEMD_SEARCH_NETWORK, OptStr::from_cstr(Some(&c("x"))), slot.arg()), 0);
+    assert_eq!(
+        slot.take().unwrap(),
+        b"/etc/systemd/network/x:/run/systemd/network/x:/usr/local/lib/systemd/network/x:/usr/lib/systemd/network/x"
+    );
+    assert_eq!(sd_path_lookup(paths::MAX, none(), slot.arg()), -95);
+    assert_eq!(slot.take(), None);
+
+    let mut list = NamesSlot::new();
+    assert_eq!(sd_path_lookup_strv(paths::SYSTEM_SEARCH_CONFIGURATION, none(), list.arg()), 0);
+    assert_eq!(list.take().unwrap(), [&b"/etc/"[..], b"/run/", b"/usr/local/lib/", b"/usr/lib/"]);
+    assert_eq!(sd_path_lookup_strv(paths::SYSTEM_SEARCH_CREDENTIAL_STORE, OptStr::from_cstr(Some(&c(""))), list.arg()), 0);
+    assert_eq!(list.take().unwrap().len(), 4);
+    assert_eq!(sd_path_lookup_strv(paths::CATALOG, OptStr::from_cstr(Some(&c("de"))), list.arg()), 0);
+    assert_eq!(list.take().unwrap(), [b"/usr/lib/systemd/catalog/de"]);
+    assert_eq!(sd_path_lookup_strv(u64::MAX, none(), list.arg()), -95);
+    assert_eq!(list.take(), None);
 }
 
 /// The entry points of sd-login as far as they answer without reading a

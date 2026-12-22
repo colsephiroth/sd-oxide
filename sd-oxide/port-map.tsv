@@ -1567,8 +1567,8 @@ src/basic/parse-util.h	safe_atou8	3	not-started
 src/basic/parse-util.h	safe_atoux16	3	not-started
 src/basic/parse-util.h	safe_atoux64	4	not-started
 src/basic/parse-util.h	safe_atozu	8	not-started
-src/basic/path-util.c	default_PATH	14	not-started
-src/basic/path-util.c	dir_is_split	9	not-started
+src/basic/path-util.c	default_PATH	14	tested	libsystemd::paths::default_path	path_differential
+src/basic/path-util.c	dir_is_split	9	ported	libsystemd::sd_path::dir_is_split
 src/basic/path-util.c	dot_or_dot_dot	11	not-started
 src/basic/path-util.c	empty_or_root	5	not-started
 src/basic/path-util.c	empty_or_root_harder_to_null	14	not-started
@@ -1600,7 +1600,7 @@ src/basic/path-util.c	path_make_absolute_cwd	19	not-started
 src/basic/path-util.c	path_make_relative	62	not-started
 src/basic/path-util.c	path_make_relative_parent	11	not-started
 src/basic/path-util.c	path_simplify_alloc	12	not-started
-src/basic/path-util.c	path_simplify_full	34	partial	sd_unit_file::path::simplify
+src/basic/path-util.c	path_simplify_full	34	tested	libsystemd::paths::simplify_keep	path_differential
 src/basic/path-util.c	path_split_and_make_absolute	14	not-started
 src/basic/path-util.c	path_split_prefix_filename	42	partial	sd_unit_file::path::extract_filename
 src/basic/path-util.c	path_startswith_full	33	tested	sd_unit_file::path::startswith_full_at	cgroup_differential
@@ -2292,7 +2292,7 @@ src/basic/strv.c	strv_free_erase	5	not-started
 src/basic/strv.c	strv_free_many	6	not-started
 src/basic/strv.c	strv_insert	21	not-started
 src/basic/strv.c	strv_is_uniq	6	not-started
-src/basic/strv.c	strv_join_full	27	not-started
+src/basic/strv.c	strv_join_full	27	partial	libsystemd::paths::join_colon
 src/basic/strv.c	strv_length	6	not-started
 src/basic/strv.c	strv_new_ap	25	not-started
 src/basic/strv.c	strv_new_internal	8	not-started
@@ -2711,7 +2711,7 @@ src/basic/user-util.c	fgetsgent_sane	10	not-started
 src/basic/user-util.c	fgetspent_sane	10	not-started
 src/basic/user-util.c	fully_set_uid_gid	14	not-started
 src/basic/user-util.c	get_group_creds	40	not-started
-src/basic/user-util.c	get_home_dir	27	partial	sd_unit_file::lookup::home_dir
+src/basic/user-util.c	get_home_dir	27	tested	libsystemd::sd_path::get_home_dir	path_differential
 src/basic/user-util.c	get_home_root	6	not-started
 src/basic/user-util.c	get_shell	27	not-started
 src/basic/user-util.c	get_user_creds	54	not-started
@@ -2723,7 +2723,7 @@ src/basic/user-util.c	getgroups_alloc	28	not-started
 src/basic/user-util.c	getlogname_malloc	9	not-started
 src/basic/user-util.c	getpw_buffer_size	4	not-started
 src/basic/user-util.c	getpwnam_malloc	35	not-started
-src/basic/user-util.c	getpwuid_malloc	35	not-started
+src/basic/user-util.c	getpwuid_malloc	35	partial	libsystemd::sys::passwd_dir
 src/basic/user-util.c	getusername_malloc	7	not-started
 src/basic/user-util.c	gid_list_has	7	not-started
 src/basic/user-util.c	gid_to_name	17	not-started
@@ -2747,7 +2747,7 @@ src/basic/user-util.c	putspent_sane	8	not-started
 src/basic/user-util.c	return_user_creds	38	not-started
 src/basic/user-util.c	shell_is_placeholder	3	not-started
 src/basic/user-util.c	synthesize_group_creds	21	not-started
-src/basic/user-util.c	synthesize_nobody	6	ported	sd_unit_file::facts::synthesize_nobody
+src/basic/user-util.c	synthesize_nobody	6	ported	libsystemd::sd_path::synthesize_nobody,sd_unit_file::facts::synthesize_nobody
 src/basic/user-util.c	synthesize_user_creds	27	not-started
 src/basic/user-util.c	sysconf_ngroups_max	9	not-started
 src/basic/user-util.c	take_etc_passwd_lock	14	not-started
@@ -8269,8 +8269,8 @@ src/libsystemd/sd-path/path-lookup.c	acquire_generator_dirs	39	partial	sd_unit_f
 src/libsystemd/sd-path/path-lookup.c	acquire_lookup_dirs	60	partial	sd_unit_file::install::InstallPaths::new
 src/libsystemd/sd-path/path-lookup.c	acquire_transient_dir	17	partial	sd_unit_file::install::InstallPaths::new
 src/libsystemd/sd-path/path-lookup.c	config_directory_generic	16	not-started
-src/libsystemd/sd-path/path-lookup.c	generator_binary_paths_internal	34	not-started
-src/libsystemd/sd-path/path-lookup.c	get_paths_from_environ	18	not-started
+src/libsystemd/sd-path/path-lookup.c	generator_binary_paths_internal	34	tested	sd_unit_file::resolve::generator_paths	path_differential
+src/libsystemd/sd-path/path-lookup.c	get_paths_from_environ	18	tested	sd_unit_file::resolve::generator_paths	path_differential
 src/libsystemd/sd-path/path-lookup.c	lookup_paths_done	17	not-started
 src/libsystemd/sd-path/path-lookup.c	lookup_paths_init	182	partial	sd_unit_file::resolve::search_path
 src/libsystemd/sd-path/path-lookup.c	lookup_paths_init_or_warn	8	not-started
@@ -8297,14 +8297,14 @@ src/libsystemd/sd-path/path-lookup.h	xdg_user_data_dir	3	not-started
 src/libsystemd/sd-path/path-lookup.h	xdg_user_runtime_dir	3	not-started
 src/libsystemd/sd-path/path-lookup.h	xdg_user_state_dir	3	not-started
 src/libsystemd/sd-path/sd-path.c	from_environment	16	not-started
-src/libsystemd/sd-path/sd-path.c	from_home_dir	27	tested	sd_unit_file::facts::from_home_dir	specifier_differential
-src/libsystemd/sd-path/sd-path.c	from_xdg_user_dir	62	not-started
-src/libsystemd/sd-path/sd-path.c	get_path	172	not-started
-src/libsystemd/sd-path/sd-path.c	get_path_alloc	22	not-started
-src/libsystemd/sd-path/sd-path.c	get_search	145	not-started
-src/libsystemd/sd-path/sd-path.c	sd_path_lookup	16	partial	sd_unit_file::resolve::lookup
-src/libsystemd/sd-path/sd-path.c	sd_path_lookup_strv	29	not-started
-src/libsystemd/sd-path/sd-path.c	search_from_environment	56	partial	sd_unit_file::resolve::search_dirs
+src/libsystemd/sd-path/sd-path.c	from_home_dir	27	tested	libsystemd::sd_path::from_home_dir,sd_unit_file::facts::from_home_dir	path_differential,specifier_differential
+src/libsystemd/sd-path/sd-path.c	from_xdg_user_dir	62	tested	libsystemd::sd_path::from_xdg_user_dir	path_differential
+src/libsystemd/sd-path/sd-path.c	get_path	172	tested	libsystemd::paths::source	path_differential
+src/libsystemd/sd-path/sd-path.c	get_path_alloc	22	tested	libsystemd::paths::suffixed	path_differential
+src/libsystemd/sd-path/sd-path.c	get_search	145	tested	libsystemd::paths::search	path_differential
+src/libsystemd/sd-path/sd-path.c	sd_path_lookup	16	swapped	libsystemd::sd_path::lookup	path_differential
+src/libsystemd/sd-path/sd-path.c	sd_path_lookup_strv	29	swapped	libsystemd::sd_path::lookup_strv	path_differential
+src/libsystemd/sd-path/sd-path.c	search_from_environment	56	tested	libsystemd::paths::search_from_env	path_differential
 src/libsystemd/sd-varlink/sd-varlink-idl.c	advance_line_column	12	not-started
 src/libsystemd/sd-varlink/sd-varlink-idl.c	sd_varlink_idl_dump	48	not-started
 src/libsystemd/sd-varlink/sd-varlink-idl.c	sd_varlink_idl_format	3	not-started
