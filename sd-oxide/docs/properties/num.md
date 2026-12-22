@@ -6,5 +6,5 @@ The columns and the statuses are explained in [README.md](README.md).
 |---|---|---|---|---|---|
 | Where a number ends lies in the input at or after where reading began, and is that start when there are no digits; overflow is reported exactly when the digits spell more than 64 bits hold, and otherwise the value is what they spell | strtoull(3), Return value | `num::strtoull` | `num::strtoull` | proved | not recorded |
 | The value of digits is never negative, and zeros in front do not change it | code only | `num::lemma_digits_value_nonneg`, `num::lemma_digits_value_leading_zero` | `num::strtoull` | proved | not recorded |
-| What is read before the digits (white space, one sign, `0x`, `0b`, `0`) is what glibc reads | strtoull(3), Description | | `num::strtoull` | wanted | - |
+| What is read before the digits (white space, one sign, `0x`, `0`) is what glibc reads for systemd, which turns off the `0b` of C23 (`src/include/glibc/stdlib.h`) | strtoull(3), Description | | `num::strtoull` | wanted | - |
 | A number that is written in a base from 2 to 36 reads back as itself: at least one digit, every one below the base, no zero in front other than for zero, and together they spell the number | code only | `num::lemma_digits_round_trip` | `num::push_number`, `num::number` | proved | not recorded |

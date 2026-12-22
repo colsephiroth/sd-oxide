@@ -56,6 +56,25 @@ How it is built up:
   a name is accepted exactly when the grammar of the D-Bus specification
   with v263's limits accepts it (`docs/properties/bus_signature.md`,
   `bus_names.md`, with the places where v263 is not the specification).
+- `device.rs` (in `verus!`) and `sd_device.rs` are the start of
+  sd-device, not exported to C yet: a device made from its path under
+  `/sys` (`sd_device_new_from_syspath()`), what its uevent file, its
+  `subsystem` and `driver` links and its attributes say (the
+  `sd_device_get_*()` functions for syspath, devpath, sysname, sysnum,
+  subsystem, driver subsystem, devtype, devnum, driver, devname, ifindex,
+  diskseq and device id, `sd_device_get_sysattr_value()` with its cache),
+  and its parents (`sd_device_get_parent()`,
+  `sd_device_get_parent_with_subsystem_devtype()`). `device.rs` has what
+  is a function of bytes: the lines and keys of a uevent file, the
+  numbers and names taken from it, the names derived from a path, the
+  id (`docs/properties/device.md`). `sd_device.rs` reads the tree and
+  resolves paths as `chase()` does for sd-device, through a `Tree` that
+  is the system's `/sys` or, for the tests, a directory that stands for
+  `/`. The udev database, properties, tags and devlinks, the other
+  constructors, the enumerator and the monitor are not there, and no
+  `sd_device_*` symbol is exported or swapped until the whole of
+  sd-device is: udev uses one `sd_device` object through public and
+  private functions alike.
 - `bus_message.rs` (in `verus!`) is a received D-Bus message:
   `bus_message::parse()` follows `bus_message_from_malloc()` (the fixed
   header, the sizes, every header field), and `Message` has the reader
@@ -206,6 +225,21 @@ another version answers differently):
   mutations, and the 20 files of upstream's fuzz corpus
   `test/fuzz/fuzz-bus-message/` as they are and mutated. Five planted
   bugs have to be noticed.
+- `tests/device_differential.rs`: generated trees that stand for `/sys`
+  (devices in devices, uevent files of good, bad and boundary lines,
+  `subsystem` and `driver` links that are right, absolute, dangling,
+  files or directories, attributes of every kind and around the largest
+  size that is read, links out of `/sys`, in circles and in chains around
+  the 128 steps a path may take, and in half of the trees directories and
+  files without some permissions, which count when the tests are not run
+  as root), and on
+  each tree paths written every way with random sequences of calls,
+  through v263's library and through ours. v263's runs in
+  `tools/oracle/device-oracle.c` (`build-device-oracle.sh`), which is
+  linked against the reference build's `libsystemd.so.0` and redirects
+  the library's file system calls on `/`, `/sys` and `/other` into the
+  generated directory; ours runs in the test, on `Tree::at()`. The
+  results, the values and the order of errors must be the same.
 - `tests/login_differential.rs`: trees laid out like `/run/systemd`
   (files, empty files, directories and symbolic links under valid,
   hidden and invalid names; values of the right and the wrong kind in

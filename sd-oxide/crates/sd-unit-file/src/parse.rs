@@ -1241,13 +1241,20 @@ pub fn safe_atou(s: &[u8], base: u64, flags: &AtoFlags, max: u64) -> (r: Result<
     if n.end == j || n.end != s.len() {
         return Err(EINVAL);
     }
-    if n.value != 0 && s[j] == b'-' {
+    // strtoul() negates what follows a minus sign. A sign that is not the
+    // first character, as in "0b -1", passes the check for one.
+    let value = if n.negative {
+        0u64.wrapping_sub(n.value)
+    } else {
+        n.value
+    };
+    if value != 0 && s[j] == b'-' {
         return Err(ERANGE);
     }
-    if n.value > max {
+    if value > max {
         return Err(ERANGE);
     }
-    Ok(n.value)
+    Ok(value)
 }
 
 /// `safe_atoi()` and its variants: a signed number from `min` to `max`.
@@ -2432,6 +2439,18 @@ mod tests {
         assert_eq!(u("010"), Ok(8));
         assert_eq!(u("0o11"), Ok(9));
         assert_eq!(u("0b101"), Ok(5));
+        assert_eq!(u("+0b101"), Err(EINVAL));
+        assert_eq!(u("0b0b1"), Err(EINVAL));
+        assert_eq!(u("+0o11"), Err(EINVAL));
+        assert_eq!(u("0b +11"), Ok(3));
+        assert_eq!(u("0b-1"), Err(ERANGE));
+        assert_eq!(u("0b -1"), Err(ERANGE));
+        assert_eq!(u("0b -0"), Ok(0));
+        // Minus 2^64 - 1, in 64 bits.
+        let ones = format!("0b -{}", "1".repeat(64));
+        assert_eq!(u(&ones), Ok(1));
+        assert_eq!(safe_atou(ones.as_bytes(), 0, &none, u64::MAX), Ok(1));
+        assert_eq!(safe_atou(b"0b -1", 0, &none, u64::MAX), Ok(u64::MAX));
         assert_eq!(u("+7"), Ok(7));
         assert_eq!(u("-0"), Ok(0));
         assert_eq!(u("-1"), Err(ERANGE));
@@ -2446,6 +2465,9 @@ mod tests {
         assert_eq!(i("-12345"), Ok(-12345));
         assert_eq!(i("  -12345"), Ok(-12345));
         assert_eq!(i("-0x10"), Ok(-16));
+        assert_eq!(i("-0b1"), Err(EINVAL));
+        assert_eq!(i("0b -11"), Ok(-3));
+        assert_eq!(i(&ones), Err(ERANGE));
         assert_eq!(i("2147483648"), Err(ERANGE));
         assert_eq!(i("-2147483648"), Ok(-2147483648));
         assert_eq!(i("-99999999999999999999"), Err(ERANGE));
