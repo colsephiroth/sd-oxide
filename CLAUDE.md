@@ -15,6 +15,11 @@ it, and only as far as it needs, `meson_options.txt`, `meson.build` files and
 changes minimal, never change what the build does with the option off, and
 list every changed upstream file in `sd-oxide/docs/swapping.md`.
 
+`.github/README.md` is a symlink to `sd-oxide/README.md`: GitHub shows it as
+the repository's front page, and reads relative links from where the symlink
+is. So every link in that README starts at the repository root
+(`/sd-oxide/docs/testing.md`); `tools/readme-status.py --links` checks it.
+
 ## Scope
 
 - Replace the service manager only: `systemd` (PID 1 and `--user`),
@@ -62,7 +67,7 @@ list every changed upstream file in `sd-oxide/docs/swapping.md`.
 
 ## Branches and merging
 
-`sd-oxide` is the main branch. Work is merged into it as it is completed and
+`sd-oxide` is the main branch and the repository's default. Work is merged into it as it is completed and
 tested as far as this environment allows; there is no long-running work
 branch.
 

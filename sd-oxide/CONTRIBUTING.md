@@ -61,7 +61,7 @@ systemd/systemd for now. Only Cole sets an entry to `ready to file`.
 
 ## Branches and pull requests
 
-- `sd-oxide` is the main branch. `main` tracks upstream and is left alone.
+- `sd-oxide` is the main branch and the repository's default. `main` tracks upstream and is left alone.
 - One short-lived branch and one pull request per area of work, against
   `sd-oxide`. Open it as a draft early, and name the issue of its task in
   the description (`Task: #NUMBER`).
