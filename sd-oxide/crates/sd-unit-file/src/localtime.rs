@@ -271,8 +271,7 @@ impl Clock {
     fn read(&self, file: &[u8]) -> Option<((u64, u64, i64), Vec<u8>)> {
         let mut f = File::open(self.path(file)).ok()?;
         let m = f.metadata().ok()?;
-        let mut bytes = Vec::new();
-        f.read_to_end(&mut bytes).ok()?;
+        let bytes = content(&mut f)?;
         Some(((m.dev(), m.ino(), m.mtime()), bytes))
     }
 
@@ -301,12 +300,25 @@ impl Clock {
         let Ok(mut f) = File::open(self.path(file)) else { return };
         let Ok(m) = f.metadata() else { return };
         self.file_key = Some((m.dev(), m.ino(), m.mtime()));
-        let mut bytes = Vec::new();
-        if f.read_to_end(&mut bytes).is_err() {
-            return;
-        }
+        let Some(bytes) = content(&mut f) else { return };
         tz::tzfile_read(&mut self.tz, &bytes);
     }
+}
+
+/// The most that is read of a zone file. The C library reads as much as the
+/// file's header says; those of the tz database have less than 4 KiB.
+const ZONE_FILE_MAX: u64 = 16 * 1024 * 1024;
+
+/// What `f` holds, up to [`ZONE_FILE_MAX`]. Of a file that does not begin
+/// like a zone file no more than the header is read, so that `TZ=/dev/zero`
+/// ends.
+fn content(f: &mut File) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    f.by_ref().take(44).read_to_end(&mut bytes).ok()?;
+    if bytes.starts_with(b"TZif") {
+        f.take(ZONE_FILE_MAX - 44).read_to_end(&mut bytes).ok()?;
+    }
+    Some(bytes)
 }
 
 /// What the verified code calls: the methods of the same names.
@@ -338,6 +350,7 @@ impl CTime for Clock {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::expect_used)]
     use super::*;
 
     // A string that names daylight saving time without its rules is set up
@@ -354,5 +367,15 @@ mod tests {
             assert!(!clock.tz.default_names, "{next}");
             assert!(clock.old_tz.is_some(), "{next}");
         }
+    }
+
+    // A file without end is not read to its end.
+    #[test]
+    fn what_is_no_zone_file_is_not_read() {
+        let mut f = File::open("/dev/zero").expect("/dev/zero");
+        assert_eq!(content(&mut f).map(|b| b.len()), Some(44));
+        let mut clock = Clock::new(Some(b"/dev/zero"), None);
+        clock.tzset();
+        assert!(!clock.tz.use_tzfile);
     }
 }
