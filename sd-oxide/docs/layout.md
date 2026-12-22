@@ -50,6 +50,15 @@ Paths are relative to `sd-oxide/`.
   unit, slice, session and owner a path belongs to (`cgroup.rs`, verified
   with Verus; follows the string functions of `src/basic/cgroup-util.c`;
   nothing in it reads the cgroup tree).
+  The state of a unit file, what `systemctl is-enabled` prints
+  (`install.rs` for finding the unit file, reading `[Install]` and looking
+  for the symlinks that enable it, `install_rules.rs`, verified with
+  Verus, for what they add up to; follows `src/shared/install.c`; system
+  and `--global` scope). Of what changes the file system, `mask`, `unmask`,
+  `link`, `disable`, `enable`, `reenable`, `add-wants`, `add-requires`,
+  `set-default` and `revert` are there, with the list of changes
+  `systemctl` reports, and `get-default`. `rm_rf.rs` is the removal of a
+  directory that `revert` needs (`src/shared/rm-rf.c`).
   Dependencies: `sd-verified`, and `vstd`, which erases the Verus
   annotations in a plain build.
 - `crates/sd-oxide-ffi`: the C interface: finished ports exported under

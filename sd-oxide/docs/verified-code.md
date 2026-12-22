@@ -48,6 +48,19 @@ gives the name back; the path up to a unit is a prefix of the path it was
 read from. Which unit, slice or session a path gives is compared with 263
 (`cgroup_differential`).
 
+`install_rules.rs` holds the decisions behind the state of a unit file:
+each turn of upstream's loop over the search path and its order of
+precedence match written specifications, and so does the reading of a
+symlink in a unit directory. `install.rs`, the file system access around
+them, is plain Rust and compared with 263's `systemctl --root=DIR
+is-enabled` on generated trees; for `mask`, `unmask`, `link`, `disable`,
+`enable`, `reenable`, `add-wants`, `add-requires`, `set-default` and
+`revert` the trees after each operation and the lines that report a
+change are compared (not the warnings `systemctl` logs while it reads a
+unit file). `rm_rf.rs`, which removes the directories for `revert`, is
+plain Rust too, with unit tests and a comparison of its own for what is
+mounted in them.
+
 `cargo build` does not need Verus: the `vstd` crate's macro drops
 specifications and proofs.
 
