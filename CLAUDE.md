@@ -13,15 +13,15 @@ links the Rust of `sd-oxide/crates/sd-oxide-ffi` and of
 it, and only as far as it needs, `meson_options.txt`, `meson.build` files and
 `#ifndef SD_OXIDE` guards around swapped C functions may change. Keep those
 changes minimal, never change what the build does with the option off, and
-list every changed upstream file in `sd-oxide/README.md` ("Swapping C for
-Rust").
+list every changed upstream file in `sd-oxide/docs/swapping.md`.
 
 ## Scope
 
 - Replace the service manager only: `systemd` (PID 1 and `--user`),
   `systemctl`, `systemd-run`, `systemd-analyze`.
 - A second track: the public library `libsystemd.so.0`, API by API
-  (`crates/libsystemd`; sd-daemon and sd-id128 so far). Same names,
+  (`crates/libsystemd`; sd-daemon, sd-id128 and the validators of sd-bus
+  so far). Same names,
   prototypes, behaviour and symbol versions as 263. The library is partial
   until every API is there; say so wherever it is described.
 - Compatibility reference: systemd 263. Where the docs and the implementation
@@ -87,6 +87,18 @@ branch.
 - A pull request that cannot pass the gate is not merged: stop and report.
 - Nothing is filed, commented on or opened on `systemd/systemd`.
 
+## Tasks and the contributor standard
+
+- `sd-oxide/CONTRIBUTING.md` is the standard every change is held to,
+  for people and sessions alike. Keep it and this file in agreement.
+- `sd-oxide/docs/tasks.md` lists the larger pieces of remaining work and
+  who has each. Before starting one, mark it as taken there (the "Claimed
+  by" cell, or the "In progress" table) in the first commit of the
+  branch, and check that nobody else has it.
+- When the work merges, update the list in the same pull request or the
+  next one: remove or narrow the finished task, correct its size, and add
+  follow-up tasks the work uncovered.
+
 ## Commands
 
 Run from `sd-oxide/`:
@@ -94,7 +106,7 @@ Run from `sd-oxide/`:
 - `cargo test`: unit tests plus the differential test against `systemd-escape`.
   Set `SD_ORACLE_ESCAPE` to a 263 binary. The other differential tests run
   when their oracle is named: `SD_ORACLE_EXTRACT`, `SD_ORACLE_ANALYZE` and
-  `SD_ORACLE_SYSTEMCTL`, `SD_ORACLE_UNIT` (see the README). The typed
+  `SD_ORACLE_SYSTEMCTL`, `SD_ORACLE_UNIT` (see `docs/testing.md`). The typed
   settings test (`settings_differential`) needs the last three together,
   and for its corpus half the unit file corpus, `sd-oxide/corpus` unless
   `SD_CORPUS` names another.
@@ -106,7 +118,7 @@ Run from `sd-oxide/`:
   `name.rs`, `words.rs`, `lexer.rs`, `siphash.rs`, `parse.rs`,
   `command.rs`). Must pass when that code changes.
   Then `sd-oxide-ffi` (`cmem.rs` and the verified ends of the shims).
-  `VERUS` names the `verus` binary; see the README for the version.
+  `VERUS` names the `verus` binary; see `docs/verified-code.md` for the version.
   Then `libsystemd` (`daemon.rs`, the verified ends of `cabi.rs`).
 - `tools/miri.sh`: the tests of `sd-oxide-ffi` and `tests/cabi.rs` of
   `libsystemd` under Miri with its leak checker. Must pass when `cmem.rs`,
@@ -135,7 +147,7 @@ Run from `sd-oxide/`:
   `tested=TEST` where that holds); after adding or changing one, run
   `tools/progress.py --write` and commit `port-map.tsv`. A property proved
   in `verus!` that stands apart from the code goes into
-  `docs/properties/<module>.md` (module names are unique across the crates). The README section "Progress numbers" has the rules.
+  `docs/properties/<module>.md` (module names are unique across the crates). `docs/progress.md` has the rules.
   `--write` also regenerates `port-map-libsystemd.tsv`, the map of the
   second scope (the public library `libsystemd.so.0`; its file list is
   `tools/libsystemd-public-scope.txt`, recomputed with
@@ -151,3 +163,5 @@ Run from `sd-oxide/`:
   --check` fails unless the two sets agree.
 - `tools/stats.sh`: appends this run's numbers to `stats/history.jsonl`. Run it
   when a change affects results, and commit the new lines with the change.
+  It also regenerates the "Status" block of `sd-oxide/README.md`
+  (`tools/readme-status.py --write`); commit that with them.

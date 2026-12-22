@@ -224,3 +224,94 @@ impl Drop for Oracle {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
+
+/// `tools/oracle/bus-oracle.c`: v263's answers for the sd-bus message
+/// layer, from a program linked against the internal library of the build
+/// `SD_ORACLE_LIBSYSTEMD` names. The Rust is called in the test itself.
+pub struct BusOracle {
+    bin: PathBuf,
+    pub cases: usize,
+    pub seed: u64,
+}
+
+impl BusOracle {
+    /// `None` when `SD_ORACLE_SKIP` is set or `SD_ORACLE_LIBSYSTEMD` is not.
+    pub fn from_env(default_cases: usize) -> Option<BusOracle> {
+        if std::env::var_os("SD_ORACLE_SKIP").is_some() {
+            eprintln!("SD_ORACLE_SKIP set, not comparing against v263's sd-bus");
+            return None;
+        }
+        let Some(theirs) = std::env::var_os("SD_ORACLE_LIBSYSTEMD").map(PathBuf::from) else {
+            eprintln!("SD_ORACLE_LIBSYSTEMD not set, not comparing against v263's sd-bus");
+            return None;
+        };
+        static BUILT: OnceLock<PathBuf> = OnceLock::new();
+        let bin = BUILT
+            .get_or_init(|| {
+                let out = root().join("target/bus-oracle/bus-oracle");
+                let script = "tools/oracle/build-bus-oracle.sh";
+                let status = Command::new(root().join(script))
+                    .arg(&theirs)
+                    .arg(&out)
+                    .stdout(Stdio::null())
+                    .status()
+                    .unwrap_or_else(|e| panic!("cannot run {script}: {e}"));
+                assert!(status.success(), "{script} failed");
+                out
+            })
+            .clone();
+        let cases = std::env::var("SD_ORACLE_CASES").ok().and_then(|s| s.parse().ok()).unwrap_or(default_cases);
+        let seed = std::env::var("SD_ORACLE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0x5d0c_1de5);
+        eprintln!("oracle: {} on the sd-bus of {}", bin.display(), theirs.display());
+        Some(BusOracle { bin, cases, seed })
+    }
+
+    /// What the oracle prints for the commands, one line each.
+    pub fn run(&self, script: &str) -> Vec<String> {
+        let mut child = Command::new(&self.bin)
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap_or_else(|e| panic!("cannot run {}: {e}", self.bin.display()));
+        let mut stdin = child.stdin.take().unwrap();
+        let text = script.to_owned();
+        let writer = std::thread::spawn(move || {
+            let _ = stdin.write_all(text.as_bytes());
+        });
+        let out = child.wait_with_output().unwrap();
+        writer.join().unwrap();
+        assert!(out.status.success(), "the oracle failed ({}): {}", out.status, String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).lines().map(str::to_owned).collect()
+    }
+
+    /// Compares the oracle's line for each command with ours.
+    pub fn compare(&self, what: &str, commands: &[String], ours: &[String]) {
+        let theirs = self.run(&commands.iter().map(|c| format!("{c}\n")).collect::<String>());
+        assert_eq!(theirs.len(), commands.len(), "the oracle answered {} of {} commands", theirs.len(), commands.len());
+        assert_eq!(ours.len(), commands.len());
+        let mut differences = 0;
+        for ((c, t), o) in commands.iter().zip(&theirs).zip(ours) {
+            if t != o {
+                differences += 1;
+                if differences <= 10 {
+                    eprintln!("command:  {c}\nupstream: {t}\nours:     {o}");
+                }
+            }
+        }
+        if let Some(path) = std::env::var_os("SD_ORACLE_DUMP") {
+            let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+            file.write_all(theirs.join("\n").as_bytes()).unwrap();
+        }
+        eprintln!("{what}: compared {} cases, {differences} differences", commands.len());
+        assert!(differences == 0, "{differences} differences in {what}");
+    }
+
+    /// For the test of the test: how many of the oracle's lines differ
+    /// from ours.
+    pub fn count_differences(&self, commands: &[String], ours: &[String]) -> usize {
+        let theirs = self.run(&commands.iter().map(|c| format!("{c}\n")).collect::<String>());
+        theirs.iter().zip(ours).filter(|(t, o)| t != o).count()
+    }
+}

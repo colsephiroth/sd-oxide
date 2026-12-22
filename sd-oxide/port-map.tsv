@@ -6283,15 +6283,15 @@ src/libsystemd/sd-bus/bus-internal.c	bus_maybe_reply_error	22	not-started
 src/libsystemd/sd-bus/bus-internal.c	bus_message_type_from_string	14	not-started
 src/libsystemd/sd-bus/bus-internal.c	bus_message_type_to_string	12	not-started
 src/libsystemd/sd-bus/bus-internal.c	complex_pattern_check	15	not-started
-src/libsystemd/sd-bus/bus-internal.c	interface_name_is_valid	33	not-started
-src/libsystemd/sd-bus/bus-internal.c	member_name_is_valid	17	not-started
+src/libsystemd/sd-bus/bus-internal.c	interface_name_is_valid	33	swapped	sd_verified::bus_names::interface_name_is_valid
+src/libsystemd/sd-bus/bus-internal.c	member_name_is_valid	17	swapped	sd_verified::bus_names::member_name_is_valid
 src/libsystemd/sd-bus/bus-internal.c	namespace_complex_pattern	3	not-started
 src/libsystemd/sd-bus/bus-internal.c	namespace_simple_pattern	3	not-started
-src/libsystemd/sd-bus/bus-internal.c	object_path_is_valid	27	not-started
+src/libsystemd/sd-bus/bus-internal.c	object_path_is_valid	27	swapped	sd_verified::bus_names::object_path_is_valid
 src/libsystemd/sd-bus/bus-internal.c	object_path_startswith	16	not-started
 src/libsystemd/sd-bus/bus-internal.c	path_complex_pattern	3	not-started
 src/libsystemd/sd-bus/bus-internal.c	path_simple_pattern	3	not-started
-src/libsystemd/sd-bus/bus-internal.c	service_name_is_valid	29	tested	sd_unit_file::settings::bus_service_name_is_valid	settings_differential
+src/libsystemd/sd-bus/bus-internal.c	service_name_is_valid	29	swapped	sd_unit_file::settings::bus_service_name_is_valid,sd_verified::bus_names::service_name_is_valid	settings_differential
 src/libsystemd/sd-bus/bus-internal.c	simple_pattern_check	15	not-started
 src/libsystemd/sd-bus/bus-internal.h	BUS_IS_OPEN	3	not-started
 src/libsystemd/sd-bus/bus-introspect.c	introspect_begin	13	not-started
@@ -6368,11 +6368,11 @@ src/libsystemd/sd-bus/bus-message.c	message_from_header	56	not-started
 src/libsystemd/sd-bus/bus-message.c	message_get_last_container	7	not-started
 src/libsystemd/sd-bus/bus-message.c	message_new_reply	35	not-started
 src/libsystemd/sd-bus/bus-message.c	message_parse_fields	162	not-started
-src/libsystemd/sd-bus/bus-message.c	message_peek_body	37	not-started
-src/libsystemd/sd-bus/bus-message.c	message_peek_field_signature	25	not-started
-src/libsystemd/sd-bus/bus-message.c	message_peek_field_string	32	not-started
+src/libsystemd/sd-bus/bus-message.c	message_peek_body	37	ported	sd_verified::bus_wire::peek
+src/libsystemd/sd-bus/bus-message.c	message_peek_field_signature	25	ported	sd_verified::bus_wire::signature_at
+src/libsystemd/sd-bus/bus-message.c	message_peek_field_string	32	ported	sd_verified::bus_wire::string_at
 src/libsystemd/sd-bus/bus-message.c	message_peek_field_uint32	16	not-started
-src/libsystemd/sd-bus/bus-message.c	message_peek_fields	27	not-started
+src/libsystemd/sd-bus/bus-message.c	message_peek_fields	27	ported	sd_verified::bus_wire::peek
 src/libsystemd/sd-bus/bus-message.c	message_push_fd	19	not-started
 src/libsystemd/sd-bus/bus-message.c	message_quit_container	12	not-started
 src/libsystemd/sd-bus/bus-message.c	message_reset_containers	7	not-started
@@ -6453,10 +6453,10 @@ src/libsystemd/sd-bus/bus-message.c	sd_bus_message_unref	10	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_verify_type	19	not-started
 src/libsystemd/sd-bus/bus-message.c	type_stack_pop	21	not-started
 src/libsystemd/sd-bus/bus-message.c	type_stack_push	18	not-started
-src/libsystemd/sd-bus/bus-message.c	validate_nul	7	not-started
-src/libsystemd/sd-bus/bus-message.c	validate_object_path	7	not-started
-src/libsystemd/sd-bus/bus-message.c	validate_signature	7	not-started
-src/libsystemd/sd-bus/bus-message.c	validate_string	7	not-started
+src/libsystemd/sd-bus/bus-message.c	validate_nul	7	ported	sd_verified::bus_wire::validate_nul
+src/libsystemd/sd-bus/bus-message.c	validate_object_path	7	ported	sd_verified::bus_wire::string_at
+src/libsystemd/sd-bus/bus-message.c	validate_signature	7	ported	sd_verified::bus_wire::signature_at
+src/libsystemd/sd-bus/bus-message.c	validate_string	7	ported	sd_verified::bus_wire::string_at
 src/libsystemd/sd-bus/bus-message.h	BUS_MESSAGE_BODY_BEGIN	7	not-started
 src/libsystemd/sd-bus/bus-message.h	BUS_MESSAGE_BSWAP16	3	not-started
 src/libsystemd/sd-bus/bus-message.h	BUS_MESSAGE_BSWAP32	3	not-started
@@ -6527,11 +6527,11 @@ src/libsystemd/sd-bus/bus-objects.c	vtable_member_hash_func	6	not-started
 src/libsystemd/sd-bus/bus-objects.c	vtable_method_convert_userdata	6	not-started
 src/libsystemd/sd-bus/bus-objects.c	vtable_property_convert_userdata	6	not-started
 src/libsystemd/sd-bus/bus-objects.c	vtable_property_get_userdata	20	not-started
-src/libsystemd/sd-bus/bus-signature.c	signature_element_length	3	not-started
-src/libsystemd/sd-bus/bus-signature.c	signature_element_length_internal	62	not-started
-src/libsystemd/sd-bus/bus-signature.c	signature_is_pair	7	not-started
-src/libsystemd/sd-bus/bus-signature.c	signature_is_single	10	not-started
-src/libsystemd/sd-bus/bus-signature.c	signature_is_valid	15	not-started
+src/libsystemd/sd-bus/bus-signature.c	signature_element_length	3	swapped	sd_verified::bus_signature::element_length
+src/libsystemd/sd-bus/bus-signature.c	signature_element_length_internal	62	ported	sd_verified::bus_signature::element_length_at
+src/libsystemd/sd-bus/bus-signature.c	signature_is_pair	7	swapped	sd_verified::bus_signature::is_pair
+src/libsystemd/sd-bus/bus-signature.c	signature_is_single	10	swapped	sd_verified::bus_signature::is_single
+src/libsystemd/sd-bus/bus-signature.c	signature_is_valid	15	swapped	sd_verified::bus_signature::is_valid
 src/libsystemd/sd-bus/bus-slot.c	bus_slot_allocate	21	not-started
 src/libsystemd/sd-bus/bus-slot.c	bus_slot_disconnect	93	not-started
 src/libsystemd/sd-bus/bus-slot.c	bus_slot_free	8	not-started
@@ -6613,16 +6613,16 @@ src/libsystemd/sd-bus/bus-track.c	track_free	11	not-started
 src/libsystemd/sd-bus/bus-track.c	track_item_free	7	not-started
 src/libsystemd/sd-bus/bus-track.c	track_item_unref	1	not-started
 src/libsystemd/sd-bus/bus-track.c	track_item_unrefp	1	not-started
-src/libsystemd/sd-bus/bus-type.c	bus_type_get_alignment	28	not-started
-src/libsystemd/sd-bus/bus-type.c	bus_type_get_size	19	not-started
-src/libsystemd/sd-bus/bus-type.c	bus_type_is_basic	18	not-started
-src/libsystemd/sd-bus/bus-type.c	bus_type_is_container	9	not-started
-src/libsystemd/sd-bus/bus-type.c	bus_type_is_trivial	14	not-started
-src/libsystemd/sd-bus/bus-type.c	bus_type_is_valid	22	not-started
-src/libsystemd/sd-bus/bus-type.c	sd_bus_interface_name_is_valid	4	not-started
-src/libsystemd/sd-bus/bus-type.c	sd_bus_member_name_is_valid	4	not-started
-src/libsystemd/sd-bus/bus-type.c	sd_bus_object_path_is_valid	4	not-started
-src/libsystemd/sd-bus/bus-type.c	sd_bus_service_name_is_valid	4	not-started
+src/libsystemd/sd-bus/bus-type.c	bus_type_get_alignment	28	swapped	sd_verified::bus_signature::alignment
+src/libsystemd/sd-bus/bus-type.c	bus_type_get_size	19	swapped	sd_verified::bus_signature::size
+src/libsystemd/sd-bus/bus-type.c	bus_type_is_basic	18	swapped	sd_verified::bus_signature::is_basic
+src/libsystemd/sd-bus/bus-type.c	bus_type_is_container	9	swapped	sd_verified::bus_signature::is_container
+src/libsystemd/sd-bus/bus-type.c	bus_type_is_trivial	14	swapped	sd_verified::bus_signature::is_trivial
+src/libsystemd/sd-bus/bus-type.c	bus_type_is_valid	22	swapped	sd_verified::bus_signature::is_valid_type
+src/libsystemd/sd-bus/bus-type.c	sd_bus_interface_name_is_valid	4	swapped	libsystemd::sd_bus::sd_bus_interface_name_is_valid	bus_names_differential
+src/libsystemd/sd-bus/bus-type.c	sd_bus_member_name_is_valid	4	swapped	libsystemd::sd_bus::sd_bus_member_name_is_valid	bus_names_differential
+src/libsystemd/sd-bus/bus-type.c	sd_bus_object_path_is_valid	4	swapped	libsystemd::sd_bus::sd_bus_object_path_is_valid	bus_names_differential
+src/libsystemd/sd-bus/bus-type.c	sd_bus_service_name_is_valid	4	swapped	libsystemd::sd_bus::sd_bus_service_name_is_valid	bus_names_differential
 src/libsystemd/sd-bus/sd-bus.c	add_match_callback	43	not-started
 src/libsystemd/sd-bus/sd-bus.c	bus_add_match_full	62	not-started
 src/libsystemd/sd-bus/sd-bus.c	bus_attach_inotify_event	21	not-started

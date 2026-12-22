@@ -12,6 +12,9 @@
 #![forbid(unsafe_code)]
 
 pub mod ascii;
+pub mod bus_names;
+pub mod bus_signature;
+pub mod bus_wire;
 pub mod bytes;
 pub mod hex;
 pub mod hmac;
