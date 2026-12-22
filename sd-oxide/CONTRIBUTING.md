@@ -3,7 +3,7 @@
 sd-oxide is a Rust reimplementation of the systemd service manager, checked
 piece by piece against systemd 263. This file is the standard every change
 is held to, whoever writes it. The root `CLAUDE.md` holds the same rules in
-the form the coding agents read; `README.md` explains the tools named here.
+the form the coding agents read; `README.md` and the files it links explain the tools named here.
 
 Work that is open to be picked up is listed in
 [`docs/tasks.md`](docs/tasks.md).
@@ -76,7 +76,7 @@ A pull request merges only when all of this passes on its head commit:
 |---|---|---|
 | Proofs | `tools/verus.sh` | 0 errors |
 | Lints | `cargo clippy --all-targets` | no warnings |
-| Tests and differentials | `cargo test --release` with every `SD_ORACLE_*` variable set to the 263 build (README, "Testing against upstream") | all pass, 0 differences |
+| Tests and differentials | `cargo test --release` with every `SD_ORACLE_*` variable set to the 263 build ([`docs/testing.md`](docs/testing.md)) | all pass, 0 differences |
 | Port maps | `tools/progress.py --check` | exit 0 |
 | Undefined behaviour | `tools/miri.sh` | exit 0 |
 | Swapped C tests | upstream unit tests with `-Dsd-oxide=true` and without, when the change touches a swapped function or the C interface | same results both ways |

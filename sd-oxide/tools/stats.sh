@@ -313,8 +313,8 @@ if [ -n "${SD_ORACLE_LIBSYSTEMD:-}" ]; then
 fi
 
 # 6. Progress: how much of upstream has a port, and how much of our Rust
-#    Verus checks. tools/progress.py counts both; the README section
-#    "Progress numbers" says how.
+#    Verus checks. tools/progress.py counts both; docs/progress.md says
+#    how.
 tools/progress.py --check ||
     echo "tools/progress.py --check failed: fix that, the converted row below is not to be trusted" >&2
 tools/progress.py --json | while read -r kind rest; do
