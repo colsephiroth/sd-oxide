@@ -35,6 +35,7 @@
 
 pub mod bus_message;
 pub mod cabi;
+pub mod catalog;
 pub mod daemon;
 pub mod device;
 pub mod login;
