@@ -1,0 +1,54 @@
+# 37-calendar-end-of-month-list.sh
+# build under test: /home/user/ref263/build
+# systemd-analyze --version: systemd 263 (263-gcbc6375)
+# scratch directory: /tmp/sd-repro.0LCa8B (printed as $S below)
+# control: each value alone, and the two as a range
+$ $BUILD/systemd-analyze calendar --base-time=2026-01-01\ 00:00:00\ UTC \*-\*~28
+  Original form: *-*~28
+Normalized form: *-*~28 00:00:00
+    Next elapse: Sun 2026-01-04 00:00:00 UTC
+       From now: 11 months 16 days ago
+[exit status 0]
+$ $BUILD/systemd-analyze calendar --base-time=2026-01-01\ 00:00:00\ UTC \*-\*~27
+  Original form: *-*~27
+Normalized form: *-*~27 00:00:00
+    Next elapse: Mon 2026-01-05 00:00:00 UTC
+       From now: 11 months 15 days ago
+[exit status 0]
+$ $BUILD/systemd-analyze calendar --base-time=2026-01-01\ 00:00:00\ UTC \*-\*~27..28
+  Original form: *-*~27..28
+Normalized form: *-*~27..28 00:00:00
+    Next elapse: Sun 2026-01-04 00:00:00 UTC
+       From now: 11 months 16 days ago
+[exit status 0]
+# control: the same list counted from the start of the month
+$ $BUILD/systemd-analyze calendar --base-time=2026-01-01\ 00:00:00\ UTC \*-\*-27\,28
+  Original form: *-*-27,28
+Normalized form: *-*-27,28 00:00:00
+    Next elapse: Tue 2026-01-27 00:00:00 UTC
+       From now: 10 months 23 days ago
+[exit status 0]
+# the two values as a list:
+$ $BUILD/systemd-analyze calendar --base-time=2026-01-01\ 00:00:00\ UTC \*-\*~27\,28
+Failed to parse calendar specification '*-*~27,28': Invalid argument
+[exit status 1]
+# the second value of a list may be 25 at most, the third 22:
+$ $BUILD/systemd-analyze calendar --base-time=2026-01-01\ 00:00:00\ UTC \*-\*~1\,25
+  Original form: *-*~1,25
+Normalized form: *-*~01,25 00:00:00
+    Next elapse: Wed 2026-01-07 00:00:00 UTC
+       From now: 11 months 13 days ago
+[exit status 0]
+$ $BUILD/systemd-analyze calendar --base-time=2026-01-01\ 00:00:00\ UTC \*-\*~1\,26
+Failed to parse calendar specification '*-*~1,26': Invalid argument
+[exit status 1]
+$ $BUILD/systemd-analyze calendar --base-time=2026-01-01\ 00:00:00\ UTC \*-\*~1\,2\,22
+  Original form: *-*~1,2,22
+Normalized form: *-*~01,02,22 00:00:00
+    Next elapse: Sat 2026-01-10 00:00:00 UTC
+       From now: 11 months 10 days ago
+[exit status 0]
+$ $BUILD/systemd-analyze calendar --base-time=2026-01-01\ 00:00:00\ UTC \*-\*~1\,2\,23
+Failed to parse calendar specification '*-*~1,2,23': Invalid argument
+[exit status 1]
+RESULT: present
