@@ -82,7 +82,8 @@ Run on 2026-12-20 on x86-64 Arch Linux in an unprivileged container (uid
 | `21-verify-colon-in-unit-name` | 21 | stock | present | present | no patch |
 | `28-id128-read-einval` | 28 | harness | present | present | no patch |
 | `29-listen-fdnames-backslash` | 29 | stock and harness | present | present | no patch |
-| `30-calendar-end-of-month-list` | 30 | stock | present | not run | no patch |
+| `30-sd-bus-message-not-the-specification` | 30 to 35 | the build's `fuzz-bus-message` | present | not run (no test programs in the main build; same source) | no patch |
+| `37-calendar-end-of-month-list` | 37 | stock | present | not run | no patch |
 
 28 and 29 were run on this tree's `build-ref` (v263 plus sd-oxide, configured
 without `-Dsd-oxide=true`, so every function is upstream's C) and on the same

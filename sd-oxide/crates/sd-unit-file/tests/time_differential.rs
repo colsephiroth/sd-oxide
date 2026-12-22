@@ -31,8 +31,9 @@
 //!
 //! Environment:
 //! - `SD_ORACLE_TIME`: the oracle binary, built with
-//!   `tools/oracle/build-time-oracle.sh`. The test is skipped when it is
-//!   unset.
+//!   `tools/oracle/build-time-oracle.sh`. When it is unset the test builds
+//!   one from the v263 build `SD_ORACLE_LIBSYSTEMD` names, and is skipped
+//!   when that is unset too.
 //! - `SD_ORACLE_CASES`: cases per function (default 20000).
 //! - `SD_ORACLE_SEED`: PRNG seed.
 //! - `SD_ORACLE_SKIP=1`: skip.
@@ -41,7 +42,7 @@
 
 mod common;
 
-use common::{report, Rng};
+use common::{built_oracle, report, Rng};
 use sd_unit_file::localtime::Clock;
 use sd_unit_file::parse::parse_time;
 use sd_unit_file::timestamp::{
@@ -501,14 +502,10 @@ fn clock() -> u64 {
 
 #[test]
 fn time_matches_upstream() {
-    if std::env::var_os("SD_ORACLE_SKIP").is_some() {
-        eprintln!("SD_ORACLE_SKIP set, not comparing time spans and timestamps");
-        return;
-    }
-    let Ok(oracle) = std::env::var("SD_ORACLE_TIME") else {
-        eprintln!("SD_ORACLE_TIME not set, not comparing time spans and timestamps");
+    let Some(oracle) = built_oracle("time-oracle", "SD_ORACLE_TIME") else {
         return;
     };
+    let oracle = oracle.to_string_lossy();
     let n = std::env::var("SD_ORACLE_CASES").ok().and_then(|s| s.parse().ok()).unwrap_or(20000);
     let seed = std::env::var("SD_ORACLE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0x5d0c_1de5);
     let cases = cases(n, seed);
@@ -521,7 +518,7 @@ fn time_matches_upstream() {
         let mine: Vec<usize> = (0..cases.len()).filter(|i| i % TZS.len() == j).collect();
         let input: String = mine.iter().map(|&i| cases[i].line()).collect();
         let before = clock();
-        let mut child = Command::new(&oracle)
+        let mut child = Command::new(oracle.as_ref())
             .env("TZ", tz)
             .env_remove("TZDIR")
             .stdin(Stdio::piped())
@@ -601,7 +598,7 @@ fn time_matches_upstream() {
         "{} time spans printed, {} parsed, {} timestamps printed, {} relative, {} parsed: {} accepted, {} that depend on the clock; {} cases in a state of the time zone code that is not ported (not compared)",
         counts[0], counts[1], counts[2], counts[3], counts[4], accepted, clock_bound, other_zone
     );
-    report("time cases", cases.len(), &failures, "systemd 263");
+    report("cases", cases.len(), &failures, "systemd 263");
     for bug in 0..BUGS {
         eprintln!("planted bug {bug}: noticed in {} of {} cases it changes", noticed[bug], planted[bug]);
         assert!(planted[bug] > 0, "planted bug {bug} fits no case");

@@ -1,4 +1,4 @@
-# 30-calendar-end-of-month-list.sh
+# 37-calendar-end-of-month-list.sh
 # build under test: /home/user/ref263/build
 # systemd-analyze --version: systemd 263 (263-gcbc6375)
 # scratch directory: /tmp/sd-repro.0LCa8B (printed as $S below)

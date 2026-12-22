@@ -36,7 +36,7 @@
 //!   hours 0 to 23, minutes 0 to 59, and less than 60 seconds. Upstream
 //!   is stricter than that for a list of days counted from the end of
 //!   the month, and so is this (`valid_to_spec()`;
-//!   docs/upstream-issues.md, 30);
+//!   docs/upstream-issues.md, 37);
 //! - a number is read as its digits say, and of seconds the fraction adds
 //!   less than one second or exactly one (`parse_component_decimal`).
 //!
@@ -570,7 +570,7 @@ pub open spec fn component_valid_spec(c: Component, from: int, to: int, end_of_m
 /// against. Counted from the end of the month, a day may be at most 28;
 /// upstream takes the 3 off again at every step of its recursion, so the
 /// second component may be at most 25, the third 22, and so on
-/// (docs/upstream-issues.md, 30).
+/// (docs/upstream-issues.md, 37).
 pub open spec fn valid_to_spec(to: int, i: int, end_of_month: bool) -> int {
     if end_of_month {
         to - 3 * (i + 1)
@@ -1197,7 +1197,7 @@ fn set_day(bits: i32, nr: usize) -> (r: i32)
 
 /// `parse_fractional_part_u()` for six digits: millionths, rounded by the
 /// seventh digit, and where the digits end.
-// port: src/basic/parse-util.c parse_fractional_part_u tested=calendar_differential
+// port: src/basic/parse-util.c parse_fractional_part_u partial
 pub fn parse_fractional_part(s: &[u8], p: usize) -> (r: Result<(u32, usize), i32>)
     requires
         p <= s.len(),

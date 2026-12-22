@@ -16,8 +16,9 @@
 #                     tools/oracle/build-extract-word-oracle.sh; the word
 #                     splitting row is skipped if unset
 #   SD_ORACLE_TIME    time span, timestamp and local time oracle from
-#                     tools/oracle/build-time-oracle.sh; its rows are
-#                     skipped if unset
+#                     tools/oracle/build-time-oracle.sh; built from
+#                     SD_ORACLE_LIBSYSTEMD if unset, and its rows are
+#                     skipped without either
 #   SD_CORPUS         unit file corpus (the directory holding
 #                     provenance.jsonl and blobs/); default: corpus/
 #   SD_STATS_LOG      file to append the full output of every test run to
@@ -132,7 +133,7 @@ fi
 if [ -n "${SD_ORACLE_ANALYZE:-}" ]; then
     out=$(cargo test --release --quiet --test calendar_differential -- --nocapture 2>&1)
     printf '%s\n' "$out" >>"$log"
-    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) calendar expressions, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
     given=$(printf '%s\n' "$out" | sed -n 's/^[0-9]* expressions: \([0-9]*\) rejected, \([0-9]*\) with elapses, \([0-9]*\) that never elapse, \([0-9]*\) in a state of the time zone code.*/"rejected":\1,"elapsing":\2,"never":\3,"unsupported":\4/p' | head -1)
     if [ -n "$counts" ]; then
         record calendar-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} analyze" "$counts${given:+,$given}"
@@ -144,10 +145,10 @@ fi
 
 # 3b3. Time spans and timestamps against upstream's functions, under
 #      several values of TZ.
-if [ -n "${SD_ORACLE_TIME:-}" ]; then
+if [ -n "${SD_ORACLE_TIME:-}${SD_ORACLE_LIBSYSTEMD:-}" ]; then
     out=$(cargo test --release --quiet --test time_differential -- --nocapture 2>&1)
     printf '%s\n' "$out" >>"$log"
-    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) time cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
     given=$(printf '%s\n' "$out" | sed -n 's/^\([0-9]*\) time spans printed, \([0-9]*\) parsed, \([0-9]*\) timestamps printed, \([0-9]*\) relative, \([0-9]*\) parsed: \([0-9]*\) accepted, [0-9]* that depend on the clock; \([0-9]*\) cases in a state of the time zone code.*/"timestamps_parsed":\5,"accepted":\6,"unsupported":\7/p' | head -1)
     if [ -n "$counts" ]; then
         record time-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} libbasic" "$counts${given:+,$given}"
@@ -334,7 +335,7 @@ fi
 #     both (tools/oracle/libsystemd-driver.c), by its ELF interface, and by
 #     real programs run on both.
 if [ -n "${SD_ORACLE_LIBSYSTEMD:-}" ]; then
-    for api in id128 daemon bus_names; do
+    for api in id128 daemon bus_names bus_message; do
         out=$(cargo test --release --quiet -p libsystemd --test "${api}_differential" -- --nocapture 2>&1)
         counts=$(printf '%s\n' "$out" | awk '/compared [0-9]+ cases, [0-9]+ differences$/ { c += $(NF-3); d += $(NF-1); n++ } END { if (n) printf "\"cases\":%d,\"differences\":%d,\"tests\":%d", c, d, n }')
         if [ -n "$counts" ] && ! printf '%s\n' "$out" | grep -q 'test result: FAILED'; then
@@ -362,8 +363,8 @@ if [ -n "${SD_ORACLE_LIBSYSTEMD:-}" ]; then
 fi
 
 # 6. Progress: how much of upstream has a port, and how much of our Rust
-#    Verus checks. tools/progress.py counts both; the README section
-#    "Progress numbers" says how.
+#    Verus checks. tools/progress.py counts both; docs/progress.md says
+#    how.
 tools/progress.py --check ||
     echo "tools/progress.py --check failed: fix that, the converted row below is not to be trusted" >&2
 tools/progress.py --json | while read -r kind rest; do
@@ -377,3 +378,7 @@ tools/progress.py --json | while read -r kind rest; do
         api-libsystemd) record exported-api "upstream ${tag:-v263} libsystemd.sym" "port annotations" "$rest" ;;
     esac
 done
+
+# 7. The "Status" figures of README.md, from the rows above.
+tools/readme-status.py --write ||
+    echo "tools/readme-status.py --write failed: the README's figures are not updated" >&2
