@@ -70,21 +70,24 @@ How it is built up:
   `sd_bus_message_read()` and `readv()` (variadic), `read_array()`,
   `read_strv()`, `copy()`, `verify_type()`, and all of building a
   message.
-- `login.rs` (in `verus!`) and `sd_login.rs` are the 35 sd-login
-  functions that read the files of logind and machined under
+- `login.rs` (in `verus!`) and `sd_login.rs` are 45 sd-login
+  functions: the 35 that read the files of logind and machined under
   `/run/systemd` for a user, session, seat or machine the caller names
   (`sd_uid_get_state()`, `sd_session_get_*()`, `sd_seat_get_sessions()`,
-  `sd_get_machine_names()` and so on). `login.rs` decides which file is
-  read and what the value of a key amounts to; `sd_login.rs` reads the
-  files and lists the directories, as methods of `Login`, which is told
-  the directory. Nothing of it is exported to C yet, so the functions
-  are `partial` in the port map: upstream takes `NULL` for a session or
-  a seat to mean the caller's own, which needs the control group
-  functions (`sd_pid_get_session()`), and the result pointers are not
-  there. Verus proves that the file read is always directly in its
-  directory, and the other properties in `docs/properties/login.md`.
-  The other 36 functions of sd-login (those that take a pid, a pidfd or
-  a peer socket, and the monitor) are not started.
+  `sd_get_machine_names()` and so on), and the 10 that take a process
+  and read its control group from `/proc/PID/cgroup`
+  (`sd_pid_get_session()`, `sd_pid_get_unit()`, `sd_pid_get_cgroup()`
+  and so on), on the path functions of `sd_unit_file::cgroup`.
+  `login.rs` decides which file is read and what a value or a line
+  amounts to; `sd_login.rs` reads the files and lists the directories,
+  as methods of `Login`, which is told the directories. Nothing of it
+  is exported to C yet, so the functions are `partial` in the port map:
+  upstream takes `NULL` for a session or a seat to mean the caller's
+  own (`sd_pid_get_session(0)`, not wired in yet), and the result
+  pointers are not there. Verus proves that the file read is always
+  directly in its directory, and the other properties in
+  `docs/properties/login.md`. The other 26 functions of sd-login (those
+  that take a pidfd or a peer socket, and the monitor) are not started.
 - `sd_daemon.rs` and `sd_id128.rs` are the exported functions: `shim!`s
   with safe bodies, outside `verus!`, that read the environment and
   files, make the system calls and call the verified code. They are
@@ -176,11 +179,18 @@ another version answers differently):
   every form an environment file allows; bytes that are not UTF-8, NUL
   bytes) and every one of the 35 functions asked about users, sessions,
   seats and machines that have a file, have none, or have an invalid
-  name, through v263's `libsystemd.so.0` and through `sd_login`. The
-  library has `/run/systemd` compiled in, so the oracle,
-  `tools/oracle/login-oracle.c`, defines `fopen64()`, `opendir()`,
-  `open64()` and `openat64()` itself and puts the tree in the place of
-  that prefix; any other path fails with `EXDEV`. It needs no privileges
+  name, through v263's `libsystemd.so.0` and through `sd_login`. Each
+  tree also has a `proc` with `cgroup` files for pid 1, `self` and four
+  more processes (paths of slices, units, sessions and user managers
+  in and out of order, below the root of pid 1 or not, with every line
+  end `read_line()` knows, ` (deleted)`, and lines of other
+  hierarchies), and links `machines/unit:UNIT`; the 10 functions that
+  take a pid are asked about those processes, missing ones and invalid
+  pids. The library has `/run/systemd` and `/proc` compiled in, so the
+  oracle, `tools/oracle/login-oracle.c`, defines `fopen64()`,
+  `opendir()`, `open64()`, `openat64()` and `readlinkat()` itself and
+  puts the tree in the place of those prefixes; any other path fails
+  with `EXDEV`. It needs no privileges
   and reads nothing of the host. It uses the public interface only
   (`tools/oracle/build-login-oracle.sh`). Not asked: the user ids of a
   seat whose `UIDS=` has more words than its `SESSIONS=`, where upstream

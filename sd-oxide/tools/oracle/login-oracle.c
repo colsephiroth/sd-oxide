@@ -5,14 +5,15 @@
  * and machined keep under /run/systemd, as told on stdin, and prints what
  * they return, a line for each command.
  *
- * The library has the path /run/systemd compiled in. This program defines
- * fopen64(), opendir(), open64() and openat64() itself, which the dynamic
- * linker then uses for the library's calls too, and they put the directory
- * of the last "root" command in the place of a leading /run/systemd. So
- * the library reads a tree the test made, without privileges, and nothing
- * of the host's /run is read or written. A path that does not start with
- * /run/systemd is refused with EXDEV, so that a call that would look
- * elsewhere (at the caller's own session, through /proc) shows.
+ * The library has the paths /run/systemd and /proc compiled in. This
+ * program defines fopen64(), opendir(), open64(), openat64() and
+ * readlinkat() itself, which the dynamic linker then uses for the library's
+ * calls too, and they put the directory of the last "root" command in the
+ * place of a leading /run/systemd, and its directory "proc" in the place
+ * of a leading /proc. So the library reads a tree the test made, without
+ * privileges, and nothing of the host's /run or /proc is read or written.
+ * Any other path is refused with EXDEV, so that a call that would look
+ * elsewhere shows.
  *
  * Commands, words separated by one space. STR is "-" for NULL, "=" for the
  * empty string, else the bytes in hex. OUT is a string of the letters of
@@ -35,6 +36,11 @@
  *     get_seats OUT(l)  get_sessions OUT(l)  get_uids OUT(u)
  *     get_machine_names OUT(l)
  *     machine_get_class M OUT(s)          machine_get_ifindices M OUT(i)
+ *     pid_get_string FIELD PID OUT(s)     FIELD: session unit user_unit
+ *                                         machine_name slice user_slice
+ *                                         cgroup unit_cgroup
+ *                                         user_unit_cgroup
+ *     pid_get_owner_uid PID OUT(u)
  *
  * The answer is the return value, then for a call that did not fail each
  * result that was asked for: "s=" and a STR, "l=" and the STRs with commas
@@ -56,21 +62,30 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 #include "sd-login.h"
 
 static char root[4096];
 
-/* The path under the test's root, or NULL with errno set. */
+/* The path under the test's root, or NULL with errno set: /run/systemd is
+ * the root itself, /proc its directory "proc". */
 static const char* redirect(const char *path, char buf[static 8192]) {
-        static const char prefix[] = "/run/systemd";
-        size_t n = sizeof(prefix) - 1;
+        static const char run[] = "/run/systemd", proc[] = "/proc";
+        size_t n = sizeof(run) - 1, m = sizeof(proc) - 1;
+        const char *sub, *rest;
 
-        if (root[0] == 0 || strncmp(path, prefix, n) != 0 || (path[n] != '/' && path[n] != 0)) {
+        if (root[0] != 0 && strncmp(path, run, n) == 0 && (path[n] == '/' || path[n] == 0)) {
+                sub = "";
+                rest = path + n;
+        } else if (root[0] != 0 && strncmp(path, proc, m) == 0 && (path[m] == '/' || path[m] == 0)) {
+                sub = proc;
+                rest = path + m;
+        } else {
                 errno = EXDEV;
                 return NULL;
         }
-        if ((size_t) snprintf(buf, 8192, "%s%s", root, path + n) >= 8192) {
+        if ((size_t) snprintf(buf, 8192, "%s%s%s", root, sub, rest) >= 8192) {
                 errno = ENAMETOOLONG;
                 return NULL;
         }
@@ -129,6 +144,20 @@ int openat64(int fd, const char *path, int flags, ...) {
                         return -1;
         }
         return real(fd, path, flags, mode);
+}
+
+ssize_t readlinkat(int fd, const char *path, char *target, size_t size) {
+        static ssize_t (*real)(int, const char*, char*, size_t);
+        char buf[8192];
+
+        if (!real)
+                real = dlsym(RTLD_NEXT, "readlinkat");
+        if (path[0] == '/') {
+                path = redirect(path, buf);
+                if (!path)
+                        return -1;
+        }
+        return real(fd, path, target, size);
 }
 
 static char* unhex(const char *s) {
@@ -221,6 +250,28 @@ static int get_string(const char *field, const char *s, char **ret) {
         exit(2);
 }
 
+static int pid_get_string(const char *field, pid_t pid, char **ret) {
+        static const struct {
+                const char *name;
+                int (*f)(pid_t, char**);
+        } table[] = {
+                { "session", sd_pid_get_session },
+                { "unit", sd_pid_get_unit },
+                { "user_unit", sd_pid_get_user_unit },
+                { "machine_name", sd_pid_get_machine_name },
+                { "slice", sd_pid_get_slice },
+                { "user_slice", sd_pid_get_user_slice },
+                { "cgroup", sd_pid_get_cgroup },
+                { "unit_cgroup", sd_pid_get_unit_cgroup },
+                { "user_unit_cgroup", sd_pid_get_user_unit_cgroup },
+        };
+
+        for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++)
+                if (strcmp(field, table[i].name) == 0)
+                        return table[i].f(pid, ret);
+        exit(2);
+}
+
 int main(void) {
         char line[65536];
 
@@ -244,6 +295,23 @@ int main(void) {
                         snprintf(root, sizeof(root), "%s", d ?: "");
                         free(d);
                         printf("0");
+
+                } else if (strcmp(cmd, "pid_get_string") == 0) {
+                        char *v = NULL;
+                        r = pid_get_string(w[1], (pid_t) INT(2), want(w[3], 's') ? &v : NULL);
+                        printf("%d", r);
+                        if (r >= 0 && want(w[3], 's')) {
+                                printf(" s=");
+                                print_str(v);
+                        }
+                        free(v);
+
+                } else if (strcmp(cmd, "pid_get_owner_uid") == 0) {
+                        uid_t u = 0;
+                        r = sd_pid_get_owner_uid((pid_t) INT(1), want(w[2], 'u') ? &u : NULL);
+                        printf("%d", r);
+                        if (r >= 0 && want(w[2], 'u'))
+                                printf(" u=%u", (unsigned) u);
 
                 } else if (strcmp(cmd, "uid_get_state") == 0 || strcmp(cmd, "uid_get_display") == 0) {
                         char *s = NULL;

@@ -153,7 +153,7 @@ src/basic/cgroup-util.c	cg_get_keyed_attribute	59	not-started
 src/basic/cgroup-util.c	cg_get_keyed_attribute_uint64	13	not-started
 src/basic/cgroup-util.c	cg_get_owner	16	not-started
 src/basic/cgroup-util.c	cg_get_path	11	tested	sd_unit_file::cgroup::get_path	cgroup_differential
-src/basic/cgroup-util.c	cg_get_root_path	13	not-started
+src/basic/cgroup-util.c	cg_get_root_path	13	tested	libsystemd::login::root_path	login_differential
 src/basic/cgroup-util.c	cg_get_xattr	10	not-started
 src/basic/cgroup-util.c	cg_get_xattr_bool	10	not-started
 src/basic/cgroup-util.c	cg_has_coredump_receive	8	not-started
@@ -173,7 +173,7 @@ src/basic/cgroup-util.c	cg_mask_to_string	30	tested	sd_unit_file::cgroup::mask_t
 src/basic/cgroup-util.c	cg_needs_escape	19	tested	sd_unit_file::cgroup::needs_escape	cgroup_differential
 src/basic/cgroup-util.c	cg_path_decode_unit	14	tested	sd_unit_file::cgroup::path_decode_unit	cgroup_differential
 src/basic/cgroup-util.c	cg_path_from_cgroupid	16	not-started
-src/basic/cgroup-util.c	cg_path_get_machine_name	10	not-started
+src/basic/cgroup-util.c	cg_path_get_machine_name	10	tested	libsystemd::sd_login::Login::pid_get_machine_name	login_differential
 src/basic/cgroup-util.c	cg_path_get_owner_uid	19	tested	sd_unit_file::cgroup::path_get_owner_uid	cgroup_differential
 src/basic/cgroup-util.c	cg_path_get_session	21	tested	sd_unit_file::cgroup::path_get_session	cgroup_differential
 src/basic/cgroup-util.c	cg_path_get_slice	19	tested	sd_unit_file::cgroup::path_get_slice	cgroup_differential
@@ -184,17 +184,17 @@ src/basic/cgroup-util.c	cg_path_get_user_unit_full	8	tested	sd_unit_file::cgroup
 src/basic/cgroup-util.c	cg_path_get_user_unit_path	12	tested	sd_unit_file::cgroup::path_get_user_unit_path	cgroup_differential
 src/basic/cgroup-util.c	cg_path_open	8	not-started
 src/basic/cgroup-util.c	cg_path_runtime_scope	3	tested	sd_unit_file::cgroup::path_is_user_scope	cgroup_differential
-src/basic/cgroup-util.c	cg_pid_get_machine_name	8	not-started
-src/basic/cgroup-util.c	cg_pid_get_owner_uid	8	not-started
-src/basic/cgroup-util.c	cg_pid_get_path	38	not-started
-src/basic/cgroup-util.c	cg_pid_get_path_shifted	18	not-started
-src/basic/cgroup-util.c	cg_pid_get_session	8	not-started
-src/basic/cgroup-util.c	cg_pid_get_slice	8	not-started
-src/basic/cgroup-util.c	cg_pid_get_unit_full	8	not-started
-src/basic/cgroup-util.c	cg_pid_get_unit_path	21	not-started
-src/basic/cgroup-util.c	cg_pid_get_user_slice	8	not-started
-src/basic/cgroup-util.c	cg_pid_get_user_unit_full	8	not-started
-src/basic/cgroup-util.c	cg_pid_get_user_unit_path	21	not-started
+src/basic/cgroup-util.c	cg_pid_get_machine_name	8	tested	libsystemd::sd_login::Login::pid_get_machine_name	login_differential
+src/basic/cgroup-util.c	cg_pid_get_owner_uid	8	tested	libsystemd::login::pid_owner_uid	login_differential
+src/basic/cgroup-util.c	cg_pid_get_path	38	tested	libsystemd::login::pid_path	login_differential
+src/basic/cgroup-util.c	cg_pid_get_path_shifted	18	tested	libsystemd::login::pid_path_shifted	login_differential
+src/basic/cgroup-util.c	cg_pid_get_session	8	tested	libsystemd::login::pid_string	login_differential
+src/basic/cgroup-util.c	cg_pid_get_slice	8	tested	libsystemd::login::pid_string	login_differential
+src/basic/cgroup-util.c	cg_pid_get_unit_full	8	partial	libsystemd::login::pid_string
+src/basic/cgroup-util.c	cg_pid_get_unit_path	21	tested	libsystemd::login::pid_unit_cgroup	login_differential
+src/basic/cgroup-util.c	cg_pid_get_user_slice	8	tested	libsystemd::login::pid_string	login_differential
+src/basic/cgroup-util.c	cg_pid_get_user_unit_full	8	partial	libsystemd::login::pid_string
+src/basic/cgroup-util.c	cg_pid_get_user_unit_path	21	tested	libsystemd::login::pid_unit_cgroup	login_differential
 src/basic/cgroup-util.c	cg_pidref_get_cgroupid	9	not-started
 src/basic/cgroup-util.c	cg_pidref_get_machine_name	17	not-started
 src/basic/cgroup-util.c	cg_pidref_get_owner_uid	17	not-started
@@ -585,7 +585,7 @@ src/basic/fiber-ops.c	fiber_ops_timeout	4	not-started
 src/basic/fiber-ops.c	fiber_ops_timeout_unref	4	not-started
 src/basic/fiber-ops.c	fiber_ops_write	5	not-started
 src/basic/fiber-ops.h	fiber_ops_timeout_unrefp	1	not-started
-src/basic/fileio.c	categorize_eol	11	not-started
+src/basic/fileio.c	categorize_eol	11	tested	libsystemd::login::read_line	login_differential
 src/basic/fileio.c	fdopen_independent	19	not-started
 src/basic/fileio.c	fdopen_unlocked	9	not-started
 src/basic/fileio.c	fflush_and_check	8	not-started
@@ -600,7 +600,7 @@ src/basic/fileio.c	open_memstream_unlocked	7	not-started
 src/basic/fileio.c	read_boolean_file_at	10	not-started
 src/basic/fileio.c	read_full_file_full	21	partial	libsystemd::sd_login::Login::read
 src/basic/fileio.c	read_full_stream_full	137	partial	libsystemd::sd_login::Login::read
-src/basic/fileio.c	read_line_full	63	partial	sd_unit_file::lexer::read_line
+src/basic/fileio.c	read_line_full	63	partial	libsystemd::login::read_line,sd_unit_file::lexer::read_line
 src/basic/fileio.c	read_one_line_file_at	11	not-started
 src/basic/fileio.c	read_stripped_line	19	not-started
 src/basic/fileio.c	read_timestamp_file	16	not-started
@@ -4758,16 +4758,16 @@ src/libsystemd/sd-login/sd-login.c	sd_peer_get_unit_cgroup	15	not-started
 src/libsystemd/sd-login/sd-login.c	sd_peer_get_user_slice	9	not-started
 src/libsystemd/sd-login/sd-login.c	sd_peer_get_user_unit	9	not-started
 src/libsystemd/sd-login/sd-login.c	sd_peer_get_user_unit_cgroup	15	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pid_get_cgroup	17	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pid_get_machine_name	6	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pid_get_owner_uid	6	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pid_get_session	6	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pid_get_slice	6	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pid_get_unit	6	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pid_get_unit_cgroup	11	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pid_get_user_slice	6	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pid_get_user_unit	6	not-started
-src/libsystemd/sd-login/sd-login.c	sd_pid_get_user_unit_cgroup	11	not-started
+src/libsystemd/sd-login/sd-login.c	sd_pid_get_cgroup	17	partial	libsystemd::sd_login::Login::pid_get_cgroup
+src/libsystemd/sd-login/sd-login.c	sd_pid_get_machine_name	6	partial	libsystemd::sd_login::Login::pid_get_machine_name
+src/libsystemd/sd-login/sd-login.c	sd_pid_get_owner_uid	6	partial	libsystemd::sd_login::Login::pid_get_owner_uid
+src/libsystemd/sd-login/sd-login.c	sd_pid_get_session	6	partial	libsystemd::sd_login::Login::pid_get_session
+src/libsystemd/sd-login/sd-login.c	sd_pid_get_slice	6	partial	libsystemd::sd_login::Login::pid_get_slice
+src/libsystemd/sd-login/sd-login.c	sd_pid_get_unit	6	partial	libsystemd::sd_login::Login::pid_get_unit
+src/libsystemd/sd-login/sd-login.c	sd_pid_get_unit_cgroup	11	partial	libsystemd::sd_login::Login::pid_get_unit_cgroup
+src/libsystemd/sd-login/sd-login.c	sd_pid_get_user_slice	6	partial	libsystemd::sd_login::Login::pid_get_user_slice
+src/libsystemd/sd-login/sd-login.c	sd_pid_get_user_unit	6	partial	libsystemd::sd_login::Login::pid_get_user_unit
+src/libsystemd/sd-login/sd-login.c	sd_pid_get_user_unit_cgroup	11	partial	libsystemd::sd_login::Login::pid_get_user_unit_cgroup
 src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_cgroup	18	not-started
 src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_machine_name	18	not-started
 src/libsystemd/sd-login/sd-login.c	sd_pidfd_get_owner_uid	18	not-started

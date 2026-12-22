@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! The functions of systemd v263's `src/libsystemd/sd-login/sd-login.c`
 //! that read the files logind and machined keep under `/run/systemd`, for
-//! a user, session, seat or machine that the caller names: thirty-five of
-//! the seventy-one sd-login functions `libsystemd.sym` lists.
+//! a user, session, seat or machine that the caller names, and those that
+//! read the control group of a process from `/proc` (`sd_pid_get_*()`):
+//! forty-five of the seventy-one sd-login functions `libsystemd.sym`
+//! lists.
 //!
-//! They are methods of [`Login`], which knows the directory to read, and
-//! are not exported from the library yet, so each is `partial` in the
+//! They are methods of [`Login`], which knows the directories to read,
+//! and are not exported from the library yet, so each is `partial` in the
 //! port map. What is missing for that:
 //!
 //! - upstream takes `NULL` for a session or a seat to mean the caller's
-//!   own, which it finds through the caller's control group
-//!   (`sd_pid_get_session()`). Here a session and a seat are always named;
+//!   own, which it finds with `sd_pid_get_session(0)`. That function is
+//!   here now, but a session and a seat are still always named;
 //! - the C functions' result pointers, and the counts they return as
 //!   `int`: here a function returns the value or the list itself, with
 //!   `None` where upstream returns a `NULL` list.
@@ -36,6 +38,9 @@ use std::path::PathBuf;
 const READ_FULL_BYTES_MAX: u64 = 64 * 1024 * 1024 - 1;
 const E2BIG: i32 = 7;
 
+/// A file, whole, or the errno value of reading it.
+type File = Result<Vec<u8>, i32>;
+
 /// A key of a file: see [`login::lookup`].
 type Value = Result<Option<Vec<u8>>, i32>;
 
@@ -49,18 +54,22 @@ fn io_errno(e: &std::io::Error) -> i32 {
 /// Where logind's and machined's files are.
 pub struct Login {
     run: PathBuf,
+    proc: PathBuf,
 }
 
 impl Login {
     /// The files of this system: `/run/systemd`.
     pub fn system() -> Login {
-        Login { run: PathBuf::from("/run/systemd") }
+        Login { run: PathBuf::from("/run/systemd"), proc: PathBuf::from("/proc") }
     }
 
     /// The files under another directory, laid out as under
-    /// `/run/systemd`: for tests.
+    /// `/run/systemd`, with what stands for `/proc` in its directory
+    /// `proc`: for tests.
     pub fn at(run: impl Into<PathBuf>) -> Login {
-        Login { run: run.into() }
+        let run = run.into();
+        let proc = run.join("proc");
+        Login { run, proc }
     }
 
     /// `read_full_file()`: the contents of `DIR/NAME` or the errno value.
@@ -330,5 +339,101 @@ impl Login {
     pub fn machine_get_ifindices(&self, machine: &[u8]) -> Result<Option<Vec<i32>>, i32> {
         let name = login::machine_file(machine)?;
         login::machine_ifindices(login::lookup(&self.read("machines", &name), b"NETIF"))
+    }
+
+    /// The `cgroup` file of a process in `/proc`, whole, or the errno
+    /// value: what `cg_pid_get_path()` reads line by line.
+    fn cgroup_file(&self, pid: i32) -> Result<Vec<u8>, i32> {
+        let dir = login::pid_dir(pid)?;
+        let path = self.proc.join(OsStr::from_bytes(&dir)).join("cgroup");
+        let mut file = std::fs::File::open(path).map_err(|e| io_errno(&e))?;
+        let mut contents = Vec::new();
+        file.read_to_end(&mut contents).map_err(|e| io_errno(&e))?;
+        Ok(contents)
+    }
+
+    /// The `cgroup` files of a process and of pid 1. A pid below zero is
+    /// `EINVAL` before anything is read.
+    fn cgroup_files(&self, pid: i32) -> Result<(File, File), i32> {
+        login::pid_dir(pid)?;
+        Ok((self.cgroup_file(pid), self.cgroup_file(1)))
+    }
+
+    fn pid_string(&self, what: login::Of, pid: i32) -> Result<Vec<u8>, i32> {
+        let (own, init) = self.cgroup_files(pid)?;
+        login::pid_string(what, &own, &init)
+    }
+
+    /// The session of a process, 0 for the caller.
+    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_session partial
+    pub fn pid_get_session(&self, pid: i32) -> Result<Vec<u8>, i32> {
+        self.pid_string(login::Of::Session, pid)
+    }
+
+    /// The unit of the system manager a process is in.
+    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_unit partial
+    pub fn pid_get_unit(&self, pid: i32) -> Result<Vec<u8>, i32> {
+        self.pid_string(login::Of::Unit, pid)
+    }
+
+    /// The unit of a user manager a process is in.
+    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_user_unit partial
+    pub fn pid_get_user_unit(&self, pid: i32) -> Result<Vec<u8>, i32> {
+        self.pid_string(login::Of::UserUnit, pid)
+    }
+
+    /// The machine a process is in: what the link
+    /// `machines/unit:UNIT` of its unit names.
+    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_machine_name partial
+    // port: src/basic/cgroup-util.c cg_pid_get_machine_name tested=login_differential
+    // port: src/basic/cgroup-util.c cg_path_get_machine_name tested=login_differential
+    pub fn pid_get_machine_name(&self, pid: i32) -> Result<Vec<u8>, i32> {
+        let unit = self.pid_string(login::Of::Unit, pid)?;
+        let mut name = b"unit:".to_vec();
+        name.extend_from_slice(&unit);
+        match std::fs::read_link(self.run.join("machines").join(OsStr::from_bytes(&name))) {
+            Ok(target) => Ok(target.as_os_str().as_bytes().to_vec()),
+            Err(e) => Err(login::machine_link_error(io_errno(&e))),
+        }
+    }
+
+    /// The slice of the system manager a process is in.
+    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_slice partial
+    pub fn pid_get_slice(&self, pid: i32) -> Result<Vec<u8>, i32> {
+        self.pid_string(login::Of::Slice, pid)
+    }
+
+    /// The slice of a user manager a process is in.
+    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_user_slice partial
+    pub fn pid_get_user_slice(&self, pid: i32) -> Result<Vec<u8>, i32> {
+        self.pid_string(login::Of::UserSlice, pid)
+    }
+
+    /// The user whose slice a process is in.
+    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_owner_uid partial
+    pub fn pid_get_owner_uid(&self, pid: i32) -> Result<u32, i32> {
+        let (own, init) = self.cgroup_files(pid)?;
+        login::pid_owner_uid(&own, &init)
+    }
+
+    /// The control group of a process, `/` for the root.
+    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_cgroup partial
+    pub fn pid_get_cgroup(&self, pid: i32) -> Result<Vec<u8>, i32> {
+        login::pid_dir(pid)?;
+        login::pid_cgroup(&self.cgroup_file(pid))
+    }
+
+    /// The control group of the unit of the system manager a process is in.
+    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_unit_cgroup partial
+    pub fn pid_get_unit_cgroup(&self, pid: i32) -> Result<Vec<u8>, i32> {
+        let (own, init) = self.cgroup_files(pid)?;
+        login::pid_unit_cgroup(false, &own, &init)
+    }
+
+    /// The control group of the unit of a user manager a process is in.
+    // port: src/libsystemd/sd-login/sd-login.c sd_pid_get_user_unit_cgroup partial
+    pub fn pid_get_user_unit_cgroup(&self, pid: i32) -> Result<Vec<u8>, i32> {
+        let (own, init) = self.cgroup_files(pid)?;
+        login::pid_unit_cgroup(true, &own, &init)
     }
 }

@@ -71,7 +71,7 @@ when it no longer matches the tables.
 | [id128](id128.md) | 6 | 0 | 1 | 1 | 0 |
 | [install_rules](install_rules.md) | 6 | 0 | 1 | 0 | 0 |
 | [lexer](lexer.md) | 3 | 0 | 2 | 1 | 0 |
-| [login](login.md) | 7 | 0 | 3 | 0 | 0 |
+| [login](login.md) | 10 | 0 | 4 | 0 | 0 |
 | [name](name.md) | 8 | 0 | 4 | 0 | 0 |
 | [num](num.md) | 2 | 0 | 1 | 0 | 0 |
 | [parse](parse.md) | 11 | 0 | 6 | 3 | 1 |
@@ -84,5 +84,5 @@ when it no longer matches the tables.
 | [unit_name](unit_name.md) | 2 | 0 | 1 | 0 | 0 |
 | [utf8](utf8.md) | 2 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 3 | 0 | 5 | 1 | 0 |
-| all | 124 | 0 | 59 | 20 | 14 |
+| all | 127 | 0 | 60 | 20 | 14 |
 <!-- end of index -->

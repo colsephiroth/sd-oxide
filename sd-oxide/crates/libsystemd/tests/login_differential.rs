@@ -195,6 +195,27 @@ fn ours(l: &Login, w: &[&str], planted: usize) -> String {
             let r = if planted == 4 && r == Err(login::EUCLEAN) { Err(login::EINVAL) } else { r };
             line(r, |i| i.as_ref().map_or(0, Vec::len), |i| numbers("i", i))
         },
+        "pid_get_string" => {
+            let pid = int(2);
+            let r = match w[1] {
+                "session" => l.pid_get_session(pid),
+                "unit" => l.pid_get_unit(pid),
+                "user_unit" => l.pid_get_user_unit(pid),
+                "machine_name" => l.pid_get_machine_name(pid),
+                "slice" => l.pid_get_slice(pid),
+                "user_slice" => l.pid_get_user_slice(pid),
+                "cgroup" => l.pid_get_cgroup(pid),
+                "unit_cgroup" => l.pid_get_unit_cgroup(pid),
+                "user_unit_cgroup" => l.pid_get_user_unit_cgroup(pid),
+                other => panic!("no field {other}"),
+            };
+            if w[3] == "s" { string(r) } else { line(r, |_| 0, |_| String::new()) }
+        },
+        "pid_get_owner_uid" => {
+            let r = l.pid_get_owner_uid(int(1));
+            let r = if planted == 7 && r == Err(login::ENODATA) { Err(login::ENXIO) } else { r };
+            line(r, |_| 0, |u| if w[2] == "u" { format!(" u={u}") } else { String::new() })
+        },
         other => panic!("no command {other}"),
     }
 }
@@ -458,6 +479,163 @@ fn commands(rng: &mut Rng, tree: &Path) -> Vec<String> {
     out
 }
 
+// ---- processes ----
+
+const PIDS: [&str; 6] = ["1", "self", "2", "3", "4", "5"];
+const ROOTS: [&str; 6] = ["", "", "/sys", "/a/b", "/user.slice", "/x.slice"];
+const SLICES: [&str; 12] = [
+    "user.slice", "user-1000.slice", "user-0.slice", "user-65535.slice", "user-x.slice", "machine.slice",
+    "system.slice", "system-foo.slice", "-.slice", "a-b.slice", "bad.slice.x", "user-1000-x.slice",
+];
+const UNITS: [&str; 16] = [
+    "session-7.scope", "session-c1.scope", "session-.scope", "session-a b.scope", "foo.service", "bar.scope",
+    "user@1000.service", "user@0.service", "user@x.service", "init.scope", "_foo.service", "_cpu.service",
+    "foo.mount", "foo", "x.slice", "foo@bar.service",
+];
+const REST: [&str; 8] = ["sub", "a/b", "..", ".", "", "x.service", "payload ", "user.slice"];
+
+/// A path of a control group, with the usual parts in the usual order
+/// most of the time.
+fn cgroup_path(rng: &mut Rng) -> String {
+    let mut p = String::new();
+    if !rng.chance(4) {
+        p.push_str(rng.pick(&ROOTS));
+    }
+    if rng.chance(25) {
+        p.insert_str(0, "/..");
+    }
+    for _ in 0..rng.below(4) {
+        p.push('/');
+        if rng.chance(12) {
+            p.push('/');
+        }
+        p.push_str(rng.pick(&SLICES));
+    }
+    for _ in 0..rng.below(3) {
+        p.push('/');
+        p.push_str(rng.pick(&UNITS));
+        if rng.chance(3) {
+            p.push('/');
+            p.push_str(rng.pick(&SLICES));
+        }
+    }
+    for _ in 0..rng.below(3) {
+        p.push('/');
+        p.push_str(rng.pick(&REST));
+    }
+    match rng.below(12) {
+        0 => p.push_str(" (deleted)"),
+        1 => p.push('/'),
+        2 => p.push_str(" (deleted) (deleted)"),
+        3 => p = p.trim_start_matches('/').to_owned(),
+        _ => {},
+    }
+    p
+}
+
+/// A `cgroup` file of `/proc`: the line of the unified hierarchy among
+/// others, with the line ends `read_line()` knows.
+fn cgroup_file(rng: &mut Rng, init: bool) -> Vec<u8> {
+    let mut out = Vec::new();
+    let junk = ["12:pids:/x", "1:name=systemd:/user.slice", "", "0", "0:", "0:x", "00::/x", " 0::/x", "0", "0:/x"];
+    let ends: [&[u8]; 9] = [b"\n", b"\n", b"\n", b"\r\n", b"\n\r", b"\0", b"\r", b"\n\0", b"\n\n"];
+    for _ in 0..rng.below(3) {
+        if rng.chance(3) {
+            out.extend_from_slice(rng.pick(&junk).as_bytes());
+            out.extend_from_slice(rng.pick(&ends));
+        }
+    }
+    if !rng.chance(10) {
+        let path = if init {
+            let mut p = rng.pick(&ROOTS).to_owned();
+            match rng.below(6) {
+                0 => {},
+                1 => p.push_str("/init.scope/x"),
+                2 => p.push('/'),
+                _ => p.push_str("/init.scope"),
+            }
+            p
+        } else {
+            cgroup_path(rng)
+        };
+        out.extend_from_slice(if rng.chance(8) { b"0:name=x:" } else { b"0::" });
+        out.extend_from_slice(path.as_bytes());
+        if !rng.chance(6) {
+            out.extend_from_slice(rng.pick(&ends));
+        }
+    }
+    if rng.chance(4) {
+        out.extend_from_slice(b"0::/late.service\n");
+    }
+    if rng.chance(40) {
+        out.push(0xff);
+    }
+    out
+}
+
+/// Fills `tree/proc` and the links of `tree/machines` that name the
+/// machine of a unit.
+fn processes(rng: &mut Rng, tree: &Path) {
+    let proc = tree.join("proc");
+    if rng.chance(40) {
+        return;
+    }
+    std::fs::create_dir(&proc).unwrap();
+    for pid in PIDS {
+        let dir = proc.join(pid);
+        match rng.below(if pid == "1" { 20 } else { 8 }) {
+            0 => continue,
+            1 => {
+                std::fs::write(&dir, b"x").unwrap();
+                continue;
+            },
+            _ => {},
+        }
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("cgroup");
+        match rng.below(25) {
+            0 => {},
+            1 => std::fs::create_dir(&file).unwrap(),
+            2 => std::os::unix::fs::symlink("nowhere", &file).unwrap(),
+            _ => std::fs::write(&file, cgroup_file(rng, pid == "1")).unwrap(),
+        }
+    }
+    let machines = tree.join("machines");
+    if !machines.is_dir() {
+        return;
+    }
+    for unit in UNITS {
+        let link = machines.join(format!("unit:{unit}"));
+        if link.symlink_metadata().is_ok() || rng.chance(3) {
+            continue;
+        }
+        match rng.below(10) {
+            0 => std::fs::write(&link, b"NAME=x\n").unwrap(),
+            1 => std::fs::create_dir(&link).unwrap(),
+            2 => std::os::unix::fs::symlink("", &link).unwrap_or(()),
+            3 => std::os::unix::fs::symlink("../a b/\u{e9}", &link).unwrap(),
+            _ => std::os::unix::fs::symlink(rng.pick(&MACHINES), &link).unwrap(),
+        }
+    }
+}
+
+fn process_commands(rng: &mut Rng, out: &mut Vec<String>) {
+    let fields = [
+        "session", "unit", "user_unit", "machine_name", "slice", "user_slice", "cgroup", "unit_cgroup",
+        "user_unit_cgroup",
+    ];
+    let pids = ["0", "1", "2", "3", "4", "5", "99", "-1", "-2147483648", "2147483647"];
+    for _ in 0..4 {
+        let pid = if rng.chance(6) { rng.pick(&pids) } else { rng.pick(&pids[..6]) };
+        for field in fields {
+            let ret = if rng.chance(10) { "-" } else { "s" };
+            out.push(format!("pid_get_string {field} {pid} {ret}"));
+        }
+        let ret = if rng.chance(10) { "-" } else { "u" };
+        out.push(format!("pid_get_owner_uid {pid} {ret}"));
+    }
+}
+
 struct Trees {
     /// Removed with everything in it when the test is over.
     top: PathBuf,
@@ -488,7 +666,9 @@ fn trees(oracle: &BusOracle, what: &str) -> Trees {
         let extra =
             ["unit:foo.service", "unit:x", ".host", "a_b", "-a", "a-.b", "A.b-c", "foo.dpkg-old", long.as_str()];
         fill(&mut rng, &tree, "machines", &MACHINES, &extra);
-        let commands = commands(&mut rng, &tree);
+        processes(&mut rng, &tree);
+        let mut commands = commands(&mut rng, &tree);
+        process_commands(&mut rng, &mut commands);
         n += commands.len();
         trees.push((tree, commands));
     }
@@ -543,7 +723,7 @@ fn notices_planted_bugs() {
     let Some(oracle) = BusOracle::login(30000) else { return };
     let trees = trees(&oracle, "planted");
     let mut found = Vec::new();
-    for planted in 1..=6 {
+    for planted in 1..=7 {
         let (commands, lines) = both(&trees, planted);
         found.push(oracle.count_differences(&commands, &lines));
     }

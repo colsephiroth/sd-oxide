@@ -75,8 +75,8 @@ Paths are relative to `sd-oxide/`.
   is the parser and reader of D-Bus messages, in `verus!`, not exported
   to C yet;
   `login.rs` (decisions, in `verus!`) and `sd_login.rs` are the sd-login
-  functions that read the files under `/run/systemd`, not exported to C
-  yet;
+  functions that read the files under `/run/systemd` or a process's
+  control group in `/proc`, not exported to C yet;
   `cabi.rs` and `sys.rs` are the two modules with `unsafe`, towards the C
   caller and towards the C library; `variadic.c` has the three
   printf-style functions. See [`libsystemd.md`](libsystemd.md).

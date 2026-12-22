@@ -2,7 +2,9 @@
 //! The decisions of systemd v263's `src/libsystemd/sd-login/sd-login.c`
 //! in the functions that read the files logind and machined keep under
 //! `/run/systemd`: which file a user, session, seat or machine has, and
-//! what the value of a key in it amounts to. [`crate::sd_login`] reads the
+//! what the value of a key in it amounts to; and in the functions that
+//! take a process: what its `cgroup` file in `/proc` says about its
+//! session, unit, slice, machine and user. [`crate::sd_login`] reads the
 //! files and the directories and calls these.
 //!
 //! A file's key is passed in as the outcome of [`lookup`]: `Err` with an
@@ -24,7 +26,12 @@
 //!   [`parse_ifindex`] returns a number above zero; a pid is above zero;
 //! - [`seat_sessions`]: when user ids are returned there is one for each
 //!   session;
-//! - [`uniq`]: no string is in the result twice.
+//! - [`uniq`]: no string is in the result twice;
+//! - [`pid_dir`]: the directory of `/proc` that is read is `self` or the
+//!   decimal of a pid above zero, one name;
+//! - [`unit_cgroup`]: the control group of a process's unit is the start
+//!   of the group that was read for the process; [`pid_cgroup`] is never
+//!   empty.
 //!
 //! Not proved: that the values, the choice between the errno values, and
 //! the words a value is split into are upstream's. That is what
@@ -56,6 +63,7 @@
 #[cfg(verus_keep_ghost)]
 use crate::daemon::is_errno;
 use crate::daemon::{env_u64, errno_of, pid_of};
+use sd_unit_file::cgroup;
 use sd_unit_file::command::filename_is_valid;
 #[cfg(verus_keep_ghost)]
 use sd_unit_file::command::filename_is_valid_spec;
@@ -87,6 +95,14 @@ pub const ENODATA: i32 = 61;
 pub const EBADMSG: i32 = 74;
 
 pub const EUCLEAN: i32 = 117;
+
+pub const ESRCH: i32 = 3;
+
+pub const EUNATCH: i32 = 49;
+
+pub const ENOBUFS: i32 = 105;
+
+pub const ENOMEDIUM: i32 = 123;
 
 /// `LINUX_HOST_NAME_MAX`
 pub const HOST_NAME_MAX: usize = 64;
@@ -1080,6 +1096,362 @@ pub fn machine_listed(name: &[u8]) -> (r: bool)
     hostname_is_valid(name)
 }
 
+// ---------------------------------------------------------------------------
+// Processes: the control group of a process and what its path says.
+// ---------------------------------------------------------------------------
+/// `LONG_LINE_MAX`
+pub const LONG_LINE_MAX: usize = 1024 * 1024;
+
+/// `procfs_file_alloca()`: the directory of a process in `/proc`, `self`
+/// for pid 0. A pid below zero is refused, as the public functions do.
+pub fn pid_dir(pid: i32) -> (r: Result<Vec<u8>, i32>)
+    ensures
+        match r {
+            Ok(name) => inside(name@),
+            Err(e) => e == EINVAL,
+        },
+{
+    if pid < 0 {
+        return Err(EINVAL);
+    }
+    if pid == 0 {
+        let mut v: Vec<u8> = Vec::new();
+        v.push(b's');
+        v.push(b'e');
+        v.push(b'l');
+        v.push(b'f');
+        return Ok(v);
+    }
+    let name = decimal(pid as u32);
+    assert(name@[0] != b'.');
+    Ok(name)
+}
+
+/// `read_line()`: the line of `s` that starts at `from`, without its end,
+/// and how many bytes it took with it. A line ends at `\n`, `\r` or NUL, or
+/// at one of each in a row in any order with the NUL last. No bytes taken
+/// means the end of the file. A line of `LONG_LINE_MAX` bytes or more is
+/// `ENOBUFS`.
+// port: src/basic/fileio.c read_line_full partial
+// port: src/basic/fileio.c categorize_eol tested=login_differential
+fn read_line(s: &[u8], from: usize) -> (r: Result<(Vec<u8>, usize), i32>)
+    requires
+        from <= s.len(),
+    ensures
+        match r {
+            Ok((line, n)) => from + n <= s.len() && (n == 0 ==> from == s.len()),
+            Err(e) => e == ENOBUFS,
+        },
+{
+    let mut line: Vec<u8> = Vec::new();
+    let mut pos = from;
+    // The kinds of line end seen: 1 for \n, 2 for \r, 4 for NUL.
+    let mut previous: u8 = 0;
+    loop
+        invariant
+            from <= pos <= s.len(),
+            pos == from ==> previous == 0,
+            previous == 0 || previous == 1 || previous == 2 || previous == 3 || previous == 4 || previous == 5
+                || previous == 6 || previous == 7,
+        decreases s.len() - pos,
+    {
+        if line.len() >= LONG_LINE_MAX {
+            return Err(ENOBUFS);
+        }
+        if pos >= s.len() {
+            return Ok((line, pos - from));
+        }
+        let c = s[pos];
+        let eol: u8 = if c == b'\n' {
+            1
+        } else if c == b'\r' {
+            2
+        } else if c == 0 {
+            4
+        } else {
+            0
+        };
+        if previous >= 4 || (eol == 0 && previous != 0) || (eol != 0 && (eol == 1 && (previous == 1 || previous == 3))
+            || (eol == 2 && (previous == 2 || previous == 3))) {
+            return Ok((line, pos - from));
+        }
+        pos += 1;
+        if eol != 0 {
+            previous = if previous == 0 {
+                eol
+            } else if eol == 4 {
+                previous + 4
+            } else {
+                3
+            };
+        } else {
+            line.push(c);
+        }
+    }
+}
+
+/// `cg_pid_get_path()`: the control group of a process from its
+/// `/proc/PID/cgroup`, `file` being that file's contents or the errno
+/// value of reading it. It is what follows the second colon of the first
+/// line that starts with `0:`, without ` (deleted)` at its end. A process
+/// without the file is `ESRCH`, a file without such a line `ENODATA`, and
+/// a group outside the caller's cgroup namespace (`/../`) `EUNATCH`.
+// port: src/basic/cgroup-util.c cg_pid_get_path tested=login_differential
+pub fn pid_path(file: &Result<Vec<u8>, i32>) -> (r: Result<Vec<u8>, i32>)
+    ensures
+        r matches Err(e) ==> is_errno(e),
+{
+    let contents = match file {
+        Ok(c) => c.as_slice(),
+        Err(e) => return Err(if *e == ENOENT {
+            ESRCH
+        } else {
+            errno_of(*e)
+        }),
+    };
+    let mut pos: usize = 0;
+    loop
+        invariant
+            pos <= contents.len(),
+        decreases contents.len() - pos,
+    {
+        let (line, n) = match read_line(contents, pos) {
+            Ok(l) => l,
+            Err(e) => return Err(e),
+        };
+        if n == 0 {
+            return Err(ENODATA);
+        }
+        pos += n;
+        if line.len() < 2 || line[0] != b'0' || line[1] != b':' {
+            continue ;
+        }
+        // strchr(e, ':')
+        let mut k: usize = 2;
+        while k < line.len() && line[k] != b':'
+            invariant
+                2 <= k <= line.len(),
+            decreases line.len() - k,
+        {
+            k += 1;
+        }
+        if k >= line.len() {
+            continue ;
+        }
+        let path = slice_subrange(line.as_slice(), k + 1, line.len());
+        let outside = [b'/', b'.', b'.', b'/'];
+        if sd_verified::ascii::starts_with(path, 0, &outside) {
+            return Err(EUNATCH);
+        }
+        let deleted = [b' ', b'(', b'd', b'e', b'l', b'e', b't', b'e', b'd', b')'];
+        let end = if sd_verified::bytes::ends_with(path, &deleted) && path.len() >= 10 {
+            path.len() - 10
+        } else {
+            path.len()
+        };
+        return Ok(to_vec(slice_subrange(path, 0, end)));
+    }
+}
+
+/// `cg_get_root_path()`: the control group of the system manager, which
+/// is that of pid 1 without `/init.scope` at its end.
+// port: src/basic/cgroup-util.c cg_get_root_path tested=login_differential
+pub fn root_path(init: &Result<Vec<u8>, i32>) -> (r: Result<Vec<u8>, i32>)
+    ensures
+        r matches Err(e) ==> is_errno(e),
+{
+    let p = match pid_path(init) {
+        Ok(p) => p,
+        Err(e) => return Err(e),
+    };
+    let scope = [b'/', b'i', b'n', b'i', b't', b'.', b's', b'c', b'o', b'p', b'e'];
+    if sd_verified::bytes::ends_with(p.as_slice(), &scope) && p.len() >= 11 {
+        Ok(to_vec(slice_subrange(p.as_slice(), 0, p.len() - 11)))
+    } else {
+        Ok(p)
+    }
+}
+
+/// A process's control group and where in it the part below the system
+/// manager's own group starts.
+pub struct Shifted {
+    pub raw: Vec<u8>,
+    pub shift: usize,
+}
+
+/// `cg_pid_get_path_shifted()` without a cached root: `own` and `init` are
+/// the `cgroup` files of the process and of pid 1. The second is not
+/// looked at if the first has no group.
+// port: src/basic/cgroup-util.c cg_pid_get_path_shifted tested=login_differential
+pub fn pid_path_shifted(own: &Result<Vec<u8>, i32>, init: &Result<Vec<u8>, i32>) -> (r: Result<Shifted, i32>)
+    ensures
+        match r {
+            Ok(s) => s.shift <= s.raw.len(),
+            Err(e) => is_errno(e),
+        },
+{
+    let raw = match pid_path(own) {
+        Ok(p) => p,
+        Err(e) => return Err(e),
+    };
+    let root = match root_path(init) {
+        Ok(p) => p,
+        Err(e) => return Err(e),
+    };
+    let shift = cgroup::shift_path(raw.as_slice(), root.as_slice());
+    Ok(Shifted { raw, shift })
+}
+
+/// What the public functions make of an error of the `cg_pid_get_*()`
+/// functions: a path that has no session, unit or the like is `ENODATA`.
+fn nodata(e: i32) -> (r: i32)
+    ensures
+        is_errno(r),
+{
+    if e == ENXIO || e == ENOMEDIUM {
+        ENODATA
+    } else {
+        errno_of(e)
+    }
+}
+
+/// What to read from the path of a process's control group.
+pub enum Of {
+    /// `sd_pid_get_session()`
+    Session,
+    /// `sd_pid_get_unit()`, and the unit `sd_pid_get_machine_name()` starts from
+    Unit,
+    /// `sd_pid_get_user_unit()`
+    UserUnit,
+    /// `sd_pid_get_slice()`
+    Slice,
+    /// `sd_pid_get_user_slice()`
+    UserSlice,
+}
+
+/// `cg_pid_get_session()`, `cg_pid_get_unit()`, `cg_pid_get_user_unit()`,
+/// `cg_pid_get_slice()` and `cg_pid_get_user_slice()`, with the public
+/// functions' `ENODATA` for a path that has none.
+// port: src/basic/cgroup-util.c cg_pid_get_session tested=login_differential
+// port: src/basic/cgroup-util.c cg_pid_get_unit_full partial
+// port: src/basic/cgroup-util.c cg_pid_get_user_unit_full partial
+// port: src/basic/cgroup-util.c cg_pid_get_slice tested=login_differential
+// port: src/basic/cgroup-util.c cg_pid_get_user_slice tested=login_differential
+pub fn pid_string(what: Of, own: &Result<Vec<u8>, i32>, init: &Result<Vec<u8>, i32>) -> (r: Result<Vec<u8>, i32>)
+    ensures
+        r matches Err(e) ==> is_errno(e),
+{
+    let s = match pid_path_shifted(own, init) {
+        Ok(s) => s,
+        Err(e) => return Err(nodata(e)),
+    };
+    let path = slice_subrange(s.raw.as_slice(), s.shift, s.raw.len());
+    let r = match what {
+        Of::Session => cgroup::path_get_session(path),
+        Of::Unit => match cgroup::path_get_unit_full(path) {
+            Ok(u) => Ok(u.unit),
+            Err(e) => Err(e),
+        },
+        Of::UserUnit => match cgroup::path_get_user_unit_full(path) {
+            Ok(u) => Ok(u.unit),
+            Err(e) => Err(e),
+        },
+        Of::Slice => cgroup::path_get_slice(path),
+        Of::UserSlice => cgroup::path_get_user_slice(path),
+    };
+    match r {
+        Ok(v) => Ok(v),
+        Err(e) => Err(nodata(e)),
+    }
+}
+
+/// `cg_pid_get_owner_uid()`: the user whose slice the process is in.
+// port: src/basic/cgroup-util.c cg_pid_get_owner_uid tested=login_differential
+pub fn pid_owner_uid(own: &Result<Vec<u8>, i32>, init: &Result<Vec<u8>, i32>) -> (r: Result<u32, i32>)
+    ensures
+        r matches Err(e) ==> is_errno(e),
+{
+    let s = match pid_path_shifted(own, init) {
+        Ok(s) => s,
+        Err(e) => return Err(nodata(e)),
+    };
+    match cgroup::path_get_owner_uid(slice_subrange(s.raw.as_slice(), s.shift, s.raw.len())) {
+        Ok(uid) => Ok(uid),
+        Err(e) => Err(nodata(e)),
+    }
+}
+
+/// `sd_pid_get_cgroup()`: the control group as the file has it, not
+/// shifted, and `/` for the empty path.
+pub fn pid_cgroup(own: &Result<Vec<u8>, i32>) -> (r: Result<Vec<u8>, i32>)
+    ensures
+        match r {
+            Ok(p) => p.len() > 0,
+            Err(e) => is_errno(e),
+        },
+{
+    match pid_path(own) {
+        Ok(p) => if p.len() == 0 {
+            let mut v: Vec<u8> = Vec::new();
+            v.push(b'/');
+            Ok(v)
+        } else {
+            Ok(p)
+        },
+        Err(e) => Err(e),
+    }
+}
+
+/// The control group of the unit in a process's group: the start of the
+/// group as it was read, up to and with the unit.
+fn unit_cgroup(user: bool, s: &Shifted) -> (r: Result<Vec<u8>, i32>)
+    requires
+        s.shift <= s.raw.len(),
+    ensures
+        match r {
+            Ok(p) => p.len() <= s.raw.len() && p@ == s.raw@.subrange(0, p.len() as int),
+            Err(e) => is_errno(e),
+        },
+{
+    let rest = slice_subrange(s.raw.as_slice(), s.shift, s.raw.len());
+    let unit_path = if user {
+        cgroup::path_get_user_unit_path(rest)
+    } else {
+        cgroup::path_get_unit_path(rest)
+    };
+    match unit_path {
+        Ok(p) => Ok(to_vec(slice_subrange(s.raw.as_slice(), 0, s.shift + p.len()))),
+        Err(e) => Err(nodata(e)),
+    }
+}
+
+/// `cg_pid_get_unit_path()` and `cg_pid_get_user_unit_path()`: the control
+/// group of the unit the process is in, which is the start of the
+/// process's own, up to and with the unit.
+// port: src/basic/cgroup-util.c cg_pid_get_unit_path tested=login_differential
+// port: src/basic/cgroup-util.c cg_pid_get_user_unit_path tested=login_differential
+pub fn pid_unit_cgroup(user: bool, own: &Result<Vec<u8>, i32>, init: &Result<Vec<u8>, i32>) -> (r: Result<
+    Vec<u8>,
+    i32,
+>)
+    ensures
+        r matches Err(e) ==> is_errno(e),
+{
+    match pid_path_shifted(own, init) {
+        Ok(s) => unit_cgroup(user, &s),
+        Err(e) => Err(nodata(e)),
+    }
+}
+
+/// The error of reading the link that names a machine, as
+/// `sd_pid_get_machine_name()` returns it.
+pub fn machine_link_error(e: i32) -> (r: i32)
+    ensures
+        is_errno(r),
+{
+    nodata(e)
+}
+
 } // verus!
 
 #[cfg(test)]
@@ -1160,6 +1532,57 @@ mod tests {
         assert_eq!(seat_sessions(line("c1"), line("65535"), true).err(), Some(ENXIO));
         assert_eq!(seat_active(Ok(None), Ok(None), false, false).map(|a| a.session), Ok(None));
         assert_eq!(seat_active(Ok(None), Ok(None), true, false).err(), Some(ENODATA));
+    }
+
+    /// The line ends of `read_line()`, from the cases its comment in
+    /// `fileio.c` lists: `cg_pid_get_path()` skips empty lines, so the
+    /// differential test cannot see how many bytes a line end takes.
+    #[test]
+    fn line_ends() {
+        let line = |s: &[u8]| read_line(s, 0).map(|(l, n)| (String::from_utf8_lossy(&l).into_owned(), n));
+        let ok = |l: &str, n: usize| Ok((l.to_owned(), n));
+        assert_eq!(line(b""), ok("", 0));
+        assert_eq!(line(b"a"), ok("a", 1));
+        assert_eq!(line(b"a\nb"), ok("a", 2));
+        assert_eq!(line(b"a\rb"), ok("a", 2));
+        assert_eq!(line(b"a\0b"), ok("a", 2));
+        assert_eq!(line(b"a\n\0b"), ok("a", 3));
+        assert_eq!(line(b"a\r\0b"), ok("a", 3));
+        assert_eq!(line(b"a\r\nb"), ok("a", 3));
+        assert_eq!(line(b"a\n\rb"), ok("a", 3));
+        assert_eq!(line(b"a\r\n\0b"), ok("a", 4));
+        assert_eq!(line(b"a\n\r\0b"), ok("a", 4));
+        // A kind of line end seen twice starts the next line, and so does
+        // anything after a NUL.
+        assert_eq!(line(b"a\n\nb"), ok("a", 2));
+        assert_eq!(line(b"a\r\rb"), ok("a", 2));
+        assert_eq!(line(b"a\r\n\rb"), ok("a", 3));
+        assert_eq!(line(b"a\n\r\nb"), ok("a", 3));
+        assert_eq!(line(b"a\0\nb"), ok("a", 2));
+        assert_eq!(line(b"a\0\rb"), ok("a", 2));
+        assert_eq!(line(b"a\0\0b"), ok("a", 2));
+        assert_eq!(line(b"a\n\0\rb"), ok("a", 3));
+        assert_eq!(line(b"\0\0"), ok("", 1));
+        assert_eq!(read_line(b"ab\ncd\n", 3), Ok((b"cd".to_vec(), 3)));
+    }
+
+    /// Not under Miri: two megabytes a byte at a time are more than it
+    /// has memory for.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn line_limit() {
+        let len = |s: &[u8]| read_line(s, 0).map(|(l, n)| (l.len(), n));
+        assert_eq!(len(&vec![b'x'; LONG_LINE_MAX - 1]), Ok((LONG_LINE_MAX - 1, LONG_LINE_MAX - 1)));
+        assert_eq!(len(&vec![b'x'; LONG_LINE_MAX]), Err(ENOBUFS));
+    }
+
+    #[test]
+    fn roots() {
+        assert_eq!(root_path(&file("0::/init.scope\n")), Ok(Vec::new()));
+        assert_eq!(root_path(&file("0::/a/init.scope\n")), Ok(b"/a".to_vec()));
+        assert_eq!(root_path(&file("0::/a/init.scope/x\n")), Ok(b"/a/init.scope/x".to_vec()));
+        assert_eq!(root_path(&file("0::init.scope\n")), Ok(b"init.scope".to_vec()));
+        assert_eq!(root_path(&Err(ENOENT)), Err(ESRCH));
     }
 
     #[test]
