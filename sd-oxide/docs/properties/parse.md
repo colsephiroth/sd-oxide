@@ -23,5 +23,8 @@ The columns and the statuses are explained in [README.md](README.md).
 | `@`, `\|`, `-`, `:` and one of `+`/`!` "may be used together and they can appear in any order", with the same result | systemd.service(5), Special executable prefixes | | `parse::exec_prefix` | wanted |
 | The parameter of a condition starts inside the value, after at most a `\|` and then a `!` | systemd.unit(5), Conditions and Asserts | `parse::lemma_condition_prefix` | `parse::condition_prefix` | proved |
 | A command separator is only found where the bytes `;` or `\;` are | systemd.service(5), Command lines | `parse::lemma_exec_separator` | `parse::exec_separator` | proved |
-| `safe_atou()`, `safe_atoi()` and `parse_mode()` return the number their digits spell (today: no panic, and a result within the bounds given) | code only | | `parse::safe_atou`, `parse::safe_atoi`, `parse::parse_mode` | wanted |
+| Decimal digits without a sign or a zero in front are read as the number they spell, or `-ERANGE` exactly when that is above the bound | code only | `parse::safe_atou` | `parse::safe_atou` | proved |
+| The same for every other spelling: signs, prefixes, other bases (today: no panic, and a result within the bounds given) | code only | | `parse::safe_atou`, `parse::safe_atoi`, `parse::parse_mode` | wanted |
 | The fraction of a size (`1.5G`) is what upstream's `double` arithmetic makes of it; the specification only names that value (`fraction_spec()`), and the code that computes it is outside the proofs | code only | | `parse::fraction` | trusted |
+| A user id that is read is never one of the two that mean "no user", 65535 and 4294967295 | code only | `parse::parse_uid` | `parse::parse_uid` | proved |
+| A host name is accepted exactly when it is made of labels of letters, digits and inner hyphens with single dots between and has at most 64 bytes | code only | | `parse::hostname_is_valid` | wanted |

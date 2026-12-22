@@ -19,7 +19,8 @@
  * empty string, else the bytes in hex. OUT is a string of the letters of
  * the result pointers to pass, "-" for none; each function lists its own.
  *
- *     root STR
+ *     root STR                            library
+ *     kernel PEERPIDFD INFO AGAIN
  *     uid_get_state UID OUT(s)            uid_get_display UID OUT(s)
  *     uid_get_login_time UID OUT(t)       uid_is_on_seat UID ACTIVE SEAT
  *     uid_get_sessions UID ACTIVE OUT(l)  uid_get_seats UID ACTIVE OUT(l)
@@ -71,11 +72,21 @@
  * /proc/PID of the process the descriptor names is the directory N of
  * the root's "proc", since the tree cannot know the PID.
  *
+ * "kernel" is what the kernel says from then on in place of what it would:
+ * PEERPIDFD and INFO are the errno values with which
+ * getsockopt(SO_PEERPIDFD) and ioctl(PIDFD_GET_INFO) fail, as they do on
+ * kernels without them, or "-" to ask the kernel. AGAIN is what a function
+ * finds when it asks for the second time which process its descriptor
+ * names, after it has read the files: "other" for another process, "gone"
+ * for one that was reaped, "foreign" for one of another pid namespace,
+ * "-" for what the kernel says.
+ *
  * The answer is the return value, then for a call that did not fail each
  * result that was asked for: "s=" and a STR, "l=" and the STRs with commas
  * between ("l=-" for a NULL list, "l=" for an empty one), "u=", "t=", "n=",
  * "p=" a number, "U=" and "i=" numbers with commas. Lists whose order is
- * that of a directory are sorted.
+ * that of a directory are sorted. "library" answers with the path of the
+ * file the sd-login functions called here are in.
  *
  * Build: tools/oracle/build-login-oracle.sh BUILD_DIR OUTPUT */
 
@@ -94,6 +105,8 @@
 #include <poll.h>
 #include <signal.h>
 #include <sys/inotify.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
@@ -109,6 +122,79 @@ static char root[4096];
 static pid_t alias_pid;
 static const char *alias_name;
 
+/* The last "kernel" command: errno values or 0, and AGAIN or "". */
+static int no_peerpidfd, no_info;
+static char again[16];
+/* The how manieth answer to which process the descriptor names is replaced by AGAIN, and how many there
+ * were in this call. A function asks before it reads the files and after, but for a peer that is known by
+ * SO_PEERCRED only after. */
+static int ask_changed, asks;
+
+static bool changes(void) {
+        return again[0] && ++asks == ask_changed;
+}
+
+static void new_call(bool peer) {
+        asks = 0;
+        ask_changed = peer && no_peerpidfd ? 1 : 2;
+}
+
+/* A file like the fdinfo of a pidfd whose process has changed, open under the path in buf. */
+static const char* changed_fdinfo(char buf[static 8192]) {
+        static int fd = -1;
+
+        if (fd >= 0)
+                close(fd);
+        fd = memfd_create("fdinfo", MFD_CLOEXEC);
+        if (fd < 0 ||
+            dprintf(fd, "pos:\t0\nflags:\t02000002\nPid:\t%d\n",
+                    again[0] == 'o' ? INT32_MAX : again[0] == 'g' ? -1 : 0) < 0)
+                exit(3);
+        snprintf(buf, 8192, "/proc/self/fd/%d", fd);
+        return buf;
+}
+
+int getsockopt(int fd, int level, int name, void *value, socklen_t *size) {
+        static int (*real)(int, int, int, void*, socklen_t*);
+
+        if (!real)
+                real = dlsym(RTLD_NEXT, "getsockopt");
+        if (level == SOL_SOCKET && name == 77 /* SO_PEERPIDFD */ && no_peerpidfd) {
+                errno = no_peerpidfd;
+                return -1;
+        }
+        return real(fd, level, name, value, size);
+}
+
+int ioctl(int fd, unsigned long request, ...) {
+        static int (*real)(int, unsigned long, ...);
+        va_list ap;
+        void *arg;
+        int r;
+
+        if (!real)
+                real = dlsym(RTLD_NEXT, "ioctl");
+        va_start(ap, request);
+        arg = va_arg(ap, void*);
+        va_end(ap);
+        if (request != 0xc058ff0bUL /* PIDFD_GET_INFO */)
+                return real(fd, request, arg);
+        if (no_info) {
+                errno = no_info;
+                return -1;
+        }
+        r = real(fd, request, arg);
+        if (r >= 0 && changes()) {
+                if (again[0] != 'o') {
+                        errno = ESRCH;
+                        return -1;
+                }
+                /* struct pidfd_info has the pid after two 64-bit fields. */
+                ((uint32_t*) arg)[4] = INT32_MAX;
+        }
+        return r;
+}
+
 /* The path under the test's root, or NULL with errno set: /run/systemd is
  * the root itself, /proc its directory "proc". */
 static const char* redirect(const char *path, char buf[static 8192]) {
@@ -121,7 +207,7 @@ static const char* redirect(const char *path, char buf[static 8192]) {
                 rest = path + n;
         } else if (strncmp(path, "/proc/self/fdinfo/", 18) == 0) {
                 /* What the kernel says about a descriptor of this process is no part of a tree. */
-                return path;
+                return changes() ? changed_fdinfo(buf) : path;
         } else if (root[0] != 0 && strncmp(path, proc, m) == 0 && (path[m] == '/' || path[m] == 0)) {
                 char own[32];
                 int k = snprintf(own, sizeof(own), "/%d", (int) alias_pid);
@@ -616,6 +702,19 @@ int main(void) {
                         free(d);
                         printf("0");
 
+                } else if (strcmp(cmd, "kernel") == 0) {
+                        no_peerpidfd = w[1][0] == '-' ? 0 : INT(1);
+                        no_info = w[2][0] == '-' ? 0 : INT(2);
+                        snprintf(again, sizeof(again), "%s", w[3][0] == '-' ? "" : w[3]);
+                        printf("0");
+
+                } else if (strcmp(cmd, "library") == 0) {
+                        Dl_info info;
+                        void *f = dlsym(RTLD_DEFAULT, "sd_seat_get_sessions");
+                        if (!f || dladdr(f, &info) == 0 || !info.dli_fname)
+                                return 2;
+                        printf("%s", info.dli_fname);
+
                 } else if (strcmp(cmd, "pid_get_string") == 0) {
                         char *v = NULL;
                         r = pid_get_string(w[1], (pid_t) INT(2), want(w[3], 's') ? &v : NULL);
@@ -644,6 +743,7 @@ int main(void) {
                         pid_t forked;
                         int fd = make_fd(cmd[1] == 'e', w[2], &alias_pid, &forked);
                         alias_name = w[3];
+                        new_call(cmd[1] == 'e');
                         r = fd_get_string(cmd[1] == 'e', w[1], fd, want(w[4], 's') ? &v : NULL);
                         drop_fd(w[2], fd, forked);
                         printf("%d", r);
@@ -658,6 +758,7 @@ int main(void) {
                         pid_t forked;
                         int fd = make_fd(cmd[1] == 'e', w[1], &alias_pid, &forked);
                         alias_name = w[2];
+                        new_call(cmd[1] == 'e');
                         r = (cmd[1] == 'e' ? sd_peer_get_owner_uid : sd_pidfd_get_owner_uid)(fd, want(w[3], 'u') ? &u : NULL);
                         drop_fd(w[1], fd, forked);
                         printf("%d", r);

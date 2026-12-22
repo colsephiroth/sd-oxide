@@ -68,9 +68,13 @@
 )]
 
 use crate::sys::{fd_cloexec, Fd};
-use sd_unit_file::parse::{safe_atoi, safe_atou, AtoFlags};
+#[cfg(verus_keep_ghost)]
+use sd_unit_file::parse::plain_decimal;
+use sd_unit_file::parse::{parse_uid, safe_atoi, safe_atou, AtoFlags};
 use sd_unit_file::words::{opts, split};
 use sd_verified::bytes::{bytes_eq, find_last, range_eq};
+#[cfg(verus_keep_ghost)]
+use sd_verified::num::digits_value;
 use sd_verified::num::strtoull;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
@@ -129,6 +133,9 @@ pub(crate) fn errno_of(e: i32) -> (r: i32)
 pub fn env_u64(s: &[u8]) -> (r: Result<u64, i32>)
     ensures
         r matches Err(e) ==> is_errno(e),
+        plain_decimal(s@) && digits_value(s@, 0, s.len() as int, 10) <= u64::MAX ==> r == Ok::<u64, i32>(
+            digits_value(s@, 0, s.len() as int, 10) as u64,
+        ),
 {
     let flags = AtoFlags { refuse_plus_minus: false, refuse_leading_zero: false, refuse_leading_whitespace: false };
     match safe_atou(s, 0, &flags, u64::MAX) {
@@ -138,7 +145,7 @@ pub fn env_u64(s: &[u8]) -> (r: Result<u64, i32>)
 }
 
 /// `safe_atou()`: an `unsigned`.
-fn env_u32(s: &[u8]) -> (r: Result<u32, i32>)
+pub fn env_u32(s: &[u8]) -> (r: Result<u32, i32>)
     ensures
         r matches Err(e) ==> is_errno(e),
 {
@@ -893,7 +900,7 @@ pub fn invocation_key_check(description: &[u8]) -> (r: Result<(), i32>)
         Some(g) => g,
         None => return Err(EUCLEAN),
     };
-    match id_of(slice_subrange(description, g + 1, p)) {
+    match parse_uid(slice_subrange(description, g + 1, p)) {
         Ok(gid) => if gid != 0 {
             return Err(EPERM);
         },
@@ -903,31 +910,13 @@ pub fn invocation_key_check(description: &[u8]) -> (r: Result<(), i32>)
         Some(u) => u,
         None => return Err(EUCLEAN),
     };
-    match id_of(slice_subrange(description, u + 1, g)) {
+    match parse_uid(slice_subrange(description, u + 1, g)) {
         Ok(uid) => if uid != 0 {
             return Err(EPERM);
         },
         Err(e) => return Err(e),
     }
     Ok(())
-}
-
-/// `parse_uid()`: decimal digits and nothing else; `ENXIO` for the two
-/// invalid ids.
-// port: src/basic/user-util.c parse_uid
-fn id_of(s: &[u8]) -> (r: Result<u32, i32>)
-    ensures
-        r matches Err(e) ==> is_errno(e),
-{
-    let flags = AtoFlags { refuse_plus_minus: true, refuse_leading_zero: true, refuse_leading_whitespace: true };
-    match safe_atou(s, 10, &flags, 0xffff_ffff) {
-        Ok(v) => if v == 0xffff_ffff || v == 0xffff {
-            Err(ENXIO)
-        } else {
-            Ok(v as u32)
-        },
-        Err(e) => Err(errno_of(e)),
-    }
 }
 
 } // verus!

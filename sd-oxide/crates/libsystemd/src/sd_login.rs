@@ -36,33 +36,37 @@
 //!   part of the library has found that pidfds are not on pidfs
 //!   (`have_pidfs`); nothing here sets that, as nothing does in these
 //!   functions upstream;
-//! - upstream writes its results after everything has succeeded.
-//!   `sd_seat_get_sessions()` here writes the user ids and then the
-//!   sessions, so if `malloc()` fails for the second, the first is
-//!   already written and the function returns `-ENOMEM`; the caller owns
-//!   that array then. Nothing else differs when memory runs out;
-//! - `sd_seat_get_sessions()` with more words in `UIDS` than in `SESSIONS`
-//!   fails with `EUCLEAN` or the error of a word that is no user id, where
-//!   upstream first writes past its allocation
-//!   (`docs/upstream-issues.md`).
+//! - when memory runs out upstream returns `-ENOMEM`. So does this where
+//!   the contents of a file are read and where a block for the caller is
+//!   made, and nothing has been written to the caller then. Everything
+//!   between the two (the values, the lists, the paths) is allocated by
+//!   Rust, which ends the process when there is no memory for it;
+//! - how large a file may be depends upstream on what `malloc()` makes of
+//!   an allocation of 64 MiB: `E2BIG` starts here where it does with glibc
+//!   and pages of 4 KiB, a little under 4 KiB above 64 MiB.
 
 use crate::cabi::{
-    array_out, cstr_out, names_out, out_put, ptr_put_null, ret_out, strv_put_null, Handle, OptStr, Out, OutArr,
-    OutCStr, OutNames, OutPtr, OutStr, OutStrv,
+    array_out, cbuf_copy, cstr_out, names_out, out_put, ptr_put, ptr_put_null, ret_out, strv_copy, strv_put,
+    strv_put_null, Handle, OptStr, Out, OutArr, OutCStr, OutNames, OutPtr, OutStr, OutStrv,
 };
-use crate::login::{self, SeatActive, SeatSessions, EBADF, EINVAL, EIO, ENODATA, ENOENT};
+use crate::login::{self, SeatActive, SeatSessions, EBADF, EINVAL, EIO, ENODATA, ENOENT, ENOMEM};
 use crate::sys::{self, Fd};
 use std::os::fd::OwnedFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 use crate::shim;
 use core::ffi::{c_int, c_uint, CStr};
+use sd_unit_file::parse::parse_uid;
 use std::ffi::{CString, OsStr};
 use std::io::Read;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 
-/// `READ_FULL_BYTES_MAX`: the largest file upstream reads whole.
-const READ_FULL_BYTES_MAX: u64 = 64 * 1024 * 1024 - 1;
+/// The size from which a file is `E2BIG`. `read_full_stream_full()`
+/// allocates `READ_FULL_BYTES_MAX` and two bytes, which is 64 MiB and one,
+/// and then fills what `malloc()` gave it but for one byte. It fails when
+/// that is full, not when `READ_FULL_BYTES_MAX` is reached. glibc rounds
+/// the allocation up to whole pages and keeps 16 bytes of them.
+const TOO_BIG: u64 = 64 * 1024 * 1024 + 4096 - 16 - 1;
 const E2BIG: i32 = 7;
 const EOVERFLOW: i32 = 75;
 
@@ -72,9 +76,12 @@ type File = Result<Vec<u8>, i32>;
 /// A key of a file: see [`login::lookup`].
 type Value = Result<Option<Vec<u8>>, i32>;
 
+/// The errno value of an error of `std`. One it makes itself has none;
+/// that is only the lack of memory for the contents of a file.
 fn io_errno(e: &std::io::Error) -> i32 {
     match e.raw_os_error() {
         Some(e) if 0 < e && e < 4096 => e,
+        _ if e.kind() == std::io::ErrorKind::OutOfMemory => ENOMEM,
         _ => EIO,
     }
 }
@@ -119,8 +126,8 @@ impl Login {
         path.push(OsStr::from_bytes(name));
         let file = std::fs::File::open(path).map_err(|e| io_errno(&e))?;
         let mut contents = Vec::new();
-        file.take(READ_FULL_BYTES_MAX + 1).read_to_end(&mut contents).map_err(|e| io_errno(&e))?;
-        if contents.len() as u64 > READ_FULL_BYTES_MAX {
+        file.take(TOO_BIG).read_to_end(&mut contents).map_err(|e| io_errno(&e))?;
+        if contents.len() as u64 == TOO_BIG {
             return Err(E2BIG);
         }
         Ok(contents)
@@ -380,7 +387,7 @@ impl Login {
     // port: src/libsystemd/sd-login/sd-login.c sd_get_uids tested=login_differential
     pub fn get_uids(&self) -> Result<Option<Vec<u32>>, i32> {
         let uids: Vec<u32> =
-            self.list("users")?.unwrap_or_default().iter().filter_map(|name| login::parse_uid(name).ok()).collect();
+            self.list("users")?.unwrap_or_default().iter().filter_map(|name| parse_uid(name).ok()).collect();
         Ok(if uids.is_empty() { None } else { Some(uids) })
     }
 
@@ -1145,26 +1152,32 @@ shim! {
             Ok(n) if c_int::try_from(n).is_ok() => n,
             _ => return errno(EOVERFLOW),
         };
-        // The user ids first: if there is no memory for the list after
-        // them, an array has been written that upstream would not have.
-        if let Some(mut out) = ret_uids {
-            match &found.uids {
-                Some(uids) => {
-                    if let Err(e) = array_out(uids, &mut out) {
-                        return errno(e);
-                    }
-                },
-                None => ptr_put_null(&mut out),
+        // Both blocks are made before anything is written, so a call that
+        // fails has written nothing.
+        let sessions = match found.sessions.filter(|_| ret_sessions.is_some()).map(|l| strv_copy(&l)).transpose() {
+            Ok(sessions) => sessions,
+            Err(e) => return errno(e),
+        };
+        let uids = match found.uids.map(|l| cbuf_copy(&l).ok_or(ENOMEM)).transpose() {
+            Ok(uids) => uids,
+            Err(e) => return errno(e),
+        };
+        if let Some(mut out) = ret_sessions {
+            match sessions {
+                Some(sessions) => strv_put(&mut out, sessions),
+                None => strv_put_null(&mut out),
             }
         }
-        let r = ret_list(Ok(found.sessions), ret_sessions);
-        if r < 0 {
-            return r;
+        if let Some(mut out) = ret_uids {
+            match uids {
+                Some(uids) => ptr_put(&mut out, uids),
+                None => ptr_put_null(&mut out),
+            }
         }
         if let Some(mut out) = ret_n_uids {
             out_put(&mut out, n);
         }
-        r
+        c_int::try_from(n).unwrap_or(c_int::MAX)
     }
 }
 
@@ -1452,5 +1465,18 @@ shim! {
         };
         out_put(&mut ret, u64::MAX);
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn errors_of_std() {
+        assert_eq!(io_errno(&Error::from_raw_os_error(ENOENT)), ENOENT);
+        assert_eq!(io_errno(&Error::from(ErrorKind::OutOfMemory)), ENOMEM);
+        assert_eq!(io_errno(&Error::from(ErrorKind::InvalidData)), EIO);
     }
 }

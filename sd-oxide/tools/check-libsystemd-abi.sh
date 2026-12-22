@@ -13,8 +13,9 @@
 #   - ours defines the same version nodes, all of them, so a program linked
 #     against upstream's finds every node it asks for.
 # What it does not check: prototypes (the differential tests call every
-# function through upstream's sd-daemon.h and sd-id128.h), and the symbols
-# of upstream's library that ours does not have yet, which it counts.
+# function through upstream's sd-daemon.h, sd-id128.h and sd-login.h), and
+# the symbols of upstream's library that ours does not have yet, which it
+# counts.
 # Prints one line and exits 1 on any difference.
 set -eu
 theirs=$1

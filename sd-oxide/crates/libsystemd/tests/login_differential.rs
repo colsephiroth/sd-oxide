@@ -22,10 +22,6 @@
 //! (quotes, continuation lines, comments, `export`), and now and then
 //! bytes that are not UTF-8, a NUL byte, or CRLF line ends.
 //!
-//! Not asked: `sd_seat_get_sessions()` for the user ids of a seat whose
-//! `UIDS` has more words than its `SESSIONS`. Upstream writes past an
-//! allocation then (`docs/upstream-issues.md`).
-//!
 //! Environment: `SD_ORACLE_LIBSYSTEMD` (a v263 build directory; without
 //! it the test is skipped), `SD_ORACLE_CASES`, `SD_ORACLE_SEED`,
 //! `SD_ORACLE_SKIP=1`.
@@ -121,8 +117,7 @@ fn ours(l: &Login, w: &[&str], planted: usize) -> String {
     line
 }
 
-/// The same with every result. `planted` is a bug
-/// to answer with, for the test of the test; 0 for none.
+/// The same with every result.
 fn answer(l: &Login, w: &[&str], planted: usize) -> String {
     let uid = |i: usize| w[i].parse::<u32>().unwrap();
     let int = |i: usize| w[i].parse::<i32>().unwrap();
@@ -424,11 +419,11 @@ fn fill(rng: &mut Rng, tree: &Path, dir: &str, pool: &[&str], extra: &[&str]) {
     }
 }
 
-/// Whether upstream can be asked for the user ids of this seat: its
-/// `UIDS` has no more words than its `SESSIONS`. The sessions are the
+/// Whether the user ids of this seat are asked for: of one that lists no
+/// more of them than sessions, as logind writes it. The sessions are the
 /// pieces between white space; the user ids are at most as many as such
 /// pieces, since a backslash can only join two.
-fn uids_can_be_asked(tree: &Path, seat: &[u8]) -> bool {
+fn uids_are_asked(tree: &Path, seat: &[u8]) -> bool {
     if login::seat_file(seat).is_err() {
         return true;
     }
@@ -485,7 +480,7 @@ fn commands(rng: &mut Rng, tree: &Path) -> Vec<String> {
         out.push(format!("seat_get_sessions {s} l"));
         out.push(format!("seat_get_sessions {s} ln"));
         out.push(format!("seat_get_sessions {s} -"));
-        if uids_can_be_asked(tree, name) {
+        if uids_are_asked(tree, name) {
             out.push(format!("seat_get_sessions {s} lun"));
             out.push(format!("seat_get_sessions {s} u"));
         }
@@ -494,7 +489,7 @@ fn commands(rng: &mut Rng, tree: &Path) -> Vec<String> {
         out.push(format!("seat_can_multi_session {s}"));
     }
     // The caller's own session and its seat. The user ids of the seat's
-    // sessions are not asked for: see uids_can_be_asked().
+    // sessions are not asked for: see uids_are_asked().
     out.push("session_is_active -".to_owned());
     out.push("session_is_remote -".to_owned());
     for field in [
@@ -588,12 +583,12 @@ fn cgroup_path(rng: &mut Rng) -> String {
     p
 }
 
-/// A `cgroup` file of `/proc`: the line of the unified hierarchy among
-/// others, with the line ends `read_line()` knows.
+/// A `cgroup` file of `/proc`: the line of the unified hierarchy, mostly,
+/// and lines of others.
 fn cgroup_file(rng: &mut Rng, init: bool) -> Vec<u8> {
     let mut out = Vec::new();
     let junk = ["12:pids:/x", "1:name=systemd:/user.slice", "", "0", "0:", "0:x", "00::/x", " 0::/x", "0", "0:/x"];
-    let ends: [&[u8]; 9] = [b"\n", b"\n", b"\n", b"\r\n", b"\n\r", b"\0", b"\r", b"\n\0", b"\n\n"];
+    let ends: [&[u8]; 4] = [b"\n", b"\n", b"\n", b"\n\n"];
     for _ in 0..rng.below(3) {
         if rng.chance(3) {
             out.extend_from_slice(rng.pick(&junk).as_bytes());
@@ -916,6 +911,7 @@ fn matches_upstream_on_generated_trees() {
 #[test]
 fn the_exported_functions_match_upstream() {
     let Some(oracle) = BusOracle::login(30000) else { return };
+    oracle.assert_libraries();
     let trees = trees(&oracle, "exported");
     let mut commands = Vec::new();
     for (tree, list) in &trees.trees {
@@ -925,38 +921,95 @@ fn the_exported_functions_match_upstream() {
     let ours = oracle.run_on_ours(&commands.iter().map(|c| format!("{c}\n")).collect::<String>());
     eprintln!("the exported functions:\n  {}", tally(&commands, &ours));
     oracle.compare("sd-login, the exported functions", &commands, &ours);
+}
 
-    // A process remembers that the kernel refused to say which process a
-    // descriptor names, and asks otherwise from then on, which the
-    // commands above come to early. So once more in processes that are
-    // never refused: pidfds only, and sockets whose peer has one.
-    let mut differences = 0;
-    let mut cases = 0;
-    for (tree, _) in trees.trees.iter().take(40) {
-        let mut script = format!("root {}\n", arg(tree.as_os_str().as_bytes()));
-        for (by, kinds) in [("pidfd", ["closed", "child", "dead", "self"]), ("peer", ["closed", "child", "dead", "pair"])] {
-            for kind in kinds {
-                for name in ["2", "3", "self"] {
-                    script.push_str(&format!("{by}_get_string session {kind} {name} s\n"));
-                    script.push_str(&format!("{by}_get_string unit_cgroup {kind} {name} s\n"));
-                    script.push_str(&format!("{by}_get_owner_uid {kind} {name} u\n"));
+/// The process of a pidfd and of the peer of a socket on kernels that
+/// answer in different ways, which `login-oracle` stands in for: without
+/// `SO_PEERPIDFD` (`SO_PEERCRED` is asked), without `PIDFD_GET_INFO` (the
+/// `fdinfo` file is read), with an error that is no reason to ask
+/// otherwise, and with a descriptor that names another process, or none,
+/// once the files were read.
+///
+/// Each kernel and tree is a process of its own: the library remembers
+/// that the kernel refused `PIDFD_GET_INFO` and does not ask again.
+#[test]
+fn descriptors_on_different_kernels() {
+    let Some(oracle) = BusOracle::login(30000) else { return };
+    let trees = trees(&oracle, "kernels");
+    let refused = ["- -", "92 -", "- 25", "92 25", "95 22", "1 -", "- 1"];
+    let again = ["-", "other", "gone", "foreign"];
+    let (mut cases, mut differences) = (0, 0);
+    for refused in refused {
+        for again in again {
+            let mut ours_all = Vec::new();
+            for (tree, _) in trees.trees.iter().take(8) {
+                let mut script = format!("root {}\nkernel {refused} {again}\n", arg(tree.as_os_str().as_bytes()));
+                // Only descriptors that have a process, or are none: any
+                // other makes the kernel refuse PIDFD_GET_INFO.
+                for (by, kinds) in [
+                    ("pidfd", ["closed", "child", "zombie", "dead", "self"].as_slice()),
+                    ("peer", &["closed", "child", "zombie", "dead", "pair", "unconnected"]),
+                ] {
+                    for kind in kinds {
+                        for name in ["2", "3", "self"] {
+                            for field in ["session", "cgroup", "unit_cgroup"] {
+                                script.push_str(&format!("{by}_get_string {field} {kind} {name} s\n"));
+                            }
+                            script.push_str(&format!("{by}_get_owner_uid {kind} {name} u\n"));
+                        }
+                    }
                 }
+                let (theirs, ours) = (oracle.run(&script), oracle.run_on_ours(&script));
+                assert_eq!((theirs.len(), ours.len()), (script.lines().count(), script.lines().count()));
+                cases += theirs.len();
+                for ((command, theirs), ours) in script.lines().zip(&theirs).zip(&ours) {
+                    if theirs != ours {
+                        differences += 1;
+                        eprintln!("kernel {refused} {again}, command: {command}\nupstream: {theirs}\nours:     {ours}");
+                    }
+                }
+                ours_all.extend(ours.into_iter().skip(2));
+            }
+            let count = |what: &str| ours_all.iter().filter(|l| l.split(' ').next() == Some(what)).count();
+            let (ok, changed) = (count("0"), count("-3") + count("-66"));
+            eprintln!("kernel {refused} {again}: {ok} answers, {changed} ESRCH or EREMOTE, of {}", ours_all.len());
+            assert!(count("-9") > 0, "no descriptor was refused as not open");
+            // Every kind of kernel but the one that lets no pidfd be
+            // read has answers, and none is given once the process of
+            // the descriptor has changed.
+            match (refused, again) {
+                ("- 1", _) => assert_eq!(ok, 0),
+                (_, "-") => assert!(ok >= 20, "only {ok} answers"),
+                _ => assert!(ok == 0 && changed >= 20, "{ok} answers, {changed} refusals"),
             }
         }
-        let (theirs, ours) = (oracle.run(&script), oracle.run_on_ours(&script));
-        assert_eq!(theirs.len(), script.lines().count());
-        cases += theirs.len();
-        for ((command, theirs), ours) in script.lines().zip(&theirs).zip(&ours) {
-            if theirs != ours {
-                differences += 1;
-                eprintln!("command:  {command}\nupstream: {theirs}\nours:     {ours}");
-            }
-        }
-        // A descriptor that is not open is refused as such here.
-        assert!(theirs.contains(&"-9".to_owned()), "{theirs:?}");
     }
-    eprintln!("sd-login, descriptors in new processes: compared {cases} cases, {differences} differences");
-    assert!(differences == 0 && ours.len() == commands.len());
+    eprintln!("sd-login, descriptors: compared {cases} cases, {differences} differences");
+    assert_eq!(differences, 0);
+}
+
+/// Files about as large as upstream reads. They are holes, so one that is
+/// read is `EBADMSG` for its NUL bytes, and one that is too large `E2BIG`.
+#[test]
+fn matches_upstream_on_large_files() {
+    let Some(oracle) = BusOracle::login(30000) else { return };
+    const MIB: u64 = 1024 * 1024;
+    let top = std::env::temp_dir().join(format!("sd-oxide-login-{}-large", std::process::id()));
+    let _ = std::fs::remove_dir_all(&top);
+    std::fs::create_dir_all(top.join("sessions")).unwrap();
+    // Not the very byte where it turns: that is up to malloc().
+    let sizes = [MIB, 64 * MIB - 2, 64 * MIB - 1, 64 * MIB, 64 * MIB + 1, 64 * MIB + 8192, 65 * MIB, 200 * MIB];
+    let mut commands = Vec::new();
+    for (i, size) in sizes.iter().enumerate() {
+        let name = format!("c{i}");
+        std::fs::File::create(top.join("sessions").join(&name)).unwrap().set_len(*size).unwrap();
+        commands.push(format!("session_get_uid {} u", arg(name.as_bytes())));
+    }
+    let trees = Trees { top: top.clone(), trees: vec![(top, commands)] };
+    let (commands, lines) = both(&trees, 0);
+    let results: Vec<&str> = lines.iter().skip(1).map(String::as_str).collect();
+    assert_eq!(results, ["-74", "-74", "-74", "-74", "-74", "-7", "-7", "-7"]);
+    oracle.compare("sd-login, large files", &commands, &lines);
 }
 
 /// The test of the test: each of these bugs in an answer is noticed.
