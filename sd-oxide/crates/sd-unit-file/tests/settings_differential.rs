@@ -836,6 +836,12 @@ const URLS: &[&str] = &[
     "man:foo(1) http://x/ bad", "", "%n", "man:%p(8)", "http://caf\u{e9}/", "'https://x/y z'",
 ];
 
+/// The syslog facilities by name.
+const FACILITIES: &[&str] = &[
+    "kern", "user", "mail", "daemon", "auth", "syslog", "lpr", "news", "uucp", "cron", "authpriv", "ftp", "local0", "local1", "local2",
+    "local3", "local4", "local5", "local6", "local7",
+];
+
 fn pick<'a>(rng: &mut Rng, pool: &[&'a str]) -> &'a str {
     pool[rng.below(pool.len())]
 }
@@ -885,12 +891,10 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
               "-1", "x", "4294967296", "1.5"],
         )
         .to_owned(),
-        "config_parse_log_facility" => pick(
-            rng,
-            &["kern", "user", "mail", "daemon", "auth", "syslog", "lpr", "news", "uucp", "cron", "authpriv", "ftp", "local0", "local3", "local7",
-              "0", "12", "15", "23", "24", "127", "128", "-1", "local8", "DAEMON", "0x10", "x"],
-        )
-        .to_owned(),
+        "config_parse_log_facility" => match rng.below(3) {
+            0 => pick(rng, &["0", "12", "15", "23", "24", "127", "128", "-1", "local8", "DAEMON", "0x10", "x"]).to_owned(),
+            _ => pick(rng, FACILITIES).to_owned(),
+        },
         "config_parse_cg_cpu_weight" | "config_parse_cg_weight" => {
             pick(rng, &["1", "100", "10000", "10001", "0", "idle", "IDLE", "-1", "50%", "0x64", "+7", " 9", "x", "1.5", "18446744073709551616", "010"]).to_owned()
         }
@@ -1341,6 +1345,19 @@ fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
     names
 }
 
+/// A service for each word that chance does not bring up often enough for
+/// every one of them to be compared in a run.
+fn word_services(world: &World) -> Vec<Vec<u8>> {
+    FACILITIES
+        .iter()
+        .map(|word| {
+            let name = format!("facility-{word}.service");
+            world.write(&name, format!("[Service]\nExecStart=/bin/true\nSyslogFacility={word}\n").as_bytes());
+            name.into_bytes()
+        })
+        .collect()
+}
+
 fn summary(what: &str, tally: &Tally) {
     if let Some(path) = std::env::var_os("SD_SETTINGS_FAILURES") {
         std::fs::write(path, tally.failures.join("\n")).unwrap();
@@ -1375,7 +1392,10 @@ fn matches_upstream_on_generated_units() {
     common::parallel(&worlds, |&w| {
         let mut rng = Rng(seed ^ (w as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let world = World::new(&scratch.dir.join(format!("w{w}")));
-        let names = gen_world(&mut rng, &world, PER_WORLD);
+        let mut names = gen_world(&mut rng, &world, PER_WORLD);
+        if w == 0 {
+            names.extend(word_services(&world));
+        }
         let mut tally = compare(&tools, &world, Scope::System, &names, None);
         tally.add(compare(&tools, &world, Scope::User, &names, None));
         total.lock().unwrap().add(tally);
