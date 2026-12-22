@@ -1011,7 +1011,7 @@ fn memory_controller() -> Result<bool, i32> {
     let root = groups.get(from..end).unwrap_or_default();
     let file = [b"/sys/fs/cgroup/", root, b"/cgroup.controllers"].concat();
     let controllers = std::fs::read(Path::new(std::ffi::OsStr::from_bytes(&file))).map_err(errno)?;
-    context::has_memory_controller(controllers.split(|&c| c == b'\n').next().unwrap_or_default())
+    context::has_memory_controller(&controllers)
 }
 
 /// `numa_max_node()`: the highest `nodeN` directory, or 1023 when the

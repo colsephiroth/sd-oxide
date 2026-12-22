@@ -84,7 +84,9 @@ use crate::words::{cursor, lemma_prepend, prepend, rest_spec, split_spec};
 use sd_verified::ascii::starts_with;
 #[cfg(verus_keep_ghost)]
 use sd_verified::ascii::has_prefix;
-use sd_verified::bytes::{bytes_eq, ends_with, find_word, to_vec};
+use sd_verified::bytes::{bytes_eq, ends_with, find_first, find_word, to_vec};
+#[cfg(verus_keep_ghost)]
+use sd_verified::bytes::index;
 use sd_verified::num::{number, push_number};
 #[cfg(verus_keep_ghost)]
 use sd_verified::num::{digits_spec, lemma_digits_value_nonneg};
@@ -1649,15 +1651,32 @@ pub fn cgroup_root(contents: &[u8]) -> (r: Result<(usize, usize), i32>)
     Err(ENODATA)
 }
 
-/// Whether the memory controller is in the list `cgroup.controllers` holds
+/// `s` up to its first newline: `read_one_line_file()`.
+pub open spec fn first_line(s: Seq<u8>) -> Seq<u8> {
+    let end = index(s, b'\n');
+    if end < 0 {
+        s
+    } else {
+        s.subrange(0, end)
+    }
+}
+
+/// Whether the memory controller is in the list that `file`, the contents
+/// of `cgroup.controllers`, has on its first line
 /// (`cg_mask_from_string()`, with `CGROUP_MASK_MEMORY` of the result).
 // port: src/basic/cgroup-util.c cg_mask_from_string partial
-pub fn has_memory_controller(controllers: &[u8]) -> (r: Result<bool, i32>)
+pub fn has_memory_controller(file: &[u8]) -> (r: Result<bool, i32>)
     ensures
-        list_words(controllers@, false) matches Ok(words) ==> r == Ok::<bool, i32>(
+        list_words(first_line(file@), false) matches Ok(words) ==> r == Ok::<bool, i32>(
             words.contains(seq![b'm', b'e', b'm', b'o', b'r', b'y']),
         ),
 {
+    let end = find_first(file, file.len(), b'\n');
+    assert(file@.subrange(0, file.len() as int) =~= file@);
+    let controllers = match end {
+        Some(i) => slice_subrange(file, 0, i),
+        None => file,
+    };
     let memory: &[u8] = &[b'm', b'e', b'm', b'o', b'r', b'y'];
     let names: [&[u8]; 1] = [memory];
     let f = listed_flags(controllers, &names, false);
