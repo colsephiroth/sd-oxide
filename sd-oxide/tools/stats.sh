@@ -39,6 +39,14 @@
 #   SD_ORACLE_EXTRACT extract_first_word() oracle from
 #                     tools/oracle/build-extract-word-oracle.sh; the word
 #                     splitting row is skipped if unset
+#   SD_ORACLE_CGROUP  cgroup-util.c oracle from
+#                     tools/oracle/build-cgroup-oracle.sh; built from
+#                     SD_ORACLE_LIBSYSTEMD if unset, and the cgroup path row
+#                     is skipped without either
+#   SD_ORACLE_TIME    time span, timestamp and local time oracle from
+#                     tools/oracle/build-time-oracle.sh; built from
+#                     SD_ORACLE_LIBSYSTEMD if unset, and its rows are
+#                     skipped without either
 #   SD_CORPUS         unit file corpus (the directory holding
 #                     provenance.jsonl and blobs/); default: corpus/
 #   SD_STATS_LOG      file to append the full output of every test run to
@@ -234,6 +242,33 @@ if [ -n "${SD_ORACLE_EXTRACT:-}" ]; then
     fi
 fi
 
+# 3a. Cgroup path helpers against upstream's cgroup-util.c, through the
+#     oracle built by tools/oracle/build-cgroup-oracle.sh.
+if [ -n "${SD_ORACLE_CGROUP:-}${SD_ORACLE_LIBSYSTEMD:-}" ]; then
+    out=$(cargo test --release --quiet --test cgroup_differential -- --nocapture 2>&1)
+    printf '%s\n' "$out" >>"$log"
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    if [ -n "$counts" ]; then
+        record cgroup-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} libbasic" "$counts"
+    else
+        echo "cgroup differential test produced no result:" >&2
+        printf '%s\n' "$out" | tail -5 >&2
+    fi
+fi
+
+# 3f. Conditions and asserts against systemd-analyze condition.
+if [ -n "${SD_ORACLE_ANALYZE:-}" ]; then
+    out=$(cargo test --release --quiet --test condition_differential -- --nocapture 2>&1)
+    printf '%s\n' "$out" >>"$log"
+    counts=$(printf '%s\n' "$out" | awk '/^compared [0-9]* cases, [0-9]* differences$/ { c += $2; d += $4; n++ } END { if (n) printf "\"cases\":%d,\"differences\":%d", c, d }')
+    if [ -n "$counts" ]; then
+        record condition-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} analyze" "$counts"
+    else
+        echo "condition differential test produced no result:" >&2
+        printf '%s\n' "$out" | tail -5 >&2
+    fi
+fi
+
 # 3b. Unit file resolution against systemd-analyze and systemctl.
 if [ -n "${SD_ORACLE_ANALYZE:-}" ]; then
     out=$(cargo test --release --quiet --test resolve_differential -- --nocapture 2>&1)
@@ -243,6 +278,52 @@ if [ -n "${SD_ORACLE_ANALYZE:-}" ]; then
         record resolve-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} analyze${SD_ORACLE_SYSTEMCTL:+ systemctl}" "$counts"
     else
         echo "resolve differential test produced no result:" >&2
+        printf '%s\n' "$out" | tail -5 >&2
+    fi
+fi
+
+# 3b2. Calendar expressions against systemd-analyze calendar, under
+#      several values of TZ: error, normalized form and the next five
+#      elapses.
+if [ -n "${SD_ORACLE_ANALYZE:-}" ]; then
+    out=$(cargo test --release --quiet --test calendar_differential -- --nocapture 2>&1)
+    printf '%s\n' "$out" >>"$log"
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    given=$(printf '%s\n' "$out" | sed -n 's/^[0-9]* expressions: \([0-9]*\) rejected, \([0-9]*\) with elapses, \([0-9]*\) that never elapse, \([0-9]*\) in a state of the time zone code.*/"rejected":\1,"elapsing":\2,"never":\3,"unsupported":\4/p' | head -1)
+    if [ -n "$counts" ]; then
+        record calendar-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} analyze" "$counts${given:+,$given}"
+    else
+        echo "calendar differential test produced no result:" >&2
+        printf '%s\n' "$out" | tail -5 >&2
+    fi
+fi
+
+# 3b3. Time spans and timestamps against upstream's functions, under
+#      several values of TZ.
+if [ -n "${SD_ORACLE_TIME:-}${SD_ORACLE_LIBSYSTEMD:-}" ]; then
+    out=$(cargo test --release --quiet --test time_differential -- --nocapture 2>&1)
+    printf '%s\n' "$out" >>"$log"
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    given=$(printf '%s\n' "$out" | sed -n 's/^\([0-9]*\) time spans printed, \([0-9]*\) parsed, \([0-9]*\) timestamps printed, \([0-9]*\) relative, \([0-9]*\) parsed: \([0-9]*\) accepted, [0-9]* that depend on the clock; \([0-9]*\) cases in a state of the time zone code.*/"timestamps_parsed":\5,"accepted":\6,"unsupported":\7/p' | head -1)
+    if [ -n "$counts" ]; then
+        record time-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} libbasic" "$counts${given:+,$given}"
+    else
+        echo "time differential test produced no result:" >&2
+        printf '%s\n' "$out" | tail -5 >&2
+    fi
+fi
+
+# 3b4. Local time against glibc: localtime_r(), gmtime_r(), mktime() and
+#      timegm() in sequences of calls, one oracle process per sequence.
+if [ -n "${SD_ORACLE_TIME:-}${SD_ORACLE_LIBSYSTEMD:-}" ]; then
+    out=$(cargo test --release --quiet --test tz_differential -- --nocapture 2>&1)
+    printf '%s\n' "$out" >>"$log"
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    given=$(printf '%s\n' "$out" | sed -n 's/^local time: \([0-9]*\) sessions, \([0-9]*\) of them cut short.*/"sessions":\1,"cut_short":\2/p' | head -1)
+    if [ -n "$counts" ]; then
+        record tz-diff "generated seed=${SD_ORACLE_SEED:-default}" "glibc $(getconf GNU_LIBC_VERSION 2>/dev/null | cut -d' ' -f2)" "$counts${given:+,$given}"
+    else
+        echo "local time differential test produced no result:" >&2
         printf '%s\n' "$out" | tail -5 >&2
     fi
 fi
@@ -290,6 +371,31 @@ if [ -n "${SD_ORACLE_UNIT:-}" ] && [ -n "${SD_ORACLE_ANALYZE:-}" ] && [ -n "${SD
             printf '%s\n' "$out" | tail -5 >&2
         fi
     done
+fi
+
+# 3e. The state of unit files against 263's systemctl --root=DIR is-enabled,
+#     on generated trees, and what mask, unmask, link, disable, enable,
+#     reenable, add-wants, add-requires, set-default and revert do to such
+#     trees.
+if [ -n "${SD_ORACLE_SYSTEMCTL:-}" ]; then
+    out=$(cargo test --release --quiet --test install_differential matches_upstream_on_generated_trees -- --nocapture 2>&1)
+    printf '%s\n' "$out" >>"$log"
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    if [ -n "$counts" ]; then
+        record install-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} systemctl" "$counts"
+    else
+        echo "install differential test produced no result:" >&2
+        printf '%s\n' "$out" | tail -5 >&2
+    fi
+    out=$(cargo test --release --quiet --test install_differential matches_upstream_on_changes -- --nocapture 2>&1)
+    printf '%s\n' "$out" >>"$log"
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    if [ -n "$counts" ]; then
+        record install-change-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} systemctl" "$counts"
+    else
+        echo "install change differential test produced no result:" >&2
+        printf '%s\n' "$out" | tail -5 >&2
+    fi
 fi
 
 # 4. Lexer and unit names over each corpus. There is no automated upstream comparison for

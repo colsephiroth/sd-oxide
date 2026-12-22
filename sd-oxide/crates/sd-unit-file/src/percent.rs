@@ -350,3 +350,15 @@ pub proof fn lemma_percent_round_trip(percent: int)
 }
 
 } // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scale() {
+        assert_eq!(scale_from_permyriad(0), 0);
+        assert_eq!(scale_from_permyriad(10000), u32::MAX);
+        assert_eq!(scale_from_permyriad(5000), 0x8000_0000);
+    }
+}
