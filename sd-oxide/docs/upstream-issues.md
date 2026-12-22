@@ -1028,6 +1028,50 @@ nothing either way. sd-oxide follows the code in all of them; the
   there); 36: the readers' refusal confirmed against 263, the writer's
   limit read in the source. Awaits Cole's review.
 
+## 37. Days counted from the end of the month: every further value of a list may be 3 less
+
+- **Where:** `src/shared/calendarspec.c:169-210`, `chain_valid()` (v263;
+  the same lines at main `0f21734f61`): `if (end_of_month) to -= 3;` at
+  `:176-177` changes the parameter, and `:207` passes it on, `return
+  chain_valid(c->next, from, to, end_of_month);`, so the bound of the day
+  falls by 3 for each component of the chain: 28 for the first, 25 for the
+  second, 22 for the third. The chain is sorted by then
+  (`normalize_chain()`), so the first is the smallest value.
+- **Input:** `*-*~27,28`, `*-*~1,26`, `*-*~1,2,23` as `OnCalendar=` or
+  with `systemd-analyze calendar`.
+- **Upstream:** `Failed to parse calendar specification '*-*~27,28':
+  Invalid argument`. `*-*~27`, `*-*~28` and the range `*-*~27..28` are
+  accepted, and so is the list counted from the start, `*-*-27,28`.
+  `*-*~1,25` and `*-*~1,2,22` are the largest lists of their length that
+  are accepted.
+- **Why it is a bug:** the comment on the line says what is meant,
+  "Forbid dates more than 28 days from the end of the month", one bound
+  for all values. systemd.time(7), "Calendar Events", describes `~` and
+  lists (",") without any tie between them. The function's other
+  parameters are the same at every step; only this one is changed in
+  place before the recursion.
+- **Impact:** a timer for, say, the last and the second-last day of the
+  month written as a list up to 25 works, and from 26 on the unit fails to
+  load with "Failed to parse calendar specification"; the limit depends on
+  how many values the list has, which nothing explains. Rare: `~` is
+  seldom used with lists.
+- **Might be intended?** No reason for it is visible in the code or the
+  page.
+- **Known upstream:** not checked: the session that found this cannot
+  search systemd/systemd. To do before anything else.
+- **Reproducer:** `upstream-repro/37-calendar-end-of-month-list.sh`
+  (`systemd-analyze calendar` of the build, with `TZ=UTC`). Transcript:
+  `results/37-calendar-end-of-month-list.v263.txt` (this tree's build
+  without `-Dsd-oxide=true`). Not run against a build of main; main's
+  source has the same lines.
+- **Candidate fix:** take the 3 off in `calendar_spec_valid()`, or in a
+  local variable; not written or tested as a patch here.
+- **In sd-oxide:** `calendar::chain_valid()` follows the code
+  (`valid_to_spec()`); `docs/properties/calendar.md` has the row as
+  contradicted. Found by `tests/calendar_differential.rs`.
+- **Status:** reproduced on v263; main read, not run. Awaits Cole's
+  review.
+
 ## 38. With `--root=`, which symlinks `disable` removes depends on the order of the directory listing
 
 - **Where:** `src/shared/install.c`, `remove_marked_symlinks_fd()` (v263).
@@ -1085,6 +1129,126 @@ nothing either way. sd-oxide follows the code in all of them; the
 - **Status:** confirmed against 263, by hand as above. No reproducer
   script yet, and not checked on main. Our port prints the same lines, to
   match.
+
+## 40. A real number does not survive `sd_json_variant_format()` and `sd_json_parse()`
+
+- **Where:** `src/libsystemd/sd-json/sd-json.c`, `json_parse_number()`:
+  the digits before the point, the digits after it and the exponent are
+  each summed up in a `double` and combined as
+  `(x + (y / shift)) * xexp10i(exponent)`; and `json_format()`, which
+  writes a real with `"%.*e"` and `DECIMAL_DIG` digits. v263.
+- **Input:** `0.3`, parsed, formatted, and the result parsed and
+  formatted again.
+- **Upstream:** the first text is `2.999999999999999888978e-01` (the
+  `double` nearest to 0.3, in full). Reading that back gives
+  `3.000000000000000444089e-01`, the next `double` up: 22 digits go
+  through `10.0 * x + digit` and a division, and each step rounds.
+  `2136771246065e-142` moves down by a few units in the last place on
+  every pass: `2.136771246064998776408e-130`, then `…7575158e-130`, then
+  `…6774325e-130`.
+- **Expected:** the formatter prints more digits than are needed to tell
+  two `double`s apart (17), which only serves to get the same value back;
+  the parser does not give it back. A value that is exact in a few
+  digits (`1.5`, `0.1` as first read, `1e23`) is stable.
+- **Impact:** a real that is relayed or stored and re-read through
+  sd-json (Varlink messages, JSON records rewritten by a tool) can change
+  in its last bits each time. Small, and silent.
+- **Might be intended?** The parser's comment and history were not read
+  for this; a correctly rounding parser (`strtod()` in the C locale) is
+  more code, and the imprecision may be a known trade.
+- **In sd-oxide:** `json::real_value()` follows the code, operation by
+  operation; `json_differential.rs` compares it with v263 and its
+  round-trip test allows the last bits of a real to differ.
+- **Status:** confirmed against 263, by hand through
+  `tools/oracle/json-oracle.c` (2026-12-22). No reproducer script, not run
+  against main, upstream's tracker not searched.
+
+## 41. sd-json writes a DEL character raw in a string and refuses to read it back
+
+- **Where:** `src/libsystemd/sd-json/sd-json.c`: `json_parse_string()`
+  refuses a raw byte 0x7f along with the control characters below 0x20
+  (a check of its own, "Check for control character 0x7f"), while `json_format_string()`
+  escapes only those below 0x20 and writes 0x7f as it is. v263.
+- **Input:** `"a\u007fb"`: parsed (the escape is accepted), formatted,
+  and the result parsed again.
+- **Upstream:** the first `sd_json_parse()` returns 0; the text of
+  `sd_json_variant_format()` is the five bytes `22 61 7f 62 22`; a second
+  `sd_json_parse()` of that text returns `-EINVAL`.
+- **Expected:** what sd-json writes, sd-json reads. RFC 8259 does not
+  require DEL to be escaped, so the writer is within the grammar and the
+  reader is stricter than it; either the reader accepts a raw DEL or the
+  writer writes `\u007f`.
+- **Impact:** a value with a DEL in a string (a file name, a field of a
+  log record) that passes through sd-json twice, such as a Varlink reply
+  that is re-read or a JSON file rewritten by a tool, fails the second
+  time with `-EINVAL` for the whole document. Rare: DEL is unusual in
+  text.
+- **Might be intended?** The reader has a separate check for this one
+  byte, so its strictness looks deliberate, though no comment says why;
+  that the writer does not match looks like an oversight.
+- **In sd-oxide:** `json::parse_string()` and `json::format_string()`
+  follow the code; `docs/properties/json.md` has the row as contradicted,
+  and the round-trip test of `json_differential.rs` expects the failure.
+- **Status:** confirmed against 263, by hand through
+  `tools/oracle/json-oracle.c` (2026-12-22). No reproducer script, not run
+  against main, upstream's tracker not searched.
+
+## 42. `systemctl show` fails for a unit with `CPUAffinity=numa` and a NUMA node the host does not have
+
+- **Where:** `src/core/dbus-execute.c`, `property_get_cpu_affinity()`:
+  with `cpu_affinity_from_numa` it calls `numa_to_cpu_set()` and returns
+  its error. `numa_to_cpu_set()` (`src/shared/numa-util.c`) reads
+  `/sys/devices/system/node/nodeN/cpulist` for every node of the mask
+  (`numa_node_get_cpus()`) and fails with the first one that is not
+  there. v263.
+- **Input:** a service with `CPUAffinity=numa` and `NUMAMask=5`, loaded
+  on a machine that has only node 0.
+- **Upstream:** `systemctl show x.service` prints only `Failed to get
+  properties: No such file or directory`: one property that cannot be
+  read fails `GetAll` for the unit, as in entry 16. With `NUMAMask=0` the
+  same unit shows `CPUAffinity=0-3` (the CPUs of node 0 here).
+- **Expected:** the unit can be inspected whatever its mask says; the
+  affinity of a node that is not there is empty, or the property reports
+  the mask it cannot resolve. A unit file is often written for another
+  machine than the one it is looked at on.
+- **Impact:** a unit whose `NUMAMask=` names a node the machine lacks
+  cannot be shown, and no reader of `GetAll` gets a single property of
+  it, which is when one would want to look at it. `systemctl status`
+  failed the same way in entry 16; it was not run here. Rare:
+  `CPUAffinity=numa` is unusual.
+- **Might be intended?** Unlikely, for the reasons given under entry 16:
+  the sibling getters report "unset" when a value is not available.
+- **Known upstream:** not searched.
+- **In sd-oxide:** `Unit::show_error()` gives the error for this case,
+  and `settings_differential.rs` checks that upstream fails exactly where
+  it says so, with the same error text.
+- **Status:** confirmed against 263 by the differential test (164 units
+  over seven seeds, 2026-12-22). No reproducer script, `systemctl status`
+  not run, not run against main.
+
+## 43. A version with a byte above 0x7f after `~` is ordered by whether `char` is signed
+
+- **Where:** `src/fundamental/string-util.c`, `strverscmp_improved()`:
+  where one of the strings has ended it returns `CMP(*a, *b)`, on plain
+  `char`. v263.
+- **Input:** `systemd-analyze compare-versions '~é' '~'`.
+- **Upstream:** on x86-64, `~é < ~`. The comment above the line says "If
+  at least one string reaches the end, then longer is newer", which is the
+  other way round. The byte 0xc3 is negative as a signed `char` and so
+  less than the NUL. Where `char` is unsigned (Arm, PowerPC, RISC-V,
+  s390x) the same code gives `~é > ~` (read, not run).
+- **Expected:** one answer on every machine. Such a byte is dropped as an
+  invalid character everywhere else in the function; only directly after
+  `~` is it looked at.
+- **Impact:** small. Such a version is not a valid one, and
+  `compare-versions` warns about it. `ConditionVersion=`,
+  `ConditionOSRelease=` and the version sorting of `.v/` directories use
+  the function without the warning.
+- **In sd-oxide:** `sd_verified::vercmp` follows the code, for the machine
+  it is built for.
+- **Status:** confirmed against 263 (x86-64, 2026-12-22). No reproducer
+  script, not run against main, upstream's tracker not searched. Awaits
+  Cole's review.
 
 ## 44. `systemctl mask` succeeds without masking where the unit is a symlink that ends in `..`
 
@@ -1177,3 +1341,26 @@ nothing either way. sd-oxide follows the code in all of them; the
   runs both.
 - **Status:** confirmed against 263, by hand and in that test. No
   reproducer script yet, and not checked on main.
+
+## 47. systemd.exec(5) says repeated `SecureBits=` are ORed; the last one replaces the others
+
+- **Where:** `man/systemd.exec.xml`, `SecureBits=`: "This option may appear
+  more than once, in which case the secure bits are ORed. If the empty
+  string is assigned to this option, the bits are reset to 0." Against
+  `src/core/load-fragment.c`, `config_parse_exec_secure_bits()`, which is
+  `DEFINE_CONFIG_PARSE(…, secure_bits_from_string)`: the macro
+  (`src/shared/conf-parser.h`) stores what the parser returns, `*i = r`, and
+  `secure_bits_from_string()` starts from 0. v263.
+- **Input:** a service with `SecureBits=noroot` and, on the next line,
+  `SecureBits=keep-caps`.
+- **Upstream:** `systemctl show -p SecureBits` gives 16, `keep-caps` alone.
+- **Expected:** 17 by the page. `CoredumpFilter=`, which the same page
+  describes in the same words, does add to what is there
+  (`config_parse_exec_coredump_filter()`: `c->coredump_filter |= f`).
+- **Impact:** a drop-in that adds a secure bit takes away the ones of the
+  unit file, such as `noroot-locked`, without a word.
+- **Might be intended?** Unlikely: the page is explicit.
+- **Known upstream:** not searched.
+- **In sd-oxide:** replaced, as upstream does.
+- **Status:** confirmed against 263 by the differential test (2026-12-22).
+  No reproducer script, not run against main.

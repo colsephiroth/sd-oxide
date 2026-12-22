@@ -141,6 +141,17 @@ another version answers differently):
   five bugs in our answers, three of them rules of the D-Bus
   specification that v263 does not follow, and fails unless the
   comparison notices each.
+- `tests/json_differential.rs`: the JSON text layer
+  (`sd_verified::json`, not yet behind an entry point of the library).
+  Generated values in JSON text, with every kind of escape, number and
+  white space, nesting around the limit of 2048, names that come twice,
+  and one text in five damaged, go through v263's `sd_json_parse()` and
+  back out through `sd_json_variant_format()` with seven sets of flags
+  (`tools/oracle/json-oracle.c`, built like the bus oracle by
+  `tools/oracle/build-json-oracle.sh`), and through ours. Compared are
+  the return value, the line and column where reading stopped, and every
+  byte of the text written. A second test reads each value back from our
+  own text.
 - `tests/bus_message_differential.rs`: messages through v263's
   `bus_message_from_malloc()` and its reading functions (the same
   oracle, command `parse`) and through `bus_message`. Both print the
