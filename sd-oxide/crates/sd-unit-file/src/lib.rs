@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod command;
+mod dir_fd;
 pub mod env_file;
 pub mod escape;
 pub mod facts;
