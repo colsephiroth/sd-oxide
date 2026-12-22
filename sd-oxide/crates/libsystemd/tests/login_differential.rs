@@ -471,7 +471,7 @@ fn commands(rng: &mut Rng, tree: &Path) -> Vec<String> {
         out.push(format!("seat_can_multi_session {s}"));
     }
     // The caller's own session and its seat. The user ids of the seat's
-    // sessions are not asked for: see uids_can_be_asked().
+    // sessions are not asked for: see uids_are_asked().
     out.push("session_is_active -".to_owned());
     out.push("session_is_remote -".to_owned());
     for field in [

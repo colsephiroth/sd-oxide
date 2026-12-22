@@ -70,9 +70,9 @@ How it is built up:
   `sd_bus_message_read()` and `readv()` (variadic), `read_array()`,
   `read_strv()`, `copy()`, `verify_type()`, and all of building a
   message.
-- `login.rs` (in `verus!`) and `sd_login.rs` are 45 sd-login
-  functions: the 35 that read the files of logind and machined under
-  `/run/systemd` for a user, session, seat or machine the caller names
+- `login.rs` (in `verus!`) and `sd_login.rs` are 45 sd-login functions:
+  the 35 that read the files of logind and machined under `/run/systemd`
+  for a user, session, seat or machine the caller names
   (`sd_uid_get_state()`, `sd_session_get_*()`, `sd_seat_get_sessions()`,
   `sd_get_machine_names()` and so on), and the 10 that take a process
   and read its control group from `/proc/PID/cgroup`
@@ -80,13 +80,14 @@ How it is built up:
   and so on), on the path functions of `sd_unit_file::cgroup`.
   `login.rs` decides which file is read and what a value or a line
   amounts to; `sd_login.rs` reads the files and lists the directories,
-  as methods of `Login`, which is told the directories. Nothing of it
-  is exported to C yet, so the functions are `partial` in the port map:
-  the result pointers are not there. A session or a seat is a name or
+  as methods of `Login`, which is told the directories. Nothing of it is
+  exported to C yet, so the functions are `partial` in the port map: the
+  result pointers are not there. A session or a seat is a name or
   `None`, upstream's `NULL`: the caller's own session
   (`sd_pid_get_session(0)`) and that session's seat. As upstream, the
   seat of the caller's session is the value of `SEAT` in the session's
-  file joined to the directory as it is, not checked to be a file name. Verus proves that the file read is always
+  file joined to the directory as it is, not checked to be a file name.
+  Verus proves that the file read for a name the caller passes is
   directly in its directory, and the other properties in
   `docs/properties/login.md`. The other 26 functions of sd-login (those
   that take a pidfd or a peer socket, and the monitor) are not started.
@@ -194,21 +195,21 @@ another version answers differently):
   seats and machines that have a file, have none, or have an invalid
   name, through v263's `libsystemd.so.0` and through `sd_login`. Each
   tree also has a `proc` with `cgroup` files for pid 1, `self` and four
-  more processes (paths of slices, units, sessions and user managers
-  in and out of order, below the root of pid 1 or not, with
-  ` (deleted)`, and with lines of other hierarchies), and links `machines/unit:UNIT`; the 10 functions that
-  take a pid are asked about those processes, missing ones and invalid
-  pids, and the functions for sessions and seats about the caller's
-  own (`NULL`), whose session most trees give a file that names a
-  seat, sometimes one with a slash or `..` in it. The library has `/run/systemd` and `/proc` compiled in, so the
-  oracle, `tools/oracle/login-oracle.c`, defines `fopen64()`,
-  `opendir()`, `open64()`, `openat64()` and `readlinkat()` itself and
-  puts the tree in the place of those prefixes; any other path fails
-  with `EXDEV`. It needs no privileges
-  and reads nothing of the host. It uses the public interface only
-  (`tools/oracle/build-login-oracle.sh`). Files of about 64 MiB, the
-  most upstream reads, are compared too. Seven planted bugs have to be
-  noticed.
+  more processes (paths of slices, units, sessions and user managers in
+  and out of order, below the root of pid 1 or not, with ` (deleted)`,
+  and with lines of other hierarchies), and links `machines/unit:UNIT`;
+  the 10 functions that take a pid are asked about those processes,
+  missing ones and invalid pids, and the functions for sessions and
+  seats about the caller's own (`NULL`), whose session most trees give a
+  file that names a seat, sometimes one with a slash or `..` in it. The
+  library has `/run/systemd` and `/proc` compiled in, so the oracle,
+  `tools/oracle/login-oracle.c`, defines `fopen64()`, `opendir()`,
+  `open64()`, `openat64()` and `readlinkat()` itself and puts the tree
+  in the place of those prefixes; any other path fails with `EXDEV`. It
+  needs no privileges and reads nothing of the host. It uses the public
+  interface only (`tools/oracle/build-login-oracle.sh`). Files of about
+  64 MiB, the most upstream reads, are compared too. Seven planted bugs
+  have to be noticed.
 - `tests/cabi.rs`: the argument types and the functions that make no
   system call, from Rust. `tools/miri.sh` runs it under Miri. Miri cannot
   run `sys.rs` (calls into the C library), so the system call wrappers
