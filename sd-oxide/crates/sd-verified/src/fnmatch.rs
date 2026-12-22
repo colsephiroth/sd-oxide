@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
+// Derived from posix/fnmatch.c and posix/fnmatch_loop.c of the GNU C Library:
+// Copyright (C) 1991-2024 Free Software Foundation, Inc.
 //! `fnmatch()` as the C library of the reference build does it: glibc
 //! 2.39, `posix/fnmatch.c` and `posix/fnmatch_loop.c`, for bytes in the
 //! "C" locale.

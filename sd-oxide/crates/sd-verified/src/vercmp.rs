@@ -70,6 +70,38 @@ fn cmp_bool(a: bool, b: bool) -> (r: i32)
     }
 }
 
+/// Whether `char` is signed in C on this machine. It is not on Arm,
+/// PowerPC, RISC-V and s390x.
+pub const CHAR_IS_SIGNED: bool = cfg!(not(any(
+    target_arch = "arm",
+    target_arch = "aarch64",
+    target_arch = "powerpc",
+    target_arch = "powerpc64",
+    target_arch = "riscv32",
+    target_arch = "riscv64",
+    target_arch = "s390x"
+)));
+
+/// `CMP()` of two `char`s. Where `char` is signed, a byte above 0x7f is
+/// less than the NUL at the end of a string: `~\xc3` is older than `~`
+/// there and newer elsewhere (`docs/upstream-issues.md`, entry 43).
+fn cmp_char(a: u8, b: u8) -> (r: i32)
+    ensures
+        -1 <= r <= 1,
+        r == 0 <==> a == b,
+{
+    let (na, nb) = (CHAR_IS_SIGNED && a >= 0x80, CHAR_IS_SIGNED && b >= 0x80);
+    if na != nb {
+        if na {
+            -1
+        } else {
+            1
+        }
+    } else {
+        cmp_len(a as usize, b as usize)
+    }
+}
+
 /// `CMP()` of two lengths.
 fn cmp_len(a: usize, b: usize) -> (r: i32)
     ensures
@@ -155,7 +187,7 @@ pub fn strverscmp_improved(a: &[u8], b: &[u8]) -> (r: i32)
         }
         // If a string ends here, the longer one is newer.
         if at(a, i) == 0 || at(b, j) == 0 {
-            return cmp_bool(at(a, i) != 0, at(b, j) != 0);
+            return cmp_char(at(a, i), at(b, j));
         }
         // '-' separates version and release.
         if at(a, i) == 45 || at(b, j) == 45 {
@@ -321,5 +353,14 @@ mod tests {
             newer(a, b);
         }
         assert_eq!(strverscmp_improved(b"123_aa2-67.89", b"123aa+2-67.89"), 0);
+    }
+
+    /// `systemd-analyze compare-versions` of v263 on x86-64 says `~\xc3\xa9 < ~`.
+    #[test]
+    fn a_byte_above_0x7f_after_a_tilde() {
+        let r = if super::CHAR_IS_SIGNED { -1 } else { 1 };
+        assert_eq!(strverscmp_improved("~\u{e9}".as_bytes(), b"~"), r);
+        assert_eq!(strverscmp_improved(b"~", "~\u{e9}".as_bytes()), -r);
+        assert_eq!(strverscmp_improved("1\u{e9}".as_bytes(), b"1"), 0);
     }
 }

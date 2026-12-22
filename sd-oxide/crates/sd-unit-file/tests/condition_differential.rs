@@ -141,7 +141,13 @@ fn scratch(tag: &str, rng: &mut Rng) -> Scratch {
     }
     let mut all_tags = Vec::new();
     for i in 0..MACHINE_INFOS {
-        let tags: Vec<String> = (0..rng.below(6)).map(|_| tag_word(rng)).collect();
+        let tags: Vec<String> = match i {
+            // A bare tag and an assignment of the same name are two tags,
+            // and of two assignments the last one stays.
+            2 => ["role=db", "role", "x=1", "x=2"].map(str::to_owned).to_vec(),
+            3 => ["role", "x=2", "role=db", "x"].map(str::to_owned).to_vec(),
+            _ => (0..rng.below(6)).map(|_| tag_word(rng)).collect(),
+        };
         all_tags.push(if i < 2 { Vec::new() } else { tags.clone() });
         let c = match i {
             0 => String::new(),
@@ -754,7 +760,7 @@ fn conditions_match_upstream() {
             assert!(yes > 0 && no > 0, "{kind} was only ever {}", if yes > 0 { "true" } else { "false" });
         }
     }
-    report("condition cases", work.len(), &failures, &s.version);
+    report("cases", work.len(), &failures, &s.version);
 }
 
 #[test]

@@ -153,7 +153,9 @@ fn path_join(a: &[u8], b: &[u8]) -> Vec<u8> {
 
 /// `getuid()` and `getgid()`: the real IDs in `/proc/self/status`.
 fn real_ids() -> (u32, u32) {
-    let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
+    // The name of the process is in there, and need not be UTF-8.
+    let status = fs::read("/proc/self/status").unwrap_or_default();
+    let status = String::from_utf8_lossy(&status);
     let id = |key: &str| {
         status
             .lines()

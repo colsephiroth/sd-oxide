@@ -47,14 +47,19 @@
 //!   `/proc/self/status`, where upstream makes the system calls. The
 //!   affinity is counted among the CPUs in `/sys/devices/system/cpu/online`,
 //!   where `sched_getaffinity()` counts among the active ones; the two
-//!   differ only while a CPU is being plugged;
+//!   differ while a CPU is being plugged, and where a container shows
+//!   another file there; without the file the test is an error;
 //! - the host name and the kernel release come from `/proc/sys/kernel/`,
 //!   where upstream calls `uname()`, and the default host name, which only
 //!   matters while the kernel has none, is always `localhost`
 //!   (`$SYSTEMD_DEFAULT_HOSTNAME` and `DEFAULT_HOSTNAME=` are not read);
-//! - a file is tested with `stat()` where upstream calls `access(F_OK)`;
+//! - a file is tested with `stat()` where upstream calls `access(F_OK)`.
+//!   `stat()` can set off an automount that `access()` leaves alone; if it
+//!   then cannot be mounted, the file is not there for us and is for
+//!   upstream;
 //! - patterns are matched as glibc 2.39 does in the "C" locale
-//!   (`sd_verified::fnmatch`).
+//!   (`sd_verified::fnmatch`). Upstream's manager runs in the locale of
+//!   its environment, where `?` can stand for one character of UTF-8.
 //!
 //! To check: `tools/verus.sh`, and `tests/condition_differential.rs`
 //! against `systemd-analyze condition` of v263.
@@ -552,13 +557,25 @@ fn first_line(file: &str) -> Option<Vec<u8>> {
 
 /// A field of `/proc/self/status`: the text after `Name:`.
 fn status_field(name: &str) -> Option<String> {
-    let status = fs::read_to_string("/proc/self/status").ok()?;
-    status.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix(':').map(|v| v.trim().to_owned()))
+    // The name of the process is in there, and need not be UTF-8.
+    let status = fs::read("/proc/self/status").ok()?;
+    String::from_utf8_lossy(&status).lines().find_map(|l| l.strip_prefix(name)?.strip_prefix(':').map(|v| v.trim().to_owned()))
 }
 
-/// The numbers of a field of `/proc/self/status`.
-fn status_ids(name: &str) -> Vec<u32> {
-    status_field(name).map(|v| v.split_whitespace().filter_map(|n| n.parse().ok()).collect()).unwrap_or_default()
+/// The numbers of a field of `/proc/self/status`. An error where they
+/// cannot be read: `getuid()` and its like do not fail, and nobody must be
+/// taken for root because `/proc` is not there.
+fn status_ids(name: &str) -> Result<Vec<u32>, TestError> {
+    let field = status_field(name).ok_or(TestError::Errno(ENOENT))?;
+    field.split_whitespace().map(|n| n.parse().map_err(|_| TestError::Errno(EINVAL))).collect()
+}
+
+/// The real and the effective ID in the field `Uid` or `Gid`.
+fn status_real_and_effective(name: &str) -> Result<(u32, u32), TestError> {
+    match status_ids(name)?.as_slice() {
+        [first, second, ..] => Ok((*first, *second)),
+        _ => Err(TestError::Errno(EINVAL)),
+    }
 }
 
 /// `strstrip()`
@@ -828,7 +845,9 @@ fn test_machine_tag(parameter: &[u8], host: &Host) -> bool {
         if !object_tag_is_valid(&tag) {
             continue;
         }
-        let key = tag.split(|&c| c == b'=').next().unwrap_or_default().to_vec();
+        // object_tag_key(): up to and including the first `=`, so that a
+        // bare tag and an assignment of the same name are two tags.
+        let key = tag.split_inclusive(|&c| c == b'=').next().unwrap_or_default().to_vec();
         by_key.insert(key, tag);
         if by_key.len() > OBJECT_TAGS_MAX {
             return false;
@@ -854,50 +873,49 @@ fn database_id(file: &str, name: &[u8]) -> Option<u32> {
     })?
 }
 
-// port: src/shared/condition.c condition_test_user tested=condition_differential
-fn test_user(parameter: &[u8], host: &Host) -> bool {
-    let ids = status_ids("Uid");
-    let (uid, euid) = (ids.first().copied().unwrap_or(0), ids.get(1).copied().unwrap_or(0));
+// port: src/shared/condition.c condition_test_user partial
+fn test_user(parameter: &[u8], host: &Host) -> Result<bool, TestError> {
+    let (uid, euid) = status_real_and_effective("Uid")?;
     let either = |id: u32| uid == id || euid == id;
     // Do the quick&easy comparisons first, and only parse the UID later.
     if parameter == b"root" {
-        return either(0);
+        return Ok(either(0));
     }
     if parameter == NOBODY_NAME {
-        return either(NOBODY);
+        return Ok(either(NOBODY));
     }
     if parameter == b"@system" {
-        return uid <= SYSTEM_UID_MAX || euid <= SYSTEM_UID_MAX;
+        return Ok(uid <= SYSTEM_UID_MAX || euid <= SYSTEM_UID_MAX);
     }
     if let Some(id) = parse_uid(parameter) {
-        return either(id);
+        return Ok(either(id));
     }
     if std::process::id() == 1 {
-        return false;
+        return Ok(false);
     }
     // getusername_malloc()
     let username = (host.getenv)("USER").unwrap_or_else(|| facts::id_to_name("/etc/passwd", uid));
     if username == parameter {
-        return true;
+        return Ok(true);
     }
     // get_user_creds(): "root" and "nobody" were answered above, and a
     // number is not a name.
-    database_id("/etc/passwd", parameter).is_some_and(either)
+    Ok(database_id("/etc/passwd", parameter).is_some_and(either))
 }
 
-// port: src/shared/condition.c condition_test_group tested=condition_differential
-fn test_group(parameter: &[u8]) -> bool {
+// port: src/shared/condition.c condition_test_group partial
+fn test_group(parameter: &[u8]) -> Result<bool, TestError> {
     // in_gid()
-    let in_gid = |id: u32| {
-        let ids = status_ids("Gid");
-        ids.first() == Some(&id) || ids.get(1) == Some(&id) || status_ids("Groups").contains(&id)
+    let in_gid = |id: u32| -> Result<bool, TestError> {
+        let (gid, egid) = status_real_and_effective("Gid")?;
+        Ok(gid == id || egid == id || status_ids("Groups")?.contains(&id))
     };
     if let Some(id) = parse_uid(parameter) {
         return in_gid(id);
     }
     // Avoid any NSS lookups if we are PID1
     if std::process::id() == 1 {
-        return parameter == b"root";
+        return Ok(parameter == b"root");
     }
     // in_group(), get_group_creds()
     if parameter == b"root" {
@@ -906,7 +924,10 @@ fn test_group(parameter: &[u8]) -> bool {
     if parameter == NOBODY_NAME && facts::synthesize_nobody() {
         return in_gid(NOBODY);
     }
-    database_id("/etc/group", parameter).is_some_and(in_gid)
+    match database_id("/etc/group", parameter) {
+        Some(id) => in_gid(id),
+        None => Ok(false),
+    }
 }
 
 /// `sd_id128_get_machine()`
@@ -1014,7 +1035,7 @@ fn cpus_in_affinity_mask() -> Result<u32, i32> {
     Ok(n)
 }
 
-// port: src/shared/condition.c condition_test_cpus tested=condition_differential
+// port: src/shared/condition.c condition_test_cpus partial
 fn test_cpus(parameter: &[u8]) -> Result<bool, TestError> {
     let n = u64::from(cpus_in_affinity_mask()?);
     // default to >= check, if nothing is specified.
@@ -1047,7 +1068,7 @@ fn test_directory_not_empty(parameter: &[u8]) -> bool {
 // port: src/shared/condition.c condition_test_kernel_module_loaded tested=condition_differential
 fn test_kernel_module_loaded(parameter: &[u8]) -> Result<bool, TestError> {
     let normalized: Vec<u8> = parameter.iter().map(|&c| if c == b'-' { b'_' } else { c }).collect();
-    if !facts::filename_is_valid(&normalized) {
+    if !crate::command::filename_is_valid(&normalized) {
         return Ok(false);
     }
     let dir = [b"/sys/module/".as_slice(), &normalized].concat();
@@ -1071,7 +1092,7 @@ fn test_kernel_module_loaded(parameter: &[u8]) -> Result<bool, TestError> {
 /// type `kind` (`PathExists`, as `Condition::kind` has it) holds for
 /// `parameter`.
 // port: src/shared/condition.c condition_test partial
-// port: src/shared/condition.c condition_test_path_exists tested=condition_differential
+// port: src/shared/condition.c condition_test_path_exists partial
 // port: src/shared/condition.c condition_test_path_is_directory tested=condition_differential
 // port: src/shared/condition.c condition_test_path_is_symbolic_link tested=condition_differential
 // port: src/shared/condition.c condition_test_path_is_socket tested=condition_differential
@@ -1093,8 +1114,8 @@ pub fn condition_test(kind: &str, parameter: &[u8], host: &Host) -> Result<bool,
         "OSRelease" => test_osrelease(parameter, host),
         "MachineTag" => Ok(test_machine_tag(parameter, host)),
         "Environment" => Ok(host.environment.iter().any(|e| assignment_matches(e, parameter))),
-        "User" => Ok(test_user(parameter, host)),
-        "Group" => Ok(test_group(parameter)),
+        "User" => test_user(parameter, host),
+        "Group" => test_group(parameter),
         "Host" => Ok(test_host(parameter, host)),
         "Fraction" => test_fraction(parameter),
         "FirstBoot" => test_first_boot(parameter, host),
