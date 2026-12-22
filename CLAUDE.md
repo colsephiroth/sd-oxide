@@ -67,9 +67,9 @@ is. So every link in that README starts at the repository root
 
 ## Branches and merging
 
-`sd-oxide` is the main branch and the repository's default. Work is merged into it as it is completed and
-tested as far as this environment allows; there is no long-running work
-branch.
+`sd-oxide` is the main branch and the repository's default. Work is merged
+into it as it is completed and tested as far as this environment allows;
+there is no long-running work branch.
 
 - One short-lived branch per area (`libsystemd/sd-bus-message`,
   `docs/merge-workflow`), branched from `sd-oxide`, with its own pull request
