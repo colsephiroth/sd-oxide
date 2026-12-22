@@ -1,0 +1,53 @@
+# 08-root-symlink-leaves-root.sh
+# build under test: /home/user/ref263/build
+# systemd-analyze --version: systemd 263 (263-gcbc6375)
+# scratch directory: /tmp/sd-repro.7VBIve (printed as $S below)
+# the two unit files. They differ in a key the parser does not know, so its warning says which one was read.
+# outside every root:
+--- host/units/probe.service (cat -v)
+[Service]
+ExecStart=/bin/true
+ReadOutsideTheRoot=1
+---
+# below each root, at the same absolute path ($S/rootN$S/host/units/probe.service):
+--- root1/tmp/sd-repro.7VBIve/host/units/probe.service (cat -v)
+[Service]
+ExecStart=/bin/true
+ReadBelowTheRoot=1
+---
+# control: /etc/systemd/system of the root is a relative symlink to that directory of the root
+$ readlink $S/root1/etc/systemd/system
+../..$S/host/units
+[exit status 0]
+$ $BUILD/systemd-analyze --system --root=$S/root1 verify probe.service
+$S/root1/etc/systemd/system/probe.service:3: Unknown key 'ReadBelowTheRoot' in section [Service], ignoring.
+[exit status 0]
+# the same with an absolute symlink, which below the root (after chroot, say) names the same directory:
+$ readlink $S/root2/etc/systemd/system
+$S/host/units
+[exit status 0]
+$ $BUILD/systemd-analyze --system --root=$S/root2 verify probe.service
+$S/root2/etc/systemd/system/probe.service:3: Unknown key 'ReadOutsideTheRoot' in section [Service], ignoring.
+[exit status 0]
+# for comparison, not part of the verdict: the unit file itself as an absolute symlink, in a real directory of the root.
+# link.service leads to a file that is there both outside and below the root, below.service to one that is only below the root.
+$ $BUILD/systemd-analyze --system --root=$S/root3 verify link.service
+$S/root3/etc/systemd/system/link.service:3: Unknown key 'ReadOutsideTheRoot' in section [Service], ignoring.
+[exit status 0]
+$ $BUILD/systemd-analyze --system --root=$S/root3 verify below.service
+below.service: Failed to open $S/root3/etc/systemd/system/below.service: No such file or directory
+Unit below.service not found.
+[exit status 1]
+# systemctl's install code (src/shared/install.c) follows the same symlink below the root:
+$ $BUILD/systemctl --root=$S/root3 is-enabled below.service
+linked
+[exit status 1]
+# and for the directory symlinks of the control and of the bug it says:
+# (probe.service below the roots now has an [Install] section, so it reads as disabled; the one outside has none and reads as static)
+$ $BUILD/systemctl --root=$S/root1 is-enabled probe.service
+disabled
+[exit status 1]
+$ $BUILD/systemctl --root=$S/root2 is-enabled probe.service
+static
+[exit status 0]
+RESULT: present

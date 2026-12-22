@@ -61,13 +61,17 @@ systemd/systemd for now. Only Cole sets an entry to `ready to file`.
 
 ## Branches and pull requests
 
-- `sd-oxide` is the main branch. `main` tracks upstream and is left alone.
+- `sd-oxide` is the main branch and the repository's default. `main` tracks
+  upstream and is left alone.
 - One short-lived branch and one pull request per area of work, against
   `sd-oxide`. Open it as a draft early, and name the issue of its task in
   the description (`Task: #NUMBER`).
 - Do not push to `sd-oxide` directly. Do not amend, rebase or force-push a
   pushed branch; add commits.
 - The pull request description lists what was tested and what was not.
+- It leaves `stats/history.jsonl` and the "Status" section of `README.md`
+  alone. They are refreshed after the merge, by whoever merged
+  ([`docs/progress.md`](docs/progress.md), "Keeping the numbers current").
 - Merges are merge commits.
 
 ## The gate
@@ -81,6 +85,7 @@ A pull request merges only when all of this passes on its head commit
 | Lints | `cargo clippy --all-targets` | no warnings |
 | Tests and differentials | `cargo test --release` with every `SD_ORACLE_*` variable set to the 263 build ([`docs/testing.md`](docs/testing.md)) | all pass, 0 differences |
 | Port maps | `tools/progress.py --check` | exit 0 |
+| Links of `README.md` | `tools/readme-status.py --links` | exit 0 |
 | Undefined behaviour | `tools/miri.sh` | exit 0 |
 | Swapped C tests | upstream unit tests with `-Dsd-oxide=true` and without, when the change touches a swapped function or the C interface | same results both ways |
 
@@ -97,7 +102,9 @@ built takes under a minute.
 `.github/workflows/sd-oxide-gate.yml` runs the gate, without the `vm` step,
 in the development container on every pull request into `sd-oxide`, on a
 GitHub-hosted runner. It takes 13 to 20 minutes; the table is in the run's
-summary and the logs of every step are its `gate-logs` artifact.
+summary and the logs of every step are its `gate-logs` artifact. It then
+runs `tools/stats.sh`, whose rows are its `stats` artifact, and it runs once
+more on `sd-oxide` after a merge.
 
 Verus is pinned (see `tools/verus.sh`); use that release.
 
