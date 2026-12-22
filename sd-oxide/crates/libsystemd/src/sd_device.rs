@@ -31,9 +31,8 @@ use crate::device::{
 use crate::sys;
 use sd_unit_file::parse::parse_boolean;
 use sd_unit_file::path::{extract_directory, extract_filename, find_first_component, simplify, Component};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -47,6 +46,7 @@ const EINTR: i32 = 4;
 const SYSFS_MAGIC: u64 = 0x6265_6572;
 const AUTOFS_SUPER_MAGIC: u64 = 0x0187;
 const O_PATH: i32 = 0o10000000;
+const O_NOCTTY: i32 = 0o400;
 const O_NOFOLLOW: i32 = 0o400000;
 
 fn errno(e: &std::io::Error) -> i32 {
@@ -163,6 +163,9 @@ pub fn chase(tree: &Tree, path: &[u8], no_autofs: bool) -> Result<Chased, i32> {
         if first == b".." {
             // At the top, going up changes nothing.
             if done != b"/" {
+                // Upstream opens ".." in the directory, which needs the
+                // permission to search it, like any other name in it.
+                std::fs::symlink_metadata(tree.real(&path_join(&done, b".."))).map_err(|e| errno(&e))?;
                 done = extract_directory(&done)?;
             }
             continue;
@@ -202,8 +205,8 @@ pub fn chase(tree: &Tree, path: &[u8], no_autofs: bool) -> Result<Chased, i32> {
 fn readlink_value(tree: &Tree, path: &[u8]) -> Result<Vec<u8>, i32> {
     let link = std::fs::read_link(tree.real(path)).map_err(|e| errno(&e))?.into_os_string().into_vec();
     let (start, len) = extract_filename(&link)?;
-    if link.last() == Some(&b'/') {
-        // O_DIRECTORY
+    if start + len < link.len() {
+        // O_DIRECTORY: a slash, or a slash and a dot, after the name.
         return Err(EINVAL);
     }
     Ok(link.get(start..start + len).unwrap_or_default().to_vec())
@@ -217,7 +220,11 @@ fn readlink_value(tree: &Tree, path: &[u8]) -> Result<Vec<u8>, i32> {
 /// `READ_VIRTUAL_BYTES_MAX`.
 // port: src/basic/fileio.c read_virtual_file_at partial
 fn read_virtual_file(tree: &Tree, path: &[u8]) -> Result<Vec<u8>, i32> {
-    let mut file = File::open(tree.real(path)).map_err(|e| errno(&e))?;
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NOCTTY)
+        .open(tree.real(path))
+        .map_err(|e| errno(&e))?;
     let mut retries = 3;
     loop {
         let meta = file.metadata().map_err(|e| errno(&e))?;
@@ -294,7 +301,8 @@ pub struct Device {
     device_id: Option<Vec<u8>>,
     /// In the order they were first set.
     properties: Vec<(Vec<u8>, Vec<u8>)>,
-    sysattrs: HashMap<Vec<u8>, Attr>,
+    /// By [`cache_key`].
+    sysattrs: BTreeMap<Vec<u8>, Attr>,
 }
 
 impl Device {
@@ -330,7 +338,7 @@ impl Device {
             devgid: None,
             device_id: None,
             properties: Vec::new(),
-            sysattrs: HashMap::new(),
+            sysattrs: BTreeMap::new(),
         };
         device.set_syspath(syspath)?;
         Ok(device)

@@ -228,8 +228,11 @@ another version answers differently):
 - `tests/device_differential.rs`: generated trees that stand for `/sys`
   (devices in devices, uevent files of good, bad and boundary lines,
   `subsystem` and `driver` links that are right, absolute, dangling,
-  files or directories, attributes of every kind, links out of `/sys`,
-  in circles and in chains around the 128 steps a path may take), and on
+  files or directories, attributes of every kind and around the largest
+  size that is read, links out of `/sys`, in circles and in chains around
+  the 128 steps a path may take, and in half of the trees directories and
+  files without some permissions, which count when the tests are not run
+  as root), and on
   each tree paths written every way with random sequences of calls,
   through v263's library and through ours. v263's runs in
   `tools/oracle/device-oracle.c` (`build-device-oracle.sh`), which is

@@ -426,15 +426,44 @@ pub fn make_relative(from: &[u8], to: &[u8]) -> (r: Result<Vec<u8>, i32>)
     Ok(out)
 }
 
-/// The key of an attribute in the cache: `path_hash_ops` takes two paths
-/// for the same when they differ in repeated slashes and in `.`
-/// components only.
-pub fn cache_key(path: &[u8]) -> (r: Vec<u8>) {
-    let s = simplify(path);
-    if s.len() == 1 && s[0] == b'.' {
-        return Vec::new();
+/// The key of an attribute in the cache, which is the same for two paths
+/// exactly when `path_compare()` takes them for the same: both are
+/// absolute or both are not, and they have the same components. Repeated
+/// slashes, slashes at the end and `.` make no difference. `..` is a
+/// component like any other, also at the start of an absolute path, where
+/// [`simplify`] would drop it. From a component on that is longer than a
+/// name may be, the paths are compared as they are written.
+pub fn cache_key(path: &[u8]) -> (r: Vec<u8>)
+    ensures
+        r.len() > 0 && r[0] == b'/' <==> path.len() > 0 && path[0] == b'/',
+{
+    let mut out: Vec<u8> = Vec::new();
+    let absolute = path.len() > 0 && path[0] == b'/';
+    if absolute {
+        out.push(b'/');
     }
-    s
+    let mut at: usize = 0;
+    while at < path.len()
+        invariant
+            at <= path.len(),
+            absolute == (path.len() > 0 && path[0] == b'/'),
+            absolute ==> out.len() > 0 && out[0] == b'/',
+            !absolute && at > 0 ==> out.len() > 0 && out[0] != b'/',
+            !absolute && at == 0 ==> out.len() == 0,
+        decreases path.len() - at,
+    {
+        let (start, end, next) = match find_first_component(path, at, true) {
+            Component::End { next: _ } => return out,
+            Component::Invalid => (at, path.len(), path.len()),
+            Component::Found { start, len, next } => (start, start + len, next),
+        };
+        if at > 0 {
+            out.push(b'/');
+        }
+        push_range(&mut out, path, start, end);
+        at = next;
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -687,8 +716,8 @@ pub fn sysname(devpath: &[u8]) -> (r: Result<(Vec<u8>, usize), i32>)
         Err(e) => return Err(e),
         Ok(range) => range,
     };
-    if devpath[devpath.len() - 1] == b'/' {
-        // O_DIRECTORY: the path names a directory, by its trailing slash.
+    if start + len < devpath.len() {
+        // O_DIRECTORY: a slash, or a slash and a dot, after the name.
         return Err(EINVAL);
     }
     let mut name: Vec<u8> = Vec::new();
@@ -729,7 +758,7 @@ pub fn devpath_filename(devpath: &[u8]) -> (r: Result<Vec<u8>, i32>)
         Err(e) => return Err(e),
         Ok(range) => range,
     };
-    if devpath[devpath.len() - 1] == b'/' {
+    if start + len < devpath.len() {
         return Err(EINVAL);
     }
     Ok(to_vec(slice_subrange(devpath, start, start + len)))
@@ -881,6 +910,9 @@ mod tests {
         assert_eq!(sysname(b"/devices/virtual/net/eth0"), Ok((b"eth0".to_vec(), 1)));
         assert_eq!(sysname(b"/devices/x/cciss!c0d0"), Ok((b"cciss/c0d0".to_vec(), 1)));
         assert_eq!(sysname(b"/devices/x/123"), Ok((b"123".to_vec(), 0)));
+        assert_eq!(sysname(b"/devices/x/."), Err(EINVAL));
+        assert_eq!(devpath_filename(b"/devices/x/."), Err(EINVAL));
+        assert_eq!(devpath_filename(b"/devices/x"), Ok(b"x".to_vec()));
         assert_eq!(drivers_subsystem(b"/bus/pci/drivers/ahci"), Ok(b"pci".to_vec()));
         assert_eq!(drivers_subsystem(b"/bus/pci/drivers"), Ok(b"pci".to_vec()));
         assert_eq!(drivers_subsystem(b"/drivers/x"), Err(EINVAL));
@@ -890,6 +922,40 @@ mod tests {
         assert!(matches!(implicit_subsystem(b"/bus/pci/drivers/ahci"), Implicit::Drivers));
         assert_eq!(id_of_devnum(true, 259, 131072), b"b259:131072");
         assert_eq!(id_of_name(Some(b"pci"), b"drivers", b"ahci"), b"+drivers:pci:ahci");
+    }
+
+    /// Which names are one to `path_compare()`: each line is one key.
+    #[test]
+    fn cache_keys() {
+        let long = [b'l'; 256];
+        let with_long = |before: &str, after: &str| [before.as_bytes(), &long, after.as_bytes()].concat();
+        let same: Vec<Vec<Vec<u8>>> = vec![
+            vec![b"size".to_vec(), b"./size".to_vec(), b"size/".to_vec(), b"size/.".to_vec(), b".//size//./".to_vec()],
+            vec![b"/size".to_vec(), b"//size".to_vec(), b"/./size/".to_vec()],
+            vec![b"../size".to_vec(), b"./..//size".to_vec()],
+            vec![b"/../size".to_vec(), b"//.././size/.".to_vec()],
+            vec![b"/../../size".to_vec()],
+            vec![b"a/../size".to_vec(), b"a/./..//size/".to_vec()],
+            vec![b"".to_vec(), b".".to_vec(), b"./".to_vec()],
+            vec![b"/".to_vec(), b"//".to_vec(), b"/.".to_vec()],
+            vec![b"..".to_vec(), b"../".to_vec()],
+            vec![b"/..".to_vec(), b"/../.".to_vec()],
+            // Too long for a name: as it is written from there on.
+            vec![with_long("", "")],
+            vec![with_long("./", "")],
+            vec![with_long("/", "")],
+            vec![with_long("//", "")],
+            vec![with_long("", "/")],
+            vec![with_long("a/", ""), with_long("a//./", "")],
+            vec![with_long("a/", "/")],
+        ];
+        let keys: Vec<Vec<u8>> = same.iter().map(|names| cache_key(&names[0])).collect();
+        for (names, key) in same.iter().zip(&keys) {
+            for name in names {
+                assert_eq!(&cache_key(name), key, "{}", String::from_utf8_lossy(name));
+            }
+            assert_eq!(keys.iter().filter(|k| *k == key).count(), 1, "{}", String::from_utf8_lossy(&names[0]));
+        }
     }
 
     #[test]

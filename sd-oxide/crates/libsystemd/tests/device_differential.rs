@@ -8,7 +8,10 @@
 //! bad lines, `subsystem` and `driver` links that are right, dangling,
 //! absolute, files or directories, attributes with every kind of
 //! content, links that lead out of `/sys`, in circles, or through chains
-//! longer than a path may take. Then the same calls, in the same order,
+//! longer than a path may take, and, in half of the trees, directories
+//! and files that the user may not search or read. Those make a
+//! difference only when the test is not run as root, as in the gate's
+//! container. Then the same calls, in the same order,
 //! go to systemd v263's library through `tools/oracle/device-oracle.c`
 //! and to the Rust, here in the test, and every difference fails.
 //!
@@ -26,6 +29,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::Write;
 use std::os::unix::ffi::OsStringExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -199,6 +203,8 @@ fn ours(tree: &Tree, command: &str) -> String {
 enum Node {
     Dir,
     File(Vec<u8>),
+    /// A file of so many NUL bytes that takes no space.
+    Sparse(u64),
     Link(Vec<u8>),
 }
 
@@ -209,11 +215,14 @@ struct World {
     /// The directories under `sys/devices` that were given a uevent file,
     /// and the links to them.
     devices: Vec<Vec<u8>>,
+    /// Directories and files whose mode takes a permission from everybody
+    /// but root.
+    locked: BTreeMap<Vec<u8>, u32>,
 }
 
 impl World {
     fn new(root: PathBuf) -> World {
-        World { root, nodes: BTreeMap::new(), devices: Vec::new() }
+        World { root, nodes: BTreeMap::new(), devices: Vec::new(), locked: BTreeMap::new() }
     }
 
     /// Adds a node unless there is one, with the directories above it.
@@ -249,11 +258,23 @@ impl World {
             match node {
                 Node::Dir => std::fs::create_dir(&real).unwrap(),
                 Node::File(content) => std::fs::write(&real, content).unwrap(),
+                Node::Sparse(size) => std::fs::File::create(&real).unwrap().set_len(*size).unwrap(),
                 Node::Link(target) => {
                     std::os::unix::fs::symlink(PathBuf::from(OsString::from_vec(target.clone())), &real).unwrap();
                 },
             }
         }
+        // What is inside a directory first, while it can be reached.
+        for (path, mode) in self.locked.iter().rev() {
+            std::fs::set_permissions(self.real(path), PermissionsExt::from_mode(*mode)).unwrap();
+        }
+    }
+
+    fn remove(&self) {
+        for path in self.locked.keys() {
+            std::fs::set_permissions(self.real(path), PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        std::fs::remove_dir_all(&self.root).unwrap();
     }
 
     fn dirs(&self) -> Vec<Vec<u8>> {
@@ -335,6 +356,11 @@ const EDGE_LINES: &[&[u8]] = &[
     b"DEVTYPE=\xff", b"DEVTYPE=", b"DEVTYPE=a\x01", b"DRIVER=", b"DRIVER=\x02", b"DRIVER=a/b",
     b"IFINDEX=0", b"IFINDEX=2147483647", b"IFINDEX=2147483648", b"IFINDEX=-3", b"IFINDEX=+3", b"IFINDEX=3 ",
     b"DISKSEQ=0", b"DISKSEQ=18446744073709551615", b"DISKSEQ=18446744073709551616", b"DISKSEQ=-1",
+    b"MAJOR=0b11\nMINOR=0o17", b"MAJOR=+0b11", b"MAJOR=0b0b1", b"MAJOR=0b +11\nMINOR=0b -1", b"MAJOR=0b -0", b"MAJOR=0x0", b"MAJOR=00",
+    b"IFINDEX=0b11", b"IFINDEX=+0b11", b"IFINDEX=-0b11", b"IFINDEX=0b -11", b"DEVMODE=0b0b1", b"DEVMODE=0b11",
+    b"DISKSEQ=0b11", b"DISKSEQ=+0b11", b"DISKSEQ=0b -1", b"DISKSEQ=0b 1",
+    b"DISKSEQ=0b -1111111111111111111111111111111111111111111111111111111111111111",
+    b"MAJOR=0b -1111111111111111111111111111111111111111111111111111111111111111",
 ];
 
 fn gen_uevent(rng: &mut Rng) -> Vec<u8> {
@@ -389,7 +415,7 @@ fn gen_content(rng: &mut Rng) -> Vec<u8> {
 /// point, sometimes somewhere else.
 fn gen_link(rng: &mut Rng, world: &World, dir: &[u8], wanted: &[u8]) -> Vec<u8> {
     let paths = world.paths();
-    match rng.below(40) {
+    match rng.below(44) {
         0 => {
             let mut t = b"/".to_vec();
             t.extend_from_slice(wanted);
@@ -416,6 +442,12 @@ fn gen_link(rng: &mut Rng, world: &World, dir: &[u8], wanted: &[u8]) -> Vec<u8> 
             relative(dir, to)
         },
         9 => b"/sys".to_vec(),
+        10..=12 => {
+            // The name is not the last thing the link says.
+            let mut t = if rng.chance(3) { b"a".to_vec() } else { relative(dir, wanted) };
+            t.extend_from_slice(rng.pick(&[&b"/."[..], b"/./", b"//.", b"//", b"/.//."]));
+            t
+        },
         _ => relative(dir, wanted),
     }
 }
@@ -523,6 +555,10 @@ fn gen_world(rng: &mut Rng, root: PathBuf) -> World {
                 _ => world.add(&file, Node::File(gen_content(rng))),
             }
         }
+        // Around READ_VIRTUAL_BYTES_MAX, which is two bytes less than 4 MiB.
+        if rng.chance(12) {
+            world.add(&[&path[..], b"/rom"].concat(), Node::Sparse(4 * 1024 * 1024 - 4 + rng.below(5) as u64));
+        }
     }
 
     // A chain of links, shorter or longer than a path may take to resolve.
@@ -538,6 +574,25 @@ fn gen_world(rng: &mut Rng, root: PathBuf) -> World {
     }
     world.add(b"sys/loop-a", Node::Link(b"loop-b".to_vec()));
     world.add(b"sys/loop-b", Node::Link(b"loop-a".to_vec()));
+
+    // Take permissions from some of what is below /sys/devices.
+    if rng.chance(2) {
+        let below: Vec<Vec<u8>> = world
+            .nodes
+            .iter()
+            .filter(|(p, n)| p.starts_with(b"sys/devices/") && !matches!(n, Node::Link(_)))
+            .map(|(p, _)| p.clone())
+            .collect();
+        let dirs: Vec<Vec<u8>> =
+            below.iter().filter(|p| matches!(world.nodes.get(&p[..]), Some(Node::Dir))).cloned().collect();
+        for _ in 0..1 + rng.below(4) {
+            let among = if rng.chance(3) || dirs.is_empty() { &below } else { &dirs };
+            if !among.is_empty() {
+                let path = among[rng.below(among.len())].clone();
+                world.locked.insert(path, [0o000, 0o100, 0o200, 0o300, 0o400, 0o600][rng.below(6)]);
+            }
+        }
+    }
     world
 }
 
@@ -589,6 +644,22 @@ fn gen_path(rng: &mut Rng, world: &World) -> Vec<u8> {
         13 => path = b"/sys/loop-a".to_vec(),
         14 => path = b"/other/dir".to_vec(),
         15 => path = b"/sys/class/../devices".to_vec(),
+        20..=23 => {
+            // Up from a directory that may not let the user do that.
+            let locked: Vec<&Vec<u8>> =
+                world.locked.keys().filter(|p| matches!(world.nodes.get(&p[..]), Some(Node::Dir))).collect();
+            if !locked.is_empty() {
+                let dir = locked[rng.below(locked.len())];
+                let name = dir[dir.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1)..].to_vec();
+                let tail: &[u8] = match rng.below(4) {
+                    0 => b"",
+                    1 => b"/",
+                    2 => b"/uevent/..",
+                    _ => &[b"/", &name[..]].concat(),
+                };
+                path = [b"/", &dir[..], b"/..", tail].concat();
+            }
+        },
         _ => {},
     }
     path
@@ -606,13 +677,33 @@ fn gen_calls(rng: &mut Rng) -> String {
         b"\xff", b"", b".", b"..", b"../uevent", b"/uevent", b"//mtu", b"./mtu", b"mtu/", b"nope", b"power",
         b"power/../mtu", b"subsystem/uevent", b"driver/module", b"real-uevent", b"mtu/x", b"../../sys/module",
         b"./size", b"size/", b"power//control", b"power/./control", b"uevent/../uevent", b"uevent/../mtu",
-        b"device/../size",
+        b"device/../size", b"/../size", b"/size", b"/../mtu", b"/mtu", b"..//size", b"/../", b"/", b"/.",
+    ];
+    // Ways to write the name of one attribute, or of the one with the same
+    // name a directory further up: which of them are the same name to the
+    // cache, and which are not.
+    const WAYS: &[(&[u8], &[u8])] = &[
+        (b"/../", b""), (b"/", b""), (b"", b""), (b"../", b""), (b"./", b""), (b"//", b""), (b"/./", b""), (b"/.//../", b""),
+        (b"/./../", b""), (b"..//./", b""), (b"", b"/"), (b"", b"/."), (b"/", b"//"), (b"power/../", b""), (b"/power/../", b""),
+        (b"/../", b"/"), (b"./../", b"/."),
     ];
     // No name goes up more than two directories, and none goes up after
     // a component that may be a link to the root: every device is at
     // least that far below the root, and above the root is not the tree.
     let mut out = String::new();
     for _ in 0..2 + rng.below(12) {
+        if rng.chance(16) {
+            let name = [&b"size"[..], b"mtu", b"dev", b"nope"][rng.below(4)];
+            for _ in 0..2 + rng.below(3) {
+                let (before, after) = WAYS[rng.below(WAYS.len())];
+                out.push_str(&format!(" attr:{}", hex(&[before, name, after].concat())));
+            }
+        }
+        if rng.chance(40) {
+            // By its value as a string only, which is empty: the content is
+            // long.
+            out.push_str(&format!(" attr:{}", hex(b"rom")));
+        }
         out.push(' ');
         match rng.below(10) {
             0 | 1 => out.push_str(&format!("attr:{}", hex(ATTRS[rng.below(ATTRS.len())]))),
@@ -652,6 +743,10 @@ fn matches_upstream_on_generated_trees() {
     let mut tally: BTreeMap<String, usize> = BTreeMap::new();
     let mut calls: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let mut world_number = 0;
+    std::fs::create_dir_all(&base).unwrap();
+    if std::fs::metadata(&base).unwrap().uid() == 0 {
+        eprintln!("root may search and read everything, not comparing what other users may not");
+    }
     while cases < oracle.cases {
         world_number += 1;
         let root = base.join(format!("w{world_number}"));
@@ -692,7 +787,7 @@ fn matches_upstream_on_generated_trees() {
             }
         }
         if differences == 0 {
-            std::fs::remove_dir_all(&root).unwrap();
+            world.remove();
         }
     }
     if differences == 0 {
