@@ -111,7 +111,7 @@ Paths are relative to `sd-oxide/`.
   `src/basic/extract-word.c`). `cmem.rs` is its only module with
   `unsafe` code; see [`c-interface.md`](c-interface.md).
 - `crates/libsystemd`: the start of a replacement for the public library
-  `libsystemd.so.0`: sd-daemon, sd-id128, 45 functions of sd-login and
+  `libsystemd.so.0`: sd-daemon, sd-id128, 65 functions of sd-login and
   the first four of sd-bus, under upstream's names, prototypes and
   symbol versions.
   `daemon.rs` has the decisions, in `verus!`; `sd_daemon.rs`,

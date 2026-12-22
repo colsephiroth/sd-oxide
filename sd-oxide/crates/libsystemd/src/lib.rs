@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! The start of a Rust `libsystemd.so.0`: sd-daemon, sd-id128, 45
+//! The start of a Rust `libsystemd.so.0`: sd-daemon, sd-id128, 65
 //! functions of sd-login and the validators of sd-bus of systemd v263's
 //! public library, under upstream's names, prototypes and symbol versions
 //! (`src/libsystemd/libsystemd.sym`).
