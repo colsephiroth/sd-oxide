@@ -1045,8 +1045,9 @@ fn matches_upstream_on_large_files() {
 }
 
 /// The test of the test: each of these bugs in an answer is noticed. Some
-/// show in few calls (the fifth in none of the 5000 that `tools/stats.sh`
-/// asks for), so this test never makes fewer than its 30000.
+/// are rare: with the default seed the fifth shows in none of the first
+/// 5000 calls, which is what `tools/stats.sh` asks for. So this test always
+/// makes at least 30000.
 #[test]
 fn notices_planted_bugs() {
     let Some(mut oracle) = BusOracle::login(30000) else { return };
