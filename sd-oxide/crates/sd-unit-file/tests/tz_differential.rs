@@ -20,7 +20,7 @@
 
 mod common;
 
-use common::Rng;
+use common::{built_oracle, Rng};
 use sd_unit_file::localtime::Clock;
 use sd_verified::civil::Tm;
 use sd_verified::tz::LocalTm;
@@ -554,13 +554,7 @@ fn compare(bin: &str, first: &Option<Vec<u8>>, calls: &[Call], bug: Option<Bug>)
 }
 
 fn setup(seed: u64) -> Option<(String, Zones, std::path::PathBuf)> {
-    if std::env::var_os("SD_ORACLE_SKIP").is_some() {
-        return None;
-    }
-    let Ok(bin) = std::env::var("SD_ORACLE_TIME") else {
-        eprintln!("SD_ORACLE_TIME not set, not comparing the time zone code");
-        return None;
-    };
+    let bin = built_oracle("time-oracle", "SD_ORACLE_TIME")?.to_string_lossy().into_owned();
     let mut system = Vec::new();
     walk(Path::new("/usr/share/zoneinfo"), "", &mut system);
     system.retain(|z| !z.ends_with(".tab") && !z.ends_with(".list") && !z.ends_with(".zi") && !z.contains("leap"));
@@ -600,7 +594,7 @@ fn local_time_matches_glibc() {
     let undefined = results.iter().filter(|r| r.2).count();
     let failures: Vec<String> = results.into_iter().filter_map(|r| r.0).collect();
     eprintln!("local time: {cases} sessions, {undefined} of them cut short at a state glibc leaves undefined");
-    common::report("local time calls", calls, &failures, "glibc");
+    common::report("cases", calls, &failures, "glibc");
 }
 
 #[test]

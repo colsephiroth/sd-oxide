@@ -21,6 +21,8 @@ tests below with them, as part of the gate (see "The gate" in
                                                 # glibc, in sequences of calls: the zones of
                                                 # /usr/share/zoneinfo, TZ strings, generated
                                                 # and damaged zone files
+                                                # (both build the oracle from the build in
+                                                # SD_ORACLE_LIBSYSTEMD if SD_ORACLE_TIME is unset)
     SD_ORACLE_UNIT=build/sd-oxide-unit-oracle cargo test --test specifier_differential
                                                 # SD_CORPUS=/path names another corpus
     SD_ORACLE_UNIT=build/sd-oxide-unit-oracle SD_ORACLE_ANALYZE=build/systemd-analyze \

@@ -112,11 +112,14 @@ Run from `sd-oxide/`:
   when their oracle is named: `SD_ORACLE_EXTRACT`, `SD_ORACLE_ANALYZE` and
   `SD_ORACLE_SYSTEMCTL`, `SD_ORACLE_UNIT`, `SD_ORACLE_TIME` (see
   `docs/testing.md`). The typed
-  settings test (`settings_differential`) needs the last three together,
+  settings test (`settings_differential`) needs `SD_ORACLE_ANALYZE`,
+  `SD_ORACLE_SYSTEMCTL` and `SD_ORACLE_UNIT` together,
   and for its corpus half the unit file corpus, `sd-oxide/corpus` unless
-  `SD_CORPUS` names another. `SD_ORACLE_TIME` also runs `tz_differential`:
-  local time against the oracle's C library, glibc 2.39, which is the
-  reference for `mktime()` and `localtime_r()` (`sd_verified::tz`).
+  `SD_CORPUS` names another. `SD_ORACLE_TIME` runs `time_differential`
+  and `tz_differential`, which build that oracle themselves from the build
+  in `SD_ORACLE_LIBSYSTEMD` where it is unset. The second compares local
+  time with the oracle's C library, glibc 2.39, which is the reference for
+  `mktime()` and `localtime_r()` (`sd_verified::tz`).
 - `cargo clippy --all-targets`: must be clean.
 - `tools/verus.sh`: checks the proofs in the `verus!` blocks, crate by
   crate: all of `sd-verified` (shared primitives; general helpers on bytes

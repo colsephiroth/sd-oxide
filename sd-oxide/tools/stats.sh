@@ -160,10 +160,10 @@ fi
 
 # 3b4. Local time against glibc: localtime_r(), gmtime_r(), mktime() and
 #      timegm() in sequences of calls, one oracle process per sequence.
-if [ -n "${SD_ORACLE_TIME:-}" ]; then
+if [ -n "${SD_ORACLE_TIME:-}${SD_ORACLE_LIBSYSTEMD:-}" ]; then
     out=$(cargo test --release --quiet --test tz_differential -- --nocapture 2>&1)
     printf '%s\n' "$out" >>"$log"
-    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) local time calls, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
     given=$(printf '%s\n' "$out" | sed -n 's/^local time: \([0-9]*\) sessions, \([0-9]*\) of them cut short.*/"sessions":\1,"cut_short":\2/p' | head -1)
     if [ -n "$counts" ]; then
         record tz-diff "generated seed=${SD_ORACLE_SEED:-default}" "glibc $(getconf GNU_LIBC_VERSION 2>/dev/null | cut -d' ' -f2)" "$counts${given:+,$given}"
