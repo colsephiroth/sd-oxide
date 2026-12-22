@@ -81,6 +81,10 @@ only.
      in the documentation) in `docs/properties/<module>.md`, and prove
      them. A spec that mirrors the implementation does not count as a
      property.
+   - Whoever reads a property and its specification against the C and the
+     source it cites records that with `tools/progress.py --inspected`
+     ([`docs/properties/README.md`](/sd-oxide/docs/properties/README.md),
+     "Inspections"). Proofs passing is not an inspection.
    - Reusable primitives belong in `crates/sd-verified`.
 3. **Differentially tested against 263.** Same input into upstream and into
    ours, compare the output. Generated inputs plus the corpus in `corpus/`
@@ -124,6 +128,8 @@ and no reproducer here:
 - writing or deleting outside the directory a command was given
 - gaining privileges, or getting out of a sandbox
 - anything you are not sure about
+- anything where a model's safety guardrails stop the checking or verifying of
+  it: leave it at that, and do not try the stopped step again in other words
 
 This repository is public, and what is pushed stays readable even after it is
 removed. So do not describe such a bug, or hint at it, in code, comments,

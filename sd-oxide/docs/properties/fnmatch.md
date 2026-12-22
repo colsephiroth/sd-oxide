@@ -11,7 +11,7 @@ is not obvious. What is matched is compared with glibc through
 `systemd-analyze condition` (`tests/condition_differential.rs` of
 `sd_unit_file`).
 
-| Property | Source | Proved by | Covers | Status |
-|---|---|---|---|---|
-| A pattern without `*`, `?`, `[` and `\` matches exactly itself | fnmatch(3) | | `fnmatch::fnmatch` | wanted |
-| `*` alone matches every string | fnmatch(3) | | `fnmatch::fnmatch` | wanted |
+| Property | Source | Proved by | Covers | Status | Inspected |
+|---|---|---|---|---|---|
+| A pattern without `*`, `?`, `[` and `\` matches exactly itself | fnmatch(3) | | `fnmatch::fnmatch` | wanted | - |
+| `*` alone matches every string | fnmatch(3) | | `fnmatch::fnmatch` | wanted | - |
