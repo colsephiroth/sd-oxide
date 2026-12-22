@@ -33,11 +33,7 @@
 //! - [`parse`] returns exactly `parse_spec()`, the definition of a valid
 //!   unit name and its parts, and [`name_template`] exactly
 //!   `template_spec()`;
-//! - [`uniq`] returns exactly `uniq_spec()`, which has each distinct entry
-//!   once, in the order of first occurrence (`lemma_uniq`), is never longer
-//!   than the list and leaves a list without duplicates as it is
-//!   (`lemma_uniq_len`), and every search
-//!   path [`search_path`] returns has no two equal entries;
+//! - every search path [`search_path`] returns has no two equal entries;
 //! - [`find`] returns the first entry with the name asked for, so a name
 //!   found in an earlier search directory wins, and [`wanted`] takes a
 //!   directory entry exactly when it is a valid unit name not yet found;
@@ -84,9 +80,9 @@
 )]
 
 use crate::path;
-use sd_verified::bytes::{append, bytes_eq, ends_with, find_first, find_last, tail_eq, to_vec};
+use sd_verified::bytes::{append, bytes_eq, ends_with, find_first, find_last, tail_eq, to_vec, uniq};
 #[cfg(verus_keep_ghost)]
-use sd_verified::bytes::{index, lemma_views_push, opt_int, rindex, views};
+use sd_verified::bytes::{index, lemma_views_push, no_dups, opt_int, rindex, views};
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
@@ -1253,142 +1249,6 @@ verus! {
 // `src/libsystemd/sd-path/path-lookup.c`.
 // ---------------------------------------------------------------------------
 
-pub open spec fn no_dups(s: Seq<Seq<u8>>) -> bool {
-    forall|i: int, j: int| 0 <= i < j < s.len() ==> s[i] != s[j]
-}
-
-/// `strv_uniq()`: each distinct entry once, where it first occurs.
-pub open spec fn uniq_spec(s: Seq<Seq<u8>>) -> Seq<Seq<u8>>
-    decreases s.len(),
-{
-    if s.len() == 0 {
-        Seq::empty()
-    } else {
-        let r = uniq_spec(s.drop_last());
-        if r.contains(s.last()) {
-            r
-        } else {
-            r.push(s.last())
-        }
-    }
-}
-
-/// Removing duplicates never makes a list longer, and leaves a list
-/// without duplicates as it is.
-pub proof fn lemma_uniq_len(s: Seq<Seq<u8>>)
-    ensures
-        uniq_spec(s).len() <= s.len(),
-        no_dups(s) ==> uniq_spec(s) == s,
-    decreases s.len(),
-{
-    if s.len() > 0 {
-        let head = s.drop_last();
-        lemma_uniq_len(head);
-        lemma_uniq(head);
-        if no_dups(s) {
-            assert(no_dups(head));
-            if head.contains(s.last()) {
-                let k = choose|k: int| 0 <= k < head.len() && head[k] == s.last();
-                assert(s[k] == s[s.len() - 1]);
-            }
-            assert(head.push(s.last()) =~= s);
-        }
-    }
-}
-
-/// `uniq_spec()` has no entry twice, and has exactly the entries of its
-/// input.
-pub proof fn lemma_uniq(s: Seq<Seq<u8>>)
-    ensures
-        no_dups(uniq_spec(s)),
-        forall|x: Seq<u8>| uniq_spec(s).contains(x) <==> s.contains(x),
-    decreases s.len(),
-{
-    if s.len() > 0 {
-        let t = s.drop_last();
-        let r = uniq_spec(t);
-        lemma_uniq(t);
-        assert forall|x: Seq<u8>| uniq_spec(s).contains(x) <==> s.contains(x) by {
-            if s.contains(x) {
-                let i = choose|i: int| 0 <= i < s.len() && s[i] == x;
-                if i < s.len() - 1 {
-                    assert(t[i] == x);
-                    assert(t.contains(x));
-                }
-            }
-            if t.contains(x) {
-                let i = choose|i: int| 0 <= i < t.len() && t[i] == x;
-                assert(s[i] == x);
-            }
-            if !r.contains(s.last()) {
-                let u = r.push(s.last());
-                assert(u[r.len() as int] == s.last());
-                if r.contains(x) {
-                    let i = choose|i: int| 0 <= i < r.len() && r[i] == x;
-                    assert(u[i] == x);
-                }
-            } else {
-                assert(s[s.len() - 1] == s.last());
-            }
-        }
-    }
-}
-
-pub(crate) fn contains(l: &Vec<Vec<u8>>, x: &[u8]) -> (r: bool)
-    ensures
-        r == views(l@).contains(x@),
-{
-    let mut i = 0;
-    while i < l.len()
-        invariant
-            i <= l.len(),
-            forall|j: int| 0 <= j < i ==> views(l@)[j] != x@,
-        decreases l.len() - i,
-    {
-        if bytes_eq(l[i].as_slice(), x) {
-            assert(views(l@)[i as int] == x@);
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
-/// `strv_uniq()`.
-// port: src/basic/strv.c strv_uniq tested=resolve_differential
-pub fn uniq(l: &Vec<Vec<u8>>) -> (r: Vec<Vec<u8>>)
-    ensures
-        views(r@) == uniq_spec(views(l@)),
-        no_dups(views(r@)),
-{
-    let mut out: Vec<Vec<u8>> = Vec::new();
-    let mut i = 0;
-    assert(views(l@).subrange(0, 0) =~= Seq::<Seq<u8>>::empty());
-    assert(views(out@) =~= Seq::<Seq<u8>>::empty());
-    while i < l.len()
-        invariant
-            i <= l.len(),
-            views(out@) == uniq_spec(views(l@).subrange(0, i as int)),
-        decreases l.len() - i,
-    {
-        assert(views(l@).subrange(0, i + 1).drop_last() =~= views(l@).subrange(0, i as int));
-        assert(views(l@).subrange(0, i + 1).last() == l[i as int]@);
-        if !contains(&out, l[i].as_slice()) {
-            let x = to_vec(l[i].as_slice());
-            proof {
-                lemma_views_push(out@, x);
-            }
-            out.push(x);
-        }
-        i += 1;
-    }
-    assert(views(l@).subrange(0, l.len() as int) =~= views(l@));
-    proof {
-        lemma_uniq(views(l@));
-    }
-    out
-}
-
 /// `RuntimeScope`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Scope {
@@ -1443,24 +1303,10 @@ fn is_absolute(p: &[u8]) -> bool {
     p.len() > 0 && p[0] == b'/'
 }
 
-/// `path_join()` of two strings: a slash goes in between unless one is
-/// there already, and an empty string is skipped.
-// port: src/basic/path-util.c path_extend_internal partial
-fn join(a: &[u8], b: &[u8]) -> Vec<u8> {
-    let mut out = to_vec(a);
-    if b.len() > 0 {
-        if a.len() > 0 && a[a.len() - 1] != b'/' && b[0] != b'/' {
-            out.push(b'/');
-        }
-        append(&mut out, b);
-    }
-    out
-}
-
 /// `sd_path_lookup()` with a suffix: joined, then simplified.
 // port: src/libsystemd/sd-path/sd-path.c sd_path_lookup partial
 fn lookup(dir: &[u8], suffix: &[u8]) -> Vec<u8> {
-    path::simplify(join(dir, suffix).as_slice())
+    path::simplify(path::join(dir, suffix).as_slice())
 }
 
 /// `strv_split(s, ":")`: the entries between colons, empty ones dropped.
@@ -1548,9 +1394,9 @@ fn search_dirs(
 ) -> Vec<Vec<u8>> {
     let mut out: Vec<Vec<u8>> = Vec::new();
     match absolute(env_home) {
-        Some(e) => out.push(join(e, suffix)),
+        Some(e) => out.push(path::join(e, suffix)),
         None => match absolute(home) {
-            Some(h) => out.push(join(join(h, home_suffix).as_slice(), suffix)),
+            Some(h) => out.push(path::join(path::join(h, home_suffix).as_slice(), suffix)),
             None => {},
         },
     }
@@ -1563,14 +1409,14 @@ fn search_dirs(
                     i <= l.len(),
                 decreases l.len() - i,
             {
-                out.push(join(l[i].as_slice(), suffix));
+                out.push(path::join(l[i].as_slice(), suffix));
                 i += 1;
             }
         },
         None => {
-            out.push(join(first, suffix));
+            out.push(path::join(first, suffix));
             match second {
-                Some(s) => out.push(join(s, suffix)),
+                Some(s) => out.push(path::join(s, suffix)),
                 None => {},
             }
         },
@@ -1596,7 +1442,7 @@ fn user_dirs(input: &PathInput) -> Result<UserDirs, PathError> {
     let config: Vec<u8> = match absolute(&input.xdg_config_home) {
         Some(e) => to_vec(e),
         None => match &input.home_dir {
-            Some(h) => join(h.as_slice(), b".config"),
+            Some(h) => path::join(h.as_slice(), b".config"),
             None => return Err(PathError::NoHome),
         },
     };
@@ -1621,9 +1467,9 @@ fn user_dirs(input: &PathInput) -> Result<UserDirs, PathError> {
             d.transient = Some(lookup(rt, b"/systemd/transient"));
             if input.generated {
                 let prefix = lookup(rt, b"/systemd");
-                d.generator = Some(join(prefix.as_slice(), b"generator"));
-                d.generator_early = Some(join(prefix.as_slice(), b"generator.early"));
-                d.generator_late = Some(join(prefix.as_slice(), b"generator.late"));
+                d.generator = Some(path::join(prefix.as_slice(), b"generator"));
+                d.generator_early = Some(path::join(prefix.as_slice(), b"generator.early"));
+                d.generator_late = Some(path::join(prefix.as_slice(), b"generator.late"));
             }
         },
         None => {},
@@ -1657,7 +1503,7 @@ fn make_absolute(l: &Vec<Vec<u8>>, cwd: &[u8]) -> Vec<Vec<u8>> {
         if is_absolute(p) {
             out.push(path::simplify(p));
         } else {
-            out.push(path::simplify(join(cwd, p).as_slice()));
+            out.push(path::simplify(path::join(cwd, p).as_slice()));
         }
         i += 1;
     }
@@ -1795,7 +1641,7 @@ pub fn search_path(input: &PathInput) -> (r: Result<Vec<Vec<u8>>, PathError>)
                     i <= paths.len(),
                 decreases paths.len() - i,
             {
-                prefixed.push(join(root.as_slice(), paths[i].as_slice()));
+                prefixed.push(path::join(root.as_slice(), paths[i].as_slice()));
                 i += 1;
             }
             paths = prefixed;

@@ -27,7 +27,9 @@
 //! - [`mask_from_string`] has the bit of the memory controller exactly when
 //!   the list has the word `memory`;
 //! - [`path_get_unit_path`] and [`path_get_user_unit_path`] return a prefix
-//!   of the path, and [`shift_path`] an offset into it.
+//!   of the path, and [`shift_path`] an offset into it;
+//! - an id that [`session_id_valid`] accepts is not empty and has neither a
+//!   slash nor a dot.
 //!
 //! Not proved: which unit, slice or session a path gives. The differential
 //! test (`tests/cgroup_differential.rs`) compares every function here with
@@ -173,7 +175,9 @@ fn unit_kind(p: &[u8], from: usize, end: usize) -> Option<NameKind>
     name::classify(slice_subrange(p, from, end))
 }
 
-fn alnum(c: u8) -> bool
+fn alnum(c: u8) -> (r: bool)
+    ensures
+        r ==> c != b'/' && c != b'.',
 {
     (c >= b'a' && c <= b'z') || (c >= b'A' && c <= b'Z') || (c >= b'0' && c <= b'9')
 }
@@ -183,7 +187,9 @@ fn alnum(c: u8) -> bool
 // ---------------------------------------------------------------------------
 /// `session_id_valid()`: not empty, letters and digits only.
 // port: src/basic/login-util.c session_id_valid tested=cgroup_differential
-pub fn session_id_valid(id: &[u8]) -> bool
+pub fn session_id_valid(id: &[u8]) -> (r: bool)
+    ensures
+        r ==> id.len() > 0 && forall|k: int| 0 <= k < id.len() ==> id[k] != b'/' && id[k] != b'.',
 {
     if id.len() == 0 {
         return false;
@@ -192,6 +198,7 @@ pub fn session_id_valid(id: &[u8]) -> bool
     while i < id.len()
         invariant
             i <= id.len(),
+            forall|k: int| 0 <= k < i ==> id[k] != b'/' && id[k] != b'.',
         decreases id.len() - i,
     {
         if !alnum(id[i]) {
@@ -797,6 +804,7 @@ pub fn split_spec(spec: &[u8]) -> Result<Spec, i32>
 pub fn shift_path(cgroup: &[u8], root: &[u8]) -> (r: usize)
     ensures
         r <= cgroup.len(),
+        r > 0 ==> r < cgroup.len() && cgroup[r as int] == b'/',
 {
     match path::startswith_full_at(cgroup, root, true, true) {
         Some(i) => i,

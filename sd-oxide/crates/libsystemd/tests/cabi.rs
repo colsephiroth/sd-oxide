@@ -8,7 +8,15 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
 use sd_libsystemd::cabi::{
-    names_out, ret_out, AddrLen, Arg, FdsPtr, Id128, NamesSlot, OptStr, Out, OutBuf, PathPtr, SockAddrPtr, UnixPath,
+    array_out, cbuf_copy, cstr_null, cstr_out, names_out, ptr_put_null, ret_out, strv_put_null, AddrLen, Arg, ArrSlot,
+    FdsPtr, Handle, Id128, NamesSlot, OptStr, Out, OutBuf, OwnedHandle, PathPtr, SockAddrPtr, StrSlot, UnixPath,
+};
+use sd_libsystemd::sd_login::{
+    fd_to_monitor, monitor_to_fd, sd_login_monitor_flush, sd_login_monitor_get_events, sd_login_monitor_get_fd,
+    sd_login_monitor_get_timeout, sd_login_monitor_new, sd_login_monitor_unref,
+    sd_machine_get_class, sd_machine_get_ifindices, sd_peer_get_cgroup, sd_peer_get_owner_uid, sd_pid_get_owner_uid,
+    sd_pid_get_session, sd_pidfd_get_owner_uid, sd_pidfd_get_session, sd_seat_can_multi_session, sd_session_get_seat,
+    sd_session_is_active, sd_uid_get_sessions, sd_uid_get_state,
 };
 use sd_libsystemd::sd_id128::{
     sd_id128_from_string, sd_id128_get_app_specific, sd_id128_string_equal, sd_id128_to_string, sd_id128_to_uuid_string,
@@ -204,4 +212,183 @@ fn bus_signatures_and_names_through_their_entry_points() {
     assert_eq!(sd_bus_object_path_is_valid(OptStr::from_cstr(Some(&c("/org/freedesktop")))), 1);
     assert_eq!(sd_bus_object_path_is_valid(OptStr::from_cstr(Some(&c("/org/")))), 0);
     assert_eq!(sd_bus_member_name_is_valid(OptStr::from_cstr(None)), -EINVAL);
+}
+
+#[test]
+fn a_string_goes_out_as_a_c_string_or_not_at_all() {
+    let mut slot = StrSlot::new();
+    {
+        let mut out = slot.arg().take().unwrap();
+        assert_eq!(cstr_out(b"seat0", &mut out), Ok(()));
+    }
+    assert_eq!(slot.take(), Some(b"seat0".to_vec()));
+    assert_eq!(slot.take(), None);
+
+    // The empty string is a string, not NULL.
+    {
+        let mut out = slot.arg().take().unwrap();
+        assert_eq!(cstr_out(b"", &mut out), Ok(()));
+    }
+    assert_eq!(slot.take(), Some(Vec::new()));
+
+    // Bytes that are not UTF-8 go out as they are.
+    {
+        let mut out = slot.arg().take().unwrap();
+        assert_eq!(cstr_out(&[0xff, b'/', 0x80], &mut out), Ok(()));
+    }
+    assert_eq!(slot.take(), Some(vec![0xff, b'/', 0x80]));
+
+    // A string with a NUL cannot be a C string: nothing is handed out.
+    {
+        let mut out = slot.arg().take().unwrap();
+        assert_eq!(cstr_out(b"a\0b", &mut out), Err(EINVAL));
+    }
+    assert_eq!(slot.take(), None);
+    {
+        let mut out = slot.arg().take().unwrap();
+        cstr_null(&mut out);
+    }
+    assert_eq!(slot.take(), None);
+    assert!(StrSlot::null().take().is_none());
+
+    // A slot that is dropped with a string in it frees it.
+    let mut slot = StrSlot::new();
+    let mut out = slot.arg().take().unwrap();
+    assert_eq!(cstr_out(b"x", &mut out), Ok(()));
+}
+
+#[test]
+fn an_array_goes_out_as_a_block_of_its_own() {
+    // What a block holds, where its length is known.
+    assert_eq!(cbuf_copy(&[1i32, -2, 3]).unwrap().to_vec(), vec![1, -2, 3]);
+    assert_eq!(cbuf_copy(&[1000u32, 0, 4_294_967_294]).unwrap().to_vec(), vec![1000, 0, 4_294_967_294]);
+    assert_eq!(cbuf_copy::<i32>(&[]).unwrap().to_vec(), Vec::<i32>::new());
+    assert_eq!(cbuf_copy(&[u64::MAX, 1]).unwrap().to_vec(), vec![u64::MAX, 1]);
+
+    let mut slot = ArrSlot::<u32>::new();
+    assert!(slot.is_null());
+    {
+        let mut out = slot.arg().take().unwrap();
+        assert_eq!(array_out(&[1000u32, 0, 4_294_967_294], &mut out), Ok(()));
+    }
+    assert!(!slot.is_null());
+
+    // An array of nothing is a pointer too, as upstream's is.
+    let mut empty = ArrSlot::<i32>::new();
+    {
+        let mut out = empty.arg().take().unwrap();
+        assert_eq!(array_out(&[], &mut out), Ok(()));
+    }
+    assert!(!empty.is_null());
+
+    // NULL where upstream returns no array.
+    let mut none = ArrSlot::<i32>::new();
+    {
+        let mut out = none.arg().take().unwrap();
+        ptr_put_null(&mut out);
+    }
+    assert!(none.is_null());
+    assert!(ArrSlot::<u32>::null().take().is_none());
+    // The slots are dropped here, and Miri sees the two arrays freed.
+}
+
+#[test]
+fn no_list_is_null() {
+    let mut slot = NamesSlot::new();
+    {
+        let mut out = slot.arg().take().unwrap();
+        strv_put_null(&mut out);
+    }
+    assert_eq!(slot.take(), None);
+}
+
+/// Who hands a descriptor to `sd_login_monitor_unref()` no longer has it.
+/// Not under Miri: `close()` is a call into the C library.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_monitor_is_closed_once() {
+    let (mut reader, writer) = std::io::pipe().unwrap();
+    assert_eq!(sd_login_monitor_unref(OwnedHandle::from_fd(writer.into())), 0);
+    // The end of the pipe: its only writer is gone.
+    assert_eq!(std::io::Read::read(&mut reader, &mut [0]).unwrap(), 0);
+}
+
+/// The entry points of sd-login as far as they answer without reading a
+/// file, which Miri cannot do: the argument checks, and the machine
+/// `.host`. The rest is `login_differential`.
+#[test]
+fn sd_login_through_its_entry_points() {
+    let c = |s: &str| CString::new(s).unwrap();
+    assert_eq!(sd_seat_can_multi_session(OptStr::from_cstr(None)), 1);
+    assert_eq!(sd_seat_can_multi_session(OptStr::from_cstr(Some(&c("a/b")))), 1);
+
+    let mut slot = StrSlot::new();
+    assert_eq!(sd_pid_get_session(-1, slot.arg()), -EINVAL);
+    assert_eq!(sd_pid_get_session(-1, StrSlot::null()), -EINVAL);
+    assert_eq!(sd_uid_get_state(u32::MAX, slot.arg()), -EINVAL);
+    assert_eq!(sd_uid_get_state(65535, StrSlot::null()), -EINVAL);
+    assert_eq!(sd_session_get_seat(OptStr::from_cstr(Some(&c("a/b"))), slot.arg()), -EINVAL);
+    assert_eq!(sd_session_is_active(OptStr::from_cstr(Some(&c("")))), -EINVAL);
+    assert_eq!(slot.take(), None);
+
+    let mut uid = 7u32;
+    assert_eq!(sd_pid_get_owner_uid(-5, Out::from_mut(Some(&mut uid))), -EINVAL);
+    assert_eq!(uid, 7);
+
+    // A negative number is no descriptor, before anything is asked.
+    assert_eq!(sd_pidfd_get_session(-1, slot.arg()), -9);
+    assert_eq!(sd_peer_get_cgroup(i32::MIN, slot.arg()), -9);
+    assert_eq!(sd_pidfd_get_owner_uid(-1, Out::from_mut(Some(&mut uid))), -9);
+    assert_eq!(sd_peer_get_owner_uid(-2, Out::from_mut(None)), -9);
+    assert_eq!((uid, slot.take()), (7, None));
+
+    let mut names = NamesSlot::new();
+    assert_eq!(sd_uid_get_sessions(u32::MAX, 0, names.arg()), -EINVAL);
+    assert_eq!(names.take(), None);
+
+    // The host is a machine of class "host" without a file.
+    assert_eq!(sd_machine_get_class(OptStr::from_cstr(Some(&c(".host"))), slot.arg()), 0);
+    assert_eq!(slot.take(), Some(b"host".to_vec()));
+    assert_eq!(sd_machine_get_class(OptStr::from_cstr(Some(&c(".host"))), StrSlot::null()), 0);
+    // NULL and what is no host name.
+    assert_eq!(sd_machine_get_class(OptStr::from_cstr(None), slot.arg()), -EINVAL);
+    assert_eq!(sd_machine_get_class(OptStr::from_cstr(Some(&c("a..b"))), slot.arg()), -EINVAL);
+    let mut indices = ArrSlot::<i32>::new();
+    assert_eq!(sd_machine_get_ifindices(OptStr::from_cstr(None), indices.arg()), -EINVAL);
+    assert_eq!(sd_machine_get_ifindices(OptStr::from_cstr(Some(&c(".host"))), indices.arg()), -EINVAL);
+    assert!(indices.is_null());
+    assert_eq!(slot.take(), None);
+}
+
+/// A monitor is a descriptor number plus one in a pointer that is never
+/// followed. What needs no descriptor: the conversion and the checks.
+#[test]
+fn a_monitor_is_a_descriptor_number_plus_one() {
+    assert_eq!((monitor_to_fd(1), monitor_to_fd(5), monitor_to_fd(0)), (0, 4, -1));
+    // Only the low 32 bits count.
+    assert_eq!((monitor_to_fd(0x1_0000_0005), monitor_to_fd(0xffff_ffff)), (4, -2));
+    assert_eq!(monitor_to_fd(0x8000_0000), i32::MAX);
+    assert_eq!((fd_to_monitor(0), fd_to_monitor(4), fd_to_monitor(i32::MAX - 1)), (1, 5, 0x7fff_ffff));
+    for fd in [0, 1, 3, 1023, 1_000_000] {
+        assert_eq!(monitor_to_fd(fd_to_monitor(fd)), fd);
+    }
+
+    let null = || Handle::from_bits(0);
+    assert_eq!(sd_login_monitor_get_fd(null()), -EINVAL);
+    assert_eq!(sd_login_monitor_get_fd(Handle::from_bits(5)), 4);
+    assert_eq!(sd_login_monitor_get_events(null()), -EINVAL);
+    assert_eq!(sd_login_monitor_get_events(Handle::from_bits(9)), 1);
+    let mut timeout = 7u64;
+    assert_eq!(sd_login_monitor_get_timeout(null(), Out::from_mut(Some(&mut timeout))), -EINVAL);
+    assert_eq!(sd_login_monitor_get_timeout(Handle::from_bits(5), Out::from_mut(None)), -EINVAL);
+    assert_eq!(timeout, 7);
+    assert_eq!(sd_login_monitor_get_timeout(Handle::from_bits(5), Out::from_mut(Some(&mut timeout))), 0);
+    assert_eq!(timeout, u64::MAX);
+    assert_eq!(sd_login_monitor_flush(null()), -EINVAL);
+    // A negative descriptor has nothing to read, as poll() has it.
+    assert_eq!(sd_login_monitor_flush(Handle::from_bits(0xffff_ffff)), 0);
+    assert_eq!(sd_login_monitor_unref(OwnedHandle::null()), 0);
+    assert!(OwnedHandle::null().take().is_none());
+    // Without a place for the monitor, none is made.
+    assert_eq!(sd_login_monitor_new(OptStr::from_cstr(None), Out::from_mut(None)), -EINVAL);
 }

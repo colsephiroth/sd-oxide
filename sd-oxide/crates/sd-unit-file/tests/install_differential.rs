@@ -31,7 +31,9 @@
 //! about what a unit file holds) are counted and not compared. The lines are
 //! compared as a set: the order of removals is the order in which the
 //! file system lists a directory. `changes_under_other_umasks` runs that
-//! test again with umasks other than the one it was started with.
+//! test again with umasks other than the one it was started with, and
+//! `directories_under_umasks_that_lock_them` makes directories under umasks
+//! that take a right from their owner until their mode is set.
 //! `directories_without_permission` does something only when it is not run
 //! as root.
 //!
@@ -1495,6 +1497,79 @@ fn changes_under_other_umasks() {
             .unwrap();
         assert!(status.success(), "with umask {umask}");
     }
+}
+
+/// Operations that make directories, one inside the other where nothing is
+/// there yet.
+const MAKING_DIRECTORIES: &[(&str, bool, &[&str])] = &[
+    ("mask", false, &["m.service"]),
+    ("mask", true, &["m.service"]),
+    ("add-wants", false, &["d.target", "a.service"]),
+    ("add-requires", true, &["d.target", "a.service"]),
+    ("enable", false, &["a.service"]),
+    ("set-default", false, &["d.target"]),
+];
+
+/// What `directories_under_umasks_that_lock_them` runs under the umask: the
+/// operations on the trees below `SD_INSTALL_UMASK_CHILD`, which are there.
+/// Does nothing as a test of its own.
+#[test]
+fn child_makes_directories() {
+    let (Some(dir), Some(systemctl)) = (std::env::var_os("SD_INSTALL_UMASK_CHILD"), systemctl()) else {
+        return;
+    };
+    for (n, (verb, runtime, names)) in MAKING_DIRECTORIES.iter().enumerate() {
+        let op = Operation { verb, runtime: *runtime, force: false, names: names.iter().map(|n| n.to_string()).collect() };
+        let world = |side: &str| {
+            let root = Path::new(&dir).join(format!("{side}{n}"));
+            World { given: root.clone(), root, scope: Scope::System, other_lines: Default::default() }
+        };
+        let theirs = world("u").upstream_change(&systemctl, &op);
+        assert!(theirs.1, "{op:?}: {:?}", theirs.0);
+        assert_eq!(theirs, world("o").our_change(&op, None), "{op:?}");
+    }
+}
+
+/// A directory made under these umasks cannot be read, written to or gone
+/// into by its owner before its mode is set to 0755. Root may do all of it,
+/// so this says more when run by another user.
+#[test]
+fn directories_under_umasks_that_lock_them() {
+    if systemctl().is_none() {
+        return;
+    }
+    let scratch = Scratch::new("lock");
+    let mut differences = Vec::new();
+    let umasks = ["0400", "0300", "0777"];
+    for umask in umasks {
+        let dir = scratch.dir.join(umask);
+        let roots = |n: usize| ["u", "o"].map(|side| dir.join(format!("{side}{n}")));
+        for root in (0..MAKING_DIRECTORIES.len()).flat_map(roots) {
+            let world = World::new(root, Scope::System);
+            world.write("/usr/lib/systemd/system/a.service", "[Install]\nWantedBy=w.target\nAlias=al.service\n");
+            world.write("/usr/lib/systemd/system/d.target", "[Install]\nAlias=default.target\n");
+        }
+        let status = Command::new("/bin/sh")
+            .args(["-c", "umask \"$0\" && exec \"$@\"", umask])
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", "child_makes_directories", "--nocapture"])
+            .env("SD_INSTALL_UMASK_CHILD", &dir)
+            .status()
+            .unwrap();
+        assert!(status.success(), "with umask {umask}");
+        for (n, op) in MAKING_DIRECTORIES.iter().enumerate() {
+            let [theirs, ours] = roots(n).map(|root| {
+                let mut tree = Vec::new();
+                snapshot(&root, "", &mut tree);
+                tree
+            });
+            assert!(theirs.iter().any(|l| l.starts_with("/etc/systemd/system") || l.starts_with("/run/systemd/system")));
+            if theirs != ours {
+                differences.push(format!("umask {umask}, {op:?}: upstream {theirs:?}, ours {ours:?}"));
+            }
+        }
+    }
+    report("cases", umasks.len() * MAKING_DIRECTORIES.len(), &differences, "systemd 263");
 }
 
 const CHANGE_MUTATIONS: &[&str] = &["flag-runtime", "flag-force", "dry-run", "silent", "no-notice"];
