@@ -85,9 +85,10 @@ when it no longer matches the tables.
 | [specifier](specifier.md) | 2 | 0 | 3 | 0 | 0 |
 | [sys](sys.md) | 1 | 0 | 1 | 0 | 2 |
 | [timestamp](timestamp.md) | 1 | 0 | 3 | 0 | 0 |
+| [tz](tz.md) | 0 | 0 | 4 | 0 | 0 |
 | [unit_name](unit_name.md) | 2 | 0 | 1 | 0 | 0 |
 | [utf8](utf8.md) | 2 | 0 | 1 | 0 | 0 |
 | [vercmp](vercmp.md) | 1 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 3 | 0 | 5 | 1 | 0 |
-| all | 131 | 0 | 70 | 21 | 14 |
+| all | 131 | 0 | 74 | 21 | 14 |
 <!-- end of index -->

@@ -71,7 +71,18 @@ parses back to the same expression, and that the next elapse is the
 earliest matching time, are compared with 263 and not proved;
 `docs/properties/calendar.md` lists both kinds. `civil.rs` proves that
 the day count and the civil date are inverses of each other and that
-`timegm()` of a normal time is the count of its seconds.
+`timegm()` of a normal time is the count of its seconds. `tz.rs`, the
+port of glibc's time zone code, is proved not to panic and to end, for
+any bytes of a zone file and any `TZ` string; that it answers as glibc
+does is compared (`tz_differential`), call sequence by call sequence,
+since `mktime()` remembers the offset it found last. Where glibc itself
+computes with an overflow or reads over its own arrays, the port stops
+and says so (`Tz::unsupported`), and the test ends that sequence. `mktime()` looks at
+`TZ` and at `/etc/localtime` again each time, which verified code cannot
+do; `calendar.rs` and `timestamp.rs` therefore take the C library as the
+trait `tz::CTime`, which promises nothing about its answers, and are
+proved not to panic whatever they are. `localtime.rs`, outside `verus!`,
+implements it.
 
 `timestamp.rs` is in `verus!` and proved not to panic: no index out of
 bounds, no overflow, every loop ends. What it returns is compared with 263

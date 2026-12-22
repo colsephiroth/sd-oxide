@@ -8,10 +8,9 @@
 //! - [`format_timestamp_style`] is `format_timestamp_style()`;
 //! - [`format_timestamp_relative`] is `format_timestamp_relative_full()`,
 //!   with the clock's time passed in;
-//! - [`parse_timestamp`] is `parse_timestamp()`, with what it reads from
-//!   its surroundings passed in: the time, the names of the local time
-//!   zone (C's `tzname[]`) and whether the last word names a time zone of
-//!   the system (`timezone_is_valid()`).
+//! - [`parse_timestamp`] is `parse_timestamp()`, with the time passed in;
+//!   its verified part is [`parse_timestamp_in`], which leaves the change
+//!   of `TZ` for a timestamp that names a time zone file to it.
 //!
 //! Upstream reads dates with glibc's `strptime()`. The conversions it
 //! uses (`%y %Y %m %d %H %M %S %b`, and `%z` in `parse_gmtoff()`) are
@@ -20,12 +19,15 @@
 //! white space in a format stands for any white space or none, and a month
 //! is its English name or the first three letters of it, in any case.
 //!
-//! What is not ported: local time. Everything here computes in UTC, which
-//! is right for a system whose local time zone is UTC. [`parse_timestamp`]
-//! returns `Err(ENOTSUP)`, which upstream never returns, for a timestamp
-//! that ends in the name of a time zone file, and
-//! [`format_timestamp_style`] takes the abbreviation to print for the
-//! local zone.
+//! Local time comes from the port of glibc's time zone code in
+//! [`sd_verified::tz`], with the state of [`crate::localtime::Clock`] in
+//! place of the C library's: [`format_timestamp_style`] prints in it, and
+//! [`parse_timestamp`] reads in it, in UTC or in the zone a timestamp
+//! names. As in [`crate::calendar`], the verified code makes upstream's
+//! calls of the C library through [`CTime`], so that a changed
+//! `/etc/localtime` is seen when glibc sees it. Where glibc's own
+//! behaviour is undefined ([`sd_verified::tz::Undefined`]),
+//! [`parse_timestamp`] answers [`Parsed::Unsupported`].
 //!
 //! The code sits in `verus!` and is checked by [Verus]. Verus proves, for
 //! all inputs, that nothing here panics: every index is in bounds, no
@@ -47,8 +49,8 @@
 #![allow(clippy::len_zero, clippy::single_match)]
 
 use crate::calendar::{
-    gmtime_usec, parse_fractional_part, prefix_nocase, push_int, push_weekday, timegm_usec, LocalZone,
-    USEC_TIMESTAMP_FORMATTABLE_MAX,
+    localtime_or_gmtime_usec, localtime_or_gmtime_usec_zone, mktime_or_timegm_usec, parse_fractional_part,
+    prefix_nocase, push_int, push_weekday, LocalZone, USEC_TIMESTAMP_FORMATTABLE_MAX,
 };
 use crate::parse::{
     parse_sec, EINVAL, USEC_INFINITY, USEC_PER_DAY, USEC_PER_HOUR, USEC_PER_MINUTE, USEC_PER_MONTH, USEC_PER_MSEC,
@@ -56,14 +58,11 @@ use crate::parse::{
 };
 use sd_verified::bytes::*;
 use sd_verified::civil::*;
+use sd_verified::tz::CTime;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
 verus! {
-
-/// What [`parse_timestamp`] returns for a timestamp in a named time zone,
-/// which this port does not compute. Upstream never returns it.
-pub const ENOTSUP: i32 = 95;
 
 /// `FORMAT_TIMESPAN_MAX`
 pub const FORMAT_TIMESPAN_MAX: usize = 64;
@@ -363,12 +362,12 @@ fn push_x(out: &mut Vec<u8>, n: usize) {
     }
 }
 
-/// `format_timestamp_style()` into a buffer of `l` bytes, on a system
-/// whose local time is UTC. `zone` is what the C library calls that zone
-/// (`tm_zone`): `UTC` when `TZ` is `UTC`. `None` is upstream's `NULL`:
-/// the timestamp is not set or the text does not fit.
-// port: src/basic/time-util.c format_timestamp_style partial
-pub fn format_timestamp_style(t: u64, style: TimestampStyle, l: usize, zone: &[u8]) -> (r: Option<Vec<u8>>) {
+/// `format_timestamp_style()` into a buffer of `l` bytes, in the time
+/// zone of the C library `z` ([`crate::localtime::Clock`]) for the styles
+/// that are not UTC's. `None` is upstream's `NULL`: the timestamp is not
+/// set or the text does not fit.
+// port: src/basic/time-util.c format_timestamp_style tested=time_differential
+pub fn format_timestamp_style<C: CTime>(t: u64, style: TimestampStyle, l: usize, z: &mut C) -> (r: Option<Vec<u8>>) {
     let mut out: Vec<u8> = Vec::new();
     if t == 0 || t == USEC_INFINITY {
         // Timestamp is unset
@@ -443,8 +442,8 @@ pub fn format_timestamp_style(t: u64, style: TimestampStyle, l: usize, zone: &[u
         // Not enough space even for the shortest form.
         return None;
     }
-    let tm = match gmtime_usec(t) {
-        Ok(tm) => tm,
+    let (tm, zone) = match localtime_or_gmtime_usec_zone(t, utc, z) {
+        Ok(x) => x,
         Err(_) => return None,
     };
     // Start with the week day
@@ -514,7 +513,7 @@ pub fn format_timestamp_style(t: u64, style: TimestampStyle, l: usize, zone: &[u
             // In this case suppress the timezone entirely.
         } else {
             out.push(b' ');
-            append(&mut out, zone);
+            append(&mut out, zone.as_slice());
         }
     }
     Some(out)
@@ -777,17 +776,66 @@ fn skip_ws(s: &[u8], p: usize) -> (r: usize)
     i
 }
 
-/// What glibc's `day_of_the_week()` makes of a date: the day of the week
-/// of the day that lies `mday - 1` days after the first of the month.
+/// `a / b` as C divides: towards zero.
+fn cdiv(a: i64, b: i64) -> (r: i64)
+    requires
+        b > 0,
+        a > i64::MIN,
+    ensures
+        a >= 0 ==> r == a as int / b as int && 0 <= r <= a,
+        a < 0 ==> r == -((-(a as int)) / b as int) && a <= r <= 0,
+{
+    if a >= 0 {
+        let r = a / b;
+        assert(0 <= a / b <= a) by (nonlinear_arith)
+            requires
+                a >= 0,
+                b > 0,
+        ;
+        r
+    } else {
+        let n = -a;
+        assert(0 <= n / b <= n) by (nonlinear_arith)
+            requires
+                n >= 0,
+                b > 0,
+        ;
+        -(n / b)
+    }
+}
+
+/// glibc's `day_of_the_week()` of `time/strptime_l.c`: the day of the
+/// week of the day that lies `mday - 1` days after the first of the
+/// month, 0 for Sunday. It divides as C does, towards zero, which makes
+/// January and February of the year 0 one day late. -1 for a month that
+/// is none, which `strptime()` does not produce.
 fn weekday_of(year: i32, mon: i32, mday: i32) -> (r: i32)
     ensures
         -1 <= r <= 6,
 {
-    let tm = Tm { year, mon, mday, hour: 0, min: 0, sec: 0, wday: 0 };
-    match timegm(&tm) {
-        Some((_, t)) => t.wday,
-        None => -1,
+    if mon < 0 || mon > 11 {
+        return -1;
     }
+    // __mon_yday[0]
+    let mon_yday: [i64; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+    let corr_year: i64 = 1900 + year as i64 - if mon < 2 {
+        1i64
+    } else {
+        0i64
+    };
+    let q = cdiv(corr_year, 4);
+    let c = cdiv(q, 25);
+    // (corr_year / 4) % 25 < 0
+    let neg: i64 = if q < 0 && (-q) % 25 != 0 {
+        1
+    } else {
+        0
+    };
+    let wday: i64 = -473 + 365 * (year as i64 - 70) + q - c + neg + cdiv(c, 4) + mon_yday[mon as usize] + mday as i64
+        - 1;
+    // ((wday % 7) + 7) % 7; 7e12 is a multiple of 7 above anything
+    // wday can fall below zero by.
+    ((wday + 7_000_000_000_000) % 7) as i32
 }
 
 /// One literal byte of a format.
@@ -1018,8 +1066,18 @@ fn finish(usec: u64, plus: u64, minus: u64) -> (r: Result<u64, i32>) {
     Ok(usec)
 }
 
-/// `parse_timestamp_impl()` from its label `from_tm` on.
-fn from_tm(tm: Tm, weekday: i32, fractional: u32, gmtoff: i64) -> (r: Result<u64, i32>)
+/// What `parse_timestamp_impl()` has when it reaches `mktime()` or
+/// `timegm()`, or the error it returns before.
+pub enum Late {
+    Fail(i32),
+    /// The fields, the microseconds to add to their time, then `plus` and
+    /// `minus`.
+    Go(Tm, u32, u64, u64),
+}
+
+/// `parse_timestamp_impl()` from its label `from_tm` to the call of
+/// `mktime_or_timegm_usec()`.
+fn from_tm(tm: Tm, weekday: i32, fractional: u32, gmtoff: i64) -> (r: Late)
     requires
         -360000 <= gmtoff <= 360000,
 {
@@ -1027,7 +1085,7 @@ fn from_tm(tm: Tm, weekday: i32, fractional: u32, gmtoff: i64) -> (r: Result<u64
     let mut plus: u64 = 0;
     let mut minus: u64 = 0;
     if weekday >= 0 && tm.wday != weekday {
-        return Err(EINVAL);
+        return Late::Fail(EINVAL);
     }
     if gmtoff < 0 {
         plus = (-gmtoff) as u64 * USEC_PER_SEC;
@@ -1046,7 +1104,16 @@ fn from_tm(tm: Tm, weekday: i32, fractional: u32, gmtoff: i64) -> (r: Result<u64
     } else {
         minus = gmtoff as u64 * USEC_PER_SEC;
     }
-    let usec = match timegm_usec(&tm).1 {
+    Late::Go(tm, fractional, plus, minus)
+}
+
+/// The end of `parse_timestamp_impl()`, from the call of
+/// `mktime_or_timegm_usec()` on.
+pub fn parse_timestamp_finish<C: CTime>(tm: &Tm, fractional: u32, plus: u64, minus: u64, utc: bool, z: &mut C) -> (r: Result<
+    u64,
+    i32,
+>) {
+    let usec = match mktime_or_timegm_usec(tm, utc, z).1 {
         Ok(u) => u,
         Err(e) => return Err(e),
     };
@@ -1113,18 +1180,26 @@ fn weekday_prefix(s: &[u8]) -> (r: Option<(i32, usize)>)
     None
 }
 
-/// `parse_timestamp_impl()` on a system whose local time is UTC, at the
-/// time `now`. `s` is the text already cut at `max_len`, and `with_tz`
-/// says that it was cut.
-// port: src/basic/time-util.c parse_timestamp_impl partial
-fn parse_timestamp_impl(s: &[u8], with_tz: bool, utc: bool, gmtoff: i64, now: u64) -> (r: Result<u64, i32>)
+/// How far `parse_timestamp_impl()` gets before it asks for the fields of
+/// the current time.
+pub enum Early {
+    /// It returns this.
+    Done(Result<u64, i32>),
+    /// It goes on to read fields.
+    Fields,
+}
+
+/// The start of `parse_timestamp_impl()`, up to the call of
+/// `localtime_or_gmtime_usec()`: the forms that are no date. `s` is the
+/// text already cut at `max_len`, and `with_tz` says that it was cut.
+pub fn parse_timestamp_early(s: &[u8], with_tz: bool, utc: bool, gmtoff: i64, now: u64) -> (r: Early)
     requires
         -360000 <= gmtoff <= 360000,
 {
     let n = s.len();
     if with_tz && n == 0 {
         // Can't be the only field
-        return Err(EINVAL);
+        return Early::Done(Err(EINVAL));
     }
     if utc {
         // glibc accepts gmtoff more than 24 hours, but we refuse it.
@@ -1134,52 +1209,97 @@ fn parse_timestamp_impl(s: &[u8], with_tz: bool, utc: bool, gmtoff: i64, now: u6
             gmtoff
         };
         if abs as u64 * USEC_PER_SEC > USEC_PER_DAY {
-            return Err(EINVAL);
+            return Early::Done(Err(EINVAL));
         }
     } else {
         if gmtoff != 0 {
-            return Err(EINVAL);
+            return Early::Done(Err(EINVAL));
         }
     }
     if n > 0 && s[0] == b'@' && !with_tz {
-        return parse_sec(slice_subrange(s, 1, n));
+        return Early::Done(parse_sec(slice_subrange(s, 1, n)));
     }
     if !with_tz {
         let now_lit: [u8; 3] = [b'n', b'o', b'w'];
         let ago: [u8; 4] = [b' ', b'a', b'g', b'o'];
         let left: [u8; 5] = [b' ', b'l', b'e', b'f', b't'];
         if is(s, now_lit.as_slice()) {
-            return finish(now, 0, 0);
+            return Early::Done(finish(now, 0, 0));
         }
         if n > 0 && s[0] == b'+' {
-            return match parse_sec(slice_subrange(s, 1, n)) {
-                Ok(plus) => finish(now, plus, 0),
-                Err(e) => Err(e),
-            };
+            return Early::Done(
+                match parse_sec(slice_subrange(s, 1, n)) {
+                    Ok(plus) => finish(now, plus, 0),
+                    Err(e) => Err(e),
+                },
+            );
         }
         if n > 0 && s[0] == b'-' {
-            return match parse_sec(slice_subrange(s, 1, n)) {
-                Ok(minus) => finish(now, 0, minus),
-                Err(e) => Err(e),
-            };
+            return Early::Done(
+                match parse_sec(slice_subrange(s, 1, n)) {
+                    Ok(minus) => finish(now, 0, minus),
+                    Err(e) => Err(e),
+                },
+            );
         }
         if ends_with(s, ago.as_slice()) {
-            return match parse_sec(slice_subrange(s, 0, n - 4)) {
-                Ok(minus) => finish(now, 0, minus),
-                Err(e) => Err(e),
-            };
+            return Early::Done(
+                match parse_sec(slice_subrange(s, 0, n - 4)) {
+                    Ok(minus) => finish(now, 0, minus),
+                    Err(e) => Err(e),
+                },
+            );
         }
         if ends_with(s, left.as_slice()) {
-            return match parse_sec(slice_subrange(s, 0, n - 5)) {
-                Ok(plus) => finish(now, plus, 0),
-                Err(e) => Err(e),
-            };
+            return Early::Done(
+                match parse_sec(slice_subrange(s, 0, n - 5)) {
+                    Ok(plus) => finish(now, plus, 0),
+                    Err(e) => Err(e),
+                },
+            );
         }
     }
-    let tm0 = match gmtime_usec(now) {
+    Early::Fields
+}
+
+/// `parse_timestamp_impl()`, at the time `now`, in the time zone of `z`
+/// unless `utc` is set. `s` is the text already cut at `max_len`, and
+/// `with_tz` says that it was cut.
+// port: src/basic/time-util.c parse_timestamp_impl tested=time_differential
+pub fn parse_timestamp_impl<C: CTime>(
+    s: &[u8],
+    with_tz: bool,
+    utc: bool,
+    isdst: i32,
+    gmtoff: i64,
+    now: u64,
+    z: &mut C,
+) -> (r: Result<u64, i32>)
+    requires
+        -360000 <= gmtoff <= 360000,
+{
+    match parse_timestamp_early(s, with_tz, utc, gmtoff, now) {
+        Early::Done(r) => return r,
+        Early::Fields => {},
+    }
+    let mut tm0 = match localtime_or_gmtime_usec(now, utc, z) {
         Ok(tm) => tm,
         Err(e) => return Err(e),
     };
+    tm0.isdst = isdst;
+    match parse_timestamp_fields(s, tm0, gmtoff) {
+        Late::Fail(e) => Err(e),
+        Late::Go(tm, fractional, plus, minus) => parse_timestamp_finish(&tm, fractional, plus, minus, utc, z),
+    }
+}
+
+/// The middle of `parse_timestamp_impl()`: the date and time `s` holds,
+/// read into the fields of the current time, `tm0`.
+pub fn parse_timestamp_fields(s: &[u8], tm0: Tm, gmtoff: i64) -> (r: Late)
+    requires
+        -360000 <= gmtoff <= 360000,
+{
+    let n = s.len();
     let today: [u8; 5] = [b't', b'o', b'd', b'a', b'y'];
     let yesterday: [u8; 9] = [b'y', b'e', b's', b't', b'e', b'r', b'd', b'a', b'y'];
     let tomorrow: [u8; 8] = [b't', b'o', b'm', b'o', b'r', b'r', b'o', b'w'];
@@ -1195,6 +1315,10 @@ fn parse_timestamp_impl(s: &[u8], with_tz: bool, utc: bool, gmtoff: i64, now: u6
     match day {
         Some(shift) => {
             let mut tm = tm0;
+            // The day comes from localtime_r() or gmtime_r().
+            if tm.mday < 1 || tm.mday > 31 {
+                return Late::Fail(EINVAL);
+            }
             tm.mday += shift;
             tm.sec = 0;
             tm.min = 0;
@@ -1224,12 +1348,12 @@ fn parse_timestamp_impl(s: &[u8], with_tz: bool, utc: bool, gmtoff: i64, now: u6
                     return match parse_fractional_part(s, e + 1) {
                         Ok((fractional, end)) => {
                             if end != n {
-                                Err(EINVAL)
+                                Late::Fail(EINVAL)
                             } else {
                                 from_tm(tm, weekday, fractional, gmtoff)
                             }
                         },
-                        Err(_) => Err(EINVAL),
+                        Err(_) => Late::Fail(EINVAL),
                     };
                 } else if e >= n {
                     if time == 1 {
@@ -1246,7 +1370,7 @@ fn parse_timestamp_impl(s: &[u8], with_tz: bool, utc: bool, gmtoff: i64, now: u6
         }
         k += 1;
     }
-    Err(EINVAL)
+    Late::Fail(EINVAL)
 }
 
 /// Whether `s` from `p` on is the name `zone` holds.
@@ -1260,60 +1384,143 @@ fn is_zone(s: &[u8], p: usize, zone: &Option<Vec<u8>>) -> bool
     }
 }
 
-/// `parse_timestamp()` at the time `now`, on a system whose local time is
-/// UTC. `local` holds the names of that zone, and `last_word_is_zone`
-/// says whether the text after the last space names a time zone file
-/// (`timezone_is_valid()`); for such a timestamp the result is
-/// `Err(ENOTSUP)` unless an earlier rule reads the word.
-// port: src/basic/time-util.c parse_timestamp partial
-pub fn parse_timestamp(t: &[u8], now: u64, local: &LocalZone, last_word_is_zone: bool) -> (r: Result<u64, i32>) {
+/// What [`parse_timestamp_in`] makes of a timestamp.
+pub enum Parse {
+    Done(Result<u64, i32>),
+    /// The text before this index is a time in the zone named after it:
+    /// the part of `parse_timestamp()` that changes `TZ`, which is
+    /// [`parse_timestamp`]'s.
+    Zone(usize),
+}
+
+/// `parse_timestamp()` at the time `now`, but for a timestamp that ends
+/// in the name of a time zone file. `local` holds the names of the local
+/// zone after `tzset()`, `z` is the C library, and `last_word_is_zone` says
+/// whether the text after the last space names a time zone file
+/// (`timezone_is_valid()`).
+// port: src/basic/time-util.c parse_timestamp tested=time_differential
+pub fn parse_timestamp_in<C: CTime>(t: &[u8], now: u64, local: &LocalZone, last_word_is_zone: bool, z: &mut C) -> (r: Parse)
+    ensures
+        r matches Parse::Zone(sp) ==> sp < t.len(),
+{
     let n = t.len();
     if n > 2 && t[n - 1] == b'Z' {
         // Try to parse as RFC3339-style welded UTC: "1985-04-12T23:20:50.52Z"
-        match parse_timestamp_impl(slice_subrange(t, 0, n - 1), true, true, 0, now) {
-            Ok(v) => return Ok(v),
+        match parse_timestamp_impl(slice_subrange(t, 0, n - 1), true, true, -1, 0, now, z) {
+            Ok(v) => return Parse::Done(Ok(v)),
             Err(_) => {},
         }
     }
     // RFC3339-style welded offset: "1990-12-31T15:59:60-08:00"
     if n > 7 && (t[n - 6] == b'+' || t[n - 6] == b'-') && t[n - 7] != b' ' {
         match parse_gmtoff(t, n - 6) {
-            Some(gmtoff) => return parse_timestamp_impl(slice_subrange(t, 0, n - 6), true, true, gmtoff, now),
+            Some(gmtoff) => return Parse::Done(
+                parse_timestamp_impl(slice_subrange(t, 0, n - 6), true, true, -1, gmtoff, now, z),
+            ),
             None => {},
         }
     }
     let sp = match find_last(t, n, b' ') {
         Some(sp) => sp,
-        None => return parse_timestamp_impl(t, false, false, 0, now),
+        None => return Parse::Done(parse_timestamp_impl(t, false, false, -1, 0, now, z)),
     };
     let cut = slice_subrange(t, 0, sp);
     let tz = sp + 1;
     // Shortcut, parse the string as UTC.
     let utc_lit: [u8; 3] = [b'U', b'T', b'C'];
     if bytes_eq(slice_subrange(t, tz, n), utc_lit.as_slice()) {
-        return parse_timestamp_impl(cut, true, true, 0, now);
+        return Parse::Done(parse_timestamp_impl(cut, true, true, -1, 0, now, z));
     }
     // If the timezone is compatible with RFC-822/ISO 8601 (e.g. +06, or
-    // -03:00) then parse the string as UTC and shift the result.
+    // -03:00) then parse the string as UTC and shift the result. Note,
+    // this must be earlier than the timezone check with tzname[], as
+    // tzname[] may be in the same format.
     match parse_gmtoff(t, tz) {
-        Some(gmtoff) => return parse_timestamp_impl(cut, true, true, gmtoff, now),
+        Some(gmtoff) => return Parse::Done(parse_timestamp_impl(cut, true, true, -1, gmtoff, now, z)),
         None => {},
     }
     // Check if the last word matches tzname[] of the local timezone.
-    if is_zone(t, tz, &local.std) || is_zone(t, tz, &local.dst) {
-        return parse_timestamp_impl(cut, true, false, 0, now);
+    if is_zone(t, tz, &local.std) {
+        return Parse::Done(parse_timestamp_impl(cut, true, false, 0, 0, now, z));
+    }
+    if is_zone(t, tz, &local.dst) {
+        return Parse::Done(parse_timestamp_impl(cut, true, false, 1, 0, now, z));
     }
     // If the last word is a valid timezone file (e.g. Asia/Tokyo), then
-    // upstream parses the remaining string as a local time of that zone.
+    // save the current timezone, apply the specified timezone, and parse
+    // the remaining string as a local time.
     if last_word_is_zone {
-        return Err(ENOTSUP);
+        return Parse::Zone(sp);
     }
     // Otherwise, assume that the last word is a part of the time and try
     // to parse the whole string as a local time.
-    parse_timestamp_impl(t, false, false, 0, now)
+    Parse::Done(parse_timestamp_impl(t, false, false, -1, 0, now, z))
 }
 
 } // verus!
+
+/// What [`parse_timestamp`] answers.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Parsed {
+    /// The time in microseconds.
+    At(u64),
+    /// Upstream's error.
+    Err(i32),
+    /// The time zone led glibc's code into undefined behaviour
+    /// ([`sd_verified::tz::Undefined`]).
+    Unsupported,
+}
+
+/// `parse_timestamp()` at the time `now`, with `clock` in place of the C
+/// library's time zone state. A timestamp that ends in the name of a time
+/// zone file is read with `TZ` set to it, and `TZ` is put back afterwards
+/// (`SAVE_TIMEZONE`). Upstream does not call `tzset()` after setting
+/// it, so the fields of the current time are still those of the zone
+/// before, and `mktime()` is the first to read the new one; so it is here.
+pub fn parse_timestamp(t: &[u8], now: u64, clock: &mut crate::localtime::Clock) -> Parsed {
+    use crate::calendar::timezone_is_valid;
+
+    clock.watch();
+    let local = clock.local_zone();
+    let is_zone = t.iter().rposition(|&c| c == b' ').and_then(|sp| t.get(sp + 1..)).is_some_and(timezone_is_valid);
+    let r = match parse_timestamp_in(t, now, &local, is_zone, clock) {
+        Parse::Done(r) => r,
+        Parse::Zone(sp) => {
+            let cut = t.get(..sp).unwrap_or_default();
+            let zone = t.get(sp + 1..).unwrap_or_default();
+            let saved = clock.env().map(<[u8]>::to_vec);
+            clock.setenv(Some(zone));
+            let r = match parse_timestamp_early(cut, true, false, 0, now) {
+                Early::Done(r) => r,
+                Early::Fields => match localtime_or_gmtime_usec(now, false, clock) {
+                    Err(e) => Err(e),
+                    Ok(mut tm0) => {
+                        tm0.isdst = -1;
+                        match parse_timestamp_fields(cut, tm0, 0) {
+                            Late::Fail(e) => Err(e),
+                            Late::Go(tm, fractional, plus, minus) => {
+                                parse_timestamp_finish(&tm, fractional, plus, minus, false, clock)
+                            }
+                        }
+                    }
+                },
+            };
+            let undefined = clock.unsupported().is_some();
+            clock.setenv_tzset(saved.as_deref());
+            if undefined {
+                return Parsed::Unsupported;
+            }
+            r
+        }
+    };
+    if clock.unsupported().is_some() {
+        return Parsed::Unsupported;
+    }
+    match r {
+        Ok(t) => Parsed::At(t),
+        Err(e) => Parsed::Err(e),
+    }
+}
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
@@ -1336,7 +1543,13 @@ mod tests {
 
     fn parse(t: &str) -> Result<u64, i32> {
         // Fri 2026-12-25 10:00:00 UTC
-        parse_timestamp(t.as_bytes(), 1_798_192_800_000_000, &LocalZone::utc(), false)
+        let mut clock = crate::localtime::Clock::new(Some(b"UTC"), None);
+        match parse_timestamp(t.as_bytes(), 1_798_192_800_000_000, &mut clock) {
+            Parsed::At(t) => Ok(t),
+            Parsed::Err(e) => Err(e),
+            // UTC is supported; no test expects this value.
+            Parsed::Unsupported => Err(-1),
+        }
     }
 
     #[test]
@@ -1358,7 +1571,8 @@ mod tests {
     #[test]
     fn styles() {
         let f = |style, l| {
-            format_timestamp_style(1_700_000_000_123_456, style, l, b"UTC").map(|v| String::from_utf8(v).unwrap())
+            let mut clock = crate::localtime::Clock::new(Some(b"UTC"), None);
+            format_timestamp_style(1_700_000_000_123_456, style, l, &mut clock).map(|v| String::from_utf8(v).unwrap())
         };
         assert_eq!(f(TimestampStyle::Pretty, 39).as_deref(), Some("Tue 2023-11-14 22:13:20 UTC"));
         assert_eq!(f(TimestampStyle::UsUtc, 39).as_deref(), Some("Tue 2023-11-14 22:13:20.123456 UTC"));

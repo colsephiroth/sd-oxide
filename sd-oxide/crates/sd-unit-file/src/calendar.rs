@@ -45,10 +45,19 @@
 //! upstream's accepts, the text of the normalized form, and the next
 //! elapse.
 //!
-//! What is not ported: local time. [`calendar_spec_next_usec`] computes in
-//! UTC, which is right for an expression that ends in `UTC` and for a
-//! system whose local time zone is UTC. For an expression with a named
-//! time zone it returns `Err(Unsupported)`.
+//! Local time: [`calendar_spec_next_usec`] computes in UTC, in the local
+//! time zone or in the zone the expression names, with the port of
+//! glibc's time zone code in [`sd_verified::tz`] and the state of
+//! [`crate::localtime::Clock`] in place of the C library's. The verified
+//! code makes its calls through [`CTime`], one for each call of
+//! `localtime_r()`, `mktime()` and `timegm()` upstream makes, in upstream's
+//! order; `Clock` reads `TZ` and `/etc/localtime` in them when glibc does.
+//! So with `TZ` unset a changed `/etc/localtime` counts from the first
+//! `mktime()` of the next [`calendar_spec_next_usec`] on, and the fields
+//! of the time to start from, which come from `localtime_r()` before it,
+//! are still those of the old zone, as they are upstream. Where glibc's
+//! own behaviour is undefined ([`sd_verified::tz::Undefined`]) the answer
+//! is [`Next::Unsupported`].
 //!
 //! Strings are byte strings without NUL, as upstream's are C strings.
 //!
@@ -85,6 +94,7 @@ use sd_verified::ascii::*;
 use sd_verified::bytes::*;
 use sd_verified::civil::*;
 use sd_verified::num::*;
+use sd_verified::tz::{self, CTime, Undefined};
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
@@ -1885,7 +1895,6 @@ pub const MAX_CALENDAR_ITERATIONS: u32 = 1000;
 /// `mktime_or_timegm_usec()` with `utc` set: the time in microseconds, or
 /// the error, and next to it the fields as `timegm()` left them, put
 /// right wherever upstream gets as far as calling it.
-// port: src/basic/time-util.c mktime_or_timegm_usec partial
 pub fn timegm_usec(tm: &Tm) -> (r: (Tm, Result<u64, i32>))
     ensures
         r.1 is Ok ==> tm_normal(r.0),
@@ -1917,7 +1926,6 @@ pub fn timegm_usec(tm: &Tm) -> (r: (Tm, Result<u64, i32>))
 }
 
 /// `localtime_or_gmtime_usec()` with `utc` set.
-// port: src/basic/time-util.c localtime_or_gmtime_usec partial
 pub fn gmtime_usec(usec: u64) -> (r: Result<Tm, i32>)
     ensures
         r matches Ok(t) ==> tm_normal(t),
@@ -1928,10 +1936,123 @@ pub fn gmtime_usec(usec: u64) -> (r: Result<Tm, i32>)
     }
 }
 
+/// What `mktime()` and `localtime_r()` leave in the fields this code
+/// computes with: as [`tm_normal`], but for the day of the week, and with
+/// second 60, which a zone file with leap seconds has.
+pub open spec fn tm_written(t: Tm) -> bool {
+    &&& 0 <= t.mon <= 11
+    &&& 1 <= t.mday <= 31
+    &&& 0 <= t.hour <= 23
+    &&& 0 <= t.min <= 59
+    &&& 0 <= t.sec <= 60
+}
+
+fn tm_is_written(t: &Tm) -> (r: bool)
+    ensures
+        r == tm_written(*t),
+{
+    0 <= t.mon && t.mon <= 11 && 1 <= t.mday && t.mday <= 31 && 0 <= t.hour && t.hour <= 23 && 0 <= t.min
+        && t.min <= 59 && 0 <= t.sec && t.sec <= 60
+}
+
+/// `mktime_or_timegm_usec()`: the time in microseconds, or the error, and
+/// next to it the fields as `timegm()` or `mktime()` left them, put right
+/// wherever upstream gets as far as calling it. `z` is the C library.
+// port: src/basic/time-util.c mktime_or_timegm_usec tested=calendar_differential
+pub fn mktime_or_timegm_usec<C: CTime>(tm: &Tm, utc: bool, z: &mut C) -> (r: (Tm, Result<u64, i32>))
+    ensures
+        r.1 is Ok ==> tm_written(r.0),
+{
+    if utc && !z.has_leaps() {
+        return timegm_usec(tm);
+    }
+    // early check for negative (i.e. before 1970) time_t (Note that in
+    // some timezones the epoch is in the year 1969!)
+    if tm.year < 69 {
+        return (*tm, Err(ERANGE));
+    }
+    // early check for possible overrun of usec_t or time_t
+    if tm.year > 584542 - 1900 {
+        return (*tm, Err(ERANGE));
+    }
+    let res = if utc {
+        z.timegm(tm)
+    } else {
+        z.mktime(tm)
+    };
+    match res {
+        None => (*tm, Err(ERANGE)),
+        Some((secs, l)) => {
+            let t = l.tm;
+            // Refuse negative times and errors
+            if secs < 0 {
+                return (t, Err(ERANGE));
+            }
+            // Never return USEC_INFINITY by accident (or overflow)
+            if secs as u64 >= u64::MAX / 1000000 {
+                return (t, Err(ERANGE));
+            }
+            if !tm_is_written(&t) {
+                // Not what the C library writes.
+                z.set_unsupported(Undefined::Fields);
+                return (t, Err(ERANGE));
+            }
+            (t, Ok(secs as u64 * 1000000))
+        },
+    }
+}
+
+/// `localtime_or_gmtime_usec()`
+// port: src/basic/time-util.c localtime_or_gmtime_usec tested=calendar_differential
+pub fn localtime_or_gmtime_usec<C: CTime>(usec: u64, utc: bool, z: &mut C) -> (r: Result<Tm, i32>)
+    ensures
+        r matches Ok(t) ==> tm_written(t) && 0 <= t.wday <= 6,
+{
+    match localtime_or_gmtime_usec_zone(usec, utc, z) {
+        Ok((t, _)) => Ok(t),
+        Err(e) => Err(e),
+    }
+}
+
+/// [`localtime_or_gmtime_usec`], and with the fields the abbreviation of
+/// the time zone they are in (`tm_zone`), which is `GMT` for UTC.
+pub fn localtime_or_gmtime_usec_zone<C: CTime>(usec: u64, utc: bool, z: &mut C) -> (r: Result<(Tm, Vec<u8>), i32>)
+    ensures
+        r matches Ok((t, _)) ==> tm_written(t) && 0 <= t.wday <= 6,
+{
+    if utc && !z.has_leaps() {
+        return match gmtime_usec(usec) {
+            Ok(t) => {
+                let gmt: [u8; 3] = [b'G', b'M', b'T'];
+                Ok((t, to_vec(gmt.as_slice())))
+            },
+            Err(e) => Err(e),
+        };
+    }
+    // Round down. It is not above TIME_T_MAX.
+    let sec = (usec / 1000000) as i64;
+    let res = if utc {
+        z.gmtime(sec)
+    } else {
+        z.localtime(sec)
+    };
+    match res {
+        Some(l) => {
+            if !tm_is_written(&l.tm) || l.tm.wday < 0 || l.tm.wday > 6 {
+                // Not what the C library writes.
+                z.set_unsupported(Undefined::Fields);
+                return Err(EINVAL);
+            }
+            Ok((l.tm, l.zone))
+        },
+        None => Err(EINVAL),
+    }
+}
+
 /// `find_end_of_month()`: the day of the month that lies `day` days
 /// before the first of the next, or -1.
-// port: src/shared/calendarspec.c find_end_of_month partial
-fn find_end_of_month(tm: &Tm, day: i32) -> i32 {
+// port: src/shared/calendarspec.c find_end_of_month tested=calendar_differential
+fn find_end_of_month<C: CTime>(tm: &Tm, utc: bool, z: &mut C, day: i32) -> i32 {
     // Upstream computes tm_mon + 1 and 1 - day in int; fields this large
     // do not come out of find_next().
     if tm.mon == i32::MAX || day == i32::MIN || day < -(i32::MAX - 1) {
@@ -1945,8 +2066,9 @@ fn find_end_of_month(tm: &Tm, day: i32) -> i32 {
         min: tm.min,
         sec: tm.sec,
         wday: tm.wday,
+        isdst: tm.isdst,
     };
-    let (n, r) = timegm_usec(&t);
+    let (n, r) = mktime_or_timegm_usec(&t, utc, z);
     if r.is_err() || n.mon != tm.mon {
         return -1;
     }
@@ -1989,8 +2111,15 @@ fn round_up(x: i32, y: i32) -> (r: i32)
 /// and the value; an empty chain allows `val`. `end_of_month` is set for
 /// the days of a specification that counts them from the end; `tm` is
 /// used for that only.
-// port: src/shared/calendarspec.c find_matching_component partial
-fn find_matching_component(c: &Vec<Component>, end_of_month: bool, tm: &Tm, val: i32) -> (r: Result<
+// port: src/shared/calendarspec.c find_matching_component tested=calendar_differential
+fn find_matching_component<C: CTime>(
+    c: &Vec<Component>,
+    end_of_month: bool,
+    utc: bool,
+    z: &mut C,
+    tm: &Tm,
+    val: i32,
+) -> (r: Result<
     (bool, i32),
     i32,
 >) {
@@ -2005,8 +2134,8 @@ fn find_matching_component(c: &Vec<Component>, end_of_month: bool, tm: &Tm, val:
         decreases c.len() - i,
     {
         let (start, stop) = if end_of_month {
-            let a = find_end_of_month(tm, c[i].start);
-            let b = find_end_of_month(tm, c[i].stop);
+            let a = find_end_of_month(tm, utc, z, c[i].start);
+            let b = find_end_of_month(tm, utc, z, c[i].stop);
             if b > 0 {
                 (b, a)
             } else {
@@ -2065,13 +2194,13 @@ fn cmp_i32(a: i32, b: i32) -> (r: i32)
 }
 
 /// `tm_within_bounds()`: whether the fields are those of a time that
-/// exists, and the fields to go on with: put right, and with everything
-/// below the field that carried over set to its start, where they were
-/// not.
-// port: src/shared/calendarspec.c tm_within_bounds partial
-fn tm_within_bounds(tm: &Tm) -> (r: Result<(bool, Tm), i32>)
+/// exists, and the fields to go on with. Where they are not, these are
+/// put right, with everything below the field that carried over set to
+/// its start, and with `isdst` left for `mktime()` to find.
+// port: src/shared/calendarspec.c tm_within_bounds tested=calendar_differential
+fn tm_within_bounds<C: CTime>(tm: &Tm, utc: bool, z: &mut C) -> (r: Result<(bool, Tm), i32>)
     ensures
-        r matches Ok((same, t)) ==> tm_normal(t),
+        r matches Ok((same, t)) ==> tm_written(t),
 {
     // Set an upper bound on the year so impossible dates like "*-02-31"
     // don't cause find_next() to loop forever. tm_year contains years
@@ -2079,7 +2208,7 @@ fn tm_within_bounds(tm: &Tm) -> (r: Result<(bool, Tm), i32>)
     if tm.year > MAX_YEAR - 1900 {
         return Err(ERANGE);
     }
-    let (n, r) = timegm_usec(tm);
+    let (n, r) = mktime_or_timegm_usec(tm, utc, z);
     if let Err(e) = r {
         return Err(e);
     }
@@ -2128,20 +2257,31 @@ fn tm_within_bounds(tm: &Tm) -> (r: Result<(bool, Tm), i32>)
         // Refuse to go backward
         return Err(EDEADLK);
     }
-    // Where nothing changed, t is tm, but for the day of the week.
-    Ok((cmp == 0, t))
+    if cmp > 0 {
+        // The reset above may have moved the time across a DST change
+        // (e.g. June → January 1), so the tm_isdst of the normalized time
+        // may be wrong. Let mktime() determine it again.
+        t.isdst = -1;
+        return Ok((false, t));
+    }
+    // Nothing changed: upstream leaves the caller's fields alone.
+    Ok((true, *tm))
 }
 
-/// `matches_weekday()` with `utc` set.
-// port: src/shared/calendarspec.c matches_weekday partial
-fn matches_weekday(weekdays_bits: i32, tm: &Tm) -> bool {
+/// `matches_weekday()`
+// port: src/shared/calendarspec.c matches_weekday tested=calendar_differential
+fn matches_weekday<C: CTime>(weekdays_bits: i32, tm: &Tm, utc: bool, z: &mut C) -> bool {
     if weekdays_bits < 0 || weekdays_bits >= BITS_WEEKDAYS {
         return true;
     }
-    let (t, r) = timegm_usec(tm);
-    if r.is_err() {
-        return false;
-    }
+    let usec = match mktime_or_timegm_usec(tm, utc, z).1 {
+        Ok(u) => u,
+        Err(_) => return false,
+    };
+    let t = match localtime_or_gmtime_usec(usec, utc, z) {
+        Ok(t) => t,
+        Err(_) => return false,
+    };
     let k: i32 = if t.wday == 0 {
         6
     } else {
@@ -2180,6 +2320,8 @@ fn tm_compare(a: &Tm, b: &Tm) -> i32 {
 enum Round {
     /// `continue`, with these fields and microseconds.
     Again(Tm, i32),
+    /// `continue` after `invalidate_dst = true`.
+    Stuck(Tm, i32),
     /// The next elapse.
     Found(Tm, i32),
     /// `return` with an error.
@@ -2198,20 +2340,33 @@ fn inc(v: i32) -> i32 {
 
 /// One round of the loop of `find_next()`. `tm` and `usec` are where the
 /// search started.
-fn find_next_round(spec: &CalendarSpec, tm: &Tm, usec: i32, c0: Tm, tm_usec0: i32) -> (r: Round)
+fn find_next_round<C: CTime>(
+    spec: &CalendarSpec,
+    z: &mut C,
+    tm: &Tm,
+    usec: i32,
+    c0: Tm,
+    tm_usec0: i32,
+    invalidate_dst: bool,
+) -> (r: Round)
     requires
         0 <= tm_usec0 < USEC,
     ensures
         r matches Round::Again(t, u) ==> 0 <= u < USEC,
+        r matches Round::Stuck(t, u) ==> 0 <= u < USEC,
         r matches Round::Found(t, u) ==> 0 <= u < USEC,
 {
+    let utc = spec.utc;
     let mut tm_usec = tm_usec0;
     // Normalize the current date
-    let mut c = timegm_usec(&c0).0;
+    let mut c = mktime_or_timegm_usec(&c0, utc, z).0;
+    if !invalidate_dst {
+        c.isdst = spec.dst;
+    }
     if c.year > i32::MAX - 1900 {
         return Round::Fail(ERANGE);
     }
-    match find_matching_component(&spec.year, false, &c, c.year + 1900) {
+    match find_matching_component(&spec.year, false, utc, z, &c, c.year + 1900) {
         Err(e) => return Round::Fail(e),
         Ok((changed, v)) => {
             if v < i32::MIN + 1900 {
@@ -2228,13 +2383,13 @@ fn find_next_round(spec: &CalendarSpec, tm: &Tm, usec: i32, c0: Tm, tm_usec0: i3
             }
         },
     }
-    match tm_within_bounds(&c) {
+    match tm_within_bounds(&c, utc, z) {
         Ok((true, t)) => {
             c = t;
         },
         _ => return Round::Fail(ENOENT),
     }
-    let r = match find_matching_component(&spec.month, false, &c, c.mon + 1) {
+    let r = match find_matching_component(&spec.month, false, utc, z, &c, c.mon + 1) {
         Err(e) => Err(e),
         Ok((changed, v)) => {
             if v == i32::MIN {
@@ -2248,7 +2403,7 @@ fn find_next_round(spec: &CalendarSpec, tm: &Tm, usec: i32, c0: Tm, tm_usec0: i3
                 c.sec = 0;
                 tm_usec = 0;
             }
-            tm_within_bounds(&c)
+            tm_within_bounds(&c, utc, z)
         },
     };
     match r {
@@ -2266,7 +2421,7 @@ fn find_next_round(spec: &CalendarSpec, tm: &Tm, usec: i32, c0: Tm, tm_usec0: i3
             c = t;
         },
     }
-    let r = match find_matching_component(&spec.day, spec.end_of_month, &c, c.mday) {
+    let r = match find_matching_component(&spec.day, spec.end_of_month, utc, z, &c, c.mday) {
         Err(e) => Err(e),
         Ok((changed, v)) => {
             c.mday = v;
@@ -2276,7 +2431,7 @@ fn find_next_round(spec: &CalendarSpec, tm: &Tm, usec: i32, c0: Tm, tm_usec0: i3
                 c.sec = 0;
                 tm_usec = 0;
             }
-            tm_within_bounds(&c)
+            tm_within_bounds(&c, utc, z)
         },
     };
     match r {
@@ -2293,14 +2448,14 @@ fn find_next_round(spec: &CalendarSpec, tm: &Tm, usec: i32, c0: Tm, tm_usec0: i3
             c = t;
         },
     }
-    if !matches_weekday(spec.weekdays_bits, &c) {
+    if !matches_weekday(spec.weekdays_bits, &c, utc, z) {
         c.mday = inc(c.mday);
         c.hour = 0;
         c.min = 0;
         c.sec = 0;
         return Round::Again(c, 0);
     }
-    let r = match find_matching_component(&spec.hour, false, &c, c.hour) {
+    let r = match find_matching_component(&spec.hour, false, utc, z, &c, c.hour) {
         Err(e) => Err(e),
         Ok((changed, v)) => {
             c.hour = v;
@@ -2309,7 +2464,7 @@ fn find_next_round(spec: &CalendarSpec, tm: &Tm, usec: i32, c0: Tm, tm_usec0: i3
                 c.sec = 0;
                 tm_usec = 0;
             }
-            tm_within_bounds(&c)
+            tm_within_bounds(&c, utc, z)
         },
     };
     match r {
@@ -2327,7 +2482,7 @@ fn find_next_round(spec: &CalendarSpec, tm: &Tm, usec: i32, c0: Tm, tm_usec0: i3
             c = t;
         },
     }
-    let r = match find_matching_component(&spec.minute, false, &c, c.min) {
+    let r = match find_matching_component(&spec.minute, false, utc, z, &c, c.min) {
         Err(e) => Err(e),
         Ok((changed, v)) => {
             c.min = v;
@@ -2335,7 +2490,7 @@ fn find_next_round(spec: &CalendarSpec, tm: &Tm, usec: i32, c0: Tm, tm_usec0: i3
                 c.sec = 0;
                 tm_usec = 0;
             }
-            tm_within_bounds(&c)
+            tm_within_bounds(&c, utc, z)
         },
     };
     match r {
@@ -2350,7 +2505,7 @@ fn find_next_round(spec: &CalendarSpec, tm: &Tm, usec: i32, c0: Tm, tm_usec0: i3
             c = t;
         },
     }
-    let r = match find_matching_component(&spec.microsecond, false, &c, c.sec * USEC + tm_usec) {
+    let r = match find_matching_component(&spec.microsecond, false, utc, z, &c, c.sec * USEC + tm_usec) {
         Err(e) => Err(e),
         Ok((_, v)) => {
             // A value below zero needs a component that a valid
@@ -2361,7 +2516,7 @@ fn find_next_round(spec: &CalendarSpec, tm: &Tm, usec: i32, c0: Tm, tm_usec0: i3
             }
             tm_usec = v % USEC;
             c.sec = v / USEC;
-            tm_within_bounds(&c)
+            tm_within_bounds(&c, utc, z)
         },
     };
     match r {
@@ -2385,15 +2540,15 @@ fn find_next_round(spec: &CalendarSpec, tm: &Tm, usec: i32, c0: Tm, tm_usec0: i3
         // We're stuck - advance, let mktime determine DST transition and
         // try again.
         c.hour = inc(c.hour);
-        return Round::Again(c, tm_usec);
+        return Round::Stuck(c, tm_usec);
     }
     Round::Found(c, tm_usec)
 }
 
 /// `find_next()`: `Err(ENOENT)` if the expression is not going to elapse
 /// anymore.
-// port: src/shared/calendarspec.c find_next partial
-fn find_next(spec: &CalendarSpec, tm: &Tm, usec: i32) -> (r: Result<(Tm, i32), i32>)
+// port: src/shared/calendarspec.c find_next tested=calendar_differential
+fn find_next<C: CTime>(spec: &CalendarSpec, z: &mut C, tm: &Tm, usec: i32) -> (r: Result<(Tm, i32), i32>)
     requires
         0 <= usec < USEC,
     ensures
@@ -2401,6 +2556,7 @@ fn find_next(spec: &CalendarSpec, tm: &Tm, usec: i32) -> (r: Result<(Tm, i32), i
 {
     let mut c = *tm;
     let mut tm_usec = usec;
+    let mut invalidate_dst = false;
     let mut iteration: u32 = 0;
     while iteration < MAX_CALENDAR_ITERATIONS
         invariant
@@ -2408,10 +2564,15 @@ fn find_next(spec: &CalendarSpec, tm: &Tm, usec: i32) -> (r: Result<(Tm, i32), i
             0 <= usec < USEC,
         decreases MAX_CALENDAR_ITERATIONS - iteration,
     {
-        match find_next_round(spec, tm, usec, c, tm_usec) {
+        match find_next_round(spec, z, tm, usec, c, tm_usec, invalidate_dst) {
             Round::Fail(e) => return Err(e),
             Round::Found(t, u) => return Ok((t, u)),
             Round::Again(t, u) => {
+                c = t;
+                tm_usec = u;
+            },
+            Round::Stuck(t, u) => {
+                invalidate_dst = true;
                 c = t;
                 tm_usec = u;
             },
@@ -2423,40 +2584,32 @@ fn find_next(spec: &CalendarSpec, tm: &Tm, usec: i32) -> (r: Result<(Tm, i32), i
     Err(EDEADLK)
 }
 
-/// `calendar_spec_next_usec()`, computed in UTC: the first time after
-/// `usec` at which the expression elapses, `Err(ENOENT)` if there is none.
-/// The result is upstream's for a specification with `utc` set, and for
-/// one with neither that nor a time zone on a system whose local time is
-/// UTC; [`calendar_spec_in_utc`] says whether it is one of them.
-// port: src/shared/calendarspec.c calendar_spec_next_usec partial
-// port: src/shared/calendarspec.c calendar_spec_next_usec_impl partial
-pub fn calendar_spec_next_usec(spec: &CalendarSpec, usec: u64) -> (r: Result<u64, i32>) {
+/// `calendar_spec_next_usec_impl()`: the first time after `usec` at which
+/// the expression elapses, `Err(ENOENT)` if there is none, in UTC for a
+/// specification with `utc` set and in local time otherwise. `z` is the C
+/// library.
+// port: src/shared/calendarspec.c calendar_spec_next_usec_impl tested=calendar_differential
+pub fn calendar_spec_next_usec_impl<C: CTime>(spec: &CalendarSpec, usec: u64, z: &mut C) -> (r: Result<u64, i32>) {
     if usec > USEC_TIMESTAMP_FORMATTABLE_MAX {
         return Err(EINVAL);
     }
     let usec = usec + 1;
-    let tm = match gmtime_usec(usec) {
+    let tm = match localtime_or_gmtime_usec(usec, spec.utc, z) {
         Ok(t) => t,
         Err(e) => return Err(e),
     };
     let tm_usec = (usec % 1000000) as i32;
-    let (found, found_usec) = match find_next(spec, &tm, tm_usec) {
+    let (found, found_usec) = match find_next(spec, z, &tm, tm_usec) {
         Ok(x) => x,
         Err(e) => return Err(e),
     };
-    match timegm_usec(&found).1 {
+    match mktime_or_timegm_usec(&found, spec.utc, z).1 {
         Ok(t) => match t.checked_add(found_usec as u64) {
             Some(v) => Ok(v),
             None => Err(ERANGE),
         },
         Err(e) => Err(e),
     }
-}
-
-/// Whether [`calendar_spec_next_usec`] computes in the time zone the
-/// specification is in, given whether the system's local time is UTC.
-pub fn calendar_spec_in_utc(spec: &CalendarSpec, local_is_utc: bool) -> bool {
-    spec.utc || (spec.timezone.is_none() && local_is_utc)
 }
 
 /// `component_is_single_fixed()`
@@ -2503,6 +2656,7 @@ pub fn calendar_spec_weekday_conflicts(spec: &CalendarSpec) -> (r: Option<i32>)
         min: 0,
         sec: 0,
         wday: 0,
+        isdst: 0,
     };
     // Compute weekday in UTC to avoid TZ/DST skew; reject dates that
     // would be silently normalised (e.g. 2027-02-31 → 2027-03-03).
@@ -2510,7 +2664,10 @@ pub fn calendar_spec_weekday_conflicts(spec: &CalendarSpec) -> (r: Option<i32>)
     if r.is_err() || tm.year != orig.year || tm.mon != orig.mon || tm.mday != orig.mday {
         return None;
     }
-    if matches_weekday(spec.weekdays_bits, &tm) {
+    // In UTC, which the zone has no say in but for leap seconds, and
+    // those do not move a midnight to another day.
+    let mut z = tz::tz_new();
+    if matches_weekday(spec.weekdays_bits, &tm, true, &mut z) {
         // no conflict
         return None;
     }
@@ -2529,6 +2686,46 @@ impl LocalZone {
     /// The names of a system whose local time is UTC: both are `UTC`.
     pub fn utc() -> LocalZone {
         LocalZone { std: Some(b"UTC".to_vec()), dst: Some(b"UTC".to_vec()) }
+    }
+}
+
+/// What [`calendar_spec_next_usec`] answers.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Next {
+    /// The next elapse, in microseconds.
+    At(u64),
+    /// Upstream's error, `ENOENT` if the expression does not elapse again.
+    Err(i32),
+    /// The time zone led glibc's code into undefined behaviour
+    /// ([`sd_verified::tz::Undefined`]).
+    Unsupported,
+}
+
+/// `calendar_spec_next_usec()`: the first time after `usec` at which the
+/// expression elapses. An expression that names a time zone is computed
+/// with `TZ` set to it, and `TZ` is put back afterwards, as upstream does
+/// with `SAVE_TIMEZONE`; both leave their traces in the state of `clock`,
+/// as they do in the C library. `clock` follows `/etc/localtime` where
+/// `TZ` is unset: see the module's header for when it looks.
+// port: src/shared/calendarspec.c calendar_spec_next_usec tested=calendar_differential
+// port: src/basic/time-util.c save_timezone tested=calendar_differential
+// port: src/basic/time-util.c reset_timezonep tested=calendar_differential
+pub fn calendar_spec_next_usec(spec: &CalendarSpec, usec: u64, clock: &mut crate::localtime::Clock) -> Next {
+    let zone = spec.timezone.as_deref().filter(|z| !z.is_empty());
+    let saved = clock.env().map(<[u8]>::to_vec);
+    clock.watch();
+    if zone.is_some() {
+        clock.setenv_tzset(zone);
+    }
+    let r = calendar_spec_next_usec_impl(spec, usec, clock);
+    let undefined = clock.unsupported().is_some();
+    if zone.is_some() {
+        clock.setenv_tzset(saved.as_deref());
+    }
+    match r {
+        _ if undefined => Next::Unsupported,
+        Ok(t) => Next::At(t),
+        Err(e) => Next::Err(e),
     }
 }
 
@@ -2637,8 +2834,9 @@ mod tests {
         let zone = LocalZone::utc();
         let spec = from_string(b"Mon..Fri *-*~3/2 12:00", &zone).unwrap();
         // 2026-01-01 00:00:00 UTC, then Thu 2026-01-29 12:00:00 UTC.
-        assert_eq!(calendar_spec_next_usec(&spec, 1_767_225_600_000_000), Ok(1_769_688_000_000_000));
+        let mut z = sd_verified::tz::tz_new();
+        assert_eq!(calendar_spec_next_usec_impl(&spec, 1_767_225_600_000_000, &mut z), Ok(1_769_688_000_000_000));
         let never = from_string(b"@1234", &zone).unwrap();
-        assert_eq!(calendar_spec_next_usec(&never, 1_767_225_600_000_000), Err(ENOENT));
+        assert_eq!(calendar_spec_next_usec_impl(&never, 1_767_225_600_000_000, &mut z), Err(ENOENT));
     }
 }

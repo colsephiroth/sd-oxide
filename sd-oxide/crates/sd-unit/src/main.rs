@@ -42,10 +42,11 @@ Usage:
                                 \"Asserts succeeded.\" and \"Conditions failed.\" as they turn out.
                                 Exits with 2 if a condition is of a type that is not ported
   sd-unit calendar [--base-time USEC] [--iterations N] SPEC...
-                                Like systemd-analyze calendar, with TZ=UTC only: print
+                                Like systemd-analyze calendar, in the time zone of $TZ: print
                                 SPEC<TAB>normalized<TAB>TEXT, then SPEC<TAB>next<TAB>USEC for each
-                                elapse after the base time (or never, or unsupported for a
-                                named time zone), or SPEC<TAB>error<TAB>ERRNO
+                                elapse after the base time (or never, or unsupported where glibc's
+                                own time zone code has no defined answer), or
+                                SPEC<TAB>error<TAB>ERRNO
 ";
 
 fn main() -> ExitCode {
@@ -436,15 +437,10 @@ fn errno_name(e: i32) -> String {
 }
 
 fn calendar(args: Vec<OsString>) -> io::Result<bool> {
-    use sd_unit_file::calendar::{self, LocalZone};
+    use sd_unit_file::calendar;
 
-    // Local time is not ported: the names of the zone and the next elapse
-    // are right only where local time is UTC.
-    if std::env::var_os("TZ").as_deref() != Some(std::ffi::OsStr::new("UTC")) {
-        eprintln!("sd-unit calendar: local time is not supported, run with TZ=UTC");
-        return Ok(false);
-    }
-    let zone = LocalZone::utc();
+    // The time zone of $TZ, as the C library reads it.
+    let mut clock = sd_unit_file::localtime::Clock::from_env();
     let mut base = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_micros()).unwrap_or(u64::MAX));
@@ -473,6 +469,7 @@ fn calendar(args: Vec<OsString>) -> io::Result<bool> {
     let mut out = io::stdout().lock();
     let mut ok = true;
     for input in &specs {
+        let zone = clock.local_zone();
         let spec = match calendar::from_string(input, &zone) {
             Ok(s) => s,
             Err(e) => {
@@ -492,27 +489,27 @@ fn calendar(args: Vec<OsString>) -> io::Result<bool> {
         out.write_all(b"\tnormalized\t")?;
         out.write_all(&calendar::calendar_spec_to_string(&spec, &zone))?;
         out.write_all(b"\n")?;
-        if !calendar::calendar_spec_in_utc(&spec, true) {
-            out.write_all(input)?;
-            out.write_all(b"\tnext\tunsupported\n")?;
-            continue;
-        }
         let mut n = base;
         for i in 0..iterations {
-            match calendar::calendar_spec_next_usec(&spec, n) {
-                Ok(next) => {
+            match calendar::calendar_spec_next_usec(&spec, n, &mut clock) {
+                calendar::Next::Unsupported => {
+                    out.write_all(input)?;
+                    out.write_all(b"\tnext\tunsupported\n")?;
+                    break;
+                }
+                calendar::Next::At(next) => {
                     out.write_all(input)?;
                     writeln!(out, "\tnext\t{next}")?;
                     n = next;
                 }
-                Err(calendar::ENOENT) => {
+                calendar::Next::Err(calendar::ENOENT) => {
                     if i == 0 {
                         out.write_all(input)?;
                         out.write_all(b"\tnext\tnever\n")?;
                     }
                     break;
                 }
-                Err(e) => {
+                calendar::Next::Err(e) => {
                     out.write_all(input)?;
                     writeln!(out, "\tnext\terror\t{}", errno_name(e))?;
                     ok = false;

@@ -23,5 +23,6 @@ pub mod hmac;
 pub mod id128;
 pub mod num;
 pub mod sha256;
+pub mod tz;
 pub mod utf8;
 pub mod vercmp;

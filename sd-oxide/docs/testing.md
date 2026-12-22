@@ -15,9 +15,17 @@ tests below with them, as part of the gate (see "The gate" in
     SD_ORACLE_ANALYZE=build/systemd-analyze SD_ORACLE_SYSTEMCTL=build/systemctl \
         cargo test --test resolve_differential
     SD_ORACLE_ANALYZE=build/systemd-analyze cargo test --test calendar_differential
-                                                # systemd-analyze calendar, in UTC
+                                                # systemd-analyze calendar, under 23 values of TZ
     SD_ORACLE_TIME=build/sd-oxide-time-oracle cargo test --test time_differential
-                                                # time spans and timestamps, in UTC
+                                                # time spans and timestamps, under 14 values of TZ
+    SD_ORACLE_TIME=build/sd-oxide-time-oracle cargo test --test tz_differential
+                                                # localtime_r(), mktime() and the like against
+                                                # glibc, in sequences of calls: the zones of
+                                                # /usr/share/zoneinfo, TZ strings, generated
+                                                # and damaged zone files
+                                                # (both build the oracle from the build in
+                                                # SD_ORACLE_LIBSYSTEMD if SD_ORACLE_TIME is unset)
+    cargo test --test local_zone_changes        # when a new /etc/localtime is seen; no oracle
     SD_ORACLE_UNIT=build/sd-oxide-unit-oracle cargo test --test specifier_differential
                                                 # SD_CORPUS=/path names another corpus
     SD_ORACLE_UNIT=build/sd-oxide-unit-oracle SD_ORACLE_ANALYZE=build/systemd-analyze \

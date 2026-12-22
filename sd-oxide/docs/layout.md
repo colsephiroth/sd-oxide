@@ -7,7 +7,11 @@ Paths are relative to `sd-oxide/`.
   append, search), ASCII classes, case and stripping (`ascii.rs`), hex
   digits (`hex.rs`), `strtoull()` (`num.rs`), UTF-8 (`utf8.rs`), UTC
   broken-down time, `timegm()` and `gmtime()` with the days-from-civil
-  arithmetic proved to round-trip (`civil.rs`),
+  arithmetic proved to round-trip (`civil.rs`), local time: the
+  reader of TZif files, the `TZ` string and its rules, `localtime_r()`
+  and `mktime()` with the state it keeps between calls, ported from
+  glibc 2.39, the C library of the oracle (`tz.rs`, follows glibc's
+  `time/tzfile.c`, `tzset.c`, `offtime.c` and `mktime.c`),
   glibc's `fnmatch()` for the "C" locale (`fnmatch.rs`, follows glibc
   2.39 `posix/fnmatch_loop.c`) and the order of version strings
   (`vercmp.rs`, follows `strverscmp_improved()` of
@@ -72,14 +76,20 @@ Paths are relative to `sd-oxide/`.
   the user database; the header says which, and where the reading
   differs from upstream's. The others report that they are not ported.
   Calendar expressions, the values of `OnCalendar=`: parsing,
-  normalisation, printing and the next elapse in UTC (`calendar.rs`,
-  verified with Verus; follows `src/shared/calendarspec.c`). The next
-  elapse in local time or a named time zone is not there yet. Time spans
+  normalisation, printing and the next elapse, in UTC, in local time or
+  in the zone the expression names (`calendar.rs`, verified with Verus;
+  follows `src/shared/calendarspec.c`). Time spans
   and timestamps as text: `format_timespan()`, `format_timestamp_style()`,
   the relative form and `parse_timestamp()`, with the conversions of
   glibc's `strptime()` that upstream relies on written out
-  (`timestamp.rs`, in `verus!`; follows `src/basic/time-util.c`). They
-  compute in UTC too.
+  (`timestamp.rs`, in `verus!`; follows `src/basic/time-util.c`), in
+  local time as well. `localtime.rs` is what stands in for the C
+  library's time zone state: `Clock`, which reads `TZ`, `TZDIR` and the
+  zone's file the way glibc's `tzset()` does, and hands the state to
+  `sd_verified::tz`. The verified code calls it wherever upstream calls
+  the C library, so a changed `/etc/localtime` is seen at the same call.
+  Where glibc's own behaviour is undefined (a year after 5 879 000, some
+  damaged zone files) the functions answer `Unsupported`.
   Dependencies: `sd-verified`, and `vstd`, which erases the Verus
   annotations in a plain build.
 - `crates/sd-oxide-ffi`: the C interface: finished ports exported under
@@ -106,14 +116,16 @@ Paths are relative to `sd-oxide/`.
   each with `[--user|--global] [--root DIR]`; `sd-unit condition LINE...`,
   the stand-in for `systemd-analyze condition`; and `sd-unit calendar
   [--base-time USEC] [--iterations N] SPEC...` (normalized form and next
-  elapses, with `TZ=UTC`).
+  elapses, in the time zone of `TZ`).
 - `tools/oracle/`: small C programs linked against a v263 build.
   `extract-word-oracle.c` runs upstream's `extract_first_word()` for the
   word splitting differential test; `build-extract-word-oracle.sh BUILD_DIR`
   builds it. `cgroup-oracle.c` does the same for the string functions of
   `src/basic/cgroup-util.c`, built by `build-cgroup-oracle.sh BUILD_DIR`.
-  `time-oracle.c` runs upstream's functions for time spans and timestamps
-  (`build-time-oracle.sh BUILD_DIR`).
+  `time-oracle.c` runs upstream's functions for time spans and
+  timestamps, and the C library's `localtime_r()`, `gmtime_r()`,
+  `mktime()` and `timegm()`, all in the time zone of its `TZ`, which a
+  line of input can change (`build-time-oracle.sh BUILD_DIR`).
   `unit-oracle.c` is a v263 manager in test mode, as the system
   or the user manager, that takes commands on stdin: make or load a unit,
   expand a string for it (`unit_full_printf()`, `unit_name_printf()`,

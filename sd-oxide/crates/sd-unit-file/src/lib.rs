@@ -16,6 +16,7 @@ pub mod facts;
 pub mod install;
 pub mod install_rules;
 pub mod lexer;
+pub mod localtime;
 pub mod lookup;
 pub mod resolve;
 mod rm_rf;
