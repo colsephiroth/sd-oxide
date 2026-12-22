@@ -113,7 +113,7 @@ when it no longer matches the tables.
 | [calendar](calendar.md) | 4 | 0 | 4 | 1 | 0 |
 | [cgroup](cgroup.md) | 6 | 0 | 5 | 0 | 0 |
 | [civil](civil.md) | 4 | 0 | 3 | 0 | 0 |
-| [cmem](cmem.md) | 3 | 0 | 1 | 0 | 7 |
+| [cmem](cmem.md) | 4 | 0 | 1 | 0 | 8 |
 | [command](command.md) | 1 | 0 | 3 | 0 | 0 |
 | [condition](condition.md) | 4 | 0 | 1 | 0 | 0 |
 | [context](context.md) | 16 | 0 | 4 | 1 | 0 |
@@ -149,5 +149,5 @@ when it no longer matches the tables.
 | [utf8](utf8.md) | 3 | 0 | 1 | 0 | 0 |
 | [vercmp](vercmp.md) | 1 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 4 | 0 | 5 | 1 | 0 |
-| all | 222 | 0 | 90 | 26 | 17 |
+| all | 223 | 0 | 90 | 26 | 18 |
 <!-- end of index -->
