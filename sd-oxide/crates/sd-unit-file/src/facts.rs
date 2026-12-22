@@ -150,11 +150,21 @@ fn status_field<'a>(status: &'a str, key: &str) -> Option<&'a str> {
     status.lines().find_map(|l| l.strip_prefix(key))?.split_whitespace().next()
 }
 
-/// `getuid()` and `getgid()`: the real IDs in `/proc/self/status`.
+/// `getuid()` and `getgid()`, asked of the kernel. These never fail, so
+/// `%u`, `%U` and `%h` answer for the real user even where `/proc` cannot be
+/// read; reading the real IDs from `/proc/self/status` instead fell back to
+/// 0, and so to root, when it was missing.
+#[cfg(not(verus_keep_ghost))]
 fn real_ids() -> (u32, u32) {
-    let status = process_status();
-    let id = |key: &str| status_field(&status, key).and_then(|v| v.parse().ok()).unwrap_or(0);
-    (id("Uid:"), id("Gid:"))
+    (rustix::process::getuid().as_raw(), rustix::process::getgid().as_raw())
+}
+
+/// Verus checks the crate with a hand-built command that does not link
+/// `rustix`; it never runs this unverified function, so a placeholder stands
+/// in for its compile pass.
+#[cfg(verus_keep_ghost)]
+fn real_ids() -> (u32, u32) {
+    (0, 0)
 }
 
 /// The umask of this process, from `/proc/self/status`: `umask()` cannot
@@ -782,6 +792,49 @@ mod tests {
         bad("foo@-.slice");
         bad("foo@@bar.slice");
         bad("foo.slice/foo@@bar.slice");
+    }
+
+    /// `getuid()` and `getgid()` answer even where `/proc` cannot be read, so
+    /// `%u`, `%U` and `%h` are the real user's. Reading them from
+    /// `/proc/self/status` instead fell back to 0, and so to root, when it was
+    /// missing. With `/proc` in place the IDs are its first `Uid`/`Gid` field;
+    /// the child run hides `/proc` and drops to an ordinary user, where the
+    /// old reading would have answered 0. It is skipped where no mount
+    /// namespace can be made (an unprivileged container). The specifier
+    /// differential cannot cover this: its oracle, `systemd-analyze`, needs
+    /// `/proc` itself.
+    #[test]
+    fn ids_come_from_the_kernel_not_proc() {
+        use std::process::Command;
+
+        // The child: `/proc` is hidden and we have been dropped to uid/gid 1.
+        if std::env::var_os("SD_TEST_IDS_NO_PROC").is_some() {
+            assert!(fs::read("/proc/self/status").is_err(), "/proc is meant to be hidden here");
+            assert_eq!(real_ids(), (1, 1), "the kernel's IDs, not the old fallback to 0 (root)");
+            return;
+        }
+
+        // With `/proc` readable, the IDs are its first `Uid`/`Gid` field.
+        let status = process_status();
+        let field = |key| status_field(&status, key).and_then(|v| v.parse::<u32>().ok());
+        assert_eq!(real_ids(), (field("Uid:").unwrap(), field("Gid:").unwrap()));
+
+        // Can a mount namespace be made here at all?
+        let probe = Command::new("unshare").args(["--mount", "sh", "-c", "mount -t tmpfs tmpfs /tmp"]).status();
+        if !probe.is_ok_and(|s| s.success()) {
+            eprintln!("no mount namespace can be made here, not checking the IDs without /proc");
+            return;
+        }
+        // Hide `/proc`, drop to uid/gid 1, and run the child part above.
+        let child = "mount -t tmpfs tmpfs /proc && exec setpriv --reuid=1 --regid=1 --clear-groups \"$0\" \
+                     --exact facts::tests::ids_come_from_the_kernel_not_proc --nocapture";
+        let run = Command::new("unshare")
+            .args(["--mount", "sh", "-c", child])
+            .arg(std::env::current_exe().unwrap())
+            .env("SD_TEST_IDS_NO_PROC", "1")
+            .status()
+            .unwrap();
+        assert!(run.success(), "the IDs without /proc, as an ordinary user");
     }
 
     #[test]

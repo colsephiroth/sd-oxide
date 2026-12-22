@@ -11,6 +11,11 @@ publish.workspace = true
 # the Verus release the proofs are checked with (see docs/verified-code.md).
 vstd = "=0.0.0-2026-12-13-1030"
 sd-verified = { path = "../sd-verified" }
+# The one call the syntax layer cannot make through `/proc` or `std`:
+# `getuid()`/`getgid()` for the `%u`/`%U`/`%h` specifiers, which must answer
+# even where `/proc` is not readable (facts.rs `real_ids()`). `rustix` wraps
+# them without `unsafe`; CLAUDE.md lists it as an acceptable dependency.
+rustix = { version = "1", default-features = false, features = ["process", "std"] }
 
 [lints]
 workspace = true
