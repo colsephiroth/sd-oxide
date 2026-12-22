@@ -297,6 +297,18 @@ impl BusOracle {
         self.run_with(Some(&build()), script)
     }
 
+    /// The library file `run()` calls and the one `run_on_ours()` calls, as
+    /// the login oracle's command `library` tells it. Fails unless the
+    /// first is that of the v263 build and the second the Rust one.
+    pub fn assert_libraries(&self) {
+        let theirs = PathBuf::from(std::env::var_os("SD_ORACLE_LIBSYSTEMD").unwrap());
+        for (lib, dir) in [(None, theirs), (Some(build()), build())] {
+            let loaded = self.run_with(lib.as_deref(), "library\n").concat();
+            let file = |p: PathBuf| p.canonicalize().unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+            assert_eq!(file(loaded.into()), file(dir.join("libsystemd.so.0")), "the oracle calls the wrong library");
+        }
+    }
+
     fn run_with(&self, lib: Option<&Path>, script: &str) -> Vec<String> {
         let mut command = Command::new(&self.bin);
         command.env_clear();

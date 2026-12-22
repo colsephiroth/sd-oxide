@@ -117,8 +117,7 @@ fn ours(l: &Login, w: &[&str], planted: usize) -> String {
     line
 }
 
-/// The same with every result. `planted` is a bug
-/// to answer with, for the test of the test; 0 for none.
+/// The same with every result.
 fn answer(l: &Login, w: &[&str], planted: usize) -> String {
     let uid = |i: usize| w[i].parse::<u32>().unwrap();
     let int = |i: usize| w[i].parse::<i32>().unwrap();
@@ -812,6 +811,7 @@ fn matches_upstream_on_generated_trees() {
 #[test]
 fn the_exported_functions_match_upstream() {
     let Some(oracle) = BusOracle::login(30000) else { return };
+    oracle.assert_libraries();
     let trees = trees(&oracle, "exported");
     let (commands, _) = both(&trees, 0);
     let ours = oracle.run_on_ours(&commands.iter().map(|c| format!("{c}\n")).collect::<String>());

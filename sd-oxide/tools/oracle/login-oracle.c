@@ -19,7 +19,7 @@
  * empty string, else the bytes in hex. OUT is a string of the letters of
  * the result pointers to pass, "-" for none; each function lists its own.
  *
- *     root STR
+ *     root STR                            library
  *     uid_get_state UID OUT(s)            uid_get_display UID OUT(s)
  *     uid_get_login_time UID OUT(t)       uid_is_on_seat UID ACTIVE SEAT
  *     uid_get_sessions UID ACTIVE OUT(l)  uid_get_seats UID ACTIVE OUT(l)
@@ -46,7 +46,8 @@
  * result that was asked for: "s=" and a STR, "l=" and the STRs with commas
  * between ("l=-" for a NULL list, "l=" for an empty one), "u=", "t=", "n=",
  * "p=" a number, "U=" and "i=" numbers with commas. Lists whose order is
- * that of a directory are sorted.
+ * that of a directory are sorted. "library" answers with the path of the
+ * file the sd-login functions called here are in.
  *
  * Build: tools/oracle/build-login-oracle.sh BUILD_DIR OUTPUT */
 
@@ -305,6 +306,13 @@ int main(void) {
                         snprintf(root, sizeof(root), "%s", d ?: "");
                         free(d);
                         printf("0");
+
+                } else if (strcmp(cmd, "library") == 0) {
+                        Dl_info info;
+                        void *f = dlsym(RTLD_DEFAULT, "sd_seat_get_sessions");
+                        if (!f || dladdr(f, &info) == 0 || !info.dli_fname)
+                                return 2;
+                        printf("%s", info.dli_fname);
 
                 } else if (strcmp(cmd, "pid_get_string") == 0) {
                         char *v = NULL;
