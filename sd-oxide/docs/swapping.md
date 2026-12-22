@@ -113,8 +113,9 @@ file of upstream's does (`.github/` has four new ones, and one more line in
   `sd-oxide/crates/libsystemd/src/variadic.c` as a source and
   `-DSD_OXIDE=1` for `libsystemd_static`, all under the option. The step
   gets the build's `libdir` and `split-bin`, which sd-path answers with.
-  A prefix other than `/usr` and `-Dextra-exec-search-path` do not reach
-  it: such a build answers with `/usr` and without the extra entries;
+  `-Dextra-exec-search-path` and, but for `libdir`, a prefix other than
+  `/usr` do not reach it: such a build answers with `/usr` and without the
+  extra entries;
 - `src/libsystemd/sd-daemon/sd-daemon.c`: one pair around all of its
   functions;
 - `src/libsystemd/sd-id128/sd-id128.c`: three pairs around its public

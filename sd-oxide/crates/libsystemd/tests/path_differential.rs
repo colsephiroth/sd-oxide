@@ -16,8 +16,9 @@
 //! - the working directory: entered under its own name or removed after
 //!   that, and `$PWD` with another name of it, a name of something else, or
 //!   one that is not absolute;
-//! - the real user ID: root, nobody, a user of the host's database and one
-//!   that is not in it (only when the test runs as root);
+//! - the real user ID: root, nobody, a user of the host's database, one
+//!   that is not in it and 65535, which cannot be one (only when the test
+//!   runs as root);
 //! - configuration directories whose `user-dirs.dirs` is missing, a
 //!   directory, a symlink to itself, has a line that is too long, or
 //!   lines of every kind the parser tells apart.
@@ -264,8 +265,10 @@ fn fixed_cases(tree: &Tree) -> Vec<Fixed> {
     for config in configs {
         cases.push(Fixed { vars: vec![("HOME", b"/home/u".to_vec()), ("XDG_CONFIG_HOME", under(&config))], gone: false });
     }
-    let long = [b"/x/".as_slice(), &[b'y'; 300]].concat();
+    // in a directory that is there, or it would only be missing
+    let long = under(&"y".repeat(300));
     cases.push(Fixed { vars: vec![("HOME", b"/home/u".to_vec()), ("XDG_CONFIG_HOME", long)], gone: false });
+    cases.push(Fixed { vars: vec![("SYSTEMD_GENERATOR_PATH", b":/a".to_vec())], gone: false });
     for var in ["SYSTEMD_UNIT_PATH", "SYSTEMD_GENERATOR_PATH", "XDG_CONFIG_DIRS"] {
         for (gone, pwd) in [(true, None), (false, Some(".")), (false, Some("cwdlink"))] {
             let mut vars = vec![("HOME", b"/home/u".to_vec()), (var, b"rel:/abs:".to_vec())];
