@@ -215,24 +215,47 @@ entries at the end.
 - **Status:** confirmed against 263.
   The code named above is unchanged on main `d478e6a6fd` (2026-12-20); not re-run there, no reproducer yet.
 
-## 8. `unit_file_build_name_map()` resolves the search directories outside the root
+## 8. With `--root=`, an absolute symlink in the unit search path is followed on the host
 
 - **Where:** `src/shared/unit-file.c`, `unit_file_build_name_map()`:
-  `chase(*dir, /* root= */ NULL, 0, &resolved_dir, NULL)`; v263.
-- **Input:** a root directory (`--root=`) in which a search directory, or a
-  directory above it, is an absolute symlink, such as
-  `ROOT/etc/systemd/system → /srv/units`.
-- **Upstream:** the search path already has the root in front, and it is
-  followed without a root, so the symlink leads to `/srv/units` on the host
-  and not to `ROOT/srv/units`. Symlinks of unit files are resolved with
-  `lp->root_dir` a few lines below.
-- **Expected:** symlinks stay below the root, as for the unit files.
-- **Status:** suspected. Read in the source; not run, since `systemctl cat`
-  refuses `--root=` and `systemd-analyze unit-files` has no such option.
-  The line is unchanged on main `d478e6a6fd` (2026-12-20). Still suspected: no reproducer was
-  attempted, and the second loop of the function opens the same
-  directories without a root as well, so what `--root=` is meant to promise
-  here needs reading first.
+  `chase(*dir, /* root= */ NULL, 0, &resolved_dir, NULL)` (`:431`) and
+  `opendir(*dir)` (`:448`); the unit file found is then read with
+  `fopen(fragment, "re")` in `src/core/load-fragment.c:6355`. v263.
+- **Input:** a root directory in which a search directory is an absolute
+  symlink, `ROOT/etc/systemd/system → /srv/units`, with a
+  `probe.service` in `ROOT/srv/units` and another in `/srv/units` of the
+  host; then `systemd-analyze --system --root=ROOT verify probe.service`.
+- **Upstream:** the search path already has the root in front and is used
+  as a plain path, so the symlink leads to `/srv/units` on the host and
+  not to `ROOT/srv/units`. `verify` reads the host's `probe.service` and
+  reports its lines under the name `ROOT/etc/systemd/system/probe.service`.
+  With a relative symlink to the same directory of the root it reads the
+  one below the root.
+- **Expected:** symlinks stay below the root. `systemd-analyze(1)` says of
+  `--root=`: "operate on files underneath the specified root path".
+- **Also seen, in the same transcript:** a unit file that is itself an
+  absolute symlink is read on the host by `verify` as well, and is not
+  found if its target exists only below the root. `systemctl --root=ROOT
+  is-enabled` (`src/shared/install.c`) follows that file symlink below the
+  root (`unit_file_load()` chases with `root_dir`) and says `linked`, but
+  for the directory symlink it reads the host's file too: its first open
+  is `xopenat(AT_FDCWD, path, O_RDONLY|O_NOCTTY|O_NOFOLLOW)` (`:2191`),
+  which stops only at a symlink in the last component.
+- **Impact:** an offline check of an image or a build root
+  (`systemd-analyze verify --root=`, `systemctl --root= is-enabled`) uses
+  unit files of the machine it runs on, without a word, when a unit
+  directory of the image is an absolute symlink. The comment above the
+  `chase()` call names such layouts: "distributions such as NixOS where
+  most paths in /etc/ are symlinks to some other location on the
+  filesystem".
+- **Status:** reproduced on v263:
+  [`upstream-repro/08-root-symlink-leaves-root.sh`](../upstream-repro/08-root-symlink-leaves-root.sh),
+  transcript in `results/08-root-symlink-leaves-root.v263.txt`. Not run
+  against main (this was written where no main build was at hand; the
+  `chase()` line was unchanged on main `d478e6a6fd`, 2026-12-20). Not
+  searched for in upstream's tracker. Possibly intended: `--root=` may be
+  meant as a prefix and no more, and what it promises needs settling
+  before this is more than an inconsistency between two tools.
 
 ## 9. `%f` fails for any unit whose name merely looks hashed
 
@@ -1005,6 +1028,64 @@ nothing either way. sd-oxide follows the code in all of them; the
   there); 36: the readers' refusal confirmed against 263, the writer's
   limit read in the source. Awaits Cole's review.
 
+## 38. With `--root=`, which symlinks `disable` removes depends on the order of the directory listing
+
+- **Where:** `src/shared/install.c`, `remove_marked_symlinks_fd()` (v263).
+  A removed symlink is remembered by its path without the root
+  (`skip_root(lp->root_dir, p)`, then `mark_symlink_for_removal()`), "to
+  remove any symlinks to it, too". The test for those is
+  `chase(p, lp->root_dir, CHASE_NONEXISTENT, &dest, …)` followed by
+  `set_contains_symlink(remove_symlinks_to, …, dest, dest_name)`, and
+  `chase()` returns `dest` with the root in front.
+- **Input:** a root directory with `/etc/systemd/system/b.service`, a
+  symlink to a unit file named `a.service` elsewhere in the search path,
+  and `/etc/systemd/system/c.service`, a symlink to `b.service`; then
+  `systemctl --root=DIR disable a.service`.
+- **Upstream:** `b.service` goes, because it leads to a file called
+  `a.service`. Whether `c.service` goes depends on which of the two
+  `readdir()` returns first: met before `b.service` is removed it still
+  resolves to `a.service` and is removed; met after, it resolves to
+  `DIR/etc/systemd/system/b.service`, which is not equal to the remembered
+  `/etc/systemd/system/b.service`, and stays. The pass that the removal
+  triggers (`restart`) cannot find it either. Without `--root=` the two
+  paths are equal and `c.service` always goes. (`unmask` calls the same
+  function but remembers no names, only paths, so with a root it removes
+  no further symlinks in either order.)
+- **Expected:** the same result in both orders and with or without a root:
+  compare the path below the root on both sides.
+- **Status:** seen in `install_differential` (one tree in 4,000 operations
+  of the default seed, when our port listed the directory sorted and
+  upstream did not; our port now uses the listing's own order, which is
+  what makes the two agree). No stand-alone reproducer yet, the input above
+  is reconstructed from that tree, and nothing was checked on main.
+  Possibly known and accepted: the function's use of `rp ?: p` suggests
+  the root was thought of. Low impact: a leftover dangling symlink in an
+  image being prepared offline.
+
+## 39. `systemctl revert` reports files as removed that it did not remove
+
+- **Where:** `src/shared/install.c`, `unit_file_revert()` (v263). For each
+  path it is about to remove it first calls `get_files_in_directory()`,
+  which opens the path with `opendir()` and so follows a symlink; it then
+  removes the path with `rm_rf(…, REMOVE_ROOT|REMOVE_PHYSICAL)`, which does
+  not follow it, and adds an `INSTALL_CHANGE_UNLINK` for every name the
+  listing gave.
+- **Input:** a root directory with `/usr/lib/systemd/system/a.service`, a
+  directory `/opt/dir` holding `important.txt`, and
+  `/etc/systemd/system/a.service`, a relative symlink to that directory
+  (`../../../opt/dir`); then `systemctl --root=DIR revert a.service`.
+- **Upstream:** prints `Removed 'DIR/etc/systemd/system/a.service/important.txt'.`
+  and `Removed 'DIR/etc/systemd/system/a.service'.`; only the symlink is
+  gone, `important.txt` is still in `/opt/dir`. Run here against the 263
+  reference build, exit status 0.
+- **Expected:** one line, for the symlink.
+- **Why it is only a wrong message:** nothing behind the symlink is
+  deleted, and a symlink that leads to the root directory is refused
+  outright by `rm_rf()`.
+- **Status:** confirmed against 263, by hand as above. No reproducer
+  script yet, and not checked on main. Our port prints the same lines, to
+  match.
+
 ## 43. A version with a byte above 0x7f after `~` is ordered by whether `char` is signed
 
 - **Where:** `src/fundamental/string-util.c`, `strverscmp_improved()`:
@@ -1028,3 +1109,95 @@ nothing either way. sd-oxide follows the code in all of them; the
 - **Status:** confirmed against 263 (x86-64, 2026-12-22). No reproducer
   script, not run against main, upstream's tracker not searched. Awaits
   Cole's review.
+
+## 44. `systemctl mask` succeeds without masking where the unit is a symlink that ends in `..`
+
+- **Where:** `src/shared/install.c:741-783`,
+  `chroot_unit_symlinks_equivalent()`, and `:843`, its caller
+  `create_symlink()` (v263). The function returns an `int`: 1, 0, or a
+  negative `errno` where `path_extract_directory()` or
+  `path_extract_filename()` fails, and `-EINVAL` is what the latter gives
+  for a path that ends in `..`. The caller tests it with
+  `if (chroot_unit_symlinks_equivalent(…))`, so an error counts as "the
+  symlink exists already and leads to the right place".
+- **Input:** a root directory with `/etc/systemd/system/foo.service`, a
+  symlink to `..`; then `systemctl --root=DIR mask foo.service`, with or
+  without `--force`.
+- **Upstream:** exit status 0, no output, and the symlink still leads to
+  `..`: the unit is not masked.
+- **Expected:** what a symlink to any other place that is not the target
+  gets, such as `../x`: `File '…/foo.service' already exists and is a
+  symlink to ../x` and exit status 1, and with `--force` a mask in its
+  place. `systemctl(1)` says of `mask` that it links the unit files to
+  `/dev/null`.
+- **Impact:** small: nobody has such a symlink on purpose. But a command
+  that is used to keep something from starting reports success and has done
+  nothing. `enable`, `link` and the others that make symlinks go through
+  the same function. Testing for `> 0`, or handing the error on, is the fix.
+- **Might be intended?** No.
+- **Known upstream:** not searched yet.
+- **In sd-oxide:** `install.rs` does the same.
+  `masking_a_symlink_to_the_directory_above` in `install_differential`
+  runs both for `..`, `../..`, `missing/..` and, as the control, `../x`.
+- **Status:** confirmed against 263, by hand and in that test. No
+  reproducer script yet, and not checked on main.
+
+## 45. `systemctl revert` reports the second path it fails to remove as removed
+
+- **Where:** `src/shared/install.c:3908-3928`, `unit_file_revert()` (v263).
+  After `q = rm_rf(…)` the path is passed over, without a line that says it
+  was removed, `if (q < 0 && q != -ENOENT && r >= 0)`. `r` is the first
+  error so far, so the test holds for the first path that fails and for no
+  later one: that one goes on to `install_changes_add(…,
+  INSTALL_CHANGE_UNLINK, …)`, for the files that were in it and for itself,
+  and its error is lost.
+- **Input:** two units with a drop-in directory each, neither of which can
+  be removed whole, for instance because something is mounted in it: a bind
+  mount on `DIR/etc/systemd/system/a.service.d/bind` and one on the file
+  `DIR/etc/systemd/system/b.service.d/20.conf`; then
+  `systemctl --root=DIR revert a.service b.service`.
+- **Upstream:** `Removed 'DIR/etc/systemd/system/b.service.d/20.conf'.`,
+  `Removed 'DIR/etc/systemd/system/b.service.d'.` and `Failed to revert
+  units: Directory not empty.`, exit status 1. Both directories are still
+  there, and so is `20.conf`. Reverting `b.service` alone says `Failed to
+  revert units: Device or resource busy.` and nothing else.
+- **Expected:** no such lines for `b.service.d`. The loop over the
+  dependencies in `install_info_mask_dependencies()` passes over every
+  failure and keeps the first error with `RET_GATHER()`.
+- **Impact:** small: the command does fail, but names as removed what it
+  could not remove, and symlinks that lead to it are removed as if it were
+  gone.
+- **Might be intended?** No.
+- **Known upstream:** not searched yet.
+- **In sd-oxide:** `install::revert()` does the same.
+  `reverting_leaves_mounts_alone` in `install_differential` runs this case
+  with both.
+- **Status:** confirmed against 263, in that test. No reproducer script yet,
+  and not checked on main.
+
+## 46. With `--root=` named by a symlink, a unit that has a drop-in cannot be enabled, disabled or asked about
+
+- **Where:** `src/shared/install.c:2391`, `unit_file_search()` (v263). It
+  lists the drop-ins with `conf_files_list_strv(…, /* root= */ NULL, …)`,
+  which gives their paths with every symlink and `..` resolved, those in the
+  root directory's own path too. `unit_file_load()` then opens each with
+  `chase_and_open(path, root_dir, …)`, and `chase()` refuses a path that
+  does not start with the root directory as it was given: `ECHRNG`.
+- **Input:** a root directory `DIR` with `/usr/lib/systemd/system/a.service`
+  and any file `/etc/systemd/system/a.service.d/10.conf`, and a symlink
+  `LINK` to `DIR`; then `systemctl --root=LINK enable a.service`. A path
+  with `..` in it, such as `DIR/../DIR`, does the same.
+- **Upstream:** `Failed to enable unit a.service: Channel number out of
+  range`, exit status 1, and the same for `disable` and `is-enabled`. With
+  `--root=DIR` all three work, and with `LINK` they do for a unit without a
+  drop-in.
+- **Expected:** the same as with `--root=DIR`.
+- **Impact:** `systemctl --root=` fails for some units, with a message that
+  names no path, where the image is reached through a symlink.
+- **Might be intended?** No.
+- **Known upstream:** not searched yet.
+- **In sd-oxide:** `install.rs` does the same.
+  `dropins_below_a_root_that_is_named_otherwise` in `install_differential`
+  runs both.
+- **Status:** confirmed against 263, by hand and in that test. No
+  reproducer script yet, and not checked on main.

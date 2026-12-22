@@ -15,6 +15,12 @@ it, and only as far as it needs, `meson_options.txt`, `meson.build` files and
 changes minimal, never change what the build does with the option off, and
 list every changed upstream file in `sd-oxide/docs/swapping.md`.
 
+Two more files outside `sd-oxide/` are ours: `.github/workflows/sd-oxide-gate.yml`
+and `.github/README.md`. The second is a symlink to `sd-oxide/README.md`: GitHub
+shows it as the repository's front page, and reads relative links from where the symlink
+is. So every link in that README starts at the repository root
+(`/sd-oxide/docs/testing.md`); `tools/readme-status.py --links` checks it.
+
 ## Scope
 
 - Replace the service manager only: `systemd` (PID 1 and `--user`),
@@ -62,9 +68,9 @@ list every changed upstream file in `sd-oxide/docs/swapping.md`.
 
 ## Branches and merging
 
-`sd-oxide` is the main branch. Work is merged into it as it is completed and
-tested as far as this environment allows; there is no long-running work
-branch.
+`sd-oxide` is the main branch and the repository's default. Work is merged
+into it as it is completed and tested as far as this environment allows;
+there is no long-running work branch.
 
 - One short-lived branch per area (`libsystemd/sd-bus-message`,
   `docs/merge-workflow`), branched from `sd-oxide`, with its own pull request
@@ -74,6 +80,7 @@ branch.
   `tools/verus.sh` with no errors, `cargo clippy --all-targets` clean,
   `cargo test --release` passing with every `SD_ORACLE_*` variable set and
   every differential test at 0 differences, `tools/progress.py --check`,
+  `tools/readme-status.py --links`,
   `tools/miri.sh`, and, where the change touches swapped code, upstream's
   tests with `-Dsd-oxide=true` against the option off.
   `sd-oxide/tools/gate.sh` runs all of these and prints one table
@@ -109,18 +116,21 @@ Run from `sd-oxide/`:
 
 - `cargo test`: unit tests plus the differential test against `systemd-escape`.
   Set `SD_ORACLE_ESCAPE` to a 263 binary. The other differential tests run
-  when their oracle is named: `SD_ORACLE_EXTRACT`, `SD_ORACLE_ANALYZE` and
-  `SD_ORACLE_SYSTEMCTL`, `SD_ORACLE_UNIT` (see `docs/testing.md`). The typed
+  when their oracle is named: `SD_ORACLE_EXTRACT`, `SD_ORACLE_CGROUP`,
+  `SD_ORACLE_ANALYZE` and `SD_ORACLE_SYSTEMCTL`, `SD_ORACLE_UNIT` (see
+  `docs/testing.md`). The typed
   settings test (`settings_differential`) needs the last three together,
   and for its corpus half the unit file corpus, `sd-oxide/corpus` unless
-  `SD_CORPUS` names another.
+  `SD_CORPUS` names another. The unit file state test
+  (`install_differential`) needs `SD_ORACLE_SYSTEMCTL` alone.
 - `cargo clippy --all-targets`: must be clean.
 - `tools/verus.sh`: checks the proofs in the `verus!` blocks, crate by
   crate: all of `sd-verified` (shared primitives; general helpers on bytes
   and numbers go there, not into `sd-unit-file`), then `sd-unit-file`
   (`escape.rs`, `path.rs`, `resolve.rs`, `specifier.rs`, `env_file.rs`,
   `name.rs`, `words.rs`, `lexer.rs`, `siphash.rs`, `parse.rs`,
-  `command.rs`, `condition.rs`). Must pass when that code changes.
+  `command.rs`, `cgroup.rs`, `condition.rs`, `install_rules.rs`). Must
+  pass when that code changes.
   Then `sd-oxide-ffi` (`cmem.rs` and the verified ends of the shims).
   `VERUS` names the `verus` binary; see `docs/verified-code.md` for the version.
   Then `libsystemd` (`daemon.rs`, the verified ends of `cabi.rs`).
@@ -146,6 +156,9 @@ Run from `sd-oxide/`:
 - `tools/convert-load-fragment-table.py BUILD_DIR/src/core/load-fragment-gperf.gperf
   > crates/sd-unit-file/src/settings_table.rs`: regenerates the table of
   settings. Do not run `cargo fmt`; the tree is not formatted with it.
+- `tools/convert-builtin-units.py BUILD_DIR/src/core/builtin-units.inc
+  > crates/sd-unit-file/src/builtin_units.rs`: regenerates the unit files
+  the system manager carries (`builtin_units` in `load-fragment.c`).
 - `tools/progress.py --check`: must pass. A Rust item that ports an upstream
   function carries a `// port: FILE FUNCTION` annotation (with `partial` or
   `tested=TEST` where that holds); after adding or changing one, run
@@ -165,7 +178,12 @@ Run from `sd-oxide/`:
   the 263 oracles. A function is swapped by a `shim!` in `sd-oxide-ffi` or
   `libsystemd` plus an `#ifndef SD_OXIDE` guard around its C definition; `tools/progress.py
   --check` fails unless the two sets agree.
-- `tools/stats.sh`: appends this run's numbers to `stats/history.jsonl`. Run it
-  when a change affects results, and commit the new lines with the change.
-  It also regenerates the "Status" block of `sd-oxide/README.md`
-  (`tools/readme-status.py --write`); commit that with them.
+- `tools/stats.sh`: appends this run's numbers to `stats/history.jsonl` and
+  regenerates the "Status" block and the graph of `sd-oxide/README.md`
+  (`tools/readme-status.py --write`). Only on what `sd-oxide` holds, never
+  in a pull request that changes code: after merging one or a batch, run
+  `tools/stats.sh --counts` (seconds, needs no tools) on a branch from
+  `sd-oxide` and open a pull request with the result. The totals of the
+  tests and of Verus come from the gate workflow's run on `sd-oxide` once it
+  has finished, with `tools/stats.sh --from-gate`
+  (`sd-oxide/docs/progress.md`, "Keeping the numbers current").
