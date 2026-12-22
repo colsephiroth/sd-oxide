@@ -12,6 +12,7 @@ pub mod condition;
 pub mod context;
 pub mod cpu_set;
 mod dir_fd;
+pub mod dropin;
 pub mod env;
 pub mod env_file;
 pub mod escape;

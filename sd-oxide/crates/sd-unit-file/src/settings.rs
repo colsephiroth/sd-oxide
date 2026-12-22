@@ -63,6 +63,7 @@
 use crate::command::{self, ExecEnd};
 use crate::context::{self, ExecQuota, OomRules, Refused};
 use crate::cpu_set::{self, CpuSet, ParsedCpuSet, Problem};
+use crate::dropin::cescape_char;
 use crate::env::{self, ARG_MAX};
 use crate::facts::{self, FactsError, Getenv, UnitInput};
 use crate::lexer::{lex, Sections};
@@ -789,31 +790,6 @@ fn bus_service_name_is_valid(p: &[u8]) -> bool {
 /// `FORMAT_TIMESPAN_MAX` bytes.
 pub fn format_timespan(t: u64) -> String {
     String::from_utf8_lossy(&crate::timestamp::format_timespan(t, 0)).into_owned()
-}
-
-/// `cescape_char()`
-// port: src/basic/escape.c cescape_char tested=settings_differential
-fn cescape_char(c: u8, out: &mut Vec<u8>) {
-    let short = match c {
-        7 => Some(b'a'),
-        8 => Some(b'b'),
-        12 => Some(b'f'),
-        b'\n' => Some(b'n'),
-        b'\r' => Some(b'r'),
-        b'\t' => Some(b't'),
-        11 => Some(b'v'),
-        b'\\' => Some(b'\\'),
-        b'"' => Some(b'"'),
-        b'\'' => Some(b'\''),
-        _ => None,
-    };
-    match short {
-        Some(s) => out.extend_from_slice(&[b'\\', s]),
-        None if !(32..127).contains(&c) => {
-            out.extend_from_slice(&[b'\\', b'0' + (c >> 6), b'0' + ((c >> 3) & 7), b'0' + (c & 7)]);
-        }
-        None => out.push(c),
-    }
 }
 
 /// The length of the UTF-8 sequence at the start of `s`, if it is valid.

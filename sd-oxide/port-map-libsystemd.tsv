@@ -472,18 +472,18 @@ src/basic/errno-list.c	errno_from_name	9	not-started
 src/basic/errno-list.c	errno_name	7	not-started
 src/basic/errno-list.c	errno_name_no_fallback	12	not-started
 src/basic/errno-list.h	errno_is_valid	3	not-started
-src/basic/escape.c	cescape_char	55	tested	sd_unit_file::settings::cescape_char	settings_differential
-src/basic/escape.c	cescape_length	16	not-started
+src/basic/escape.c	cescape_char	55	tested	sd_unit_file::dropin::cescape_char	dropin_differential
+src/basic/escape.c	cescape_length	16	tested	sd_unit_file::dropin::cescape	dropin_differential
 src/basic/escape.c	cunescape_length_with_prefix	52	not-started
 src/basic/escape.c	cunescape_one	135	partial	sd_unit_file::words::cunescape_one
 src/basic/escape.c	decescape	23	not-started
 src/basic/escape.c	escape_non_printable_full	8	not-started
 src/basic/escape.c	octescape_full	23	not-started
 src/basic/escape.c	quote_command_line	13	not-started
-src/basic/escape.c	shell_escape	9	not-started
+src/basic/escape.c	shell_escape	9	tested	sd_unit_file::dropin::shell_escape	dropin_differential
 src/basic/escape.c	shell_maybe_quote	34	partial	sd_unit_file::settings::shell_maybe_quote
-src/basic/escape.c	strcpy_backslash_escaped	19	not-started
-src/basic/escape.c	xescape_full	54	not-started
+src/basic/escape.c	strcpy_backslash_escaped	19	tested	sd_unit_file::dropin::shell_escape	dropin_differential
+src/basic/escape.c	xescape_full	54	partial	sd_unit_file::dropin::xescape
 src/basic/escape.h	cescape	3	not-started
 src/basic/escape.h	cunescape	3	not-started
 src/basic/escape.h	cunescape_length	3	not-started
@@ -619,9 +619,9 @@ src/basic/fileio.c	verify_file_at	27	not-started
 src/basic/fileio.c	warn_file_is_world_accessible	20	not-started
 src/basic/fileio.c	write_base64_file_at	12	not-started
 src/basic/fileio.c	write_data_file_atomic_at	49	not-started
-src/basic/fileio.c	write_string_file_atomic_at	44	not-started
+src/basic/fileio.c	write_string_file_atomic_at	44	partial	sd_unit_file::dropin::write_string_file_atomic
 src/basic/fileio.c	write_string_file_flags_to_mode	4	not-started
-src/basic/fileio.c	write_string_file_full_label	78	not-started
+src/basic/fileio.c	write_string_file_full_label	78	partial	sd_unit_file::dropin::write_string_file_atomic
 src/basic/fileio.c	write_string_filef	14	not-started
 src/basic/fileio.c	write_string_filef_at	15	not-started
 src/basic/fileio.c	write_string_stream_full	55	not-started
@@ -659,11 +659,11 @@ src/basic/format-util.c	format_bytes_full	52	not-started
 src/basic/format-util.h	format_bytes	4	not-started
 src/basic/fs-util.c	access_fd	8	not-started
 src/basic/fs-util.c	access_nofollow	3	not-started
-src/basic/fs-util.c	chmod_and_chown_at	16	not-started
+src/basic/fs-util.c	chmod_and_chown_at	16	partial	sd_unit_file::install::mkdir_exact
 src/basic/fs-util.c	conservative_renameat	54	not-started
 src/basic/fs-util.c	fchmod_and_chown_with_fallback	43	not-started
-src/basic/fs-util.c	fchmod_opath	15	not-started
-src/basic/fs-util.c	fchmod_umask	4	not-started
+src/basic/fs-util.c	fchmod_opath	15	partial	sd_unit_file::dir_fd::DirFd::chmod_seen
+src/basic/fs-util.c	fchmod_umask	4	partial	sd_unit_file::dropin::write_string_file_atomic
 src/basic/fs-util.c	futimens_opath	4	not-started
 src/basic/fs-util.c	get_files_in_directory	25	partial	sd_unit_file::install::revert
 src/basic/fs-util.c	getenv_tmp_dir	34	tested	sd_unit_file::facts::tmp_dir	specifier_differential
@@ -912,7 +912,7 @@ src/basic/hexdecoct.c	decchar	3	not-started
 src/basic/hexdecoct.c	hexchar	4	tested	sd_verified::hex::hexchar	escape_differential
 src/basic/hexdecoct.c	hexmem	14	tested	sd_verified::hex::hexmem	settings_differential
 src/basic/hexdecoct.c	maybe_line_break	12	not-started
-src/basic/hexdecoct.c	octchar	3	not-started
+src/basic/hexdecoct.c	octchar	3	tested	sd_unit_file::dropin::octchar	dropin_differential
 src/basic/hexdecoct.c	unbase32hexchar	9	not-started
 src/basic/hexdecoct.c	unbase32hexmem	164	not-started
 src/basic/hexdecoct.c	unbase64_next	27	not-started
@@ -1458,7 +1458,7 @@ src/basic/path-util.c	open_and_check_executable	37	not-started
 src/basic/path-util.c	path_compare	34	partial	sd_unit_file::path::equal,sd_unit_file::settings::path_compare
 src/basic/path-util.c	path_compare_filename	18	tested	sd_unit_file::path::equal_filename	install_differential
 src/basic/path-util.c	path_equal_or_inode_same_full	7	not-started
-src/basic/path-util.c	path_extend_internal	45	partial	sd_unit_file::cgroup::path_extend,sd_unit_file::resolve::join
+src/basic/path-util.c	path_extend_internal	45	partial	sd_unit_file::cgroup::path_extend,sd_unit_file::path::join
 src/basic/path-util.c	path_find_first_component	30	tested	sd_unit_file::path::find_first_component	escape_differential
 src/basic/path-util.c	path_find_last_component	50	partial	sd_unit_file::path::find_last_component
 src/basic/path-util.c	path_glob_can_match	45	not-started
@@ -2339,9 +2339,9 @@ src/basic/time-util.h	usec_sub_unsigned	7	not-started
 src/basic/tmpfile-util.c	cleanup_tmpfile_data_done	12	not-started
 src/basic/tmpfile-util.c	flink_tmpfile_at	12	not-started
 src/basic/tmpfile-util.c	fmkostemp_safe	13	not-started
-src/basic/tmpfile-util.c	fopen_temporary_at	15	not-started
+src/basic/tmpfile-util.c	fopen_temporary_at	15	partial	sd_unit_file::dropin::write_string_file_atomic
 src/basic/tmpfile-util.c	fopen_temporary_child_at	19	not-started
-src/basic/tmpfile-util.c	fopen_temporary_internal	18	not-started
+src/basic/tmpfile-util.c	fopen_temporary_internal	18	partial	sd_unit_file::dropin::write_string_file_atomic
 src/basic/tmpfile-util.c	fopen_tmpfile_linkable_at_full	17	not-started
 src/basic/tmpfile-util.c	link_tmpfile_at	27	not-started
 src/basic/tmpfile-util.c	mkdtemp_malloc	20	not-started
@@ -2349,8 +2349,8 @@ src/basic/tmpfile-util.c	mkdtemp_open	15	not-started
 src/basic/tmpfile-util.c	mkostemp_safe	5	not-started
 src/basic/tmpfile-util.c	open_tmpfile_linkable_at_full	22	not-started
 src/basic/tmpfile-util.c	open_tmpfile_unlinkable	20	not-started
-src/basic/tmpfile-util.c	tempfn_build	40	partial	sd_unit_file::install_rules::temporary_name
-src/basic/tmpfile-util.c	tempfn_random	8	partial	sd_unit_file::install_rules::temporary_name
+src/basic/tmpfile-util.c	tempfn_build	40	partial	sd_unit_file::install::temporary_path,sd_unit_file::install_rules::temporary_name
+src/basic/tmpfile-util.c	tempfn_random	8	partial	sd_unit_file::install::temporary_path,sd_unit_file::install_rules::temporary_name
 src/basic/tmpfile-util.c	tempfn_random_child	13	not-started
 src/basic/tmpfile-util.c	tempfn_xxxxxx	3	not-started
 src/basic/tmpfile-util.c	unlink_tempfilep	5	not-started

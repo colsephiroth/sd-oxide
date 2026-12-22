@@ -45,6 +45,10 @@ names and assignments of environment variables and for the lists
 `PassEnvironment=`, `UnsetEnvironment=` and `ExecSearchPath=` make.
 `command.rs`, the loop that splits an `ExecStart=` line into
 commands, is proved not to panic; what it returns is compared with 263.
+`dropin.rs`, the path of a drop-in and the escapes of a setting written
+into one, is proved not to panic, and that no name of a drop-in leads out
+of the unit's drop-in directory; the escapes are compared with 263, and so
+is what writing a drop-in leaves in the file system, which is plain Rust.
 `settings.rs`, which applies them key by key, is plain Rust and only
 compared.
 
