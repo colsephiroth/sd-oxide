@@ -70,6 +70,21 @@ How it is built up:
   `sd_bus_message_read()` and `readv()` (variadic), `read_array()`,
   `read_strv()`, `copy()`, `verify_type()`, and all of building a
   message.
+- `login.rs` (in `verus!`) and `sd_login.rs` are the 35 sd-login
+  functions that read the files of logind and machined under
+  `/run/systemd` for a user, session, seat or machine the caller names
+  (`sd_uid_get_state()`, `sd_session_get_*()`, `sd_seat_get_sessions()`,
+  `sd_get_machine_names()` and so on). `login.rs` decides which file is
+  read and what the value of a key amounts to; `sd_login.rs` reads the
+  files and lists the directories, as methods of `Login`, which is told
+  the directory. Nothing of it is exported to C yet, so the functions
+  are `partial` in the port map: upstream takes `NULL` for a session or
+  a seat to mean the caller's own, which needs the control group
+  functions (`sd_pid_get_session()`), and the result pointers are not
+  there. Verus proves that the file read is always directly in its
+  directory, and the other properties in `docs/properties/login.md`.
+  The other 36 functions of sd-login (those that take a pid, a pidfd or
+  a peer socket, and the monitor) are not started.
 - `sd_daemon.rs` and `sd_id128.rs` are the exported functions: `shim!`s
   with safe bodies, outside `verus!`, that read the environment and
   files, make the system calls and call the verified code. They are
@@ -166,6 +181,21 @@ another version answers differently):
   mutations, and the 20 files of upstream's fuzz corpus
   `test/fuzz/fuzz-bus-message/` as they are and mutated. Five planted
   bugs have to be noticed.
+- `tests/login_differential.rs`: trees laid out like `/run/systemd`
+  (files, empty files, directories and symbolic links under valid,
+  hidden and invalid names; values of the right and the wrong kind in
+  every form an environment file allows; bytes that are not UTF-8, NUL
+  bytes) and every one of the 35 functions asked about users, sessions,
+  seats and machines that have a file, have none, or have an invalid
+  name, through v263's `libsystemd.so.0` and through `sd_login`. The
+  library has `/run/systemd` compiled in, so the oracle,
+  `tools/oracle/login-oracle.c`, defines `fopen64()`, `opendir()`,
+  `open64()` and `openat64()` itself and puts the tree in the place of
+  that prefix; any other path fails with `EXDEV`. It needs no privileges
+  and reads nothing of the host. It uses the public interface only
+  (`tools/oracle/build-login-oracle.sh`). Files of about 64 MiB, the
+  most upstream reads, are compared too. Six planted bugs have to be
+  noticed.
 - `tests/cabi.rs`: the argument types and the functions that make no
   system call, from Rust. `tools/miri.sh` runs it under Miri. Miri cannot
   run `sys.rs` (calls into the C library), so the system call wrappers

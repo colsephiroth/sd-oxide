@@ -247,6 +247,14 @@ impl BusOracle {
         BusOracle::tool("json-oracle", "sd-json", &BUILT, default_cases)
     }
 
+    /// `tools/oracle/login-oracle.c`: v263's answers for the sd-login
+    /// functions that read files, from a program linked against the
+    /// `libsystemd.so.0` of the build `SD_ORACLE_LIBSYSTEMD` names.
+    pub fn login(default_cases: usize) -> Option<BusOracle> {
+        static BUILT: OnceLock<PathBuf> = OnceLock::new();
+        BusOracle::tool("login-oracle", "sd-login", &BUILT, default_cases)
+    }
+
     /// `tools/oracle/NAME.c`, built by `tools/oracle/build-NAME.sh`.
     fn tool(name: &str, what: &str, built: &'static OnceLock<PathBuf>, default_cases: usize) -> Option<BusOracle> {
         if std::env::var_os("SD_ORACLE_SKIP").is_some() {
