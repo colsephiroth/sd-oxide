@@ -514,7 +514,7 @@ fi
 #     both (tools/oracle/libsystemd-driver.c), by its ELF interface, and by
 #     real programs run on both.
 if [ -n "${SD_ORACLE_LIBSYSTEMD:-}" ]; then
-    for api in id128 daemon bus_names bus_message; do
+    for api in id128 daemon bus_names bus_message json login; do
         out=$(cargo test --release --quiet -p libsystemd --test "${api}_differential" -- --nocapture 2>&1)
         counts=$(printf '%s\n' "$out" | awk '/compared [0-9]+ cases, [0-9]+ differences$/ { c += $(NF-3); d += $(NF-1); n++ } END { if (n) printf "\"cases\":%d,\"differences\":%d,\"tests\":%d", c, d, n }')
         if [ -n "$counts" ] && ! printf '%s\n' "$out" | grep -q 'test result: FAILED'; then

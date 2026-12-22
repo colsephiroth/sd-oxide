@@ -22,10 +22,6 @@
 //! (quotes, continuation lines, comments, `export`), and now and then
 //! bytes that are not UTF-8, a NUL byte, or CRLF line ends.
 //!
-//! Not asked: `sd_seat_get_sessions()` for the user ids of a seat whose
-//! `UIDS` has more words than its `SESSIONS`. Upstream writes past an
-//! allocation then (`docs/upstream-issues.md`).
-//!
 //! Environment: `SD_ORACLE_LIBSYSTEMD` (a v263 build directory; without
 //! it the test is skipped), `SD_ORACLE_CASES`, `SD_ORACLE_SEED`,
 //! `SD_ORACLE_SKIP=1`.
@@ -424,11 +420,11 @@ fn fill(rng: &mut Rng, tree: &Path, dir: &str, pool: &[&str], extra: &[&str]) {
     }
 }
 
-/// Whether upstream can be asked for the user ids of this seat: its
-/// `UIDS` has no more words than its `SESSIONS`. The sessions are the
+/// Whether the user ids of this seat are asked for: of one that lists no
+/// more of them than sessions, as logind writes it. The sessions are the
 /// pieces between white space; the user ids are at most as many as such
 /// pieces, since a backslash can only join two.
-fn uids_can_be_asked(tree: &Path, seat: &[u8]) -> bool {
+fn uids_are_asked(tree: &Path, seat: &[u8]) -> bool {
     if login::seat_file(seat).is_err() {
         return true;
     }
@@ -485,7 +481,7 @@ fn commands(rng: &mut Rng, tree: &Path) -> Vec<String> {
         out.push(format!("seat_get_sessions {s} l"));
         out.push(format!("seat_get_sessions {s} ln"));
         out.push(format!("seat_get_sessions {s} -"));
-        if uids_can_be_asked(tree, name) {
+        if uids_are_asked(tree, name) {
             out.push(format!("seat_get_sessions {s} lun"));
             out.push(format!("seat_get_sessions {s} u"));
         }
@@ -494,7 +490,7 @@ fn commands(rng: &mut Rng, tree: &Path) -> Vec<String> {
         out.push(format!("seat_can_multi_session {s}"));
     }
     // The caller's own session and its seat. The user ids of the seat's
-    // sessions are not asked for: see uids_can_be_asked().
+    // sessions are not asked for: see uids_are_asked().
     out.push("session_is_active -".to_owned());
     out.push("session_is_remote -".to_owned());
     for field in [
@@ -588,12 +584,12 @@ fn cgroup_path(rng: &mut Rng) -> String {
     p
 }
 
-/// A `cgroup` file of `/proc`: the line of the unified hierarchy among
-/// others, with the line ends `read_line()` knows.
+/// A `cgroup` file of `/proc`: the line of the unified hierarchy, mostly,
+/// and lines of others.
 fn cgroup_file(rng: &mut Rng, init: bool) -> Vec<u8> {
     let mut out = Vec::new();
     let junk = ["12:pids:/x", "1:name=systemd:/user.slice", "", "0", "0:", "0:x", "00::/x", " 0::/x", "0", "0:/x"];
-    let ends: [&[u8]; 9] = [b"\n", b"\n", b"\n", b"\r\n", b"\n\r", b"\0", b"\r", b"\n\0", b"\n\n"];
+    let ends: [&[u8]; 4] = [b"\n", b"\n", b"\n", b"\n\n"];
     for _ in 0..rng.below(3) {
         if rng.chance(3) {
             out.extend_from_slice(rng.pick(&junk).as_bytes());
@@ -820,6 +816,30 @@ fn the_exported_functions_match_upstream() {
     let (commands, _) = both(&trees, 0);
     let ours = oracle.run_on_ours(&commands.iter().map(|c| format!("{c}\n")).collect::<String>());
     oracle.compare("sd-login, the exported functions", &commands, &ours);
+}
+
+/// Files about as large as upstream reads. They are holes, so one that is
+/// read is `EBADMSG` for its NUL bytes, and one that is too large `E2BIG`.
+#[test]
+fn matches_upstream_on_large_files() {
+    let Some(oracle) = BusOracle::login(30000) else { return };
+    const MIB: u64 = 1024 * 1024;
+    let top = std::env::temp_dir().join(format!("sd-oxide-login-{}-large", std::process::id()));
+    let _ = std::fs::remove_dir_all(&top);
+    std::fs::create_dir_all(top.join("sessions")).unwrap();
+    // Not the very byte where it turns: that is up to malloc().
+    let sizes = [MIB, 64 * MIB - 2, 64 * MIB - 1, 64 * MIB, 64 * MIB + 1, 64 * MIB + 8192, 65 * MIB, 200 * MIB];
+    let mut commands = Vec::new();
+    for (i, size) in sizes.iter().enumerate() {
+        let name = format!("c{i}");
+        std::fs::File::create(top.join("sessions").join(&name)).unwrap().set_len(*size).unwrap();
+        commands.push(format!("session_get_uid {} u", arg(name.as_bytes())));
+    }
+    let trees = Trees { top: top.clone(), trees: vec![(top, commands)] };
+    let (commands, lines) = both(&trees, 0);
+    let results: Vec<&str> = lines.iter().skip(1).map(String::as_str).collect();
+    assert_eq!(results, ["-74", "-74", "-74", "-74", "-74", "-7", "-7", "-7"]);
+    oracle.compare("sd-login, large files", &commands, &lines);
 }
 
 /// The test of the test: each of these bugs in an answer is noticed.

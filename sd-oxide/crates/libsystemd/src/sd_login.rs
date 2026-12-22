@@ -35,10 +35,9 @@
 //!   sessions, so if `malloc()` fails for the second, the first is
 //!   already written and the function returns `-ENOMEM`; the caller owns
 //!   that array then. Nothing else differs when memory runs out;
-//! - `sd_seat_get_sessions()` with more words in `UIDS` than in `SESSIONS`
-//!   fails with `EUCLEAN` or the error of a word that is no user id, where
-//!   upstream first writes past its allocation
-//!   (`docs/upstream-issues.md`).
+//! - how large a file may be depends upstream on what `malloc()` makes of
+//!   an allocation of 64 MiB: `E2BIG` starts here where it does with glibc
+//!   and pages of 4 KiB, a little under 4 KiB above 64 MiB.
 
 use crate::cabi::{
     array_out, cstr_out, names_out, out_put, ptr_put_null, ret_out, strv_put_null, OptStr, Out, OutArr, OutCStr,
@@ -47,13 +46,18 @@ use crate::cabi::{
 use crate::login::{self, SeatActive, SeatSessions, EIO, ENODATA, ENOENT};
 use crate::shim;
 use core::ffi::{c_int, c_uint, CStr};
+use sd_unit_file::parse::parse_uid;
 use std::ffi::OsStr;
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
-/// `READ_FULL_BYTES_MAX`: the largest file upstream reads whole.
-const READ_FULL_BYTES_MAX: u64 = 64 * 1024 * 1024 - 1;
+/// The size from which a file is `E2BIG`. `read_full_stream_full()`
+/// allocates `READ_FULL_BYTES_MAX` and two bytes, which is 64 MiB and one,
+/// and then fills what `malloc()` gave it but for one byte. It fails when
+/// that is full, not when `READ_FULL_BYTES_MAX` is reached. glibc rounds
+/// the allocation up to whole pages and keeps 16 bytes of them.
+const TOO_BIG: u64 = 64 * 1024 * 1024 + 4096 - 16 - 1;
 const E2BIG: i32 = 7;
 const EOVERFLOW: i32 = 75;
 
@@ -102,8 +106,8 @@ impl Login {
         path.push(OsStr::from_bytes(name));
         let file = std::fs::File::open(path).map_err(|e| io_errno(&e))?;
         let mut contents = Vec::new();
-        file.take(READ_FULL_BYTES_MAX + 1).read_to_end(&mut contents).map_err(|e| io_errno(&e))?;
-        if contents.len() as u64 > READ_FULL_BYTES_MAX {
+        file.take(TOO_BIG).read_to_end(&mut contents).map_err(|e| io_errno(&e))?;
+        if contents.len() as u64 == TOO_BIG {
             return Err(E2BIG);
         }
         Ok(contents)
@@ -363,7 +367,7 @@ impl Login {
     // port: src/libsystemd/sd-login/sd-login.c sd_get_uids tested=login_differential
     pub fn get_uids(&self) -> Result<Option<Vec<u32>>, i32> {
         let uids: Vec<u32> =
-            self.list("users")?.unwrap_or_default().iter().filter_map(|name| login::parse_uid(name).ok()).collect();
+            self.list("users")?.unwrap_or_default().iter().filter_map(|name| parse_uid(name).ok()).collect();
         Ok(if uids.is_empty() { None } else { Some(uids) })
     }
 
