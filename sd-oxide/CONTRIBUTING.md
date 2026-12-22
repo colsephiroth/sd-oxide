@@ -8,7 +8,7 @@ the form the coding agents read; `README.md` and the files it links explain the 
 Work is claimed and tracked in the
 [GitHub project](https://github.com/users/colsephiroth/projects/2) and its
 [issues](https://github.com/colsephiroth/systemd/issues), one for each
-task. [`docs/tasks.md`](docs/tasks.md) says how.
+task. [`docs/tasks.md`](/sd-oxide/docs/tasks.md) says how.
 
 ## What a change must be
 
@@ -59,6 +59,44 @@ own systemd.
 Nothing from this project is filed, commented on or posted at
 systemd/systemd for now. Only Cole sets an entry to `ready to file`.
 
+### Bugs that stay private
+
+Some bugs in upstream's code could be used to do harm, and those get no entry
+and no reproducer here:
+
+- memory corruption, such as a read or write out of bounds or a use after free
+- a crash or a hang that somebody else can cause, with a message, a file or an
+  image they control
+- writing or deleting outside the directory a command was given
+- gaining privileges, or getting out of a sandbox
+- anything you are not sure about
+
+This repository is public, and what is pushed stays readable even after it is
+removed. So do not describe such a bug, or hint at it, in code, comments,
+tests, commit messages, branch names, pull requests, reviews, issues,
+`docs/upstream-issues.md` or `upstream-repro/`. Instead:
+
+1. **Report it to Cole privately.** If Cole gave you a private place for these
+   bugs, add it there. Otherwise send a
+   [private report on `colsephiroth/systemd`](https://github.com/colsephiroth/systemd/security/advisories/new),
+   or run `gh api --method POST
+   repos/colsephiroth/systemd/security-advisories/reports -f summary=TEXT
+   -F description=@FILE`. Give the upstream file and function, the input, what
+   happens and how you ran it. The security policy GitHub shows beside the form
+   is upstream's: do not follow its links to systemd/systemd. If GitHub does
+   not offer or accept the report, tell Cole outside GitHub, and do not open an
+   issue to ask where to send it. A coding agent tells the person it works for
+   first and sends the report with their yes.
+2. **Keep it out of the change.** If code or a test would show the bug, do not
+   push that part. Port the safe behaviour, leave out the case that shows the
+   difference, and say what you left out in the private report, not in the
+   pull request; here this comes before the rule that a pull request lists what
+   was not tested. If the rest makes no sense without it, keep the branch on
+   your machine until Cole has answered.
+3. **If it is already public,** report that privately too and change nothing
+   until Cole has answered. Editing or deleting it draws attention, and the
+   history keeps it.
+
 ## Branches and pull requests
 
 - `sd-oxide` is the main branch and the repository's default. `main` tracks
@@ -71,7 +109,7 @@ systemd/systemd for now. Only Cole sets an entry to `ready to file`.
 - The pull request description lists what was tested and what was not.
 - It leaves `stats/history.jsonl` and the "Status" section of `README.md`
   alone. They are refreshed after the merge, by whoever merged
-  ([`docs/progress.md`](docs/progress.md), "Keeping the numbers current").
+  ([`docs/progress.md`](/sd-oxide/docs/progress.md), "Keeping the numbers current").
 - Merges are merge commits.
 
 ## The gate
@@ -83,9 +121,9 @@ A pull request merges only when all of this passes on its head commit
 |---|---|---|
 | Proofs | `tools/verus.sh` | 0 errors |
 | Lints | `cargo clippy --all-targets` | no warnings |
-| Tests and differentials | `cargo test --release` with every `SD_ORACLE_*` variable set to the 263 build ([`docs/testing.md`](docs/testing.md)) | all pass, 0 differences |
+| Tests and differentials | `cargo test --release` with every `SD_ORACLE_*` variable set to the 263 build ([`docs/testing.md`](/sd-oxide/docs/testing.md)) | all pass, 0 differences |
 | Port maps | `tools/progress.py --check` | exit 0 |
-| Links of `README.md` | `tools/readme-status.py --links` | exit 0 |
+| Links of `README.md` and this file, and its copy in `.github/` | `tools/readme-status.py --links` | exit 0 |
 | Undefined behaviour | `tools/miri.sh` | exit 0 |
 | Swapped C tests | upstream unit tests with `-Dsd-oxide=true` and without, when the change touches a swapped function or the C interface | same results both ways |
 

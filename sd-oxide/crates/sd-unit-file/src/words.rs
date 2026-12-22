@@ -47,7 +47,7 @@
 // Verus proves the indexing in bounds and has no specification for
 // `RangeInclusive::contains`. The chained `else { if .. }` mirrors the
 // three states of the machine.
-#![allow(clippy::indexing_slicing, clippy::manual_range_contains, clippy::collapsible_else_if)]
+#![allow(clippy::indexing_slicing, clippy::manual_range_contains, clippy::collapsible_else_if, clippy::manual_map)]
 
 use std::fmt;
 use std::ops::BitOr;
@@ -458,6 +458,22 @@ pub open spec fn split_spec(s: Seq<u8>, seps: Seq<u8>, o: Opts) -> Result<Seq<Se
     }
 }
 
+/// The words of `s` up to its end or up to the first one that cannot be
+/// read: what a caller has got that keeps the words before an error.
+pub open spec fn words_spec(s: Seq<u8>, seps: Seq<u8>, o: Opts) -> Seq<Seq<u8>>
+    decreases s.len(),
+{
+    match extract_spec(s, seps, o) {
+        Step::Done { word: Some(w), next: Some(j) } => if 0 < j <= s.len() {
+            seq![w] + words_spec(s.skip(j), seps, o)
+        } else {
+            seq![w]
+        },
+        Step::Done { word: Some(w), next: None } => seq![w],
+        _ => Seq::empty(),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Theorems about the specification.
 // ---------------------------------------------------------------------------
@@ -649,6 +665,47 @@ pub proof fn lemma_extract(s: Seq<u8>, seps: Seq<u8>, o: Opts)
         o.relax && o.unescape_relax ==> extract_spec(s, seps, o) is Done,
 {
     lemma_skip(s, seps, o, 0);
+}
+
+/// A call that gives a word moves the cursor, so repeated calls come to an
+/// end, unless `RETAIN_SEPARATORS` leaves the cursor on a separator.
+pub proof fn lemma_extract_moves(s: Seq<u8>, seps: Seq<u8>, o: Opts)
+    requires
+        !o.retain_separators,
+    ensures
+        extract_spec(s, seps, o) matches Step::Done { word: Some(_), next: Some(j) } ==> 0 < j <= s.len(),
+{
+    if !(o.keep_quote && o.unquote) {
+        lemma_skip_moves(s, seps, o, 0);
+    }
+}
+
+proof fn lemma_skip_moves(s: Seq<u8>, seps: Seq<u8>, o: Opts, i: int)
+    requires
+        0 <= i <= s.len(),
+        !o.retain_separators,
+    ensures
+        skip_spec(s, seps, o, i) matches Step::Done { word: Some(_), next: Some(j) } ==> i < j <= s.len(),
+    decreases s.len() - i,
+{
+    let c = at(s, i);
+    if c != 0 {
+        if is_sep_spec(seps, c) {
+            if !o.dont_coalesce_separators {
+                lemma_skip_moves(s, seps, o, i + 1);
+            }
+        } else if (c == b'\'' || c == b'"') && (o.keep_quote || o.unquote) {
+            lemma_word(s, seps, o, i + 1, c, false, if o.unquote {
+                Seq::empty()
+            } else {
+                Seq::empty().push(c)
+            });
+        } else if c == b'\\' && !o.retain_escape {
+            lemma_word(s, seps, o, i + 1, 0, true, Seq::empty());
+        } else {
+            lemma_word(s, seps, o, i + 1, 0, false, Seq::empty().push(c));
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1093,6 +1150,106 @@ pub fn extract(input: &[u8], seps: &[u8], o: &Opts) -> (r: Extracted)
             }
             i += 1;
         }
+    }
+}
+
+/// The words from the cursor `p` of `s` on; `None` is upstream's `NULL`.
+pub open spec fn rest_spec(s: Seq<u8>, p: Option<int>, seps: Seq<u8>, o: Opts) -> Result<Seq<Seq<u8>>, ExtractError> {
+    match p {
+        Some(i) => split_spec(s.skip(i), seps, o),
+        None => Ok(Seq::empty()),
+    }
+}
+
+/// The words `words_spec()` gives from the cursor `p` of `s` on.
+pub open spec fn rest_words(s: Seq<u8>, p: Option<int>, seps: Seq<u8>, o: Opts) -> Seq<Seq<u8>> {
+    match p {
+        Some(i) => words_spec(s.skip(i), seps, o),
+        None => Seq::empty(),
+    }
+}
+
+pub open spec fn cursor(p: Option<usize>) -> Option<int> {
+    match p {
+        Some(i) => Some(i as int),
+        None => None,
+    }
+}
+
+/// Taking the words one by one adds up: what was there before, one more
+/// word and the rest.
+pub proof fn lemma_prepend(a: Seq<Seq<u8>>, w: Seq<u8>, r: Result<Seq<Seq<u8>>, ExtractError>)
+    ensures
+        prepend(a, prepend(seq![w], r)) == prepend(a.push(w), r),
+        prepend(a, Ok(Seq::empty())) == Ok::<_, ExtractError>(a),
+        prepend(Seq::empty(), r) == r,
+{
+    match r {
+        Ok(t) => {
+            assert(a + (seq![w] + t) =~= a.push(w) + t);
+            assert(Seq::<Seq<u8>>::empty() + t =~= t);
+        },
+        Err(_) => {},
+    }
+    assert(a + Seq::<Seq<u8>>::empty() =~= a);
+}
+
+/// A word and where the next one is looked for, counted from the start of
+/// the input; `None` is upstream's `NULL`, the end of it.
+pub struct NextWord {
+    pub word: Vec<u8>,
+    pub next: Option<usize>,
+}
+
+/// [`extract`] at `s[at..]`, for a caller that takes one word after the
+/// other. `None` when there is no word left.
+pub fn extract_at(s: &[u8], at: usize, seps: &[u8], o: &Opts) -> (r: Result<Option<NextWord>, ExtractError>)
+    requires
+        at <= s.len(),
+        !o.retain_separators,
+    ensures
+        r matches Ok(Some(w)) ==> (w.next matches Some(j) ==> at < j <= s.len()),
+        match extract_spec(s@.skip(at as int), seps@, *o) {
+            Step::Failed { error, .. } => r == Err::<Option<NextWord>, _>(error),
+            Step::Done { word: None, .. } => r == Ok::<Option<NextWord>, ExtractError>(None),
+            Step::Done { word: Some(w), next } => r matches Ok(Some(x)) && x.word@ == w && cursor(x.next)
+                == match next {
+                Some(j) => Some(at + j),
+                None => None,
+            },
+        },
+        rest_spec(s@, Some(at as int), seps@, *o) == match r {
+            Err(e) => Err(e),
+            Ok(None) => Ok(Seq::empty()),
+            Ok(Some(w)) => prepend(seq![w.word@], rest_spec(s@, cursor(w.next), seps@, *o)),
+        },
+        rest_words(s@, Some(at as int), seps@, *o) == match r {
+            Ok(Some(w)) => seq![w.word@] + rest_words(s@, cursor(w.next), seps@, *o),
+            _ => Seq::empty(),
+        },
+{
+    let rest = slice_subrange(s, at, s.len());
+    proof {
+        assert(rest@ =~= s@.skip(at as int));
+        assert forall|j: int| 0 <= j <= rest.len() implies #[trigger] rest@.skip(j) == s@.skip(at + j) by {
+            assert(rest@.skip(j) =~= s@.skip(at + j));
+        }
+        lemma_extract_moves(rest@, seps@, *o);
+    }
+    match extract(rest, seps, o) {
+        Extracted::Failed { error, .. } => Err(error),
+        Extracted::Done { word: None, .. } => Ok(None),
+        Extracted::Done { word: Some(word), next } => {
+            proof {
+                lemma_prepend(seq![word@], word@, Ok(Seq::empty()));
+                assert(seq![word@] + Seq::<Seq<u8>>::empty() =~= seq![word@]);
+            }
+            let next = match next {
+                Some(j) => Some(at + j),
+                None => None,
+            };
+            Ok(Some(NextWord { word, next }))
+        },
     }
 }
 

@@ -167,8 +167,8 @@ src/basic/cgroup-util.c	cg_kill_kernel_sigkill	22	not-started
 src/basic/cgroup-util.c	cg_kill_recursive	44	not-started
 src/basic/cgroup-util.c	cg_kill_supported	12	not-started
 src/basic/cgroup-util.c	cg_mask_from_string	21	tested	sd_unit_file::cgroup::mask_from_string	cgroup_differential
-src/basic/cgroup-util.c	cg_mask_supported	8	not-started
-src/basic/cgroup-util.c	cg_mask_supported_subtree	18	not-started
+src/basic/cgroup-util.c	cg_mask_supported	8	partial	sd_unit_file::settings::memory_controller
+src/basic/cgroup-util.c	cg_mask_supported_subtree	18	partial	sd_unit_file::settings::memory_controller
 src/basic/cgroup-util.c	cg_mask_to_string	30	tested	sd_unit_file::cgroup::mask_to_string	cgroup_differential
 src/basic/cgroup-util.c	cg_needs_escape	19	tested	sd_unit_file::cgroup::needs_escape	cgroup_differential
 src/basic/cgroup-util.c	cg_path_decode_unit	14	tested	sd_unit_file::cgroup::path_decode_unit	cgroup_differential
@@ -429,12 +429,12 @@ src/basic/env-file.h	write_env_file	3	not-started
 src/basic/env-util.c	_strv_env_assign_many	33	not-started
 src/basic/env-util.c	_strv_env_merge	34	not-started
 src/basic/env-util.c	env_append	27	not-started
-src/basic/env-util.c	env_assignment_is_valid	14	tested	sd_unit_file::settings::env_assignment_is_valid	settings_differential
+src/basic/env-util.c	env_assignment_is_valid	14	tested	sd_unit_file::env::assignment_is_valid	settings_differential
 src/basic/env-util.c	env_entry_has_name	9	not-started
 src/basic/env-util.c	env_match	11	not-started
-src/basic/env-util.c	env_name_is_valid	3	tested	sd_unit_file::settings::env_name_is_valid	settings_differential
-src/basic/env-util.c	env_name_is_valid_n	15	tested	sd_unit_file::settings::env_name_is_valid	settings_differential
-src/basic/env-util.c	env_value_is_valid	9	tested	sd_unit_file::settings::env_assignment_is_valid	settings_differential
+src/basic/env-util.c	env_name_is_valid	3	tested	sd_unit_file::env::name_is_valid	settings_differential
+src/basic/env-util.c	env_name_is_valid_n	15	tested	sd_unit_file::env::name_is_valid	settings_differential
+src/basic/env-util.c	env_value_is_valid	9	tested	sd_unit_file::env::assignment_is_valid	settings_differential
 src/basic/env-util.c	getenv_bool	7	not-started
 src/basic/env-util.c	getenv_path_list	29	not-started
 src/basic/env-util.c	getenv_steal_erase	22	not-started
@@ -910,7 +910,7 @@ src/basic/hexdecoct.c	base64char	4	not-started
 src/basic/hexdecoct.c	base64mem_full	54	not-started
 src/basic/hexdecoct.c	decchar	3	not-started
 src/basic/hexdecoct.c	hexchar	4	tested	sd_verified::hex::hexchar	escape_differential
-src/basic/hexdecoct.c	hexmem	14	not-started
+src/basic/hexdecoct.c	hexmem	14	tested	sd_verified::hex::hexmem	settings_differential
 src/basic/hexdecoct.c	maybe_line_break	12	not-started
 src/basic/hexdecoct.c	octchar	3	not-started
 src/basic/hexdecoct.c	unbase32hexchar	9	not-started
@@ -1290,13 +1290,13 @@ src/basic/mountpoint-util.c	mount_fd	16	not-started
 src/basic/mountpoint-util.c	mount_new_api_supported	10	not-started
 src/basic/mountpoint-util.c	mount_nofollow	13	not-started
 src/basic/mountpoint-util.c	mount_option_supported	30	not-started
-src/basic/mountpoint-util.c	mount_propagation_flag_from_string	15	not-started
+src/basic/mountpoint-util.c	mount_propagation_flag_from_string	15	tested	sd_unit_file::context::mount_propagation_flag_is_valid	settings_differential
 src/basic/mountpoint-util.c	mount_propagation_flag_is_valid	3	not-started
 src/basic/mountpoint-util.c	mount_propagation_flag_to_string	13	not-started
 src/basic/mountpoint-util.c	name_to_handle_at_loop	73	not-started
 src/basic/mountpoint-util.c	name_to_handle_at_try_fid	14	not-started
 src/basic/mountpoint-util.c	name_to_handle_at_u64	13	partial	libsystemd::sys::fd_handle_u64
-src/basic/mountpoint-util.c	path_below_api_vfs	4	tested	sd_unit_file::settings::below_api_vfs	settings_differential
+src/basic/mountpoint-util.c	path_below_api_vfs	4	tested	sd_unit_file::path::below_api_vfs	settings_differential
 src/basic/mountpoint-util.c	path_get_mnt_id_at	11	not-started
 src/basic/mountpoint-util.c	path_get_mnt_id_at_internal	16	not-started
 src/basic/mountpoint-util.c	path_get_unique_mnt_id_at	3	not-started
@@ -1405,7 +1405,7 @@ src/basic/parse-util.c	parse_mtu	24	not-started
 src/basic/parse-util.c	parse_nice	11	not-started
 src/basic/parse-util.c	parse_oom_score_adjust	12	not-started
 src/basic/parse-util.c	parse_pid	17	tested	libsystemd::daemon::pid_of	daemon_differential
-src/basic/parse-util.c	parse_range	27	not-started
+src/basic/parse-util.c	parse_range	27	tested	sd_unit_file::cpu_set::parse_range	settings_differential
 src/basic/parse-util.c	parse_sector_size	15	not-started
 src/basic/parse-util.c	parse_size	87	tested	sd_unit_file::parse::parse_size	settings_differential
 src/basic/parse-util.c	parse_tristate_full	14	not-started
@@ -1450,7 +1450,7 @@ src/basic/path-util.c	filename_part_is_valid	11	not-started
 src/basic/path-util.c	find_executable_full	55	not-started
 src/basic/path-util.c	fsck_exists	3	not-started
 src/basic/path-util.c	fsck_exists_for_fstype	12	not-started
-src/basic/path-util.c	hidden_or_backup_file	32	tested	sd_unit_file::condition::hidden_or_backup_file,sd_unit_file::path::hidden_or_backup_file	condition_differential,settings_differential
+src/basic/path-util.c	hidden_or_backup_file	32	tested	sd_unit_file::path::hidden_or_backup_file	settings_differential
 src/basic/path-util.c	is_device_path	4	tested	sd_unit_file::path::is_device_path	name_differential
 src/basic/path-util.c	is_path	5	not-started
 src/basic/path-util.c	last_path_component	15	not-started
@@ -1612,7 +1612,7 @@ src/basic/process-util.c	namespace_fork_full	84	not-started
 src/basic/process-util.c	nice_is_valid	3	not-started
 src/basic/process-util.c	oom_score_adjust_is_valid	3	not-started
 src/basic/process-util.c	opinionated_personality	12	not-started
-src/basic/process-util.c	personality_from_string	15	not-started
+src/basic/process-util.c	personality_from_string	15	tested	sd_unit_file::context::personality_is_known	settings_differential
 src/basic/process-util.c	personality_to_string	12	not-started
 src/basic/process-util.c	pid_compare_func	5	not-started
 src/basic/process-util.c	pid_get_cmdline	35	not-started
@@ -1974,9 +1974,9 @@ src/basic/strbuf.c	strbuf_new	15	not-started
 src/basic/strbuf.c	strbuf_node_cleanup	7	not-started
 src/basic/strbuf.h	strbuf_add_string	3	not-started
 src/basic/strbuf.h	strbuf_freep	1	not-started
-src/basic/string-table.c	string_table_lookup_from_string	9	not-started
-src/basic/string-table.c	string_table_lookup_from_string_fallback	13	not-started
-src/basic/string-table.c	string_table_lookup_from_string_with_boolean	10	not-started
+src/basic/string-table.c	string_table_lookup_from_string	9	tested	sd_verified::bytes::find_word	settings_differential
+src/basic/string-table.c	string_table_lookup_from_string_fallback	13	tested	sd_unit_file::context::lookup_with_fallback	settings_differential
+src/basic/string-table.c	string_table_lookup_from_string_with_boolean	10	tested	sd_unit_file::context::lookup_with_boolean	settings_differential
 src/basic/string-table.c	string_table_lookup_to_string	6	not-started
 src/basic/string-table.c	string_table_lookup_to_string_fallback	15	not-started
 src/basic/string-util.c	advance_offsets	13	not-started
@@ -2181,7 +2181,7 @@ src/basic/syslog-util.c	log_facility_unshifted_to_string_alloc	1	not-started
 src/basic/syslog-util.c	log_level_from_string	1	not-started
 src/basic/syslog-util.c	log_level_is_valid	3	not-started
 src/basic/syslog-util.c	log_level_to_string_alloc	1	not-started
-src/basic/syslog-util.c	log_namespace_name_valid	9	not-started
+src/basic/syslog-util.c	log_namespace_name_valid	9	tested	sd_unit_file::context::log_namespace_name_valid	settings_differential
 src/basic/syslog-util.c	syslog_parse_priority	35	not-started
 src/basic/terminal-util.c	acquire_terminal	93	not-started
 src/basic/terminal-util.c	any_key_to_proceed	13	not-started
@@ -2299,7 +2299,7 @@ src/basic/time-util.c	parse_calendar_date_full	33	not-started
 src/basic/time-util.c	parse_gmtoff	63	tested	sd_unit_file::timestamp::parse_gmtoff	time_differential
 src/basic/time-util.c	parse_nsec	68	not-started
 src/basic/time-util.c	parse_sec	3	tested	sd_unit_file::parse::parse_sec	settings_differential
-src/basic/time-util.c	parse_sec_def_infinity	10	not-started
+src/basic/time-util.c	parse_sec_def_infinity	10	tested	sd_unit_file::parse::parse_sec_def_infinity	settings_differential
 src/basic/time-util.c	parse_sec_fix_0	11	tested	sd_unit_file::parse::parse_sec_fix_0	settings_differential
 src/basic/time-util.c	parse_time	67	tested	sd_unit_file::parse::parse_time	settings_differential
 src/basic/time-util.c	parse_timestamp	35	tested	sd_unit_file::timestamp::parse_timestamp_in	time_differential
@@ -2531,7 +2531,7 @@ src/basic/user-util.c	lookup_pwent_in_files	30	not-started
 src/basic/user-util.c	mangle_gecos	20	not-started
 src/basic/user-util.c	maybe_setgroups	26	not-started
 src/basic/user-util.c	merge_gid_lists	19	not-started
-src/basic/user-util.c	parse_uid	17	tested	libsystemd::daemon::id_of,libsystemd::login::parse_uid,sd_unit_file::condition::parse_uid,sd_unit_file::parse::parse_uid	condition_differential,login_differential,settings_differential
+src/basic/user-util.c	parse_uid	17	tested	libsystemd::daemon::id_of,libsystemd::login::parse_uid,sd_unit_file::parse::parse_uid	login_differential,settings_differential
 src/basic/user-util.c	parse_uid_range	30	not-started
 src/basic/user-util.c	putgrent_sane	8	not-started
 src/basic/user-util.c	putpwent_sane	8	not-started
