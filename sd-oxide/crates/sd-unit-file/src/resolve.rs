@@ -1869,6 +1869,47 @@ pub fn dropin_file_ok(name: &[u8]) -> bool {
     ends_with(name, &conf) && name[0] != b'.'
 }
 
+/// Whether an entry of a `.wants`, `.requires` or `.upholds` directory
+/// counts: `conf_files_list_strv()` without a suffix keeps every name that
+/// `hidden_or_backup_file()` does not hold for.
+pub fn dependency_file_ok(name: &[u8]) -> bool {
+    !path::hidden_or_backup_file(name)
+}
+
+/// `unit_symlink_name_compatible()`: a symlink named `symlink` may point to
+/// a unit file named `target`: the same name, an instance to its template,
+/// or, when the unit that has the symlink is an instance itself
+/// (`instance_propagation`), a template to itself.
+// port: src/shared/unit-file.c unit_symlink_name_compatible tested=settings_differential
+pub fn symlink_name_compatible(symlink: &[u8], target: &[u8], instance_propagation: bool) -> bool {
+    let p1 = parse(symlink);
+    let same = bytes_eq(symlink, target);
+    match &p1 {
+        Some(p) => {
+            if same && !p.is_template() {
+                return true;
+            }
+        },
+        None => {},
+    }
+    let template = match name_template(symlink) {
+        Some(t) => t,
+        None => return false,
+    };
+    let (instance1, template1) = match &p1 {
+        Some(p) => (p.is_instance(), p.is_template()),
+        None => (false, false),
+    };
+    let template2 = match parse(target) {
+        Some(p) => p.is_template(),
+        None => false,
+    };
+    if !template2 || !bytes_eq(template.as_slice(), target) {
+        return false;
+    }
+    instance1 || (instance_propagation && template1)
+}
+
 /// How `strcmp()` orders byte strings.
 pub open spec fn lex_lt(a: Seq<u8>, b: Seq<u8>) -> bool
     decreases a.len(),
