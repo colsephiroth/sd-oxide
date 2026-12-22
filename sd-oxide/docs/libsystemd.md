@@ -87,15 +87,19 @@ How it is built up:
   `/run/systemd` and `/proc` and hand the result to C, a string or an
   array as a block from `malloc()` the caller frees, a list as a
   NULL-terminated array of such strings, `NULL` where upstream returns
-  no list. A session or a seat is a name or
-  `None`, upstream's `NULL`: the caller's own session
-  (`sd_pid_get_session(0)`) and that session's seat. As upstream, the
-  seat of the caller's session is the value of `SEAT` in the session's
-  file joined to the directory as it is, not checked to be a file name.
-  Verus proves that the file read for a name the caller passes is
-  directly in its directory, and the other properties in
-  `docs/properties/login.md`. The other 26 functions of sd-login (those
-  that take a pidfd or a peer socket, and the monitor) are not started.
+  no list. A call that fails writes nothing. When memory runs out, a
+  block for the caller or the contents of a file that do not fit are
+  `-ENOMEM` as upstream, but a value, a list or a path in between ends
+  the process, because it is allocated by Rust, where upstream returns
+  `-ENOMEM`. A session or a seat is a name or `None`, upstream's `NULL`:
+  the caller's own session (`sd_pid_get_session(0)`) and that session's
+  seat. As upstream, the seat of the caller's session is the value of
+  `SEAT` in the session's file joined to the directory as it is, not
+  checked to be a file name. Verus proves that the file read for a name
+  the caller passes is directly in its directory, and the other
+  properties in `docs/properties/login.md`. The other 26 functions of
+  sd-login (those that take a pidfd or a peer socket, and the monitor)
+  are not started.
 - `sd_daemon.rs` and `sd_id128.rs` are the exported functions: `shim!`s
   with safe bodies, outside `verus!`, that read the environment and
   files, make the system calls and call the verified code. They are
@@ -217,9 +221,10 @@ another version answers differently):
   have to be noticed. A second test runs the same oracle program with
   the Rust `libsystemd.so.0` in the place of v263's (`LD_LIBRARY_PATH`)
   and compares what the two print, so the exported functions are called
-  from C with and without each result pointer; the program's `open64()`,
-  `opendir()` and `readlink()` redirect what Rust's standard library
-  opens just as they do upstream's calls.
+  from C with and without each result pointer, after asking the program,
+  for both libraries, which file the functions are in; the program's
+  `open64()`, `opendir()` and `readlink()` redirect what Rust's standard
+  library opens just as they do upstream's calls.
 - `tests/cabi.rs`: the argument types and the functions that make no
   system call, from Rust. `tools/miri.sh` runs it under Miri. Miri cannot
   run `sys.rs` (calls into the C library), so the system call wrappers
@@ -286,10 +291,16 @@ hangs. What else was looked at, in all of the crate and what it calls of
   as here: a child forked while another thread is inside `setenv()` waits
   on it in both;
 - the sd-bus functions of `sd_bus.rs` read their argument and nothing
-  else: no environment, no allocation, no lock.
+  else: no environment, no allocation, no lock;
+- the sd-login functions of `sd_login.rs` read files, directories and
+  links with `std::fs` and allocate, where upstream reads them with
+  stdio and allocates too.
 
-So all 32 functions of sd-daemon and sd-id128 are as safe after `fork()` as upstream's with glibc,
-with the one difference in the use of `malloc()` named above.
+So all 32 functions of sd-daemon and sd-id128 are as safe after `fork()`
+as upstream's with glibc, with the one difference in the use of
+`malloc()` named above, and the sd-login functions need what upstream's
+need, a `malloc()` that is usable there. `tests/fork_safety.rs` does not
+call the sd-login functions.
 
 Not covered: `sd_id128_get_machine()` with a machine ID present (the
 test machine has no `/etc/machine-id`, and the function reads no other

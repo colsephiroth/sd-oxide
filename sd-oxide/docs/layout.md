@@ -111,8 +111,9 @@ Paths are relative to `sd-oxide/`.
   `src/basic/extract-word.c`). `cmem.rs` is its only module with
   `unsafe` code; see [`c-interface.md`](c-interface.md).
 - `crates/libsystemd`: the start of a replacement for the public library
-  `libsystemd.so.0`: sd-daemon, sd-id128 and the first four functions
-  of sd-bus, under upstream's names, prototypes and symbol versions.
+  `libsystemd.so.0`: sd-daemon, sd-id128, 45 functions of sd-login and
+  the first four of sd-bus, under upstream's names, prototypes and
+  symbol versions.
   `daemon.rs` has the decisions, in `verus!`; `sd_daemon.rs`,
   `sd_id128.rs` and `sd_bus.rs` the exported functions; `bus_message.rs`
   is the parser and reader of D-Bus messages, in `verus!`, not exported
@@ -153,9 +154,9 @@ Paths are relative to `sd-oxide/`.
   `libsystemd-driver.c` calls the functions of sd-daemon and sd-id128 as
   told on stdin, with whichever `libsystemd.so.0` the dynamic linker
   finds, for the differential tests of the library;
-  `login-oracle.c` calls the sd-login functions of v263's
-  `libsystemd.so.0` with `/run/systemd` redirected to a directory of the
-  test (`build-login-oracle.sh BUILD_DIR OUTPUT`);
+  `login-oracle.c` calls the sd-login functions of v263's or the Rust
+  `libsystemd.so.0` with `/run/systemd` and `/proc` redirected to a
+  directory of the test (`build-login-oracle.sh BUILD_DIR OUTPUT`);
   `libsystemd-example.c` is a small socket-activated service for
   `tools/libsystemd-programs.py`.
 - `tools/build-libsystemd.sh`, `tools/check-libsystemd-abi.sh`,
