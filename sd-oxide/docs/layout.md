@@ -55,7 +55,9 @@ Paths are relative to `sd-oxide/`.
   `libsystemd.so.0`: sd-daemon, sd-id128 and the first four functions
   of sd-bus, under upstream's names, prototypes and symbol versions.
   `daemon.rs` has the decisions, in `verus!`; `sd_daemon.rs`,
-  `sd_id128.rs` and `sd_bus.rs` the exported functions;
+  `sd_id128.rs` and `sd_bus.rs` the exported functions; `bus_message.rs`
+  is the parser and reader of D-Bus messages, in `verus!`, not exported
+  to C yet;
   `cabi.rs` and `sys.rs` are the two modules with `unsafe`, towards the C
   caller and towards the C library; `variadic.c` has the three
   printf-style functions. See [`libsystemd.md`](libsystemd.md).

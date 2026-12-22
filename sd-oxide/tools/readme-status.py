@@ -81,7 +81,9 @@ def block():
                    f"(partial).")
 
     with open(ISSUES, encoding="utf-8") as f:
-        findings = len(re.findall(r"(?m)^## \d+\. ", f.read()))
+        # "## 12. Title" is one finding, "## 30 to 36. Title" is seven.
+        findings = sum(int(last or first) - int(first) + 1 for first, last in
+                       re.findall(r"(?m)^## (\d+)(?: to (\d+))?\. ", f.read()))
     out.append(f"- Upstream findings: {findings}.")
 
     out += ["", f"As of {newest[:10]} (commit `{commit}`); every run is in "
