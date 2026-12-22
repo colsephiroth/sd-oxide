@@ -213,9 +213,7 @@ another version answers differently):
   puts the tree in the place of those prefixes; any other path fails
   with `EXDEV`. It needs no privileges
   and reads nothing of the host. It uses the public interface only
-  (`tools/oracle/build-login-oracle.sh`). Not asked: the user ids of a
-  seat whose `UIDS=` has more words than its `SESSIONS=`, where upstream
-  writes past an allocation (`upstream-issues.md`, 47). Seven planted
+  (`tools/oracle/build-login-oracle.sh`). Seven planted
   bugs have to be noticed. A second test runs the same oracle program
   with the Rust `libsystemd.so.0` in the place of v263's
   (`LD_LIBRARY_PATH`) and compares what the two print, so the exported

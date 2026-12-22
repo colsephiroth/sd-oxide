@@ -4,6 +4,9 @@ Things in upstream systemd that look like bugs, inconsistencies or
 undocumented oddities, found while porting. Nothing here has been reported
 upstream; Cole verifies each one first.
 
+A bug that could be used to do harm does not go here: see "Bugs that stay
+private" in [`../CONTRIBUTING.md`](../CONTRIBUTING.md) before you add an entry.
+
 Each entry names the upstream file and function, the input that shows it,
 what upstream does against what its docs or the rest of its code lead one to
 expect, the version, and a status.
@@ -45,8 +48,11 @@ kept so that it is not found again.
 Entries that are probably intentional are kept too, marked as such, so they
 can be checked once and then dropped.
 
-Several threads append to this file. Re-read it before each edit and add new
-entries at the end.
+Several people and their sessions append to this file. Re-read it before each
+edit and add new entries at the end. A new entry takes the number after the
+highest one used here or in an open pull request. If two pull requests still
+use the same number, the one that merges second takes a new one, in the entry,
+the names of its files in `upstream-repro/` and every place that cites it.
 
 ---
 
@@ -1130,6 +1136,39 @@ nothing either way. sd-oxide follows the code in all of them; the
   script yet, and not checked on main. Our port prints the same lines, to
   match.
 
+## 42. `systemctl show` fails for a unit with `CPUAffinity=numa` and a NUMA node the host does not have
+
+- **Where:** `src/core/dbus-execute.c`, `property_get_cpu_affinity()`:
+  with `cpu_affinity_from_numa` it calls `numa_to_cpu_set()` and returns
+  its error. `numa_to_cpu_set()` (`src/shared/numa-util.c`) reads
+  `/sys/devices/system/node/nodeN/cpulist` for every node of the mask
+  (`numa_node_get_cpus()`) and fails with the first one that is not
+  there. v263.
+- **Input:** a service with `CPUAffinity=numa` and `NUMAMask=5`, loaded
+  on a machine that has only node 0.
+- **Upstream:** `systemctl show x.service` prints only `Failed to get
+  properties: No such file or directory`: one property that cannot be
+  read fails `GetAll` for the unit, as in entry 16. With `NUMAMask=0` the
+  same unit shows `CPUAffinity=0-3` (the CPUs of node 0 here).
+- **Expected:** the unit can be inspected whatever its mask says; the
+  affinity of a node that is not there is empty, or the property reports
+  the mask it cannot resolve. A unit file is often written for another
+  machine than the one it is looked at on.
+- **Impact:** a unit whose `NUMAMask=` names a node the machine lacks
+  cannot be shown, and no reader of `GetAll` gets a single property of
+  it, which is when one would want to look at it. `systemctl status`
+  failed the same way in entry 16; it was not run here. Rare:
+  `CPUAffinity=numa` is unusual.
+- **Might be intended?** Unlikely, for the reasons given under entry 16:
+  the sibling getters report "unset" when a value is not available.
+- **Known upstream:** not searched.
+- **In sd-oxide:** `Unit::show_error()` gives the error for this case,
+  and `settings_differential.rs` checks that upstream fails exactly where
+  it says so, with the same error text.
+- **Status:** confirmed against 263 by the differential test (164 units
+  over seven seeds, 2026-12-22). No reproducer script, `systemctl status`
+  not run, not run against main.
+
 ## 43. A version with a byte above 0x7f after `~` is ordered by whether `char` is signed
 
 - **Where:** `src/fundamental/string-util.c`, `strverscmp_improved()`:
@@ -1246,43 +1285,58 @@ nothing either way. sd-oxide follows the code in all of them; the
 - **Status:** confirmed against 263, by hand and in that test. No
   reproducer script yet, and not checked on main.
 
-## 47. `sd_seat_get_sessions()` writes past its allocation when a seat's `UIDS=` has more words than its `SESSIONS=`
+## 47. systemd.exec(5) says repeated `SecureBits=` are ORed; the last one replaces the others
 
-- **Where:** `src/libsystemd/sd-login/sd-login.c`, `sd_seat_get_sessions()`
-  (v263). With `ret_uids` given it allocates `uids = new(uid_t,
-  n_sessions)`, `n_sessions` being the number of words of `SESSIONS=`,
-  then stores a user id for every word of `UIDS=` (`parse_uid(word,
-  &uids[n++])`), and only after the loop compares: `if (n != n_sessions)
-  return -EUCLEAN;`.
-- **Input:** a file `/run/systemd/seats/seat0` with `SESSIONS=c1` and
-  `UIDS=` of 200 words, and `sd_seat_get_sessions("seat0", &sessions,
-  &uids, &n)`.
-- **Upstream:** 796 bytes are written behind an allocation of 4. With
-  glibc the process then aborts in `free()`: `free(): invalid size`. With
-  one word too many the write stays inside what `malloc()` rounded the
-  allocation up to, and the call returns `-EUCLEAN`.
-- **Expected:** `-EUCLEAN` without the write, which is what the function
-  returns for fewer words in `UIDS=` than in `SESSIONS=`.
-- **Why it is a bug:** a write outside an allocation. The check that
-  follows the loop shows the mismatch was thought of.
-- **Impact:** small. logind writes these files, as root, and writes both
-  keys from the same list (`seat_save()` in `src/login/logind-seat.c`), so
-  a reader sees the mismatch only if something else can write below
-  `/run/systemd/seats`, and that is root.
-- **Might be intended?** No.
-- **Known upstream:** not searched yet.
-- **Reproducer:** `upstream-repro/47-seat-get-sessions-uids-overflow.sh`
-  (the build's `libsystemd.so.0` through `tools/oracle/login-oracle.c`,
-  which redirects the library's `fopen()` from `/run/systemd` to a
-  scratch directory). Transcript:
-  `results/47-seat-get-sessions-uids-overflow.v263.txt`.
-- **Candidate fix:** refuse the word that would be one too many, inside
-  the loop (`if (n >= n_sessions) return -EUCLEAN;`); not written or
-  tested as a patch here.
-- **In sd-oxide:** `login::seat_sessions()` returns `EUCLEAN`, or the
-  error of a word that is no user id, and writes nothing; Verus proves
-  that user ids are returned only in the number of the sessions
-  (`docs/properties/login.md`). `login_differential` does not ask upstream
-  for the user ids of such a seat.
-- **Status:** reproduced on 263. Not checked on main. Awaits Cole's
-  review.
+- **Where:** `man/systemd.exec.xml`, `SecureBits=`: "This option may appear
+  more than once, in which case the secure bits are ORed. If the empty
+  string is assigned to this option, the bits are reset to 0." Against
+  `src/core/load-fragment.c`, `config_parse_exec_secure_bits()`, which is
+  `DEFINE_CONFIG_PARSE(…, secure_bits_from_string)`: the macro
+  (`src/shared/conf-parser.h`) stores what the parser returns, `*i = r`, and
+  `secure_bits_from_string()` starts from 0. v263.
+- **Input:** a service with `SecureBits=noroot` and, on the next line,
+  `SecureBits=keep-caps`.
+- **Upstream:** `systemctl show -p SecureBits` gives 16, `keep-caps` alone.
+- **Expected:** 17 by the page. `CoredumpFilter=`, which the same page
+  describes in the same words, does add to what is there
+  (`config_parse_exec_coredump_filter()`: `c->coredump_filter |= f`).
+- **Impact:** a drop-in that adds a secure bit takes away the ones of the
+  unit file, such as `noroot-locked`, without a word.
+- **Might be intended?** Unlikely: the page is explicit.
+- **Known upstream:** not searched.
+- **In sd-oxide:** replaced, as upstream does.
+- **Status:** confirmed against 263 by the differential test (2026-12-22).
+  No reproducer script, not run against main.
+
+## 48. An event loop told to exit waits up to 90 s for a bus connection that is still authenticating
+
+- **Where:** `src/libsystemd/sd-bus/sd-bus.c:3776`, `quit_callback()`, the
+  exit source that `sd_bus_attach_event()` adds (line 3912): it calls
+  `sd_bus_flush()`, whose first step is `bus_ensure_running()`, a loop of
+  `sd_bus_process()` and `sd_bus_wait(bus, UINT64_MAX)` until the
+  connection is authenticated. Only `BUS_AUTH_TIMEOUT` (90 s,
+  `bus-internal.h:331`) ends it.
+- **Input:** a program with a bus connection attached to its event loop and
+  a SIGTERM source, told to stop while the peer of the connection listens
+  but does not accept.
+- **Upstream:** `sd_event_loop()` returns after 90 s. With
+  `sd_bus_set_close_on_exit(bus, false)` it returns at once.
+- **Why it is a bug:** `sd_bus_flush()` has a comment on the neighbouring
+  case, "We never were connected? Don't hang in inotify for good", and
+  returns early for it. The default stop timeout of a service is also 90 s,
+  so such a service is killed.
+- **Impact:** a service that is stopped while it connects to a bus that is
+  going away as well hangs until it is killed.
+- **Might be intended?** Possibly: sd_bus_set_close_on_exit(3) documents the
+  flush, and sd_bus_flush(3) is a call that blocks.
+- **Known upstream:** not found in a short search of issues and pull
+  requests of systemd/systemd (2026-12-22; `sd_bus_flush exit hang`,
+  `close_on_exit flush`, `quit_callback sd_bus_flush`).
+- **Reproducer:** `upstream-repro/48-bus-exit-flush.sh`, transcript
+  `results/48-bus-exit-flush.v263.txt`. The same program gave the same 90 s
+  with a 263 library built with `-Dsd-oxide=true`.
+- **In sd-oxide:** none of this code is ported. It was found looking for the
+  reason why some smoke boots of `tools/vm-test/mkosi/` wait 90 s for
+  `dbus-broker.service` to stop in the initrd. That dbus-broker hangs at
+  this point is likely from its source, and not shown.
+- **Status:** reproduced on 263; not run against main.
