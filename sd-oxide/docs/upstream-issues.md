@@ -48,8 +48,11 @@ kept so that it is not found again.
 Entries that are probably intentional are kept too, marked as such, so they
 can be checked once and then dropped.
 
-Several threads append to this file. Re-read it before each edit and add new
-entries at the end.
+Several people and their sessions append to this file. Re-read it before each
+edit and add new entries at the end. A new entry takes the number after the
+highest one used here or in an open pull request. If two pull requests still
+use the same number, the one that merges second takes a new one, in the entry,
+the names of its files in `upstream-repro/` and every place that cites it.
 
 ---
 
