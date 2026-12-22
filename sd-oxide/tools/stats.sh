@@ -114,7 +114,7 @@ fi
 if [ -n "${SD_ORACLE_ANALYZE:-}" ]; then
     out=$(cargo test --release --quiet --test condition_differential -- --nocapture 2>&1)
     printf '%s\n' "$out" >>"$log"
-    counts=$(printf '%s\n' "$out" | awk '/^compared [0-9]* cases, [0-9]* differences$/ { c += $2; d += $5; n++ } END { if (n) printf "\"cases\":%d,\"differences\":%d", c, d }')
+    counts=$(printf '%s\n' "$out" | awk '/^compared [0-9]* cases, [0-9]* differences$/ { c += $2; d += $4; n++ } END { if (n) printf "\"cases\":%d,\"differences\":%d", c, d }')
     if [ -n "$counts" ]; then
         record condition-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} analyze" "$counts"
     else
