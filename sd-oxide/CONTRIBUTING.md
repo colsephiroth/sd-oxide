@@ -72,7 +72,8 @@ systemd/systemd for now. Only Cole sets an entry to `ready to file`.
 
 ## The gate
 
-A pull request merges only when all of this passes on its head commit:
+A pull request merges only when all of this passes on its head commit
+(`tools/gate.sh` runs every row):
 
 | Check | Command | Pass |
 |---|---|---|
@@ -83,7 +84,54 @@ A pull request merges only when all of this passes on its head commit:
 | Undefined behaviour | `tools/miri.sh` | exit 0 |
 | Swapped C tests | upstream unit tests with `-Dsd-oxide=true` and without, when the change touches a swapped function or the C interface | same results both ways |
 
+`tools/gate.sh` runs all of it and prints one table, a line per check, and
+fails if any check does. It builds the 263 oracles it needs from the tree
+into `build-gate/` and never uses the distribution's systemd.
+`tools/gate.sh --quick` leaves out the swapped C tests, for a change that
+does not touch them; `--help` lists the steps and the variables it reads.
+The first full run took 6 minutes with 10 jobs on a 32-core machine, most
+of it building systemd three times and running upstream's tests twice;
+expect several times that on a laptop or a 4-core CI runner. `--quick`
+with the oracles already built takes under a minute.
+
 Verus is pinned (see `tools/verus.sh`); use that release.
+
+## The development container
+
+`tools/dev/Dockerfile` is an image with everything the gate needs: the
+compilers and libraries to build systemd, the pinned Verus with its Z3, the
+Rust it runs on, the nightly for Miri, mkosi and QEMU. Nothing has to be
+installed on the host but docker or podman.
+
+    docker build -t sd-oxide-dev sd-oxide/tools/dev
+    docker run --rm -it -v "$PWD":/src sd-oxide-dev sd-oxide/tools/gate.sh
+
+from the root of a clone. With podman: `podman build` likewise, and
+`podman run --rm -it --userns=keep-id -v "$PWD":/src:Z sd-oxide-dev
+sd-oxide/tools/gate.sh`. The image's user has uid 1000; if yours differs,
+build with `--build-arg UID=$(id -u)` so the container can write to the
+clone.
+
+The VM tests are not part of the gate: they are run by hand, on a machine
+with KVM, and the `vm` step reports `skip`. To have the gate run a VM test,
+name a program with `GATE_VM_TESTS` and pass the device in:
+
+    docker run --rm -it -v "$PWD":/src --device /dev/kvm \
+        --group-add "$(stat -c %g /dev/kvm)" -e GATE_VM_TESTS=/src/PROGRAM \
+        sd-oxide-dev sd-oxide/tools/gate.sh
+
+The image is reproducible as far as an image of a rolling distribution can
+be: Arch has no versioned releases, so the base image is pinned by digest
+and every package is installed from the
+[Arch Linux Archive](https://archive.archlinux.org/) as it was on one day
+(`ARCH_SNAPSHOT`), not from the current mirrors. Verus and rustup are
+downloaded by version and checked against a SHA-256, the two Rust
+toolchains are named by version and by date. Moving a pin is a change to
+the Dockerfile, reviewed like any other.
+
+The gate does not need the container: on a machine that has the tools,
+run `tools/gate.sh` directly, with `VERUS` naming the `verus` binary and
+`MIRI_TOOLCHAIN` as `tools/miri.sh` describes.
 
 ## Review
 

@@ -96,6 +96,10 @@ Paths are relative to `sd-oxide/`.
   each came from; `tools/corpus/` has the scripts that collected them.
 - `upstream-repro/`: a reproducer script per entry of that list, run
   against v263 and upstream main, with transcripts; see its README.
+- `tools/gate.sh`: runs the whole gate of
+  [`CONTRIBUTING.md`](../CONTRIBUTING.md) and prints one table.
+- `tools/dev/Dockerfile`: an image with every tool the gate needs at
+  pinned versions; see "The development container" in `CONTRIBUTING.md`.
 - `tools/verus.sh`: checks the Verus proofs.
 - `tools/stats.sh`: runs the differential tests, the lexer and the unit name
   comparison over each corpus, and appends the numbers to

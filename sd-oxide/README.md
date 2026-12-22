@@ -48,8 +48,8 @@ entry that has one.
    issue's number) in its description.
 
 [`CONTRIBUTING.md`](CONTRIBUTING.md) has the standard for every change and
-the checks it has to pass; [`docs/tasks.md`](docs/tasks.md) has more on
-tasks.
+the checks it has to pass, which `tools/gate.sh` runs in one command;
+[`docs/tasks.md`](docs/tasks.md) has more on tasks.
 
 ## More documentation
 
