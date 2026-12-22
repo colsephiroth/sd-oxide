@@ -21,13 +21,17 @@
 //! random `mask`, `unmask` and `link` operations, v263's `systemctl` on
 //! one copy and `install::mask()` and the others on the other. After each
 //! one the lines `systemctl` logged, whether it failed, and every file,
-//! directory and symlink of the two trees must be the same. The lines are
+//! directory and symlink of the two trees, with its mode, must be the same.
+//! The lines are
 //! compared as a set: the order of removals is the order in which the
-//! file system lists a directory.
+//! file system lists a directory. `changes_under_other_umasks` runs that
+//! test again with umasks other than the one it was started with.
 //!
 //! Everything a tree holds is made below its root directory by
 //! `World::place()`, which makes no file through a symlink: the kernel
-//! would follow an absolute one to this machine's own directories.
+//! would follow an absolute one to this machine's own directories. Before
+//! an operation that changes a tree `World::assert_contained()` fails the
+//! test if a symlink that a directory may be looked for behind leads out.
 //!
 //! `planted_bugs_are_noticed` changes our answer in one way at a time and
 //! fails unless each change shows up as a difference.
@@ -43,7 +47,8 @@ use sd_unit_file::resolve::Scope;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 fn systemctl() -> Option<OsString> {
@@ -149,6 +154,45 @@ impl World {
         at.symlink_metadata().is_err().then_some(at)
     }
 
+    /// Fail unless what is written to this tree stays in it. Upstream and
+    /// our port go through the directories of the search path and through
+    /// those below them that are not named after a unit, such as
+    /// `d.target.wants` and `a.service.d`. A symlink in the place of one of
+    /// these must lead to somewhere below the root directory for the
+    /// kernel, too. A symlink named after a unit is replaced or removed and
+    /// never gone through.
+    fn assert_contained(&self) {
+        assert!(self.root.is_absolute() && self.root != Path::new("/"), "no root directory");
+        let mut todo = vec![self.root.clone()];
+        while let Some(dir) = todo.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                let meta = path.symlink_metadata().unwrap();
+                if meta.is_dir() {
+                    todo.push(path);
+                } else if meta.is_symlink() && !named_after_a_unit(&path) {
+                    let target = std::fs::read_link(&path).unwrap();
+                    // Never a directory.
+                    if target == Path::new("/dev/null") {
+                        continue;
+                    }
+                    let mut at = dir.clone();
+                    for part in target.components() {
+                        match part {
+                            Component::Normal(c) => at.push(c),
+                            Component::ParentDir => assert!(at.pop()),
+                            Component::CurDir => {}
+                            Component::RootDir | Component::Prefix(_) => at = PathBuf::from("/"),
+                        }
+                        let leads_out = |p: &Path| !p.starts_with(&self.root);
+                        let out = leads_out(&at) || at.canonicalize().is_ok_and(|p| leads_out(&p));
+                        assert!(!out, "{} -> {} leads out of the root directory", path.display(), target.display());
+                    }
+                }
+            }
+        }
+    }
+
     /// Write a file unless something is there.
     fn write(&self, path: &str, contents: &str) {
         if let Some(p) = self.place(path) {
@@ -210,6 +254,10 @@ impl World {
             }
         }
     }
+}
+
+fn named_after_a_unit(path: &Path) -> bool {
+    sd_unit_file::name::classify(path.file_name().unwrap().as_encoded_bytes()).is_some()
 }
 
 /// The names asked about. Files, symlinks and `[Install]` sections are
@@ -377,7 +425,7 @@ fn gen_world(rng: &mut Rng, world: &World, absolute: bool) {
                         }
                         format!("/opt/{there}")
                     }
-                    _ => rng.pick(&["/opt/missing.service", "missing.service", "sub/a.service", name, "/"]).to_string(),
+                    _ => rng.pick(&["/opt/missing.service", "missing.service", "sub/a.service", name, "/", "..", "../..", "."]).to_string(),
                 };
                 world.symlink(&format!("{dir}/{name}"), &target);
             }
@@ -646,11 +694,14 @@ fn snapshot(dir: &Path, rel: &str, out: &mut Vec<String>) {
         };
         if meta.file_type().is_symlink() {
             out.push(format!("{rel} -> {}", std::fs::read_link(&path).unwrap().display()));
-        } else if meta.is_dir() {
-            out.push(format!("{rel}/"));
+            continue;
+        }
+        let mode = meta.permissions().mode() & 0o7777;
+        if meta.is_dir() {
+            out.push(format!("{rel}/ (mode {mode:04o})"));
             snapshot(&path, &rel, out);
         } else {
-            out.push(format!("{rel} ({} bytes)", meta.len()));
+            out.push(format!("{rel} ({} bytes, mode {mode:04o})", meta.len()));
         }
     }
     out.sort();
@@ -677,6 +728,12 @@ const LINKABLE: &[&str] = &[
     "/srv/a.service",
 ];
 
+/// A unit name of 255 bytes, the longest there is. There is no room in a
+/// file name to add anything to it.
+fn long_name() -> String {
+    format!("{}.service", "n".repeat(247))
+}
+
 fn gen_operation(rng: &mut Rng, world: &World) -> Operation {
     let verb = rng.pick(&["mask", "mask", "unmask", "unmask", "link"]);
     let mut names = Vec::new();
@@ -691,6 +748,8 @@ fn gen_operation(rng: &mut Rng, world: &World) -> Operation {
                 3 => format!("{}{}/y.service", world.root.display(), world.dirs()[0]),
                 _ => rng.pick(LINKABLE).to_string(),
             }
+        } else if rng.below(24) == 0 {
+            long_name()
         } else {
             rng.pick(NAMES).to_string()
         });
@@ -706,6 +765,7 @@ fn gen_fixtures(world: &World) {
     world.write("/srv/a.service", "[Unit]\n");
     world.write("/opt/dir.service/file", "x");
     world.write("/opt/not-a-unit", "x");
+    world.symlink(&format!("{}/{}", world.dirs()[0], long_name()), "missing.service");
     world.write("/opt/sub/file", "x");
     world.symlink("/opt/link.service", "l.service");
     world.write(&format!("{}/sub/x.service", world.dirs()[0]), "[Unit]\n");
@@ -787,6 +847,8 @@ fn compare_changes(systemctl: &OsString, dir: &Path, seed: u64, w: usize, mutati
     let mut tally = Changes::default();
     for step in 0..5 {
         let op = gen_operation(&mut rng, &theirs);
+        theirs.assert_contained();
+        ours.assert_contained();
         let (their_lines, their_ok) = theirs.upstream_change(systemctl, &op);
         // A name that holds the root holds each copy's own.
         let our_op = Operation {
@@ -855,7 +917,59 @@ fn matches_upstream_on_changes() {
             assert!(total.outcomes.get(outcome).copied().unwrap_or(0) > 0, "no operation with the outcome {outcome:?}");
         }
     }
-    report("operations", total.operations, &total.failures, "systemd 263");
+    report("cases", total.operations, &total.failures, "systemd 263");
+}
+
+/// `foo.service -> ..`: masking it does nothing and says nothing, and
+/// succeeds, since upstream takes the failure to find the target's file
+/// name for "it is a mask already" (entry 44 of `docs/upstream-issues.md`).
+#[test]
+fn masking_a_symlink_to_the_directory_above() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    let scratch = Scratch::new("dots");
+    for (target, silent) in [("..", true), ("../..", true), ("missing/..", true), ("../x", false)] {
+        for force in [false, true] {
+            let mut said = Vec::new();
+            for which in ["u", "o"] {
+                let world = World::new(scratch.dir.join(format!("{which}{}{force}", target.replace('/', "-"))), Scope::System);
+                world.symlink("/etc/systemd/system/foo.service", target);
+                world.assert_contained();
+                let op = Operation { verb: "mask", runtime: false, force, names: vec!["foo.service".to_owned()] };
+                let result = if which == "u" { world.upstream_change(&systemctl, &op) } else { world.our_change(&op, None) };
+                let mut tree = Vec::new();
+                snapshot(&world.root, "", &mut tree);
+                if silent {
+                    assert_eq!(result, (Vec::new(), true), "{which} {target}");
+                    assert!(tree.contains(&format!("/etc/systemd/system/foo.service -> {target}")), "{which} {tree:?}");
+                }
+                said.push((result, tree));
+            }
+            assert_eq!(said[0], said[1], "foo.service -> {target}, force {force}");
+        }
+    }
+}
+
+/// `matches_upstream_on_changes` once more in processes with another umask,
+/// which `systemctl` and our port then both run with: the directories they
+/// make have one mode whatever it is.
+#[test]
+fn changes_under_other_umasks() {
+    if systemctl().is_none() {
+        return;
+    }
+    for umask in ["000", "077", "027"] {
+        eprintln!("umask {umask}:");
+        let status = Command::new("/bin/sh")
+            .args(["-c", "umask \"$0\" && exec \"$@\"", umask])
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", "matches_upstream_on_changes", "--nocapture"])
+            .env("SD_ORACLE_CASES", "600")
+            .status()
+            .unwrap();
+        assert!(status.success(), "with umask {umask}");
+    }
 }
 
 const CHANGE_MUTATIONS: &[&str] = &["flag-runtime", "flag-force", "dry-run", "silent"];
