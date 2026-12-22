@@ -20,7 +20,7 @@ project, without access to the project itself:
 
 | Label | Values |
 |---|---|
-| `status:` | `Ready`, `Blocked`, `In progress`, `In review` |
+| `status:` | `Ready`, `Blocked`, `In progress`, `Waiting for review`, `In review` |
 | `area:` | `Unit files and manager`, `Public library`, `Upstream evidence`, `Tests and tooling`, `Specification and design` |
 | `size:` | `S`, `M`, `L`, `XL` |
 
@@ -78,7 +78,11 @@ assignee.
 
 ## Keeping it true
 
-- Pull request ready for review: **In review**.
+- Pull request taken out of draft: its author sets **Waiting for review**.
+- Review started: the reviewer sets **In review**, so that two people do not
+  review the same one.
+- Changes asked for: whoever asked sets it back to **In progress**. The
+  author sets **Waiting for review** again when they are done.
 - Merged, and the task is finished: close the issue. The project then sets
   it to **Done** by itself. The merge does not close it (`Task:` is not a
   closing keyword).
