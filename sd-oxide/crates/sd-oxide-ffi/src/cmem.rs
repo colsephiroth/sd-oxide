@@ -826,6 +826,55 @@ pub fn ret_opt_str(code: c_int, r: Result<Vec<u8>, i32>, out: Option<OutStr<'_>>
     }
 }
 
+/// The success value a [`ret_two_opt_str`] function produces: two strings,
+/// each optional.
+pub type TwoOptStr = Result<(Option<Vec<u8>>, Option<Vec<u8>>), i32>;
+
+/// [`ret_str`] for two independent `char **` out-parameters, each of which
+/// may be NULL and each carrying an optional string (as `cg_split_spec()`
+/// and `cg_path_get_unit_full()` return). On success both strings are
+/// duplicated before either is written, so a duplication that fails leaves
+/// both `*ret`s as they were; a present value is written, an absent one
+/// writes NULL. On error neither is touched.
+pub fn ret_two_opt_str(
+    code: c_int,
+    r: TwoOptStr,
+    out1: Option<OutStr<'_>>,
+    out2: Option<OutStr<'_>>,
+) -> c_int {
+    let (v1, v2) = match r {
+        Ok(v) => v,
+        Err(e) => return -e,
+    };
+    let s1 = match v1 {
+        Some(b) => match dup(&b) {
+            Ok(s) => Some(s),
+            Err(e) => return -e,
+        },
+        None => None,
+    };
+    let s2 = match v2 {
+        Some(b) => match dup(&b) {
+            Ok(s) => Some(s),
+            Err(e) => return -e,
+        },
+        None => None,
+    };
+    if let Some(mut o) = out1 {
+        match s1 {
+            Some(s) => out_put(&mut o, s),
+            None => out_put_null(&mut o),
+        }
+    }
+    if let Some(mut o) = out2 {
+        match s2 {
+            Some(s) => out_put(&mut o, s),
+            None => out_put_null(&mut o),
+        }
+    }
+    code
+}
+
 /// [`ret_val`] for a `ret` that may be NULL (`if (ret) *ret = ...` upstream):
 /// `code` or the negative errno value, writing the value only when `ret` is
 /// there.

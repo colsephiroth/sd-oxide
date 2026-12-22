@@ -1161,6 +1161,7 @@ bool filename_part_is_valid(const char *p) {
         return true;
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/path_util.rs */
 bool filename_is_valid(const char *p) {
 
         if (isempty(p))
@@ -1171,7 +1172,9 @@ bool filename_is_valid(const char *p) {
 
         return filename_part_is_valid(p);
 }
+#endif /* SD_OXIDE */
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/path_util.rs */
 bool path_is_valid_full(const char *p, bool accept_dot_dot) {
         if (isempty(p))
                 return false;
@@ -1190,7 +1193,9 @@ bool path_is_valid_full(const char *p, bool accept_dot_dot) {
                         return true;
         }
 }
+#endif /* SD_OXIDE */
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/path_util.rs */
 bool path_is_normalized(const char *p) {
         if (!path_is_safe(p))
                 return false;
@@ -1203,6 +1208,7 @@ bool path_is_normalized(const char *p) {
 
         return true;
 }
+#endif /* SD_OXIDE */
 
 int file_in_same_dir(const char *path, const char *filename, char **ret) {
         _cleanup_free_ char *b = NULL;
@@ -1235,6 +1241,7 @@ int file_in_same_dir(const char *path, const char *filename, char **ret) {
         return 0;
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/path_util.rs */
 bool hidden_or_backup_file(const char *filename) {
         assert(filename);
 
@@ -1284,7 +1291,9 @@ bool hidden_or_backup_file(const char *filename) {
                           "old",
                           "new");
 }
+#endif /* SD_OXIDE */
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/path_util.rs */
 bool is_device_path(const char *path) {
 
         /* Returns true for paths that likely refer to a device, either by path in sysfs or to something in
@@ -1299,6 +1308,7 @@ bool is_device_path(const char *path) {
         const char *p = PATH_STARTSWITH_SET(ASSERT_PTR(path), "/dev/", "/sys/");
         return !isempty(p);
 }
+#endif /* SD_OXIDE */
 
 bool valid_device_node_path(const char *path) {
 
@@ -1339,6 +1349,7 @@ bool dot_or_dot_dot(const char *path) {
         return path[2] == 0;
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/path_util.rs */
 bool path_implies_directory(const char *path) {
 
         /* Sometimes, if we look at a path we already know it must refer to a directory, because it is
@@ -1352,6 +1363,7 @@ bool path_implies_directory(const char *path) {
 
         return ENDSWITH_SET(path, "/", "/.", "/..");
 }
+#endif /* SD_OXIDE */
 
 bool empty_or_root(const char *path) {
 
