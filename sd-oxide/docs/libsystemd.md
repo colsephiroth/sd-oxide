@@ -87,9 +87,12 @@ How it is built up:
   name). The names of its attributes (`sd_device_get_sysattr_first()`,
   `_next()`) and its child devices (`sd_device_get_child_first()`,
   `_next()`) are read from its directory, and sorted like the tags.
-  `sd_device_get_usec_since_initialized()`, writing
-  attributes, the constructors from a device node, an interface or a
-  `struct stat`, the enumerator and the monitor are not there, and no
+  Not there yet: `sd_device_get_usec_since_initialized()`, the action,
+  sequence number and trigger UUID of an event, writing attributes,
+  triggering an event, opening a device's node, a child device by its
+  path from the device (`sd_device_new_child()`, used inside only), the
+  constructors from a device node, an interface or a `struct stat`, the
+  enumerator and the monitor. No
   `sd_device_*` symbol is exported or swapped until the whole of
   sd-device is: udev uses one `sd_device` object through public and
   private functions alike.
@@ -261,7 +264,8 @@ another version answers differently):
   the library's file system calls on `/`, `/sys`, `/run` and `/other` into the
   generated directory; ours runs in the test, on `Tree::at()`. The
   results, the values and the order of errors must be the same; tags,
-  device links and the three properties that list them are compared
+  device links, the three properties that list them, and the names of
+  attributes and child devices are compared
   sorted. Apart from the trees: database files around the 64 MiB that
   upstream reads, and tags and links around the longest that are valid.
 - `tests/login_differential.rs`: trees laid out like `/run/systemd`
