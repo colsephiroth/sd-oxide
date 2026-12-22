@@ -36,10 +36,11 @@
 #![forbid(unsafe_code)]
 
 use crate::device::{
-    self, c_str, cache_key, make_relative, path_join, path_startswith, stripped, Implicit, Key, CHASE_MAX, E2BIG,
-    EBADF, EBUSY, EFBIG, EINVAL, ELOOP, ENOANO, ENODATA, ENODEV, ENOENT, ENOMEM, ENOTDIR, ENXIO, EREMOTE, ESTALE,
-    ETOOMANYREFS, READ_FULL_BYTES_MAX, READ_VIRTUAL_BYTES_MAX,
+    self, c_str, cache_key, make_relative, path_join, path_startswith, stripped, Implicit, Key, CHASE_MAX, EBADF,
+    EBUSY, EFBIG, EINVAL, ELOOP, ENOANO, ENODATA, ENODEV, ENOENT, ENOMEM, ENOTDIR, ENXIO, EREMOTE, ESTALE,
+    ETOOMANYREFS, READ_VIRTUAL_BYTES_MAX,
 };
+use crate::sd_login::read_full_file;
 use crate::sys;
 use sd_unit_file::parse::parse_boolean;
 use sd_unit_file::path::{is_normalized, is_safe, extract_directory, extract_filename, find_first_component, simplify, Component};
@@ -1209,6 +1210,7 @@ impl Device {
     /// `device_add_property_internal_from_string()`: `NAME=value`, where
     /// no value takes the property away.
     // port: src/libsystemd/sd-device/sd-device.c device_add_property_internal_from_string partial
+    // port: src/libsystemd/sd-device/device-private.c device_add_property partial
     fn add_property_from_string(&mut self, s: &[u8]) -> Result<(), i32> {
         let eq = s.iter().position(|&c| c == b'=').ok_or(EINVAL)?;
         self.add_property(s.get(..eq).unwrap_or_default(), s.get(eq + 1..))
@@ -1226,29 +1228,16 @@ impl Device {
     /// `/run/udev/data` once. A device without one is not set up yet, and
     /// is asked again the next time.
     // port: src/libsystemd/sd-device/device-private.c device_read_db_internal partial
+    // port: src/libsystemd/sd-device/sd-device.c device_read_db_internal_filename partial
     // port: src/libsystemd/sd-device/device-private.c device_get_db_path tested=device_differential
     fn read_db(&mut self) -> Result<(), i32> {
         if self.db_loaded {
             return Ok(());
         }
         let path = path_join(b"/run/udev/data/", self.device_id()?);
-        // `read_full_file()`: a file larger than READ_FULL_BYTES_MAX is
-        // `E2BIG`. Read one byte past the limit to tell a file of exactly
-        // the limit from a larger one.
-        let db = match std::fs::File::open(self.tree.real(&path)) {
-            Err(e) if errno(&e) == ENOENT => return Ok(()),
-            Err(e) => return Err(errno(&e)),
-            Ok(mut file) => {
-                let mut db = Vec::new();
-                file.by_ref()
-                    .take(READ_FULL_BYTES_MAX + 1)
-                    .read_to_end(&mut db)
-                    .map_err(|e| errno(&e))?;
-                if db.len() as u64 > READ_FULL_BYTES_MAX {
-                    return Err(E2BIG);
-                }
-                db
-            },
+        let db = match read_full_file(&self.tree.real(&path)) {
+            Err(ENOENT) => return Ok(()),
+            db => db?,
         };
         self.is_initialized = true;
         self.db_loaded = true;

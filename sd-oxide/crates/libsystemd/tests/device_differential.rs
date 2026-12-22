@@ -14,11 +14,14 @@
 //! content, database files in `run/udev/data` with entries of every
 //! kind, links that lead out of `/sys`, in circles, or through chains
 //! longer than a path may take, and, in half of the trees, directories
-//! and files that the user may not search or read. Those make a
+//! and files that the user may not search or read, in a quarter of them
+//! in the database. Those make a
 //! difference only when the test is not run as root, as in the gate's
 //! container. Then the same calls, in the same order,
 //! go to systemd v263's library through `tools/oracle/device-oracle.c`
-//! and to the Rust, here in the test, and every difference fails.
+//! and to the Rust, here in the test, and every difference fails. A second
+//! test has database files around the size upstream reads, and tags and
+//! device links around the length they may have.
 //!
 //! Environment: `SD_ORACLE_LIBSYSTEMD` (a v263 build directory; without
 //! it the test is skipped), `SD_ORACLE_CASES`, `SD_ORACLE_SEED`,
@@ -37,6 +40,7 @@ use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -60,15 +64,22 @@ impl Oracle {
             eprintln!("SD_ORACLE_LIBSYSTEMD not set, not comparing against v263's sd-device");
             return None;
         };
-        let bin = repo().join("target/device-oracle/device-oracle");
-        let script = "tools/oracle/build-device-oracle.sh";
-        let status = Command::new(repo().join(script))
-            .arg(&theirs)
-            .arg(&bin)
-            .stdout(Stdio::null())
-            .status()
-            .unwrap_or_else(|e| panic!("cannot run {script}: {e}"));
-        assert!(status.success(), "{script} failed");
+        // Once, for the tests of this file run at the same time.
+        static BUILT: OnceLock<PathBuf> = OnceLock::new();
+        let bin = BUILT
+            .get_or_init(|| {
+                let bin = repo().join("target/device-oracle/device-oracle");
+                let script = "tools/oracle/build-device-oracle.sh";
+                let status = Command::new(repo().join(script))
+                    .arg(&theirs)
+                    .arg(&bin)
+                    .stdout(Stdio::null())
+                    .status()
+                    .unwrap_or_else(|e| panic!("cannot run {script}: {e}"));
+                assert!(status.success(), "{script} failed");
+                bin
+            })
+            .clone();
         let cases = std::env::var("SD_ORACLE_CASES").ok().and_then(|s| s.parse().ok()).unwrap_or(default_cases);
         let seed = std::env::var("SD_ORACLE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0x5d0c_1de5);
         eprintln!("oracle: {} on the sd-device of {}", bin.display(), theirs.display());
@@ -552,6 +563,25 @@ fn gen_uevent(rng: &mut Rng) -> Vec<u8> {
 /// Device numbers that get a link under `/sys/dev`.
 const DEVNUMS: &[&[u8]] = &[b"8:1", b"259:131072", b"4:64", b"180:7", b"13:0", b"4095:1048575", b"1:0", b"7:1048576", b"0:5", b"8:2", b"4:65"];
 
+/// Subsystems with something that is no directory where a directory of
+/// theirs should be: a file, or a link that leads to itself.
+/// `mixed` is one under `/sys/bus` and leads through a file under
+/// `/sys/class`, or the other way round: the first of the two is reported.
+const BROKEN: &[&[u8]] = &[b"file", b"loop", b"file-in", b"loop-in", b"mixed", b"mixed"];
+
+/// Ids of a network interface that no kernel has to be asked about.
+const BAD_IFINDEX: &[&[u8]] = &[b"n", b"nx", b"n0", b"n-1", b"n00", b"n-0", b"n2147483648", b"n-2147483649", b"n1x", b"n 0"];
+
+/// A device looked for where a file or a looping link is in the way.
+fn gen_broken(rng: &mut Rng) -> (&'static [u8], Vec<u8>) {
+    let broken = BROKEN[rng.below(BROKEN.len())];
+    match rng.below(3) {
+        0 => (broken, [&b"sda"[..], b"ahci", b"drivers"][rng.below(3)].to_vec()),
+        1 => ([&b"subsystem"[..], b"subsystem", b"module"][rng.below(3)], broken.to_vec()),
+        _ => (b"drivers", [broken, [&b":"[..], b":ahci", b":drivers", b""][rng.below(4)]].concat()),
+    }
+}
+
 /// A device named in one of the other ways: the command up to the calls.
 fn gen_other(rng: &mut Rng, world: &World) -> String {
     const SUBS: &[&[u8]] = &[b"subsystem", b"module", b"drivers", b"nope", b"", b"a/b", b"..", b"/abs", b"net/", b"."];
@@ -561,12 +591,16 @@ fn gen_other(rng: &mut Rng, world: &World) -> String {
     ];
     const PAIRS: &[&[u8]] = &[
         b"8:1", b"259:131072", b"4:64", b"180:7", b"13:0", b"4095:1048575", b"1:0", b"7:1048576", b"0:5", b"4096:1",
-        b"8", b"8:", b":1", b"x", b"", b"010:1", b"8: 1", b"8:0x1", b"8:+1", b"8:-1", b"08:1", b"8:1x",
+        b"8", b"8:", b":1", b"x", b"", b"010:1", b"8: 1", b"8:0x1", b"8:+1", b"8:-1", b"08:1", b"8:1x", b"4096:x", b"4096:1048576",
         b"9999999999999999999999:1", b"4294967296:1", b"8:4294967296", b"00000000000000000001:0",
         b"000000000000000000001:0", b"0000000000000000000001:0", b"8:2", b"4:65", b"0:5",
     ];
     // Subsystem and name of what the tree has links or directories for.
-    let mut pairs: Vec<(Vec<u8>, Vec<u8>)> = vec![(b"module".to_vec(), b"loop".to_vec())];
+    let mut pairs: Vec<(Vec<u8>, Vec<u8>)> = vec![
+        (b"module".to_vec(), b"loop".to_vec()),
+        (b"drivers".to_vec(), b"pci:a!b".to_vec()),
+        (b"drivers".to_vec(), b"pci:a!b".to_vec()),
+    ];
     for s in SUBSYSTEMS {
         pairs.push((b"subsystem".to_vec(), s.to_vec()));
         pairs.push((b"drivers".to_vec(), [*s, b":ahci"].concat()));
@@ -600,6 +634,17 @@ fn gen_other(rng: &mut Rng, world: &World) -> String {
             },
         }
     };
+    if rng.chance(12) {
+        return format!("id {}", hex(BAD_IFINDEX[rng.below(BAD_IFINDEX.len())]));
+    }
+    if rng.chance(8) {
+        let (s, name) = gen_broken(rng);
+        return if rng.chance(2) {
+            format!("ss {} {}", hex(s), hex(&name))
+        } else {
+            format!("id {}", hex(&[b"+", s, b":", &name[..]].concat()))
+        };
+    }
     match rng.below(8) {
         0 | 1 => {
             let pair = DEVNUMS[rng.below(DEVNUMS.len())];
@@ -904,6 +949,36 @@ fn gen_world(rng: &mut Rng, root: PathBuf) -> World {
             }
         }
     }
+    // Files and looping links in the way.
+    for dir in [&b"sys/bus/"[..], b"sys/class/", b"sys/firmware/", b"sys/module/"] {
+        if rng.chance(2) {
+            world.add(&[dir, b"file"].concat(), Node::File(b"no directory\n".to_vec()));
+        }
+        if rng.chance(2) {
+            world.add(&[dir, b"loop"].concat(), Node::Link(b"loop".to_vec()));
+        }
+    }
+    for below in [&b"drivers"[..], b"devices"] {
+        world.add(&[b"sys/bus/file-in/", below].concat(), Node::File(Vec::new()));
+        world.add(&[b"sys/bus/loop-in/", below].concat(), Node::Link(below.to_vec()));
+    }
+    let (itself, through): (&[u8], &[u8]) = (b"mixed", b"../../other/file/x");
+    let (first, second) = if rng.chance(2) { (itself, through) } else { (through, itself) };
+    world.add(b"sys/bus/mixed", Node::Link(first.to_vec()));
+    world.add(b"sys/class/mixed", Node::Link(second.to_vec()));
+    if rng.chance(2) {
+        // A driver whose directory has another name than the driver.
+        world.add(b"sys/bus/pci/drivers/a!b", Node::Dir);
+    }
+    // A module and a subsystem that are found, and a second device of the
+    // same name in a directory looked into later.
+    if rng.chance(3) {
+        world.add(b"sys/firmware/module/loop/uevent", Node::File(b"DRIVER=other\n".to_vec()));
+    }
+    if rng.chance(3) {
+        let s = SUBSYSTEMS[rng.below(3)];
+        world.add(&[b"sys/firmware/subsystem/", s, b"/uevent"].concat(), Node::File(b"DRIVER=other\n".to_vec()));
+    }
     // A driver, listed where devices are.
     if rng.chance(2) {
         world.add(b"sys/class/drivers", Node::Dir);
@@ -1026,6 +1101,23 @@ fn gen_world(rng: &mut Rng, root: PathBuf) -> World {
             }
         }
     }
+    // And from udev's database.
+    if rng.chance(4) {
+        let files: Vec<Vec<u8>> = world
+            .nodes
+            .iter()
+            .filter(|(p, n)| p.starts_with(b"run/udev/data/") && !matches!(n, Node::Link(_)))
+            .map(|(p, _)| p.clone())
+            .collect();
+        for path in files {
+            if rng.chance(4) {
+                world.locked.insert(path, [0o000, 0o200][rng.below(2)]);
+            }
+        }
+        if rng.chance(4) {
+            world.locked.insert(b"run/udev/data".to_vec(), [0o000, 0o400, 0o600][rng.below(3)]);
+        }
+    }
     world
 }
 
@@ -1080,7 +1172,7 @@ fn gen_path(rng: &mut Rng, world: &World) -> Vec<u8> {
         20..=23 => {
             // Up from a directory that may not let the user do that.
             let locked: Vec<&Vec<u8>> =
-                world.locked.keys().filter(|p| matches!(world.nodes.get(&p[..]), Some(Node::Dir))).collect();
+                world.locked.keys().filter(|p| p.starts_with(b"sys/") && matches!(world.nodes.get(&p[..]), Some(Node::Dir))).collect();
             if !locked.is_empty() {
                 let dir = locked[rng.below(locked.len())];
                 let name = dir[dir.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1)..].to_vec();
@@ -1125,8 +1217,8 @@ fn gen_calls(rng: &mut Rng) -> String {
     // least that far below the root, and above the root is not the tree.
     const DB: &[&str] = &[
         "props", "pfirst", "pnext", "pnext", "tags", "ctags", "links", "tfirst", "tnext", "cfirst", "cnext", "lfirst",
-        "lnext", "init", "usec", "props", "tags", "sysattrs", "sysattrs", "sfirst", "snext", "snext", "children",
-        "children", "kfirst", "knext", "knext",
+        "lnext", "init", "usec", "props", "tags", "init", "usec", "init", "sysattrs", "sysattrs", "sfirst", "snext",
+        "snext", "children", "children", "kfirst", "knext", "knext",
     ];
     const PROPS: &[&[u8]] = &[
         b"ID_MODEL", b"ID_SERIAL", b"SUBSYSTEM", b"DEVNAME", b"TAGS", b"CURRENT_TAGS", b"DEVLINKS",
@@ -1290,4 +1382,64 @@ fn matches_upstream_on_generated_trees() {
         assert!(!seen.is_empty(), "no call was answered");
         assert!(never.is_empty(), "never seen: {}", never.join(", "));
     }
+}
+
+/// Database files about as large as upstream reads, and tags and device
+/// links about as long as they may be. The large files are holes: one that
+/// is read has no entries but makes the device initialized, and one that
+/// is too large is `E2BIG` each time it is asked for.
+#[test]
+fn matches_upstream_on_the_limits_of_a_database() {
+    let Some(oracle) = Oracle::from_env(6000) else {
+        return;
+    };
+    const MIB: u64 = 1024 * 1024;
+    let base = std::env::temp_dir().join(format!("sd-oxide-device-{}-large", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    // Not the very byte where it turns: that is up to malloc().
+    let sizes = [MIB, 64 * MIB - 2, 64 * MIB - 1, 64 * MIB, 64 * MIB + 1, 64 * MIB + 8192, 65 * MIB, 200 * MIB];
+    // Each with whether the device is initialized: 1, or -7 for E2BIG.
+    let mut files: Vec<(String, Node, &str)> = Vec::new();
+    for size in sizes {
+        files.push((format!("{size} bytes"), Node::Sparse(size), if size <= 64 * MIB + 1 { "1" } else { "-7" }));
+    }
+    for length in 254..=257 {
+        for key in ["G:", "Q:", "S:", "S:by/"] {
+            let line = format!("{key}{}\n", "t".repeat(length));
+            files.push((format!("{key} and {length} characters"), Node::File(line.into_bytes()), "1"));
+        }
+    }
+    // PATH_MAX is 4096, with the NUL, and "/dev/" goes in front.
+    for length in 4086..=4095 {
+        let mut link = format!("{}/", "p".repeat(99)).repeat(41);
+        link.truncate(length);
+        files.push((format!("a link of {length} characters"), Node::File(format!("S:{link}\n").into_bytes()), "1"));
+    }
+    let mut world = World::new(base.clone());
+    let mut commands = Vec::new();
+    let mut expected = Vec::new();
+    for (i, (what, node, init)) in files.into_iter().enumerate() {
+        let n = i + 1;
+        world.add(format!("sys/devices/eth{n}/uevent").as_bytes(), Node::File(format!("IFINDEX={n}\n").into_bytes()));
+        world.add(format!("run/udev/data/n{n}").as_bytes(), node);
+        commands.push(format!("dev {} tags ctags links props init", hex(format!("/sys/devices/eth{n}").as_bytes())));
+        expected.push((what, format!(" init={init}")));
+    }
+    world.write();
+    let mut script = vec![format!("root {}", hex(base.as_os_str().as_encoded_bytes()))];
+    script.extend(commands.iter().cloned());
+    let theirs = oracle.run(&script);
+    let tree = Tree::at(base);
+    let mut differences = 0;
+    for ((command, their), (what, init)) in commands.iter().zip(&theirs[1..]).zip(&expected) {
+        let our = ours(&tree, command);
+        if &our != their {
+            differences += 1;
+            eprintln!("{what}\nupstream: {their}\nours:     {our}");
+        }
+        assert!(their.ends_with(init), "{what}: {their}");
+    }
+    world.remove();
+    eprintln!("sd-device, limits of a database: compared {} cases, {differences} differences", commands.len());
+    assert!(differences == 0, "{differences} differences");
 }

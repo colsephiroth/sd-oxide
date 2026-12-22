@@ -84,11 +84,11 @@ pub const ENOENT: i32 = 2;
 
 pub const ENXIO: i32 = 6;
 
-pub const E2BIG: i32 = 7;
-
 pub const EBADF: i32 = 9;
 
 pub const ENOMEM: i32 = 12;
+
+pub const EBUSY: i32 = 16;
 
 pub const ENODEV: i32 = 19;
 
@@ -105,9 +105,6 @@ pub const ENOANO: i32 = 55;
 pub const ERANGE: i32 = 34;
 /// `ETOOMANYREFS`
 pub const ETOOMANYREFS: i32 = 109;
-/// `EBUSY`
-pub const EBUSY: i32 = 16;
-/// `ENODATA`
 pub const ENODATA: i32 = 61;
 
 pub const EREMOTE: i32 = 66;
@@ -121,10 +118,6 @@ pub const CHASE_MAX: usize = 128;
 
 /// `READ_VIRTUAL_BYTES_MAX`: the largest attribute that is read.
 pub const READ_VIRTUAL_BYTES_MAX: u64 = 4 * 1024 * 1024 - 2;
-
-/// `READ_FULL_BYTES_MAX`: the most `read_full_file()` returns; more is
-/// `E2BIG`.
-pub const READ_FULL_BYTES_MAX: u64 = 64 * 1024 * 1024 - 1;
 
 /// `DEVNUM_MAJOR_MAX`
 pub const MAJOR_MAX: u32 = 0xFFF;
@@ -1040,9 +1033,17 @@ pub struct DbLine {
     pub end: usize,
 }
 
+/// What ends an entry: a newline, a carriage return or a NUL.
+pub open spec fn db_line_end(c: u8) -> bool {
+    c == b'\n' || c == b'\r' || c == 0
+}
+
 /// `strchr(NEWLINE, c)`: true for the two line ends, and for a NUL, which
 /// `strchr()` finds at the end of the string it searches.
-fn ends_line(c: u8) -> (r: bool) {
+fn ends_line(c: u8) -> (r: bool)
+    ensures
+        r == db_line_end(c),
+{
     c == b'\n' || c == b'\r' || c == 0
 }
 
@@ -1056,7 +1057,10 @@ fn ends_line(c: u8) -> (r: bool) {
 // port: src/libsystemd/sd-device/sd-device.c device_read_db_internal_filename partial
 pub fn db_lines(db: &[u8]) -> (r: Vec<DbLine>)
     ensures
-        forall|k: int| 0 <= k < r.len() ==> (#[trigger] r[k]).start < r[k].end <= db.len(),
+        forall|k: int| 0 <= k < r.len() ==> (#[trigger] r[k]).start < r[k].end < db.len(),
+        forall|k: int| 0 <= k < r.len() ==> db_line_end(db[(#[trigger] r[k]).end as int]),
+        forall|k: int, j: int|
+            0 <= k < r.len() && (#[trigger] r[k]).start < j < r[k].end ==> !db_line_end(#[trigger] db[j]),
 {
     let mut out: Vec<DbLine> = Vec::new();
     // 0: before a key, 1: after it, 2: before a value, 3: in one, 4: in a
@@ -1068,8 +1072,11 @@ pub fn db_lines(db: &[u8]) -> (r: Vec<DbLine>)
     while i < db.len()
         invariant
             i <= db.len(),
-            state == 3 ==> start < i,
-            forall|k: int| 0 <= k < out.len() ==> (#[trigger] out[k]).start < out[k].end <= db.len(),
+            state == 3 ==> start < i && forall|j: int| start < j < i ==> !db_line_end(#[trigger] db[j]),
+            forall|k: int| 0 <= k < out.len() ==> (#[trigger] out[k]).start < out[k].end < db.len(),
+            forall|k: int| 0 <= k < out.len() ==> db_line_end(db[(#[trigger] out[k]).end as int]),
+            forall|k: int, j: int|
+                0 <= k < out.len() && (#[trigger] out[k]).start < j < out[k].end ==> !db_line_end(#[trigger] db[j]),
         decreases db.len() - i,
     {
         let c = db[i];
@@ -1096,16 +1103,22 @@ pub fn db_lines(db: &[u8]) -> (r: Vec<DbLine>)
     out
 }
 
+/// A letter, a digit, `-` or `_`.
+pub open spec fn tag_char(c: u8) -> bool {
+    b'a' <= c && c <= b'z' || b'A' <= c && c <= b'Z' || b'0' <= c && c <= b'9' || c == b'-' || c == b'_'
+}
+
 /// `is_valid_tag()`: letters, digits, `-` and `_`, and a file name.
 // port: src/libsystemd/sd-device/sd-device.c is_valid_tag tested=device_differential
 pub fn is_valid_tag(tag: &[u8]) -> (r: bool)
     ensures
-        r ==> tag.len() > 0,
+        r ==> tag.len() > 0 && forall|k: int| 0 <= k < tag.len() ==> tag_char(#[trigger] tag[k]),
 {
     let mut i: usize = 0;
     while i < tag.len()
         invariant
             i <= tag.len(),
+            forall|k: int| 0 <= k < i ==> tag_char(#[trigger] tag[k]),
         decreases tag.len() - i,
     {
         let c = tag[i];
@@ -1125,7 +1138,8 @@ pub fn parse_usec(s: &[u8]) -> (r: Result<u64, i32>) {
 }
 
 /// `set_strjoin()`: the items with `separator` between them, and around
-/// them if `wrap`. Nothing for no items.
+/// them if `wrap`. Nothing for no items. Upstream leaves out empty items;
+/// a tag and a device link never are empty.
 // port: src/basic/hashmap.c set_strjoin partial
 pub fn join(items: &[Vec<u8>], separator: u8, wrap: bool) -> (r: Vec<u8>)
     ensures
@@ -1165,14 +1179,38 @@ pub fn join(items: &[Vec<u8>], separator: u8, wrap: bool) -> (r: Vec<u8>)
 pub fn parse_devnum_pair(s: &[u8]) -> (r: Result<(u32, u32), i32>)
     ensures
         r matches Ok((maj, min)) ==> maj <= MAJOR_MAX && min <= MINOR_MAX,
+        // Two decimals without leading zeros, with a colon between them, are
+        // those two numbers.
+        forall|k: int|
+            0 < k <= 21 && k < s.len() && #[trigger] s[k] == b':' && plain_decimal(s@.subrange(0, k))
+                && plain_decimal(s@.subrange(k + 1, s.len() as int)) ==> r == {
+                let maj = digits_value(s@.subrange(0, k), 0, k, 10);
+                let min = digits_value(s@.subrange(k + 1, s.len() as int), 0, s.len() - k - 1, 10);
+                if maj <= MAJOR_MAX && min <= MINOR_MAX {
+                    Ok((maj as u32, min as u32))
+                } else {
+                    Err(ERANGE)
+                }
+            },
 {
     let mut n: usize = 0;
     while n < s.len() && b'0' <= s[n] && s[n] <= b'9'
         invariant
             n <= s.len(),
+            forall|j: int| 0 <= j < n ==> b'0' <= #[trigger] s[j] && s[j] <= b'9',
         decreases s.len() - n,
     {
         n += 1;
+    }
+    proof {
+        // The colon of such a pair is where the digits stop.
+        assert forall|k: int|
+            0 < k < s.len() && #[trigger] s[k] == b':' && plain_decimal(s@.subrange(0, k)) implies k == n by {
+            let major = s@.subrange(0, k);
+            if n < k {
+                assert(major[n as int] == s[n as int]);
+            }
+        }
     }
     // DECIMAL_STR_MAX(dev_t)
     if n == 0 || n > 21 || n >= s.len() || s[n] != b':' {
@@ -1186,18 +1224,37 @@ pub fn parse_devnum_pair(s: &[u8]) -> (r: Result<(u32, u32), i32>)
         Err(e) => return Err(e),
         Ok(v) => v,
     };
+    proof {
+        lemma_digits_value_nonneg(s@.subrange(0, n as int), 0, n as int, 10);
+        lemma_digits_value_nonneg(s@.subrange(n + 1, s.len() as int), 0, s.len() - n - 1, 10);
+    }
     if maj > MAJOR_MAX as u64 || min > MINOR_MAX as u64 {
         return Err(ERANGE);
     }
     Ok((maj as u32, min as u32))
 }
 
+/// `s` with every `from` made a `to`.
+pub open spec fn replaced(s: Seq<u8>, from: u8, to: u8) -> Seq<u8> {
+    Seq::new(s.len(), |i: int| if s[i] == from { to } else { s[i] })
+}
+
+/// The name of a device, which has no `!`, comes back from the name of its
+/// directory: `/` made `!` and `!` made `/` again.
+pub proof fn lemma_replaced_back(s: Seq<u8>, from: u8, to: u8)
+    requires
+        forall|i: int| 0 <= i < s.len() ==> s[i] != to,
+    ensures
+        replaced(replaced(s, from, to), to, from) == s,
+{
+    assert(replaced(replaced(s, from, to), to, from) =~= s);
+}
+
 /// `string_replace_char()`
 // port: src/basic/string-util.c string_replace_char tested=device_differential
 pub fn replace_char(s: &[u8], from: u8, to: u8) -> (r: Vec<u8>)
     ensures
-        r.len() == s.len(),
-        forall|i: int| 0 <= i < s.len() ==> r[i] == (if s[i] == from { to } else { s[i] }),
+        r@ == replaced(s@, from, to),
 {
     let mut out: Vec<u8> = Vec::new();
     let mut i: usize = 0;
@@ -1211,18 +1268,26 @@ pub fn replace_char(s: &[u8], from: u8, to: u8) -> (r: Vec<u8>)
         out.push(if s[i] == from { to } else { s[i] });
         i += 1;
     }
+    assert(out@ =~= replaced(s@, from, to));
     out
 }
 
 /// The two parts of `A:B` at the first colon, where `B` is not empty.
 pub fn split_colon(s: &[u8]) -> (r: Option<(usize, usize)>)
     ensures
-        r matches Some((a, b)) ==> a < b && b < s.len() && s[a as int] == b':' && b == a + 1,
+        r matches Some((a, b)) ==> {
+            &&& b == a + 1 && b < s.len()
+            &&& s[a as int] == b':'
+            &&& forall|k: int| 0 <= k < a ==> s[k] != b':'
+        },
+        // No colon, or none with anything after it.
+        r is None <==> forall|k: int| 0 <= k < s.len() - 1 ==> s[k] != b':',
 {
     let mut i: usize = 0;
     while i < s.len()
         invariant
             i <= s.len(),
+            forall|k: int| 0 <= k < i ==> s[k] != b':',
         decreases s.len() - i,
     {
         if s[i] == b':' {
