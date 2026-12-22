@@ -87,7 +87,9 @@ somebody else can cause, writing or deleting outside the directory a command
 was given, gaining privileges or leaving a sandbox, and anything you are not
 sure about. That covers code, comments, tests, commit messages, branch names,
 pull requests, reviews, issues, `docs/upstream-issues.md` and
-`upstream-repro/`.
+`upstream-repro/`. If a model's safety guardrails stop you from checking or
+verifying an issue, treat it as one of these, and do not try the stopped step
+again in other words.
 
 - When you find one, stop before you push, and tell the person you work for.
 - With their yes, record it in the private place Cole gave them, if there is
@@ -209,6 +211,11 @@ Run from `sd-oxide/`:
   `tools/progress.py --write` and commit `port-map.tsv`. A property proved
   in `verus!` that stands apart from the code goes into
   `docs/properties/<module>.md` (module names are unique across the crates). `docs/progress.md` has the rules.
+  When you have read a property and its specification against the C and its
+  source, record it with `tools/progress.py --inspected MODULE ROW...` and
+  commit that yourself, with the `Co-Authored-By` line that names your model;
+  never for proofs that merely pass, and never on another's behalf
+  (`docs/properties/README.md`, "Inspections").
   `--write` also regenerates `port-map-libsystemd.tsv`, the map of the
   second scope (the public library `libsystemd.so.0`; its file list is
   `tools/libsystemd-public-scope.txt`, recomputed with

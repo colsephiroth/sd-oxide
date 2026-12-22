@@ -14,6 +14,12 @@ much of our Rust is verified.
                                 list pub fns in modules that have port
                                 annotations but carry none themselves
   tools/progress.py --functions list the Rust functions and how each counts
+  tools/progress.py --inspections [MODULE [ROW...]]
+                                who last inspected each property and when,
+                                and which inspections are out of date; with
+                                row numbers, what there is to read for them
+  tools/progress.py --inspected MODULE ROW...
+                                record that you inspected these rows now
   tools/progress.py --nm BUILD  compare the C scanner with the symbols of a
                                 v263 build (validation of the scanner)
   tools/progress.py --libsystemd-scope BUILD [OBJDIR...]
@@ -49,7 +55,9 @@ Verified. Rust functions are found with a small tokenizer; see RustFile.
 """
 
 import bisect
+import datetime
 import glob
+import hashlib
 import json
 import os
 import re
@@ -670,11 +678,12 @@ PUNCT2 = ("==", "!=", "<=", ">=", "&&", "||", "->", "=>", "::", "..", "+=", "-="
 
 def rust_tokens(src):
     """(text, line) for every token; comments are dropped but // port:
-    annotations are returned separately as (line, text)."""
-    toks, ports = [], []
+    annotations are returned separately as (line, text). The third list is
+    each token as the source has it, since `text` hides what literals say."""
+    toks, ports, raw = [], [], []
     i, n, line = 0, len(src), 1
     while i < n:
-        c = src[i]
+        c, start = src[i], i
         if c == "\n":
             line += 1
             i += 1
@@ -743,7 +752,9 @@ def rust_tokens(src):
             else:
                 toks.append((c, line))
                 i += 1
-    return toks, ports
+        if len(toks) > len(raw):
+            raw.append(src[start:i])
+    return toks, ports, raw
 
 
 class RustFn:
@@ -799,9 +810,10 @@ class RustFile:
         self.rel, self.crate, self.module = rel, crate, module
         with open(os.path.join(OXIDE, rel), encoding="utf-8") as f:
             self.src = f.read()
-        self.toks, self.ports = rust_tokens(self.src)
+        self.toks, self.ports, self.raw = rust_tokens(self.src)
         self.match = self.match_brackets()
         self.fns = []
+        self.named = []  # (name, first token, end) of constants and types
         self.items = {}  # first token index -> (kind, path, RustFn or None, is test code)
         self.category = ["decl"] * len(self.toks)
         self.parse(0, len(self.toks), False, False, [], None)
@@ -919,6 +931,8 @@ class RustFile:
                 if kw in ("const", "static") and name == "mut":
                     name = self.t(i + 2)
                 self.items[first] = (kw, "::".join([self.crate] + self.module + mods + [name]), None, item_test)
+                if kw in ("struct", "enum", "union", "const", "static", "type") and not item_test:
+                    self.named.append((name, first, j))
                 ghost = (mode != "exec" or kw == "group" or (kw == "use" and "broadcast" in [x for x, _ in self.toks[first:i]]))
                 self.mark(first, j, "test" if item_test else "spec" if ghost else "decl")
                 i = j
@@ -1092,14 +1106,28 @@ def rust_files():
 
 
 STATUSES = ("proved", "stated", "wanted", "contradicted", "trusted")
+NOT_RECORDED = "not recorded"
+HISTORY_FROM = "2026-12-19"  # before the first property; the gate workflow fetches from here
+NOTHING = "-"  # a wanted row has nothing to inspect
+INSPECTED = re.compile(r"(\d{4}-\d\d-\d\d \d\d:\d\dZ) ([0-9a-f]{12})\Z")
+
+
+def row_cells(line):
+    """The cells of a line of a Markdown table."""
+    return [c.strip() for c in re.split(r"(?<!\\)\|", line)[1:-1]] if line.startswith("|") else []
+
+
+def is_row(cells):
+    """Whether the cells are a row, not the head of a table."""
+    return bool(cells) and cells[4:5] != ["Status"] and not all(set(c) <= set("-: ") for c in cells)
 
 
 def properties(files):
     """The rows of docs/properties/<module>.md, the functions their proved
     rows cover, and what is wrong with them.
 
-    A row is `| property | source | proved by | covers | status |` with
-    item paths in backticks, relative to the crate that has the module the
+    A row is `| property | source | proved by | covers | status | inspected |`
+    (the last cell may be missing, see fill_inspections()) with item paths in backticks, relative to the crate that has the module the
     file is named after (module names are unique across the crates, which
     this checks); a path can also start with a crate's name. "Proved
     by" names proof functions and executable functions (for a property that
@@ -1129,6 +1157,7 @@ def properties(files):
         return seen
 
     rows, errors, covered = [], [], set()
+    count = {}
     modules = {}
     for rf in files:
         if rf.module:
@@ -1149,12 +1178,13 @@ def properties(files):
             text += [(n, k, line) for k, line in enumerate(f.read().split("\n"), 1)]
     for name, number, line in text:
         section = name[:-3]
-        cells = [c.strip() for c in re.split(r"(?<!\\)\|", line)[1:-1]] if line.startswith("|") else []
-        if not cells or cells[-1] == "Status" or set(cells[-1]) <= set("-: "):
+        cells = row_cells(line)
+        if not is_row(cells):
             continue
+        count[section] = count.get(section, 0) + 1
         where = "docs/properties/%s:%d" % (name, number)
-        if len(cells) != 5:
-            errors.append("%s: a row has five cells: property, source, proved by, covers, status" % where)
+        if len(cells) not in (5, 6):
+            errors.append("%s: a row has six cells: property, source, proved by, covers, status, inspected" % where)
             continue
         status = cells[4]
         if status not in STATUSES:
@@ -1175,8 +1205,16 @@ def properties(files):
                     errors.append("%s: no `%s` inside verus!" % (where, name))
                 else:
                     out.append(f)
+        inspected = cells[5] if len(cells) == 6 else NOTHING if status == "wanted" else NOT_RECORDED
+        if status == "wanted":
+            if inspected != NOTHING:
+                errors.append("%s: there is nothing to inspect in a wanted property: run tools/progress.py --write" % where)
+        elif inspected != NOT_RECORDED and not valid_inspection(inspected):
+            errors.append("%s: `%s` is not an inspection: put `not recorded` there, and record one with --inspected"
+                          % (where, inspected))
         rows.append({"section": section, "text": cells[0], "documented": not cells[1].startswith("code only"),
-                     "status": status})
+                     "status": status, "cells": cells[:5], "inspected": inspected, "number": count[section],
+                     "line": number, "fns": provers + [f for f in covers if f not in provers]})
         for f in provers:
             if f.mode == "spec":
                 errors.append("%s: `%s` is a spec fn, it proves nothing" % (where, f.name))
@@ -1225,6 +1263,250 @@ def properties(files):
         if ok:
             covered.update(f.item for f in covers)
     return rows, covered, errors
+
+
+# ---------------------------------------------------------------------------
+# Inspections: who read a property against the C and its source, and when.
+# docs/properties/README.md says what counts as one.
+
+
+def valid_inspection(cell):
+    m = INSPECTED.match(cell)
+    if not m:
+        return False
+    try:
+        datetime.datetime.strptime(m.group(1), "%Y-%m-%d %H:%MZ")
+    except ValueError:
+        return False
+    return True
+
+
+def reading_list(files, rows):
+    """For each row, what its inspection is about: the functions it names,
+    and every spec fn, constant and type of our crates that these use,
+    followed through each other. A list of (path, "file:line", source text
+    without comments and layout) in a fixed order. Names are followed as
+    names: two items that share one are both in the list."""
+    by_file = {rf.rel: rf for rf in files}
+    defs = {}
+
+    def entry(rf, path, first, end):
+        names = {t for t, _ in rf.toks[first:end] if IDENT.fullmatch(t)}
+        return (path, "%s:%d" % (rf.rel, rf.toks[first][1]), " ".join(rf.raw[first:end])), names
+
+    for rf in files:
+        for f in rf.fns:
+            if f.mode == "spec" and not f.test:
+                defs.setdefault(f.name, []).append(entry(rf, f.item, f.first, f.end))
+        for name, first, end in rf.named:
+            defs.setdefault(name, []).append(entry(rf, "::".join([rf.crate] + rf.module + [name]), first, end))
+    out = []
+    for r in rows:
+        found, work, seen = set(), [], set()
+        for f in r["fns"]:
+            item, names = entry(by_file[f.file], f.item, f.first, f.end)
+            found.add(item)
+            work += names
+        while work:
+            name = work.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            for item, names in defs.get(name, ()):
+                found.add(item)
+                work += names
+        out.append(sorted(found))
+    return out
+
+
+def fingerprint(row, items):
+    """What was inspected, in 12 digits: the row's five cells and the source
+    text of its reading list. Where the code sits does not matter."""
+    parts = [" ".join(c.split()) for c in row["cells"]]
+    parts += sorted("%s\t%s" % (path, text) for path, _, text in items)
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:12]
+
+
+def git(*args):
+    p = subprocess.run(["git", "-C", OXIDE, *args], capture_output=True, text=True, errors="replace")
+    return p.stdout if p.returncode == 0 else None
+
+
+class Commit:
+    def __init__(self, head):
+        self.full, self.date, self.author, self.email, credit = head.split("\t")
+        self.id = self.full[:10]
+        self.credit = [re.sub(r"\s*<[^>]*>", "", c).strip() for c in credit.split("|") if c.strip()]
+
+    def who(self):
+        if self.credit:
+            return ", ".join(self.credit)
+        return self.author + (" (no credit line)" if self.anonymous() else "")
+
+    def anonymous(self):
+        """An agent's commit that does not say which model made it."""
+        return not self.credit and self.email == "noreply@anthropic.com"
+
+
+def table_history():
+    """({inspection: the commit that recorded it}, {the five cells of a row:
+    the last commit that wrote them}), from the history of the tables."""
+    recorded, written = {}, {}
+    # The oldest commits of a shallow clone look as if they wrote everything.
+    shallow = git("rev-parse", "--path-format=absolute", "--git-path", "shallow")
+    try:
+        with open((shallow or "").strip()) as f:
+            cut_off = set(f.read().split())
+    except OSError:
+        cut_off = set()
+    out = git("log", "--reverse", "--no-merges", "-p", "-U0", "--no-color", "--no-ext-diff", "--since=" + HISTORY_FROM,
+              "--format=commit\t%H\t%aI\t%an\t%ae\t%(trailers:key=Co-Authored-By,valueonly,separator=|)",
+              "--", "docs/properties", "docs/properties.md")
+    commit, removed = None, set()
+    for line in (out or "").split("\n"):
+        if line.startswith("commit\t"):
+            commit, removed = Commit(line[len("commit\t"):]), set()
+        elif commit and commit.full in cut_off:
+            continue
+        elif line.startswith(("-|", "+|")):
+            cells = row_cells(line[1:])
+            if len(cells) < 5 or not is_row(cells):
+                continue
+            key = tuple(cells[:5])
+            if line[0] == "-":
+                removed.add(key)
+                continue
+            if key not in removed:  # else only its inspection changed
+                written[key] = commit
+            if len(cells) == 6 and INSPECTED.match(cells[5]):
+                recorded.setdefault(cells[5], commit)
+    return recorded, written
+
+
+def inspection_problems(files, rows):
+    """(errors, notes) about the recorded inspections: a commit that records
+    one has to say who made it, and one of an older text is out of date."""
+    rows = [r for r in rows if INSPECTED.match(r["inspected"])]
+    if not rows:
+        return [], []
+    errors, notes, unknown, stale = [], [], 0, []
+    recorded = table_history()[0]
+    for r, items in zip(rows, reading_list(files, rows)):
+        commit = recorded.get(r["inspected"])
+        if commit is None:
+            unknown += 1
+        elif commit.anonymous():
+            errors.append("docs/properties/%s.md:%d: the commit that recorded this inspection, %s, has no Co-Authored-By "
+                          "line naming the model: record it again in a commit that has one" % (r["section"], r["line"], commit.id))
+        if INSPECTED.match(r["inspected"]).group(2) != fingerprint(r, items):
+            stale.append("%s %d" % (r["section"], r["number"]))
+    if unknown:
+        notes.append("%d inspections are not committed yet, or are older than this clone's history" % unknown)
+    if stale:
+        notes.append("%d inspections are out of date, the row or its code changed since: %s" % (len(stale), ", ".join(stale)))
+    return errors, notes
+
+
+def inspections(argv):
+    """tools/progress.py --inspections [MODULE [ROW...]]"""
+    files = rust_files()
+    rows = [r for r in properties(files)[0] if not argv or r["section"] == argv[0]]
+    if len(argv) > 1:
+        rows = [r for r in rows if str(r["number"]) in argv[1:]]
+    if not rows or (len(argv) > 1 and len(rows) != len(set(argv[1:]))):
+        print("error: no such module or row in docs/properties/", file=sys.stderr)
+        return 1
+    recorded, written = table_history()
+    tally = {}
+    for r, items in zip(rows, reading_list(files, rows)):
+        m = INSPECTED.match(r["inspected"])
+        if m:
+            state = "current" if m.group(2) == fingerprint(r, items) else "out of date"
+            commit = recorded.get(r["inspected"])
+            said = "%s, %s by %s" % (state, m.group(1), "%s in %s" % (commit.who(), commit.id) if commit else "a commit not found")
+        else:
+            state = said = NOT_RECORDED if r["inspected"] == NOT_RECORDED else "nothing to inspect"
+        tally[state] = tally.get(state, 0) + 1
+        commit = written.get(tuple(r["cells"]))
+        print("%s %d (%s): %s" % (r["section"], r["number"], r["status"], r["text"]))
+        print("    inspected: %s" % said)
+        print("    row last written: %s" % ("%s by %s in %s" % (commit.date[:10], commit.who(), commit.id) if commit else "not found"))
+        if len(argv) > 1:
+            print("    source: %s" % r["cells"][1])
+            for path, where, _ in items:
+                print("    read: %s (%s)" % (path, where))
+    print("%d rows: %s" % (len(rows), ", ".join("%d %s" % (n, state) for state, n in sorted(tally.items()))))
+    if git("rev-parse", "--is-shallow-repository") != "false\n":
+        print("note: this clone does not have the whole history, so some commits may be missing above")
+    return 0
+
+
+def fill_inspections():
+    """Give every table the column `Inspected`, and every row without a
+    usable cell in it `not recorded`, or `-` where there is nothing to
+    inspect."""
+    for n in sorted(os.listdir(PROPERTIES)):
+        if not n.endswith(".md") or n == "README.md":
+            continue
+        path = os.path.join(PROPERTIES, n)
+        with open(path, encoding="utf-8") as f:
+            old = f.read()
+        lines = old.split("\n")
+        for i, line in enumerate(lines):
+            cells = row_cells(line)
+            if len(cells) not in (5, 6):
+                continue
+            if cells[4] == "Status":
+                new = "Inspected"
+            elif not is_row(cells):
+                lines[i] = line if len(cells) == 6 else line.rstrip() + "---|"
+                continue
+            elif cells[4] == "wanted":
+                new = NOTHING
+            elif len(cells) == 6 and cells[5] not in ("", NOTHING):
+                continue
+            else:
+                new = NOT_RECORDED
+            lines[i] = set_inspected(line, new)
+        if lines != old.split("\n"):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("\n".join(lines))
+
+
+def set_inspected(line, cell):
+    """The line of a table with this sixth cell; the others stay as they are."""
+    bars = [m.start() for m in re.finditer(r"(?<!\\)\|", line)]
+    return "%s| %s |" % (line[:bars[5]], cell)
+
+
+def record(argv):
+    """tools/progress.py --inspected MODULE ROW..."""
+    section, numbers = argv[0], set(argv[1:])
+    files = rust_files()
+    all_rows, _, errors = properties(files)
+    for e in errors:
+        print("error: " + e, file=sys.stderr)
+    if errors:
+        return 1
+    rows = [r for r in all_rows if r["section"] == section and str(r["number"]) in numbers]
+    if len(rows) != len(numbers):
+        print("error: docs/properties/%s.md does not have all of these rows" % section, file=sys.stderr)
+        return 1
+    if any(r["status"] == "wanted" for r in rows):
+        print("error: a wanted property has nothing to inspect", file=sys.stderr)
+        return 1
+    fill_inspections()
+    path = os.path.join(PROPERTIES, section + ".md")
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().split("\n")
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%MZ")
+    for r, items in zip(rows, reading_list(files, rows)):
+        lines[r["line"] - 1] = set_inspected(lines[r["line"] - 1], "%s %s" % (now, fingerprint(r, items)))
+        print("%s %d: inspected %s" % (section, r["number"], now))
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    print("Commit this yourself, in a commit whose Co-Authored-By line names the model that did the reading.")
+    return 0
 
 
 def property_index(rows):
@@ -1795,6 +2077,10 @@ def check():
     rows, public_rows, errors, _ = port_maps(files)
     prop_rows, _, prop_errors = properties(files)
     errors += prop_errors
+    inspection_errors, notes = inspection_problems(files, prop_rows)
+    errors += inspection_errors
+    for note in notes:
+        print("note: " + note)
     for name in api_table(public_rows)[1][1]:
         errors.append("libsystemd.sym exports `%s`, which no file of src/libsystemd defines as far as the scanner sees" % name)
     parts = index_parts()
@@ -1822,6 +2108,7 @@ def write():
         print("error: " + e, file=sys.stderr)
     if errors:
         return 1
+    fill_inspections()
     with open(PORT_MAP, "w") as f:
         f.write(render_map(rows))
     with open(PUBLIC_PORT_MAP, "w") as f:
@@ -1858,6 +2145,10 @@ def main(argv):
             print("%s\t%s\t%s\t%s\t%s" % (name, node, api or "-", file or "-", status or "-"))
     elif argv == ["--unannotated"]:
         print("\n".join(unannotated(rust_files())))
+    elif argv[:1] == ["--inspections"]:
+        return inspections(argv[1:])
+    elif argv[:1] == ["--inspected"] and len(argv) >= 3:
+        return record(argv[1:])
     elif argv == ["--write"]:
         return write()
     elif argv == ["--check"]:
