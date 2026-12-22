@@ -5,7 +5,9 @@ Paths are relative to `sd-oxide/`.
 - `crates/sd-verified`: verified primitives that the other crates share,
   and nothing about unit files: byte strings (`bytes.rs`: compare, copy,
   append, search), ASCII classes, case and stripping (`ascii.rs`), hex
-  digits (`hex.rs`), `strtoull()` (`num.rs`) and UTF-8 (`utf8.rs`),
+  digits (`hex.rs`), `strtoull()` (`num.rs`), UTF-8 (`utf8.rs`), UTC
+  broken-down time, `timegm()` and `gmtime()` with the days-from-civil
+  arithmetic proved to round-trip (`civil.rs`),
   glibc's `fnmatch()` for the "C" locale (`fnmatch.rs`, follows glibc
   2.39 `posix/fnmatch_loop.c`) and the order of version strings
   (`vercmp.rs`, follows `strverscmp_improved()` of
@@ -69,6 +71,15 @@ Paths are relative to `sd-oxide/`.
   types are tested, the ones that read only files, the environment and
   the user database; the header says which, and where the reading
   differs from upstream's. The others report that they are not ported.
+  Calendar expressions, the values of `OnCalendar=`: parsing,
+  normalisation, printing and the next elapse in UTC (`calendar.rs`,
+  verified with Verus; follows `src/shared/calendarspec.c`). The next
+  elapse in local time or a named time zone is not there yet. Time spans
+  and timestamps as text: `format_timespan()`, `format_timestamp_style()`,
+  the relative form and `parse_timestamp()`, with the conversions of
+  glibc's `strptime()` that upstream relies on written out
+  (`timestamp.rs`, in `verus!`; follows `src/basic/time-util.c`). They
+  compute in UTC too.
   Dependencies: `sd-verified`, and `vstd`, which erases the Verus
   annotations in a plain build.
 - `crates/sd-oxide-ffi`: the C interface: finished ports exported under
@@ -92,13 +103,17 @@ Paths are relative to `sd-oxide/`.
   `sd-unit unit-paths`, `sd-unit unit-files`, `sd-unit resolve NAME...`
   `sd-unit printf UNIT STRING...` and `sd-unit settings UNIT...` (the
   loaded unit as `Key=value` lines, the way `systemctl show` prints them),
-  each with `[--user|--global] [--root DIR]`; and `sd-unit condition
-  LINE...`, the stand-in for `systemd-analyze condition`.
+  each with `[--user|--global] [--root DIR]`; `sd-unit condition LINE...`,
+  the stand-in for `systemd-analyze condition`; and `sd-unit calendar
+  [--base-time USEC] [--iterations N] SPEC...` (normalized form and next
+  elapses, with `TZ=UTC`).
 - `tools/oracle/`: small C programs linked against a v263 build.
   `extract-word-oracle.c` runs upstream's `extract_first_word()` for the
   word splitting differential test; `build-extract-word-oracle.sh BUILD_DIR`
   builds it. `cgroup-oracle.c` does the same for the string functions of
   `src/basic/cgroup-util.c`, built by `build-cgroup-oracle.sh BUILD_DIR`.
+  `time-oracle.c` runs upstream's functions for time spans and timestamps
+  (`build-time-oracle.sh BUILD_DIR`).
   `unit-oracle.c` is a v263 manager in test mode, as the system
   or the user manager, that takes commands on stdin: make or load a unit,
   expand a string for it (`unit_full_printf()`, `unit_name_printf()`,

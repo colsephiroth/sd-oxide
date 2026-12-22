@@ -61,6 +61,23 @@ unit file). `rm_rf.rs`, which removes the directories for `revert`, is
 plain Rust too, with unit tests and a comparison of its own for what is
 mounted in them.
 
+`calendar.rs` is in `verus!` except for the look at the time zone database.
+Proved: no panics and no overflow anywhere, the search for the next elapse
+included; a normalized chain is sorted and holds the values that were
+given; the validity check is equivalent to a written specification, which
+includes upstream's way of counting a list of days from the end of the
+month (entry 37 of `docs/upstream-issues.md`). That the printed form
+parses back to the same expression, and that the next elapse is the
+earliest matching time, are compared with 263 and not proved;
+`docs/properties/calendar.md` lists both kinds. `civil.rs` proves that
+the day count and the civil date are inverses of each other and that
+`timegm()` of a normal time is the count of its seconds.
+
+`timestamp.rs` is in `verus!` and proved not to panic: no index out of
+bounds, no overflow, every loop ends. What it returns is compared with 263
+(`time_differential`), not proved; `docs/properties/timestamp.md` lists
+what is wanted.
+
 `cargo build` does not need Verus: the `vstd` crate's macro drops
 specifications and proofs.
 
@@ -70,7 +87,7 @@ to install with rustup), then:
 
     VERUS=/path/to/verus tools/verus.sh
 
-It takes about six seconds. A change to the code inside `verus!` must keep this
+It takes under half a minute. A change to the code inside `verus!` must keep this
 passing as well as `cargo test`.
 
 The script checks the crates one after the other, in the order of their

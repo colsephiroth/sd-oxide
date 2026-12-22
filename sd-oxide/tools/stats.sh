@@ -43,6 +43,10 @@
 #                     tools/oracle/build-cgroup-oracle.sh; built from
 #                     SD_ORACLE_LIBSYSTEMD if unset, and the cgroup path row
 #                     is skipped without either
+#   SD_ORACLE_TIME    time span and timestamp oracle from
+#                     tools/oracle/build-time-oracle.sh; built from
+#                     SD_ORACLE_LIBSYSTEMD if unset, and its row is
+#                     skipped without either
 #   SD_CORPUS         unit file corpus (the directory holding
 #                     provenance.jsonl and blobs/); default: corpus/
 #   SD_STATS_LOG      file to append the full output of every test run to
@@ -274,6 +278,35 @@ if [ -n "${SD_ORACLE_ANALYZE:-}" ]; then
         record resolve-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} analyze${SD_ORACLE_SYSTEMCTL:+ systemctl}" "$counts"
     else
         echo "resolve differential test produced no result:" >&2
+        printf '%s\n' "$out" | tail -5 >&2
+    fi
+fi
+
+# 3b2. Calendar expressions against systemd-analyze calendar, in UTC:
+#      error, normalized form and the next five elapses.
+if [ -n "${SD_ORACLE_ANALYZE:-}" ]; then
+    out=$(cargo test --release --quiet --test calendar_differential -- --nocapture 2>&1)
+    printf '%s\n' "$out" >>"$log"
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    given=$(printf '%s\n' "$out" | sed -n 's/^[0-9]* expressions: \([0-9]*\) rejected, \([0-9]*\) with elapses, \([0-9]*\) that never elapse, \([0-9]*\) in another time zone.*/"rejected":\1,"elapsing":\2,"never":\3,"other_zone":\4/p' | head -1)
+    if [ -n "$counts" ]; then
+        record calendar-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} analyze" "$counts${given:+,$given}"
+    else
+        echo "calendar differential test produced no result:" >&2
+        printf '%s\n' "$out" | tail -5 >&2
+    fi
+fi
+
+# 3b3. Time spans and timestamps against upstream's functions, in UTC.
+if [ -n "${SD_ORACLE_TIME:-}${SD_ORACLE_LIBSYSTEMD:-}" ]; then
+    out=$(cargo test --release --quiet --test time_differential -- --nocapture 2>&1)
+    printf '%s\n' "$out" >>"$log"
+    counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
+    given=$(printf '%s\n' "$out" | sed -n 's/^\([0-9]*\) time spans printed, \([0-9]*\) parsed, \([0-9]*\) timestamps printed, \([0-9]*\) relative, \([0-9]*\) parsed: \([0-9]*\) accepted, [0-9]* that depend on the clock, \([0-9]*\) in another time zone.*/"timestamps_parsed":\5,"accepted":\6,"other_zone":\7/p' | head -1)
+    if [ -n "$counts" ]; then
+        record time-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} libbasic" "$counts${given:+,$given}"
+    else
+        echo "time differential test produced no result:" >&2
         printf '%s\n' "$out" | tail -5 >&2
     fi
 fi

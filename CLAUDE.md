@@ -117,9 +117,11 @@ Run from `sd-oxide/`:
 - `cargo test`: unit tests plus the differential test against `systemd-escape`.
   Set `SD_ORACLE_ESCAPE` to a 263 binary. The other differential tests run
   when their oracle is named: `SD_ORACLE_EXTRACT`, `SD_ORACLE_CGROUP`,
-  `SD_ORACLE_ANALYZE` and `SD_ORACLE_SYSTEMCTL`, `SD_ORACLE_UNIT` (see
+  `SD_ORACLE_ANALYZE` and `SD_ORACLE_SYSTEMCTL`, `SD_ORACLE_UNIT`,
+  `SD_ORACLE_TIME` (see
   `docs/testing.md`). The typed
-  settings test (`settings_differential`) needs the last three together,
+  settings test (`settings_differential`) needs `SD_ORACLE_ANALYZE`,
+  `SD_ORACLE_SYSTEMCTL` and `SD_ORACLE_UNIT` together,
   and for its corpus half the unit file corpus, `sd-oxide/corpus` unless
   `SD_CORPUS` names another. The unit file state test
   (`install_differential`) needs `SD_ORACLE_SYSTEMCTL` alone.
@@ -129,8 +131,8 @@ Run from `sd-oxide/`:
   and numbers go there, not into `sd-unit-file`), then `sd-unit-file`
   (`escape.rs`, `path.rs`, `resolve.rs`, `specifier.rs`, `env_file.rs`,
   `name.rs`, `words.rs`, `lexer.rs`, `siphash.rs`, `parse.rs`,
-  `command.rs`, `cgroup.rs`, `condition.rs`, `install_rules.rs`). Must
-  pass when that code changes.
+  `command.rs`, `cgroup.rs`, `condition.rs`, `install_rules.rs`,
+  `calendar.rs`, `timestamp.rs`). Must pass when that code changes.
   Then `sd-oxide-ffi` (`cmem.rs` and the verified ends of the shims).
   `VERUS` names the `verus` binary; see `docs/verified-code.md` for the version.
   Then `libsystemd` (`daemon.rs`, the verified ends of `cabi.rs`).

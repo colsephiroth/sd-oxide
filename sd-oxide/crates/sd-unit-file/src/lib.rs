@@ -5,6 +5,7 @@
 //! source file it follows.
 #![forbid(unsafe_code)]
 
+pub mod calendar;
 pub mod cgroup;
 pub mod command;
 pub mod condition;
@@ -22,6 +23,7 @@ pub mod settings;
 pub mod settings_table;
 pub mod builtin_units;
 pub mod specifier;
+pub mod timestamp;
 pub mod name;
 pub mod parse;
 mod path;

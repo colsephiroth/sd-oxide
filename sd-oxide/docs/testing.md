@@ -14,6 +14,10 @@ tests below with them, as part of the gate (see "The gate" in
                                                 # or SD_ORACLE_LIBSYSTEMD=build: the test builds its oracle
     SD_ORACLE_ANALYZE=build/systemd-analyze SD_ORACLE_SYSTEMCTL=build/systemctl \
         cargo test --test resolve_differential
+    SD_ORACLE_ANALYZE=build/systemd-analyze cargo test --test calendar_differential
+                                                # systemd-analyze calendar, in UTC
+    SD_ORACLE_TIME=build/sd-oxide-time-oracle cargo test --test time_differential
+                                                # time spans and timestamps, in UTC
     SD_ORACLE_UNIT=build/sd-oxide-unit-oracle cargo test --test specifier_differential
                                                 # SD_CORPUS=/path names another corpus
     SD_ORACLE_UNIT=build/sd-oxide-unit-oracle SD_ORACLE_ANALYZE=build/systemd-analyze \
@@ -53,4 +57,5 @@ tree:
     ninja -C build systemd-escape systemd-analyze systemctl
     sd-oxide/tools/oracle/build-extract-word-oracle.sh build
     sd-oxide/tools/oracle/build-cgroup-oracle.sh build
+    sd-oxide/tools/oracle/build-time-oracle.sh build
     sd-oxide/tools/oracle/build-unit-oracle.sh build
