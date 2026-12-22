@@ -1061,7 +1061,7 @@ nothing either way. sd-oxide follows the code in all of them; the
   over seven seeds, 2026-12-22). No reproducer script, `systemctl status`
   not run, not run against main.
 
-## 46. systemd.exec(5) says repeated `SecureBits=` are ORed; the last one replaces the others
+## 47. systemd.exec(5) says repeated `SecureBits=` are ORed; the last one replaces the others
 
 - **Where:** `man/systemd.exec.xml`, `SecureBits=`: "This option may appear
   more than once, in which case the secure bits are ORed. If the empty

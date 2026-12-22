@@ -6,7 +6,7 @@ The columns and the statuses are explained in [README.md](README.md).
 |---|---|---|---|---|
 | A list of names gives the bit of each name that is in it and no other, whatever the order and however often a name comes; a word that is no name is noticed | code only | `context::listed_flags` | `context::listed_flags` | proved |
 | Only the twelve secure bits can be set | systemd.exec(5), SecureBits= | `context::secure_bits_from_string` | `context::secure_bits_from_string` | proved |
-| "This option may appear more than once, in which case the secure bits are ORed": the last assignment replaces what was there (docs/upstream-issues.md, 46) | systemd.exec(5), SecureBits= | | `context::secure_bits_from_string` | contradicted |
+| "This option may appear more than once, in which case the secure bits are ORed": the last assignment replaces what was there (docs/upstream-issues.md, 47) | systemd.exec(5), SecureBits= | | `context::secure_bits_from_string` | contradicted |
 | "Takes a whitespace-separated combination of mapping type names or numbers": every type that is named is in the mask, whatever stands before and after it, `all` puts every type in and `default` the kernel's own choice | systemd.exec(5), CoredumpFilter= | `context::coredump_mask` | `context::coredump_mask` | proved |
 | A bit of the mask that no word asked for is not set | systemd.exec(5), CoredumpFilter= | | `context::coredump_mask` | wanted |
 | Setting the level of a syslog priority leaves its facility alone, setting the facility leaves the level alone, and each reads back as what it was set to | systemd.exec(5), SyslogFacility= and SyslogLevel= | `context::lemma_syslog_priority` | `context::set_syslog_level`, `context::set_syslog_facility`, `context::format_syslog_parts` | proved |
