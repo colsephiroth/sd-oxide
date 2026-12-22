@@ -5,18 +5,27 @@
 //! source file it follows.
 #![forbid(unsafe_code)]
 
+pub mod calendar;
+pub mod cgroup;
 pub mod command;
+pub mod condition;
 pub mod context;
+mod dir_fd;
 pub mod env_file;
 pub mod escape;
 pub mod facts;
+pub mod install;
+pub mod install_rules;
 pub mod lexer;
+pub mod localtime;
 pub mod lookup;
 pub mod resolve;
+mod rm_rf;
 pub mod settings;
 pub mod settings_table;
 pub mod builtin_units;
 pub mod specifier;
+pub mod timestamp;
 pub mod name;
 pub mod parse;
 pub mod percent;
