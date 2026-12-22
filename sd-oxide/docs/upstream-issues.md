@@ -1086,6 +1086,30 @@ nothing either way. sd-oxide follows the code in all of them; the
   script yet, and not checked on main. Our port prints the same lines, to
   match.
 
+## 43. A version with a byte above 0x7f after `~` is ordered by whether `char` is signed
+
+- **Where:** `src/fundamental/string-util.c`, `strverscmp_improved()`:
+  where one of the strings has ended it returns `CMP(*a, *b)`, on plain
+  `char`. v263.
+- **Input:** `systemd-analyze compare-versions '~é' '~'`.
+- **Upstream:** on x86-64, `~é < ~`. The comment above the line says "If
+  at least one string reaches the end, then longer is newer", which is the
+  other way round. The byte 0xc3 is negative as a signed `char` and so
+  less than the NUL. Where `char` is unsigned (Arm, PowerPC, RISC-V,
+  s390x) the same code gives `~é > ~` (read, not run).
+- **Expected:** one answer on every machine. Such a byte is dropped as an
+  invalid character everywhere else in the function; only directly after
+  `~` is it looked at.
+- **Impact:** small. Such a version is not a valid one, and
+  `compare-versions` warns about it. `ConditionVersion=`,
+  `ConditionOSRelease=` and the version sorting of `.v/` directories use
+  the function without the warning.
+- **In sd-oxide:** `sd_verified::vercmp` follows the code, for the machine
+  it is built for.
+- **Status:** confirmed against 263 (x86-64, 2026-12-22). No reproducer
+  script, not run against main, upstream's tracker not searched. Awaits
+  Cole's review.
+
 ## 44. `systemctl mask` succeeds without masking where the unit is a symlink that ends in `..`
 
 - **Where:** `src/shared/install.c:741-783`,

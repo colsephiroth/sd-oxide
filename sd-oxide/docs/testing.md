@@ -19,6 +19,7 @@ tests below with them, as part of the gate (see "The gate" in
     SD_ORACLE_UNIT=build/sd-oxide-unit-oracle SD_ORACLE_ANALYZE=build/systemd-analyze \
         SD_ORACLE_SYSTEMCTL=build/systemctl cargo test --test settings_differential
                                                 # needs all three
+    SD_ORACLE_ANALYZE=build/systemd-analyze cargo test --test condition_differential
     SD_ORACLE_SYSTEMCTL=build/systemctl cargo test --test install_differential
     tools/stats.sh && tools/stats.sh --show
 
@@ -34,6 +35,15 @@ verify` with its warnings about the entries of `.wants`, `.requires` and
 `.upholds` directories, for generated units and for every unit of the
 corpus, the enablement symlinks packages ship included. It also plants ten
 kinds of bugs in our result and expects each to be noticed.
+
+The condition test gives `systemd-analyze condition` and `sd-unit
+condition` the same `Condition…=` and `Assert…=` lines, generated over a
+scratch directory of files, links and sockets, os-release and machine-info
+files named by `SYSTEMD_OS_RELEASE` and `SYSTEMD_ETC_MACHINE_INFO`, and
+what this host is (its users, kernel, command line, CPUs), and compares
+what each condition came to, the verdict and the exit status. It fails
+unless every ported type came out both true and false, and it plants five
+kinds of bugs and expects each to be noticed.
 
 The oracle should be systemd 263. Older versions differ: 255 accepts `\x00`
 in `systemd-escape --unescape`, for example. To build 263 oracles from this

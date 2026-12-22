@@ -256,6 +256,8 @@ pub enum LoadError {
     InvalidName,
     /// The facts for specifier expansion could not be gathered.
     Facts(FactsError),
+    /// `parse_conditions()`: this line is not a condition or an assert.
+    NotACondition(String),
 }
 
 impl std::fmt::Display for LoadError {
@@ -263,6 +265,7 @@ impl std::fmt::Display for LoadError {
         match self {
             LoadError::InvalidName => f.write_str("not a unit name a manager can load"),
             LoadError::Facts(e) => write!(f, "{e}"),
+            LoadError::NotACondition(line) => write!(f, "Cannot parse \"{line}\"."),
         }
     }
 }
@@ -950,6 +953,40 @@ struct Loader<'a> {
 
 fn str_value(s: &str) -> Value {
     Value::Str(s.as_bytes().to_vec())
+}
+
+impl<'a> Loader<'a> {
+    /// A unit with nothing set yet.
+    fn new(name: &[u8], fragment: Option<PathBuf>, scope: Scope, facts: Facts, files: &'a UnitFiles) -> Loader<'a> {
+        Loader {
+            unit: Unit {
+                name: name.to_vec(),
+                load_state: LoadState::Loaded,
+                load_error: 0,
+                fragment,
+                dropins: Vec::new(),
+                values: BTreeMap::new(),
+                dependencies: Vec::new(),
+                mounts_for: Vec::new(),
+                conditions: Vec::new(),
+                asserts: Vec::new(),
+                commands: BTreeMap::new(),
+                environment_files: Vec::new(),
+                install: Install::default(),
+                diagnostics: Vec::new(),
+                dependency_warnings: Vec::new(),
+            },
+            scope,
+            facts,
+            files,
+            file: PathBuf::new(),
+            line: 0,
+            start_timeout_defined: false,
+            job_running_timeout_set: false,
+            ioprio: (2, 4),
+            status_sets: BTreeMap::new(),
+        }
+    }
 }
 
 impl Loader<'_> {
@@ -2873,7 +2910,7 @@ fn hostname_is_valid(s: &[u8]) -> bool {
 /// `parse_permyriad()`: `50%`, `5.5%`, `12.34%`, `5‰`, `5.5‰`, `5‱`, as
 /// parts of ten thousand.
 // port: src/basic/percent-util.c parse_permyriad tested=settings_differential
-fn parse_permyriad(p: &[u8]) -> Result<u64, i32> {
+pub(crate) fn parse_permyriad(p: &[u8]) -> Result<u64, i32> {
     // parse_parts_integer()
     let integer = |n: &[u8]| -> Result<u64, i32> {
         let flags = AtoFlags { refuse_plus_minus: true, refuse_leading_zero: true, refuse_leading_whitespace: false };
@@ -3071,6 +3108,42 @@ fn below_api_vfs(p: &[u8]) -> bool {
     [&b"/dev"[..], b"/proc", b"/sys"].iter().any(|d| path::startswith(p, d).is_some())
 }
 
+/// `parse_condition()` of `systemd-analyze condition`: the conditions and
+/// asserts that `lines` (`ConditionPathExists=/etc`, as in a unit file)
+/// give the unit `test.service`, which has no unit file. The unit comes
+/// back with its `conditions`, `asserts` and `diagnostics` filled in; a
+/// line that is no condition is the error.
+// (`src/analyze/analyze-condition.c` is outside the port map's scope, so
+// this carries no `port:` annotation.)
+pub fn parse_conditions(scope: Scope, lines: &[Vec<u8>], getenv: Getenv) -> Result<Unit, LoadError> {
+    const NAME: &[u8] = b"test.service";
+    let facts = facts::unit(scope, &UnitInput::named(NAME), getenv).map_err(LoadError::Facts)?;
+    let files = UnitFiles::load(&crate::LookupPaths { search_path: Vec::new(), root: None });
+    let mut l = Loader::new(NAME, None, scope, facts, &files);
+    l.file = PathBuf::from("(cmdline)");
+    let blank = |c: &u8| crate::words::WHITESPACE.contains(c);
+    for line in lines {
+        let cannot = || LoadError::NotACondition(String::from_utf8_lossy(line).into_owned());
+        let start = line.iter().position(|c| !blank(c)).unwrap_or(line.len());
+        let text = line.get(start..).unwrap_or_default();
+        let eq = text.iter().position(|&c| c == b'=').ok_or_else(cannot)?;
+        let key = text.get(..eq).unwrap_or_default();
+        let key = key.get(..key.iter().rposition(|c| !blank(c)).map_or(0, |i| i + 1)).unwrap_or_default();
+        let key = std::str::from_utf8(key).map_err(|_| cannot())?;
+        // condition_type_from_string() and assert_type_from_string(): the
+        // settings of [Unit] that are conditions, and the old names of
+        // ConditionVersion=.
+        let item = find_item("Unit", key)
+            .filter(|i| i.parser.starts_with("config_parse_unit_condition_"))
+            .ok_or_else(cannot)?;
+        let kind = condition_name(item.ltype).ok_or_else(cannot)?;
+        let value = text.get(eq + 1..).unwrap_or_default();
+        let value = value.get(value.iter().position(|c| !blank(c)).unwrap_or(value.len())..).unwrap_or_default();
+        l.condition(key, kind, item.parser.ends_with("path"), value);
+    }
+    Ok(l.unit)
+}
+
 /// The contents of the unit file the manager itself carries for `name`.
 // port: src/core/load-fragment.c builtin_unit_lookup tested=settings_differential
 pub fn builtin_unit_lookup(name: &[u8]) -> Option<&'static str> {
@@ -3104,34 +3177,7 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
     let input = UnitInput { fragment_path: fragment_bytes.as_deref(), ..UnitInput::named(name) };
     let facts = facts::unit(scope, &input, getenv).map_err(LoadError::Facts)?;
 
-    let mut l = Loader {
-        unit: Unit {
-            name: name.to_vec(),
-            load_state: LoadState::Loaded,
-            load_error: 0,
-            fragment: found.fragment.clone(),
-            dropins: Vec::new(),
-            values: BTreeMap::new(),
-            dependencies: Vec::new(),
-            mounts_for: Vec::new(),
-            conditions: Vec::new(),
-            asserts: Vec::new(),
-            commands: BTreeMap::new(),
-            environment_files: Vec::new(),
-            install: Install::default(),
-            diagnostics: Vec::new(),
-            dependency_warnings: Vec::new(),
-        },
-        scope,
-        facts,
-        files,
-        file: PathBuf::new(),
-        line: 0,
-        start_timeout_defined: false,
-        job_running_timeout_set: false,
-        ioprio: (2, 4),
-        status_sets: BTreeMap::new(),
-    };
+    let mut l = Loader::new(name, found.fragment.clone(), scope, facts, files);
 
     if suffix == "scope" {
         // scope_load(): a scope is made at run time, never read from a file.

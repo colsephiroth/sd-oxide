@@ -7,6 +7,7 @@
 
 pub mod cgroup;
 pub mod command;
+pub mod condition;
 mod dir_fd;
 pub mod env_file;
 pub mod escape;
