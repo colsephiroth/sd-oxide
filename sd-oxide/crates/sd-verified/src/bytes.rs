@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! Byte strings: comparing, copying, appending and searching.
 //!
-//! Apart from the lookup in a table of words ([`find_word`]) nothing here
-//! follows an upstream function; these are the loops the ports are built
-//! from, written once. The code sits in `verus!` and is
-//! checked by [Verus]. Verus proves, for all inputs:
+//! Apart from the lookup in a table of words ([`find_word`]) and
+//! `strv_uniq()` ([`uniq`]) nothing here follows an upstream function;
+//! these are the loops the ports are built from, written once. The code
+//! sits in `verus!` and is checked by [Verus]. Verus proves, for all
+//! inputs:
 //!
 //! - nothing here panics: every index is in bounds, no arithmetic
 //!   overflows, every loop ends;
@@ -17,7 +18,12 @@
 //!   definitions to be what their names say: the byte is there, no earlier
 //!   (later) position holds it, and -1 means it is nowhere;
 //! - [`find_word`] returns the first entry of a table that is the word, and
-//!   `None` only when there is none.
+//!   `None` only when there is none;
+//! - [`contains`] says whether a list has a string, and [`uniq`] returns
+//!   exactly `uniq_spec()`, which has each distinct string once, in the
+//!   order of first occurrence (`lemma_uniq`), is never longer than the
+//!   list and leaves a list without duplicates as it is
+//!   (`lemma_uniq_len`).
 //!
 //! Not proved, only free of panics: what [`range_eq`] returns.
 //!
@@ -39,6 +45,7 @@
     clippy::needless_bool,
     clippy::needless_return,
     clippy::nonminimal_bool,
+    clippy::ptr_arg,
     clippy::question_mark
 )]
 
@@ -308,6 +315,145 @@ pub proof fn lemma_rindex(s: Seq<u8>, c: u8)
         lemma_rindex(s.drop_last(), c);
         assert(forall|j: int| 0 <= j < s.len() - 1 ==> s.drop_last()[j] == s[j]);
     }
+}
+
+// Lists of byte strings.
+/// No string of the list is there twice.
+pub open spec fn no_dups(s: Seq<Seq<u8>>) -> bool {
+    forall|i: int, j: int| 0 <= i < j < s.len() ==> s[i] != s[j]
+}
+
+/// `strv_uniq()`: each distinct entry once, where it first occurs.
+pub open spec fn uniq_spec(s: Seq<Seq<u8>>) -> Seq<Seq<u8>>
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        Seq::empty()
+    } else {
+        let r = uniq_spec(s.drop_last());
+        if r.contains(s.last()) {
+            r
+        } else {
+            r.push(s.last())
+        }
+    }
+}
+
+/// Removing duplicates never makes a list longer, and leaves a list
+/// without duplicates as it is.
+pub proof fn lemma_uniq_len(s: Seq<Seq<u8>>)
+    ensures
+        uniq_spec(s).len() <= s.len(),
+        no_dups(s) ==> uniq_spec(s) == s,
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        let head = s.drop_last();
+        lemma_uniq_len(head);
+        lemma_uniq(head);
+        if no_dups(s) {
+            assert(no_dups(head));
+            if head.contains(s.last()) {
+                let k = choose|k: int| 0 <= k < head.len() && head[k] == s.last();
+                assert(s[k] == s[s.len() - 1]);
+            }
+            assert(head.push(s.last()) =~= s);
+        }
+    }
+}
+
+/// `uniq_spec()` has no entry twice, and has exactly the entries of its
+/// input.
+pub proof fn lemma_uniq(s: Seq<Seq<u8>>)
+    ensures
+        no_dups(uniq_spec(s)),
+        forall|x: Seq<u8>| uniq_spec(s).contains(x) <==> s.contains(x),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        let t = s.drop_last();
+        let r = uniq_spec(t);
+        lemma_uniq(t);
+        assert forall|x: Seq<u8>| uniq_spec(s).contains(x) <==> s.contains(x) by {
+            if s.contains(x) {
+                let i = choose|i: int| 0 <= i < s.len() && s[i] == x;
+                if i < s.len() - 1 {
+                    assert(t[i] == x);
+                    assert(t.contains(x));
+                }
+            }
+            if t.contains(x) {
+                let i = choose|i: int| 0 <= i < t.len() && t[i] == x;
+                assert(s[i] == x);
+            }
+            if !r.contains(s.last()) {
+                let u = r.push(s.last());
+                assert(u[r.len() as int] == s.last());
+                if r.contains(x) {
+                    let i = choose|i: int| 0 <= i < r.len() && r[i] == x;
+                    assert(u[i] == x);
+                }
+            } else {
+                assert(s[s.len() - 1] == s.last());
+            }
+        }
+    }
+}
+
+/// Whether `x` is one of the strings of `l`.
+pub fn contains(l: &Vec<Vec<u8>>, x: &[u8]) -> (r: bool)
+    ensures
+        r == views(l@).contains(x@),
+{
+    let mut i = 0;
+    while i < l.len()
+        invariant
+            i <= l.len(),
+            forall|j: int| 0 <= j < i ==> views(l@)[j] != x@,
+        decreases l.len() - i,
+    {
+        if bytes_eq(l[i].as_slice(), x) {
+            assert(views(l@)[i as int] == x@);
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// `strv_uniq()`.
+// port: src/basic/strv.c strv_uniq tested=resolve_differential
+pub fn uniq(l: &Vec<Vec<u8>>) -> (r: Vec<Vec<u8>>)
+    ensures
+        views(r@) == uniq_spec(views(l@)),
+        no_dups(views(r@)),
+{
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut i = 0;
+    assert(views(l@).subrange(0, 0) =~= Seq::<Seq<u8>>::empty());
+    assert(views(out@) =~= Seq::<Seq<u8>>::empty());
+    while i < l.len()
+        invariant
+            i <= l.len(),
+            views(out@) == uniq_spec(views(l@).subrange(0, i as int)),
+        decreases l.len() - i,
+    {
+        assert(views(l@).subrange(0, i + 1).drop_last() =~= views(l@).subrange(0, i as int));
+        assert(views(l@).subrange(0, i + 1).last() == l[i as int]@);
+        if !contains(&out, l[i].as_slice()) {
+            let x = to_vec(l[i].as_slice());
+            proof {
+                lemma_views_push(out@, x);
+            }
+            out.push(x);
+        }
+        i += 1;
+    }
+    assert(views(l@).subrange(0, l.len() as int) =~= views(l@));
+    proof {
+        lemma_uniq(views(l@));
+    }
+    out
 }
 
 } // verus!

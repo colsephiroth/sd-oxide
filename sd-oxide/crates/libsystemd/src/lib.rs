@@ -35,7 +35,9 @@
 pub mod bus_message;
 pub mod cabi;
 pub mod daemon;
+pub mod login;
 pub mod sd_bus;
 pub mod sd_daemon;
 pub mod sd_id128;
+pub mod sd_login;
 pub mod sys;

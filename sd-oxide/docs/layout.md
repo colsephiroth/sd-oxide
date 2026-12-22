@@ -18,7 +18,10 @@ Paths are relative to `sd-oxide/`.
   `src/fundamental/string-util.c`); and
   for the public library SHA-256 (`sha256.rs`, follows
   `src/fundamental/sha256.c`), HMAC-SHA256 (`hmac.rs`, follows
-  `src/basic/hmac.c`) and the pure part of sd-id128 (`id128.rs`); and of
+  `src/basic/hmac.c`), the pure part of sd-id128 (`id128.rs`) and the
+  parser and formatter of JSON text (`json.rs`, follows
+  `src/libsystemd/sd-json/sd-json.c`), which finds a name that comes twice
+  by sorting (`byte_order.rs`); and of
   D-Bus the signatures and type codes (`bus_signature.rs`, follows
   `src/libsystemd/sd-bus/bus-signature.c` and `bus-type.c`), the names
   (`bus_names.rs`, the validators of `bus-internal.c`) and reading and
@@ -39,7 +42,11 @@ Paths are relative to `sd-oxide/`.
   `.upholds` directories (`resolve.rs` for the decisions, verified with Verus;
   `lookup.rs` for the file system access around them; follows
   `src/libsystemd/sd-path/path-lookup.c`, `src/shared/unit-file.c`,
-  `src/shared/dropin.c` and `src/basic/conf-files.c`). Specifier
+  `src/shared/dropin.c` and `src/basic/conf-files.c`). Writing a drop-in:
+  its path, the escaping of the setting in it, and the file written so
+  that a reader never sees a part of it (`dropin.rs`, verified with Verus
+  but for the file system calls; follows `src/shared/dropin.c`,
+  `src/core/unit.c` and `src/basic/escape.c`). Specifier
   expansion, `%n`, `%i`, `%h` and the rest, for unit settings, unit names,
   `[Install]` and the generic table (`specifier.rs`, verified with Verus;
   `facts.rs` for reading what the host, the user and the manager look like;
@@ -110,6 +117,9 @@ Paths are relative to `sd-oxide/`.
   `sd_id128.rs` and `sd_bus.rs` the exported functions; `bus_message.rs`
   is the parser and reader of D-Bus messages, in `verus!`, not exported
   to C yet;
+  `login.rs` (decisions, in `verus!`) and `sd_login.rs` are the sd-login
+  functions that read the files under `/run/systemd`, not exported to C
+  yet;
   `cabi.rs` and `sys.rs` are the two modules with `unsafe`, towards the C
   caller and towards the C library; `variadic.c` has the three
   printf-style functions. See [`libsystemd.md`](libsystemd.md).
@@ -143,6 +153,9 @@ Paths are relative to `sd-oxide/`.
   `libsystemd-driver.c` calls the functions of sd-daemon and sd-id128 as
   told on stdin, with whichever `libsystemd.so.0` the dynamic linker
   finds, for the differential tests of the library;
+  `login-oracle.c` calls the sd-login functions of v263's
+  `libsystemd.so.0` with `/run/systemd` redirected to a directory of the
+  test (`build-login-oracle.sh BUILD_DIR OUTPUT`);
   `libsystemd-example.c` is a small socket-activated service for
   `tools/libsystemd-programs.py`.
 - `tools/build-libsystemd.sh`, `tools/check-libsystemd-abi.sh`,
@@ -166,6 +179,11 @@ Paths are relative to `sd-oxide/`.
 - `tools/dev/Dockerfile`: an image with every tool the gate needs at
   pinned versions; see "The development container" in `CONTRIBUTING.md`.
 - `tools/verus.sh`: checks the Verus proofs.
+- `models/`: TLA+ design models, one directory each (so far `job-merge`,
+  how two jobs for one unit merge), and `tools/check-models.py`, which
+  runs TLC on them and compares the model's functions with the C code
+  through `tools/oracle/job-type-oracle.c`; see
+  [`design-models.md`](design-models.md).
 - `tools/stats.sh`: runs the differential tests, the lexer and the unit name
   comparison over each corpus, and appends the numbers to
   `stats/history.jsonl`, then refreshes the

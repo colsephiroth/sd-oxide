@@ -13,7 +13,7 @@
 //! components (`plain_path`).
 #![allow(clippy::indexing_slicing, clippy::byte_char_slices, clippy::len_zero)]
 
-use sd_verified::bytes::{bytes_eq, push_range, range_eq, tail_eq};
+use sd_verified::bytes::{append, bytes_eq, push_range, range_eq, tail_eq, to_vec};
 use sd_verified::utf8::utf8_valid;
 #[cfg(verus_keep_ghost)]
 use sd_verified::utf8::utf8_valid_spec;
@@ -210,6 +210,36 @@ pub(crate) fn simplify(path: &[u8]) -> (out: Vec<u8>)
     out
 }
 
+/// `a` and `b` with a slash between them unless one is there already. An
+/// empty one is left out.
+pub open spec fn join_spec(a: Seq<u8>, b: Seq<u8>) -> Seq<u8> {
+    if b.len() == 0 {
+        a
+    } else if a.len() == 0 || a.last() == b'/' || b[0] == b'/' {
+        a + b
+    } else {
+        a + seq![b'/'] + b
+    }
+}
+
+/// `path_join()` of two strings.
+// port: src/basic/path-util.c path_extend_internal partial
+pub(crate) fn join(a: &[u8], b: &[u8]) -> (r: Vec<u8>)
+    ensures
+        r@ == join_spec(a@, b@),
+{
+    let mut out = to_vec(a);
+    if b.len() == 0 {
+        return out;
+    }
+    if a.len() > 0 && a[a.len() - 1] != b'/' && b[0] != b'/' {
+        out.push(b'/');
+    }
+    append(&mut out, b);
+    assert(out@ =~= join_spec(a@, b@));
+    out
+}
+
 /// `path_is_valid_full()`.
 // port: src/basic/path-util.c path_is_valid_full tested=escape_differential
 fn is_valid_full(p: &[u8], accept_dot_dot: bool) -> (r: bool)
@@ -382,7 +412,7 @@ pub(crate) fn startswith_full_at(path: &[u8], prefix: &[u8], leading_slash: bool
 /// `hidden_or_backup_file()`: a file name that directory listings pass
 /// over: hidden, a backup, or left behind by a package manager.
 // port: src/basic/path-util.c hidden_or_backup_file tested=settings_differential
-pub(crate) fn hidden_or_backup_file(name: &[u8]) -> bool
+pub fn hidden_or_backup_file(name: &[u8]) -> bool
 {
     let n = name.len();
     if n == 0 {

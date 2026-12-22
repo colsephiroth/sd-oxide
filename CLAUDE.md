@@ -37,8 +37,9 @@ Cole's approval on each pull request. Keep it last, since the last match wins.
 - Replace the service manager only: `systemd` (PID 1 and `--user`),
   `systemctl`, `systemd-run`, `systemd-analyze`.
 - A second track: the public library `libsystemd.so.0`, API by API
-  (`crates/libsystemd`; sd-daemon, sd-id128, the validators of sd-bus and
-  a verified parser and reader of D-Bus messages that is not exported yet). Same names,
+  (`crates/libsystemd`; sd-daemon, sd-id128, the validators of sd-bus, and
+  not exported yet: a verified parser and reader of D-Bus messages and the
+  sd-login functions that read files). Same names,
   prototypes, behaviour and symbol versions as 263. The library is partial
   until every API is there; say so wherever it is described.
 - Compatibility reference: systemd 263. Where the docs and the implementation
@@ -170,11 +171,11 @@ Run from `sd-oxide/`:
   (`escape.rs`, `path.rs`, `resolve.rs`, `specifier.rs`, `env_file.rs`,
   `name.rs`, `words.rs`, `lexer.rs`, `siphash.rs`, `parse.rs`,
   `percent.rs`, `context.rs`, `env.rs`, `cpu_set.rs`, `command.rs`,
-  `cgroup.rs`, `condition.rs`, `install_rules.rs`, `calendar.rs`,
-  `timestamp.rs`). Must pass when that code changes.
+  `cgroup.rs`, `condition.rs`, `install_rules.rs`, `dropin.rs`,
+  `calendar.rs`, `timestamp.rs`). Must pass when that code changes.
   Then `sd-oxide-ffi` (`cmem.rs` and the verified ends of the shims).
   `VERUS` names the `verus` binary; see `docs/verified-code.md` for the version.
-  Then `libsystemd` (`daemon.rs`, the verified ends of `cabi.rs`).
+  Then `libsystemd` (`daemon.rs`, `login.rs`, the verified ends of `cabi.rs`).
 - `tools/miri.sh`: the tests of `sd-oxide-ffi` and `tests/cabi.rs` of
   `libsystemd` under Miri with its leak checker. Must pass when `cmem.rs`,
   `cabi.rs` or a shim changes. It needs a nightly toolchain; the head of
