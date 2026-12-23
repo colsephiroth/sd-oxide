@@ -1894,6 +1894,57 @@ pub proof fn lemma_size_plain(s: Seq<u8>, k: int, i: int, iec: bool)
     }
 }
 
+/// Sizes with a sign: upstream reads the number with `strtoull()`, whose
+/// `strspn(isspace)` skips a byte (`\v`, `\f`) that the earlier
+/// `strspn(WHITESPACE)` of `parse_size()` leaves. A `-` behind such a byte is
+/// therefore not the `-` that `parse_size()` itself rejects, so the
+/// unsigned value wraps: `-N` with no suffix reads back as `2^64 - N`
+/// (`0u64.wrapping_sub(N)`), exactly the two's-complement of what was
+/// written. This pins the integer/wrapping half of the parse.md row; the
+/// value of a fraction stays floating point (`fraction_spec`), so it is not
+/// part of this lemma.
+pub proof fn lemma_size_signed(s: Seq<u8>, iec: bool)
+    requires
+        s.len() >= 3,
+        space_spec(s[0]) && !blank_spec(s[0]),
+        s[1] == b'-',
+        forall|j: int| 2 <= j < s.len() ==> b'0' <= #[trigger] s[j] <= b'9',
+        digits_value(s, 2, s.len() as int, 10) <= u64::MAX,
+    ensures
+        size_spec(s, iec) == Ok::<int, i32>(
+            0u64.wrapping_sub(digits_value(s, 2, s.len() as int, 10) as u64) as int,
+        ),
+{
+    let len = s.len() as int;
+    let v = digits_value(s, 2, len, 10);
+    lemma_digits_value_nonneg(s, 2, len, 10);
+    // `WHITESPACE` keeps `s[0]`; `isspace` drops it, then stops at the `-`.
+    lemma_skip_blank_from(s, 0);
+    assert(skip_blank(s, 0) == 0);
+    lemma_skip_space_from(s, 1);
+    assert(skip_space(s, 0) == 1) by {
+        assert(space_spec(s[0]));
+        assert(!space_spec(s[1]));
+    }
+    assert(scan_spec(s, 0, 10) == (2int, 10int, true));
+    // All of `s[2..]` are decimal digits, so the run reaches the end.
+    assert forall|j: int| 2 <= j < len implies digit_spec(s[j]) < 10 by {
+        assert(b'0' <= s[j] <= b'9');
+    }
+    lemma_digits_end(s, 2, len, 10);
+    assert(digits_end(s, 2, 10) == len);
+    // No dot, no fraction: the empty suffix (factor 1) matches.
+    assert(skip_blank(s, len) == len) by {
+        lemma_skip_blank_from(s, len);
+    }
+    reveal_with_fuel(suffix_spec, 9);
+    assert(suffix_spec(s, len, 0) == Some((7int, 0int)));
+    assert(factor_spec(7, iec) == 1u64);
+    let l = 0u64.wrapping_sub(v as u64);
+    assert(l.wrapping_mul(1) == l);
+    assert(size_terms_spec(s, 0, 0, 0, iec) == Ok::<int, i32>(l as int));
+}
+
 /// How many prefix characters a state stands for: each of `-@:|` counts
 /// once, `+` or `!` once, the retired `!!` twice.
 pub open spec fn exec_prefix_count(st: ExecPrefix) -> int {
