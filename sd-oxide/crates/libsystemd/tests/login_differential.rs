@@ -1050,7 +1050,8 @@ fn matches_upstream_on_large_files() {
 /// makes at least 30000.
 #[test]
 fn notices_planted_bugs() {
-    let Some(oracle) = BusOracle::login(30000) else { return };
+    let Some(mut oracle) = BusOracle::login(30000) else { return };
+    oracle.cases = oracle.cases.max(30000);
     let trees = trees(&oracle, "planted");
     let mut found = Vec::new();
     for planted in 1..=7 {
