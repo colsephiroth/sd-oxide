@@ -469,12 +469,40 @@ pub fn unescape(input: &[u8]) -> (r: Result<Vec<u8>, EscapeError>)
 pub fn path_escape(input: &[u8]) -> (r: Result<Vec<u8>, EscapeError>)
     ensures
         match r {
-            Ok(e) => forall|j: int| 0 <= j < e.len() ==> allowed(#[trigger] e[j]),
+            Ok(e) => {
+                &&& forall|j: int| 0 <= j < e.len() ==> allowed(#[trigger] e[j])
+                &&& e@ == path_escape_spec(path::simplify_spec(input@))
+            },
             Err(e) => e is PathNotNormalized,
         },
 {
     let p = path::simplify(input);
     path_escape_simplified(p.as_slice())
+}
+
+/// The path round trip for a path that is not simplified yet. Path escaping
+/// first runs `path_simplify()`, so unescaping `path_escape(input)` gives
+/// the simplified path back, with one leading slash in place of its outer
+/// slashes — see [`lemma_path_roundtrip`], applied to
+/// [`path::simplify_spec`]. A simplified path with only slashes is not
+/// reachable here, so the `None` case does not arise from `path_escape`.
+pub proof fn lemma_path_escape_roundtrip(input: Seq<u8>)
+    requires
+        no_nul(input),
+    ensures
+        path_unescape_spec(path_escape_spec(path::simplify_spec(input))) == if path::simplify_spec(
+            input,
+        ).len() == 0 || path::simplify_spec(input) == seq![b'/'] {
+            Some(seq![b'/'])
+        } else if trim_start(trim_end(path::simplify_spec(input))).len() == 0 {
+            None
+        } else {
+            Some(seq![b'/'] + trim_start(trim_end(path::simplify_spec(input))))
+        },
+{
+    path::lemma_simplify_no_zero(input);
+    assert(no_nul(path::simplify_spec(input)));
+    lemma_path_roundtrip(path::simplify_spec(input));
 }
 
 /// The part of `unit_name_path_escape()` after `path_simplify()`.

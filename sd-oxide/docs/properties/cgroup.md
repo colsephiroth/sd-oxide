@@ -12,6 +12,6 @@ The columns and the statuses are explained in [README.md](README.md).
 | The path below the root starts inside the path | code only | `cgroup::shift_path` | `cgroup::shift_path` | proved | not recorded |
 | No name of the form CONTROLLER`.`… is taken for a control group | systemd.resource-control(5), DelegateSubgroup= | | `cgroup::needs_escape` | wanted | - |
 | A name of the kernel's (`cgroup.*`, `CONTROLLER.*`, `tasks`, ...) never comes out of `escape` unprefixed | `src/basic/cgroup-util.c`, comment in `cg_escape()` | | `cgroup::escape` | wanted | - |
-| `mask_from_string` of `mask_to_string` of a mask is the mask | code only | | `cgroup::mask_to_string`, `cgroup::mask_from_string` | wanted | - |
+| `mask_from_string` of `mask_to_string` of a mask is the mask | code only | `cgroup::lemma_mask_roundtrip` | `cgroup::mask_to_string`, `cgroup::mask_from_string` | proved | not recorded |
 | The unit `path_get_unit_full` gives is a valid unit name and not a slice; the slice `path_get_slice` gives is a valid slice name | systemd.slice(5); code | | `cgroup::path_get_unit_full`, `cgroup::path_get_slice` | wanted | - |
 | `slice_to_path` of a slice is the path `path_get_slice` reads the slice back from | systemd.slice(5), "the name of the slice encodes the location in the tree" | | `cgroup::slice_to_path`, `cgroup::path_get_slice` | wanted | - |
