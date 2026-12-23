@@ -8,7 +8,7 @@ The columns and the statuses are explained in [README.md](README.md).
 | Appending leaves what was there and adds exactly the given bytes, in order; a copy has the bytes of the original | code only | `bytes::append`, `bytes::push_range`, `bytes::to_vec` | `bytes::append`, `bytes::push_range`, `bytes::to_vec` | proved | not recorded |
 | The first occurrence found is one: the byte is there, no earlier position holds it, and "none" means it is nowhere in the part searched | code only | `bytes::lemma_index` | `bytes::find_first` | proved | not recorded |
 | The last occurrence found is one: the byte is there, no later position holds it, and "none" means it is nowhere in the part searched | code only | `bytes::lemma_rindex` | `bytes::find_last` | proved | not recorded |
-| Two ranges compare equal exactly when they hold the same bytes (today: no panic) | code only | | `bytes::range_eq` | wanted | - |
+| Two ranges compare equal exactly when they hold the same bytes | code only | `bytes::range_eq` | `bytes::range_eq` | proved | not recorded |
 | A lookup in a table of words finds the first entry that is the word, and says "none" only when no entry is | code only | `bytes::find_word` | `bytes::find_word` | proved | not recorded |
 | A list from which duplicates were removed has no string twice | code only | `bytes::uniq`, `bytes::lemma_uniq` | `bytes::uniq` | proved | not recorded |
 | Removing duplicates keeps exactly the strings of the input: none lost, none added | code only | `bytes::lemma_uniq` | `bytes::uniq` | proved | not recorded |

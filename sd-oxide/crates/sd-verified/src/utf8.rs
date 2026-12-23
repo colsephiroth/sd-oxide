@@ -19,10 +19,10 @@
 //! - [`push_utf8`] appends exactly `utf8_spec()` of the code point, which
 //!   is one to four bytes for everything below 0x200000 and nothing above
 //!   (`lemma_utf8_len`);
-//! - what [`utf8_valid`] accepts has no NUL (`lemma_utf8_no_nul`).
-//!
-//! Not proved: that what [`push_utf8`] writes for a valid code point is
-//! accepted by [`utf8_valid`] and decodes to it again.
+//! - what [`utf8_valid`] accepts has no NUL (`lemma_utf8_no_nul`);
+//! - what [`push_utf8`] writes for a valid, non-NUL code point is accepted
+//!   by [`utf8_valid`] as one character and decodes (`decode_spec`) to that
+//!   code point again (`lemma_utf8_round_trip`).
 //!
 //! To check: `tools/verus.sh`.
 //!
@@ -409,6 +409,161 @@ pub proof fn lemma_utf8_len(g: u32)
         0x1_0000 <= g < 0x20_0000 ==> utf8_spec(g).len() == 4,
         g >= 0x20_0000 ==> utf8_spec(g).len() == 0,
 {
+}
+
+/// The value of the character that starts at `s[i]`, decoded the way
+/// `char_len_spec()` splits it: the inverse of [`utf8_spec`]. The branches
+/// mirror [`char_len_spec`], but this reads the code point out of the bytes
+/// rather than its length. For a sequence that is not a well-formed
+/// character it is 0.
+pub open spec fn decode_spec(s: Seq<u8>, i: int) -> u32 {
+    let b0 = at(s, i);
+    let b1 = at(s, i + 1);
+    let b2 = at(s, i + 2);
+    let b3 = at(s, i + 3);
+    if 0x01 <= b0 <= 0x7f {
+        b0 as u32
+    } else if 0xc2 <= b0 <= 0xdf && cont(b1) {
+        ((b0 & 0x1f) as u32) << 6 | (b1 & 0x3f) as u32
+    } else if three_ok(b0, b1, b2) && !nonchar3(b0, b1, b2) {
+        ((b0 & 0x0f) as u32) << 12 | ((b1 & 0x3f) as u32) << 6 | (b2 & 0x3f) as u32
+    } else if four_ok(b0, b1, b2, b3) && !nonchar4(b1, b2, b3) {
+        ((b0 & 0x07) as u32) << 18 | ((b1 & 0x3f) as u32) << 12 | ((b2 & 0x3f) as u32) << 6 | (b3 & 0x3f) as u32
+    } else {
+        0
+    }
+}
+
+/// What [`push_utf8`] writes for a valid, non-NUL code point is accepted by
+/// [`utf8_valid`] as one character and decodes to the same code point again:
+/// `utf8_encode_unichar()` and `utf8_encoded_valid_unichar()` are inverse on
+/// the code points `unichar_is_valid()` accepts.
+pub proof fn lemma_utf8_round_trip(g: u32)
+    requires
+        g != 0,
+        unichar_valid_spec(g),
+    ensures
+        char_len_spec(utf8_spec(g), 0) == utf8_spec(g).len(),
+        utf8_valid_spec(utf8_spec(g), 0),
+        decode_spec(utf8_spec(g), 0) == g,
+{
+    let s = utf8_spec(g);
+    assert(g < 0x11_0000);
+    if g < 0x80 {
+        // One byte: b0 == g, in 0x01..=0x7f.
+        assert(s.len() == 1);
+        let b0 = s[0];
+        assert(b0 == (g & 0x7f) as u8);
+        assert(0x01 <= b0 <= 0x7f && b0 as u32 == g) by (bit_vector)
+            requires
+                0 < g < 0x80,
+                b0 == (g & 0x7f) as u8,
+        ;
+        assert(at(s, 0) == b0);
+    } else if g < 0x800 {
+        // Two bytes.
+        assert(s.len() == 2);
+        let b0 = (0xc0 | ((g >> 6) & 0x1f)) as u8;
+        let b1 = (0x80 | (g & 0x3f)) as u8;
+        assert(s[0] == b0 && s[1] == b1);
+        assert(0xc2 <= b0 <= 0xdf) by (bit_vector)
+            requires
+                0x80 <= g < 0x800,
+                b0 == (0xc0 | ((g >> 6) & 0x1f)) as u8,
+        ;
+        assert(0x80 <= b1 <= 0xbf) by (bit_vector)
+            requires
+                b1 == (0x80 | (g & 0x3f)) as u8,
+        ;
+        assert(((b0 & 0x1f) as u32) << 6 | (b1 & 0x3f) as u32 == g) by (bit_vector)
+            requires
+                0x80 <= g < 0x800,
+                b0 == (0xc0 | ((g >> 6) & 0x1f)) as u8,
+                b1 == (0x80 | (g & 0x3f)) as u8,
+        ;
+        assert(at(s, 0) == b0 && at(s, 1) == b1);
+    } else if g < 0x1_0000 {
+        // Three bytes.
+        assert(s.len() == 3);
+        let b0 = (0xe0 | ((g >> 12) & 0x0f)) as u8;
+        let b1 = (0x80 | ((g >> 6) & 0x3f)) as u8;
+        let b2 = (0x80 | (g & 0x3f)) as u8;
+        assert(s[0] == b0 && s[1] == b1 && s[2] == b2);
+        assert(0xe0 <= b0 <= 0xef) by (bit_vector)
+            requires
+                0x800 <= g < 0x1_0000,
+                b0 == (0xe0 | ((g >> 12) & 0x0f)) as u8,
+        ;
+        assert(0x80 <= b1 <= 0xbf) by (bit_vector)
+            requires
+                b1 == (0x80 | ((g >> 6) & 0x3f)) as u8,
+        ;
+        assert(0x80 <= b2 <= 0xbf) by (bit_vector)
+            requires
+                b2 == (0x80 | (g & 0x3f)) as u8,
+        ;
+        let u = ((b0 & 0x0f) as u32) << 12 | ((b1 & 0x3f) as u32) << 6 | (b2 & 0x3f) as u32;
+        assert(u == g) by (bit_vector)
+            requires
+                0x800 <= g < 0x1_0000,
+                b0 == (0xe0 | ((g >> 12) & 0x0f)) as u8,
+                b1 == (0x80 | ((g >> 6) & 0x3f)) as u8,
+                b2 == (0x80 | (g & 0x3f)) as u8,
+                u == ((b0 & 0x0f) as u32) << 12 | ((b1 & 0x3f) as u32) << 6 | (b2 & 0x3f) as u32,
+        ;
+        // Round the value back through the validity equivalence: u == g is a
+        // valid three-byte code point, so the byte pattern is well formed.
+        lemma_three(b0, b1, b2);
+        assert(at(s, 0) == b0 && at(s, 1) == b1 && at(s, 2) == b2);
+        assert(three_ok(b0, b1, b2) && !nonchar3(b0, b1, b2));
+    } else {
+        // Four bytes.
+        assert(0x1_0000 <= g < 0x11_0000);
+        assert(s.len() == 4);
+        let b0 = (0xf0 | ((g >> 18) & 0x07)) as u8;
+        let b1 = (0x80 | ((g >> 12) & 0x3f)) as u8;
+        let b2 = (0x80 | ((g >> 6) & 0x3f)) as u8;
+        let b3 = (0x80 | (g & 0x3f)) as u8;
+        assert(s[0] == b0 && s[1] == b1 && s[2] == b2 && s[3] == b3);
+        assert(0xf0 <= b0 <= 0xf7) by (bit_vector)
+            requires
+                0x1_0000 <= g < 0x11_0000,
+                b0 == (0xf0 | ((g >> 18) & 0x07)) as u8,
+        ;
+        assert(0x80 <= b1 <= 0xbf) by (bit_vector)
+            requires
+                b1 == (0x80 | ((g >> 12) & 0x3f)) as u8,
+        ;
+        assert(0x80 <= b2 <= 0xbf) by (bit_vector)
+            requires
+                b2 == (0x80 | ((g >> 6) & 0x3f)) as u8,
+        ;
+        assert(0x80 <= b3 <= 0xbf) by (bit_vector)
+            requires
+                b3 == (0x80 | (g & 0x3f)) as u8,
+        ;
+        let u = ((b0 & 0x07) as u32) << 18 | ((b1 & 0x3f) as u32) << 12 | ((b2 & 0x3f) as u32) << 6 | (b3
+            & 0x3f) as u32;
+        assert(u == g) by (bit_vector)
+            requires
+                0x1_0000 <= g < 0x11_0000,
+                b0 == (0xf0 | ((g >> 18) & 0x07)) as u8,
+                b1 == (0x80 | ((g >> 12) & 0x3f)) as u8,
+                b2 == (0x80 | ((g >> 6) & 0x3f)) as u8,
+                b3 == (0x80 | (g & 0x3f)) as u8,
+                u == ((b0 & 0x07) as u32) << 18 | ((b1 & 0x3f) as u32) << 12 | ((b2 & 0x3f) as u32) << 6 | (b3
+                    & 0x3f) as u32,
+        ;
+        lemma_four(b0, b1, b2, b3);
+        assert(at(s, 0) == b0 && at(s, 1) == b1 && at(s, 2) == b2 && at(s, 3) == b3);
+        assert(four_ok(b0, b1, b2, b3) && !nonchar4(b1, b2, b3));
+        // b0 is above the three-byte lead range, so the earlier branches of
+        // char_len_spec and decode_spec do not fire.
+        assert(!three_ok(b0, b1, b2));
+    }
+    // The tail after the single character is empty, hence valid.
+    let n = char_len_spec(s, 0);
+    assert(utf8_valid_spec(s, n));
 }
 
 } // verus!
