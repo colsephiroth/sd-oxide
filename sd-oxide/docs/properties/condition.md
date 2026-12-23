@@ -13,5 +13,5 @@ are compared with v263 (`tests/condition_differential.rs`).
 | A list holds only if every plain (non-triggering) condition of it held; one that failed or could not be tested is enough for it not to hold | systemd.unit(5), "Conditions and Asserts" | `condition::combine` | `condition::combine` | proved | not recorded |
 | A list with triggering conditions (`\|`) holds only if one of them held | systemd.unit(5), "Conditions and Asserts" | `condition::combine` | `condition::combine` | proved | not recorded |
 | A list without conditions holds | code only | `condition::combine` | `condition::combine` | proved | not recorded |
-| The other direction: if every plain condition held and, where there are triggering ones, one of them held, the list holds | systemd.unit(5), "Conditions and Asserts" | | `condition::combine` | wanted | - |
+| The other direction: if every plain condition held and, where there are triggering ones, one of them held, the list holds | systemd.unit(5), "Conditions and Asserts" | `condition::combine` | `condition::combine` | proved | not recorded |
 | An operator is recognised only at the cursor, and the cursor moves past it by one to three bytes | code only | `condition::parse_compare_operator` | `condition::parse_compare_operator` | proved | not recorded |

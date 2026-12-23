@@ -115,10 +115,10 @@ when it no longer matches the tables.
 | [civil](civil.md) | 4 | 0 | 3 | 0 | 0 |
 | [cmem](cmem.md) | 3 | 0 | 1 | 0 | 7 |
 | [command](command.md) | 1 | 0 | 3 | 0 | 0 |
-| [condition](condition.md) | 4 | 0 | 1 | 0 | 0 |
+| [condition](condition.md) | 5 | 0 | 0 | 0 | 0 |
 | [context](context.md) | 16 | 0 | 4 | 1 | 0 |
 | [cpu_set](cpu_set.md) | 6 | 0 | 2 | 0 | 0 |
-| [daemon](daemon.md) | 7 | 0 | 2 | 1 | 0 |
+| [daemon](daemon.md) | 8 | 0 | 1 | 1 | 0 |
 | [device](device.md) | 18 | 0 | 2 | 0 | 0 |
 | [dropin](dropin.md) | 5 | 0 | 2 | 0 | 0 |
 | [env](env.md) | 8 | 0 | 0 | 0 | 0 |
@@ -129,14 +129,14 @@ when it no longer matches the tables.
 | [hex](hex.md) | 2 | 0 | 0 | 0 | 0 |
 | [hmac](hmac.md) | 0 | 0 | 1 | 0 | 0 |
 | [id128](id128.md) | 6 | 0 | 1 | 1 | 0 |
-| [install_rules](install_rules.md) | 6 | 0 | 1 | 0 | 0 |
+| [install_rules](install_rules.md) | 7 | 0 | 0 | 0 | 0 |
 | [journal_send](journal_send.md) | 5 | 0 | 0 | 0 | 0 |
 | [json](json.md) | 10 | 0 | 1 | 3 | 0 |
 | [lexer](lexer.md) | 3 | 0 | 2 | 1 | 0 |
 | [login](login.md) | 14 | 0 | 2 | 0 | 0 |
 | [name](name.md) | 8 | 0 | 4 | 0 | 0 |
 | [num](num.md) | 3 | 0 | 1 | 0 | 0 |
-| [parse](parse.md) | 13 | 0 | 7 | 3 | 1 |
+| [parse](parse.md) | 14 | 0 | 6 | 3 | 1 |
 | [path](path.md) | 7 | 0 | 3 | 0 | 0 |
 | [paths](paths.md) | 7 | 0 | 2 | 0 | 0 |
 | [percent](percent.md) | 3 | 0 | 1 | 1 | 0 |
@@ -151,5 +151,5 @@ when it no longer matches the tables.
 | [utf8](utf8.md) | 3 | 0 | 1 | 0 | 0 |
 | [vercmp](vercmp.md) | 1 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 4 | 0 | 5 | 1 | 0 |
-| all | 241 | 0 | 92 | 26 | 18 |
+| all | 245 | 0 | 88 | 26 | 18 |
 <!-- end of index -->

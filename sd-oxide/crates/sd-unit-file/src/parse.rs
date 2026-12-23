@@ -1263,7 +1263,10 @@ pub fn safe_atoi(s: &[u8], min: i64, max: i64) -> (r: Result<i64, i32>)
     requires
         min <= 0 <= max,
     ensures
-        r matches Ok(v) ==> min <= v <= max,
+        match r {
+            Ok(v) => min <= v <= max,
+            Err(e) => e == EINVAL || e == ERANGE,
+        },
 {
     let i = skip_blanks(s, 0);
     let (j, b) = mangle_base(s, i, 0);
@@ -1294,7 +1297,10 @@ pub fn safe_atoi(s: &[u8], min: i64, max: i64) -> (r: Result<i64, i32>)
 // port: src/basic/parse-util.c parse_mode tested=settings_differential
 pub fn parse_mode(s: &[u8]) -> (r: Result<u32, i32>)
     ensures
-        r matches Ok(v) ==> v <= 0o7777,
+        match r {
+            Ok(v) => v <= 0o7777,
+            Err(e) => e == EINVAL || e == ERANGE,
+        },
 {
     let flags = AtoFlags { refuse_plus_minus: true, refuse_leading_zero: false, refuse_leading_whitespace: false };
     match safe_atou(s, 8, &flags, u32::MAX as u64) {
