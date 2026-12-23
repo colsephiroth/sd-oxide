@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+[package]
+name = "sd-systemctl"
+description = "systemctl: command-line parsing, verbs and options framework (pre-bus surface)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "systemctl"
+path = "src/main.rs"
+
+[lib]
+name = "sd_systemctl"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
