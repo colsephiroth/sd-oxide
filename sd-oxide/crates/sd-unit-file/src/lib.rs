@@ -5,6 +5,7 @@
 //! source file it follows.
 #![forbid(unsafe_code)]
 
+pub mod analyze;
 pub mod calendar;
 pub mod cgroup;
 pub mod command;
