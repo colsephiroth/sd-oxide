@@ -372,7 +372,7 @@ src/basic/compress.h	compressor_freep	1	not-started
 src/basic/compress.h	decompress_stream	3	not-started
 src/basic/compress.h	default_compression_extension	3	not-started
 src/basic/compress.h	dlopen_compress_default	3	not-started
-src/basic/conf-files.c	conf_file_chase_and_verify	96	not-started
+src/basic/conf-files.c	conf_file_chase_and_verify	96	partial	sd_unit_file::conf_files::examine
 src/basic/conf-files.c	conf_file_free	11	not-started
 src/basic/conf-files.c	conf_file_new	26	not-started
 src/basic/conf-files.c	conf_file_new_at	58	not-started
@@ -395,7 +395,7 @@ src/basic/conf-files.c	conf_files_log_level	3	not-started
 src/basic/conf-files.c	conf_files_need_stat	3	not-started
 src/basic/conf-files.c	copy_and_sort_files_from_hashmap	52	not-started
 src/basic/conf-files.c	dump_files	22	not-started
-src/basic/conf-files.c	files_add	80	not-started
+src/basic/conf-files.c	files_add	80	tested	sd_unit_file::conf_files::locate_dropins	cat_config_differential
 src/basic/conf-files.c	insert_replacement	22	not-started
 src/basic/conf-files.c	prepare_dirs	42	not-started
 src/basic/conf-files.h	conf_file_freep	1	not-started
@@ -11840,13 +11840,13 @@ src/shared/pretty-print.c	cat_files	9	not-started
 src/shared/pretty-print.c	cat_files_full	10	not-started
 src/shared/pretty-print.c	clear_progress_bar	6	not-started
 src/shared/pretty-print.c	clear_progress_bar_unbuffered	14	not-started
-src/shared/pretty-print.c	conf_files_cat	52	not-started
+src/shared/pretty-print.c	conf_files_cat	52	tested	sd_unit_file::conf_files::conf_files_cat	cat_config_differential
 src/shared/pretty-print.c	draw_cylon	29	not-started
 src/shared/pretty-print.c	draw_progress_bar	6	not-started
 src/shared/pretty-print.c	draw_progress_bar_unbuffered	50	not-started
 src/shared/pretty-print.c	draw_progress_barf	14	not-started
 src/shared/pretty-print.c	file_url_from_path	20	not-started
-src/shared/pretty-print.c	guess_type	42	not-started
+src/shared/pretty-print.c	guess_type	42	tested	sd_unit_file::conf_files::guess_type	cat_config_differential
 src/shared/pretty-print.c	print_separator	13	not-started
 src/shared/pretty-print.c	shall_tint_background	11	not-started
 src/shared/pretty-print.c	terminal_tint_color	20	not-started
