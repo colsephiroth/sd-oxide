@@ -734,7 +734,7 @@ src/basic/glyph-util.h	glyph_check_mark	3	not-started
 src/basic/glyph-util.h	glyph_check_mark_space	3	not-started
 src/basic/glyph-util.h	optional_glyph	3	not-started
 src/basic/gunicode.c	interval_compare	11	not-started
-src/basic/gunicode.c	unichar_iswide	21	not-started
+src/basic/gunicode.c	unichar_iswide	21	tested	sd_unit_file::format_table::unichar_iswide	format_table_differential
 src/basic/hash-funcs.c	devt_compare_func	9	not-started
 src/basic/hash-funcs.c	devt_hash_func	4	not-started
 src/basic/hash-funcs.c	path_hash_func	22	not-started
@@ -1981,7 +1981,7 @@ src/basic/string-table.c	string_table_lookup_to_string	6	not-started
 src/basic/string-table.c	string_table_lookup_to_string_fallback	15	not-started
 src/basic/string-util.c	advance_offsets	13	not-started
 src/basic/string-util.c	ansi_sequence_length	23	not-started
-src/basic/string-util.c	ascii_ellipsize_mem	34	not-started
+src/basic/string-util.c	ascii_ellipsize_mem	34	tested	sd_unit_file::format_table::ascii_ellipsize_mem	format_table_differential
 src/basic/string-util.c	ascii_strcasecmp_n	12	not-started
 src/basic/string-util.c	ascii_strcasecmp_nn	7	not-started
 src/basic/string-util.c	ascii_strlower	6	not-started
@@ -1993,11 +1993,11 @@ src/basic/string-util.c	cellescape	41	not-started
 src/basic/string-util.c	chars_intersect	6	not-started
 src/basic/string-util.c	delete_chars	14	not-started
 src/basic/string-util.c	delete_trailing_chars	12	partial	libsystemd::device::stripped
-src/basic/string-util.c	ellipsize_mem	91	not-started
+src/basic/string-util.c	ellipsize_mem	91	partial	sd_unit_file::format_table::ellipsize
 src/basic/string-util.c	find_line_after_internal	12	not-started
 src/basic/string-util.c	find_line_internal	10	not-started
 src/basic/string-util.c	find_line_startswith_internal	14	not-started
-src/basic/string-util.c	find_previous_unichar	18	not-started
+src/basic/string-util.c	find_previous_unichar	18	tested	sd_unit_file::format_table::find_previous_unichar	format_table_differential
 src/basic/string-util.c	first_word	15	not-started
 src/basic/string-util.c	free_and_strdup	14	not-started
 src/basic/string-util.c	free_and_strdup_warn	7	not-started
@@ -2038,7 +2038,7 @@ src/basic/string-util.c	truncate_nl_full	9	not-started
 src/basic/string-util.c	version_is_valid	13	not-started
 src/basic/string-util.c	write_ellipsis	6	not-started
 src/basic/string-util.h	char_is_cc	3	not-started
-src/basic/string-util.h	ellipsize	3	not-started
+src/basic/string-util.h	ellipsize	3	tested	sd_unit_file::format_table::ellipsize	format_table_differential
 src/basic/string-util.h	empty_or_dash	5	not-started
 src/basic/string-util.h	empty_or_dash_to_null	3	not-started
 src/basic/string-util.h	empty_to_dash	3	not-started
@@ -2560,16 +2560,16 @@ src/basic/utf8.c	ascii_is_valid_n	7	not-started
 src/basic/utf8.c	char16_strlen	7	not-started
 src/basic/utf8.c	char16_strsize	4	not-started
 src/basic/utf8.c	is_printable_fastpath_u64	7	not-started
-src/basic/utf8.c	unichar_console_width	5	not-started
+src/basic/utf8.c	unichar_console_width	5	tested	sd_unit_file::format_table::unichar_console_width	format_table_differential
 src/basic/utf8.c	unichar_is_control	4	not-started
 src/basic/utf8.c	unichar_is_valid	11	tested	sd_verified::utf8::unichar_is_valid	words_differential
 src/basic/utf8.c	utf16_encode_unichar	16	not-started
 src/basic/utf8.c	utf16_to_utf8	42	not-started
-src/basic/utf8.c	utf8_char_console_width	10	not-started
-src/basic/utf8.c	utf8_console_width	15	not-started
+src/basic/utf8.c	utf8_char_console_width	10	partial	sd_unit_file::format_table::utf8_console_width
+src/basic/utf8.c	utf8_console_width	15	tested	sd_unit_file::format_table::utf8_console_width	format_table_differential
 src/basic/utf8.c	utf8_encode_unichar	29	tested	sd_verified::utf8::push_utf8	words_differential
 src/basic/utf8.c	utf8_encoded_expected_len	15	not-started
-src/basic/utf8.c	utf8_encoded_to_unichar	37	not-started
+src/basic/utf8.c	utf8_encoded_to_unichar	37	partial	sd_unit_file::format_table::next_char
 src/basic/utf8.c	utf8_encoded_valid_unichar_full	30	ported	sd_verified::utf8::char_len
 src/basic/utf8.c	utf8_escape_invalid	20	not-started
 src/basic/utf8.c	utf8_escape_non_printable_full	60	not-started

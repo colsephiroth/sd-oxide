@@ -6,10 +6,12 @@
  * and writes the rendered bytes back, length-framed, so the differential
  * test can split them per case.
  *
- * This increment exercises only the width-unconstrained path: every table
- * is printed with width 0 ("as wide as necessary"), so no shrinking,
- * weighting or ellipsization happens. Cell types are limited to the plain
- * string and integer types. Each cell's alignment (align_percent) is
+ * The WIDTH field of each case is passed straight to table_set_width(): 0
+ * means "as wide as necessary" (no shrinking), while a non-zero value sizes
+ * the table to that console width, exercising the weight-based shrink/expand
+ * and ellipsization paths. Cell types are limited to the plain string and
+ * integer types (cells may carry multibyte UTF-8, to exercise console-width
+ * and UTF-8-safe truncation). Each cell's alignment (align_percent) is
  * exercised too: either left at the type/inherited default, or set
  * explicitly with table_set_align_percent() right after the cell is added.
  *
@@ -67,10 +69,13 @@ static void expect_newline(void) {
 
 int main(void) {
         /* Keep the output plain and deterministic regardless of where we
-         * run: no colour, no hyperlinks. */
+         * run: no colour, no hyperlinks. SYSTEMD_UTF8=1 pins is_locale_utf8()
+         * to true so ellipsization (which is locale-dependent for pure-ASCII
+         * cells) does not vary with the ambient locale. */
         setenv("SYSTEMD_COLORS", "0", 1);
         setenv("NO_COLOR", "1", 1);
         setenv("SYSTEMD_URLIFY", "0", 1);
+        setenv("SYSTEMD_UTF8", "1", 1);
         unsetenv("COLUMNS");
 
         for (;;) {
