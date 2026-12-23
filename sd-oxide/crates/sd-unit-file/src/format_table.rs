@@ -11,11 +11,22 @@
 //! Implemented cell types: [`Cell::Empty`], [`Cell::Str`], [`Cell::Header`]
 //! and the plain integer types ([`Cell::Int`], [`Cell::Uint`],
 //! [`Cell::U32`], [`Cell::U64`], [`Cell::I64`]), each formatted in decimal
-//! exactly as upstream does. Columns are left-aligned (upstream's default
-//! `align_percent == 0`), separated by a single space, and the header row
-//! is uppercased on display (upstream sets `uppercase` on `TABLE_HEADER`
-//! cells). The last column's trailing padding is stripped, as upstream
-//! does when no colour, underline or URL is set.
+//! exactly as upstream does. Cells are padded within their column according
+//! to each cell's `align_percent` (0 = left, 100 = right, 50 = centre; see
+//! [`Table::set_align_percent`]), separated by a single space, and the header
+//! row is uppercased on display (upstream sets `uppercase` on `TABLE_HEADER`
+//! cells). The last column's trailing padding is stripped, as upstream does
+//! when no colour, underline or URL is set.
+//!
+//! Alignment default: upstream v263 has **no** per-type alignment default —
+//! `table_add_cell_full()` resolves an unspecified `align_percent` to the
+//! value of the cell one row up in the same column, or `0` (left) when there
+//! is none. So every cell is left-aligned unless a cell above it in the same
+//! column was given another alignment (which it then inherits) or its own
+//! alignment is set explicitly. This matches the oracle byte for byte,
+//! including for the integer types, which are **not** right-aligned by
+//! default in v263. (Verified against the running v263 oracle, not just the
+//! source; see `tests/format_table_differential.rs`.)
 //!
 //! Deferred (not implemented here; see the crate's progress notes):
 //!   - honouring a target width: width weighting, shrinking/expanding to a
@@ -81,6 +92,10 @@ pub struct Table {
     header: bool,
     width: usize,
     cells: Vec<Cell>,
+    /// One `align_percent` per cell, parallel to `cells`. Resolved when the
+    /// cell is added (see [`Table::add_cell`]) and overridable afterwards
+    /// with [`Table::set_align_percent`]. Mirrors `TableData.align_percent`.
+    aligns: Vec<u32>,
 }
 
 impl Table {
@@ -92,7 +107,7 @@ impl Table {
     /// renders to nothing.
     #[must_use]
     pub fn new(n_columns: usize) -> Table {
-        Table { n_columns, header: true, width: 0, cells: Vec::new() }
+        Table { n_columns, header: true, width: 0, cells: Vec::new(), aligns: Vec::new() }
     }
 
     /// The number of columns.
@@ -118,19 +133,52 @@ impl Table {
         self.width = width;
     }
 
-    /// Append one cell, in row-major order. Mirrors the common
-    /// `table_add_cell()` path (the variant that takes no explicit
+    /// Append one cell, in row-major order, and return its index (usable as
+    /// the `cell` argument to [`Table::set_align_percent`]). Mirrors the
+    /// common `table_add_cell()` path (the variant that takes no explicit
     /// formatting parameters), restricted to the cell types above.
     ///
+    /// The cell's `align_percent` is resolved exactly as
+    /// `table_add_cell_full()` does when none is given: it copies the
+    /// `align_percent` of the cell one row up in the same column, or `0`
+    /// (left) when there is no such cell. The header-row flag plays no part
+    /// in this (upstream inherits regardless of whether the header is shown).
+    ///
     // port: src/shared/format-table.c table_add_cell_full partial
-    pub fn add_cell(&mut self, cell: Cell) {
+    pub fn add_cell(&mut self, cell: Cell) -> usize {
+        let idx = self.cells.len();
+        // Inherit the alignment of the cell one row up in the same column,
+        // else default to 0 (left). `idx - n_columns` is that cell's index.
+        let align = idx
+            .checked_sub(self.n_columns)
+            .and_then(|above| self.aligns.get(above).copied())
+            .unwrap_or(0);
         self.cells.push(cell);
+        self.aligns.push(align);
+        idx
     }
 
     /// Append a whole row at once. A convenience over [`Table::add_cell`].
     pub fn add_row(&mut self, row: impl IntoIterator<Item = Cell>) {
         for c in row {
-            self.cells.push(c);
+            self.add_cell(c);
+        }
+    }
+
+    /// Override a cell's `align_percent` (0 = left, 100 = right, 50 = centre;
+    /// the padding is split `space * percent / 100` on the left, the
+    /// remainder on the right). Mirrors `table_set_align_percent()`. Values
+    /// above 100 are clamped to 100 (upstream asserts `percent <= 100`; this
+    /// crate must not panic). An out-of-range `cell` index is ignored.
+    ///
+    /// Setting a cell's alignment affects the default inherited by a cell
+    /// added *later* one row below it in the same column, just as upstream's
+    /// add-then-set ordering does.
+    ///
+    // port: src/shared/format-table.c table_set_align_percent tested=format_table_differential
+    pub fn set_align_percent(&mut self, cell: usize, percent: u32) {
+        if let Some(a) = self.aligns.get_mut(cell) {
+            *a = percent.min(100);
         }
     }
 
@@ -195,7 +243,7 @@ impl Table {
         }
 
         // Emit each row.
-        for frow in formatted.iter().skip(start) {
+        for (ri, frow) in formatted.iter().enumerate().skip(start) {
             for (j, f) in frow.iter().enumerate() {
                 let colw = width.get(j).copied().unwrap_or(0);
                 let l = display_width(f);
@@ -205,25 +253,33 @@ impl Table {
                     out.push(b' '); // column separator left of the cell
                 }
 
-                if last {
-                    // Last column: left-align then strip trailing
-                    // whitespace (the "no cosmetics" path). When the cell is
-                    // already the full width upstream writes it verbatim.
-                    if l < colw {
-                        let mut aligned = f.clone();
-                        aligned.resize(colw, b' ');
+                if l < colw {
+                    // Pad to the column width per this cell's align_percent,
+                    // exactly as upstream's `align_string_mem()`:
+                    //   space  = colw - l
+                    //   lspace = space * percent / 100   (integer floor)
+                    // lspace spaces on the left, the content, the rest on the
+                    // right. For the last column the trailing whitespace is
+                    // then stripped (the "no cosmetics" path) — which never
+                    // touches left padding sitting before the content.
+                    let space = colw - l;
+                    let percent = self.cell_align(ri, j);
+                    let lspace = space * (percent as usize) / 100;
+                    let rspace = space - lspace;
+
+                    let mut aligned = Vec::with_capacity(colw);
+                    aligned.resize(lspace, b' ');
+                    aligned.extend_from_slice(f);
+                    aligned.resize(aligned.len() + rspace, b' ');
+
+                    if last {
                         while aligned.last().is_some_and(|b| is_whitespace(*b)) {
                             aligned.pop();
                         }
-                        out.extend_from_slice(&aligned);
-                    } else {
-                        out.extend_from_slice(f);
                     }
-                } else if l < colw {
-                    // Left-align: the content, then right-padding to width.
-                    out.extend_from_slice(f);
-                    out.resize(out.len() + (colw - l), b' ');
+                    out.extend_from_slice(&aligned);
                 } else {
+                    // Already at (or over) the column width: write verbatim.
                     out.extend_from_slice(f);
                 }
             }
@@ -231,6 +287,15 @@ impl Table {
         }
 
         out
+    }
+
+    /// The resolved `align_percent` of the cell at row `ri`, column `j`
+    /// (0 when out of range, which cannot happen for a cell we emit).
+    fn cell_align(&self, ri: usize, j: usize) -> u32 {
+        ri.checked_mul(self.n_columns)
+            .and_then(|base| base.checked_add(j))
+            .and_then(|idx| self.aligns.get(idx).copied())
+            .unwrap_or(0)
     }
 }
 
@@ -326,6 +391,36 @@ mod tests {
         // and output.
         t.set_header(false);
         assert_eq!(render_str(&t), "a \n  z\n");
+    }
+
+    #[test]
+    fn alignment_and_inheritance() {
+        // Default alignment is left (0) for every type, integers included.
+        let mut t = Table::new(2);
+        t.add_row([Cell::header("AAAAA"), Cell::header("H")]);
+        t.add_row([Cell::U32(5), Cell::str("z")]);
+        // col0 width 5, "5" width 1 -> left-aligned: "5    ".
+        assert_eq!(render_str(&t), "AAAAA H\n5     z\n");
+
+        // Explicit right/centre alignment and the floor split, and that a
+        // later default cell inherits the alignment of the cell above it.
+        let mut t = Table::new(2);
+        t.add_row([Cell::header("AAAAA"), Cell::header("H")]);
+        let c = t.add_cell(Cell::str("ab")); // col0, space=3
+        t.set_align_percent(c, 50); // lspace = 3*50/100 = 1 -> " ab  "
+        t.add_cell(Cell::str("z"));
+        t.add_cell(Cell::str("cd")); // col0 default: inherits 50 from above
+        t.add_cell(Cell::str("z"));
+        assert_eq!(render_str(&t), "AAAAA H\n ab   z\n cd   z\n");
+
+        // Right alignment in the last column keeps its left padding (it is
+        // not trailing), while a left-aligned last column is stripped bare.
+        // The header row supplies the column width (4).
+        let mut t = Table::new(1);
+        t.add_cell(Cell::header("wide"));
+        let c = t.add_cell(Cell::str("x"));
+        t.set_align_percent(c, 100); // "   x", left padding survives the strip
+        assert_eq!(render_str(&t), "WIDE\n   x\n");
     }
 
     #[test]
