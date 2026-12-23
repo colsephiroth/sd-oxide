@@ -864,6 +864,41 @@ pub proof fn lemma_escape_roundtrip(s: Seq<u8>, acc: Seq<u8>, max: int, table: T
     }
 }
 
+/// A string with no `%` expands to itself: every byte is copied through
+/// unchanged, whatever the table and the facts, as long as it fits the
+/// limit. (With the empty accumulator and no pending `%`, this is
+/// `printf_spec(text, ...) == Ok(text)`.)
+pub proof fn lemma_printf_no_percent(
+    text: Seq<u8>,
+    acc: Seq<u8>,
+    max: int,
+    table: Table,
+    scope: Scope,
+    f: Facts,
+)
+    requires
+        acc.len() + text.len() <= max,
+        forall|k: int| 0 <= k < text.len() ==> text[k] != b'%',
+    ensures
+        printf_spec(text, acc, false, max, table, scope, f) == Ok::<Seq<u8>, PrintfError>(acc + text),
+    decreases text.len(),
+{
+    if text.len() == 0 {
+        assert(acc + text =~= acc);
+    } else {
+        let c = text[0];
+        assert(c != b'%');
+        assert(round_spec(c, acc, false, table, scope, f) == Ok::<(Seq<u8>, bool, bool), PrintfError>(
+            (acc.push(c), false, true),
+        ));
+        assert forall|k: int| 0 <= k < text.skip(1).len() implies text.skip(1)[k] != b'%' by {
+            assert(text.skip(1)[k] == text[k + 1]);
+        }
+        lemma_printf_no_percent(text.skip(1), acc.push(c), max, table, scope, f);
+        assert(acc.push(c) + text.skip(1) =~= acc + text);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The code: byte strings.
 // ---------------------------------------------------------------------------

@@ -10,7 +10,7 @@ The columns and the statuses are explained in [README.md](README.md).
 | "The opening quote may appear only at the beginning or after whitespace that is not quoted, and the closing quote must be followed by whitespace or the end of line": `a"b c"d` is the one word `ab cd` | systemd.syntax(7), Quoting | | `words::extract` | contradicted | not recorded |
 | "Quotes themselves are removed" and everything up to the matching quote is one item | systemd.syntax(7), Quoting | | `words::extract` | wanted | - |
 | Only the escapes of the table are decoded, each to the value the table gives | systemd.syntax(7), Quoting | | `words::cunescape_one` | wanted | - |
-| A word is never longer than the input it was cut from | code only | | `words::extract` | wanted | - |
+| A word is never longer than the input it was cut from | code only | `words::lemma_word_len_input` | `words::extract` | proved | not recorded |
 | Without quoting flags and `RETAIN_SEPARATORS`, no word of a split holds a separator | code only | | `words::split` | wanted | - |
 | Splitting words joined by one separator gives the words back, for words without separators, quotes and backslashes | code only | | `words::split` | wanted | - |
 | Taking the words one after the other comes to an end: a call that gives a word moves the cursor, unless `RETAIN_SEPARATORS` leaves it on a separator | code only | `words::lemma_extract_moves` | `words::extract` | proved | not recorded |
