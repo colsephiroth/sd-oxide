@@ -6,9 +6,10 @@
 //!
 //! This is the pre-bus surface the fuzzer `fuzz-systemctl-parse-argv`
 //! exercises, plus the verb-dispatch argument checks reached from
-//! `systemctl_main()`. Everything a verb does once its arguments are
-//! accepted — talking to the manager, enabling unit files, etc. — is out of
-//! scope for this increment and is reported via [`Outcome::reached_bus`].
+//! `systemctl_main()`. Once a well-formed verb's arguments are accepted, the
+//! file verbs that `--root=` puts on the offline path are carried out here
+//! via [`crate::file_verbs`]; everything else a verb would do — talking to
+//! the manager — is still reported via [`Outcome::reached_bus`].
 //!
 //! Upstream reference (not in the port-map scope, like `src/analyze/`):
 //! `src/systemctl/systemctl.c` (`systemctl_parse_argv`, `systemctl_main`,
@@ -17,6 +18,8 @@
 
 use crate::cli::options::{self, Matched, Mode, OptDef, OptionParser, Step};
 use crate::cli::verbs::{self, Dispatch, VerbDef, VERB_ANY};
+use crate::file_verbs;
+use sd_unit_file::resolve::Scope;
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStrExt;
 
@@ -268,6 +271,11 @@ struct Args {
     vendor: bool,
     root: bool,
     image: bool,
+    force: bool,
+    quiet: bool,
+    /// The `--root=` value, kept for the file verbs it puts on the offline
+    /// (client-side) path.
+    root_path: Option<Vec<u8>>,
 }
 
 /// Parse a full argv (including `argv[0]`) the way `systemctl` would, up to
@@ -378,7 +386,41 @@ fn systemctl_parse_argv(argv0: &[u8], argv: &[OsString]) -> Outcome {
 
     match verbs::dispatch_verb(VERBS, &args_bytes) {
         Dispatch::Err(msg) => Outcome::error(&msg),
-        Dispatch::Run => Outcome::bus(),
+        Dispatch::Run => run_dispatched(&state, &args_bytes),
+    }
+}
+
+/// A well-formed verb: carry out the file verbs that `--root=` puts on the
+/// offline path, and report every other verb as not yet modelled.
+fn run_dispatched(state: &Args, args: &[Vec<u8>]) -> Outcome {
+    let verb = args.first().map(Vec::as_slice).unwrap_or(b"");
+    match &state.root_path {
+        Some(root) if file_verbs::is_file_verb(verb) => {
+            let sel = file_verbs::Selection {
+                scope: install_scope(state),
+                root: root.clone(),
+                runtime: state.runtime,
+                force: state.force,
+                quiet: state.quiet,
+            };
+            let out = file_verbs::run(verb, args.get(1..).unwrap_or_default(), &sel);
+            Outcome { stdout: out.stdout, stderr: out.stderr, exit: out.exit, ..Outcome::default() }
+        }
+        // Without --root=, or for a verb that still needs the manager or a
+        // task of its own (preset, list-unit-files, the online verbs), this
+        // increment stops before the bus.
+        _ => Outcome::bus(),
+    }
+}
+
+/// The install scope the scope options select.
+fn install_scope(state: &Args) -> Scope {
+    if state.scope_user {
+        Scope::User
+    } else if state.runtime_scope_non_system {
+        Scope::Global
+    } else {
+        Scope::System
     }
 }
 
@@ -442,6 +484,15 @@ fn handle_option(argv0: &[u8], m: &Matched, state: &mut Args) -> Option<Outcome>
         }
         ("root", _) => {
             state.root = true;
+            state.root_path = Some(m.arg.clone().unwrap_or_default());
+            None
+        }
+        ("force", _) => {
+            state.force = true;
+            None
+        }
+        ("quiet", _) => {
+            state.quiet = true;
             None
         }
         ("image", _) => {
