@@ -8,6 +8,6 @@ The columns and the statuses are explained in [README.md](README.md).
 | A day number gives a date that exists, and that date gives the day number back | code only | `civil::lemma_civil_days` | `civil::civil_from_days`, `civil::gmtime` | proved | not recorded |
 | The fields `gmtime()` returns are within their ranges and stand for the second it was given | code only | `civil::gmtime` | `civil::gmtime` | proved | not recorded |
 | Fields within their ranges, for a year from 1970 to 1,001,900, give `timegm()` the second they stand for, where it does not fail | code only | `civil::timegm` | `civil::timegm` | proved | not recorded |
-| `timegm()` does not fail for fields that `gmtime()` returned, and returns them unchanged | code only | | `civil::timegm` | wanted | - |
-| `timegm()` puts fields outside their ranges where glibc puts them: month 12 is January of the next year, day 0 the last day of the month before | code only | | `civil::timegm` | wanted | - |
-| The day of the week `gmtime()` and `timegm()` return is the calendar's: one further each day, Thursday on 1970-01-01 | code only | | `civil::gmtime`, `civil::timegm` | wanted | - |
+| `timegm()` does not fail for fields that `gmtime()` returned, and returns them unchanged | code only | `civil::lemma_timegm_inverts_gmtime` | `civil::gmtime`, `civil::timegm` | proved | not recorded |
+| `timegm()` puts fields outside their ranges where glibc puts them: month 12 is January of the next year, day 0 the last day of the month before | code only | `civil::timegm`, `civil::lemma_timegm_total` | `civil::timegm` | proved | not recorded |
+| The day of the week `gmtime()` and `timegm()` return is the calendar's: one further each day, Thursday on 1970-01-01 | code only | `civil::gmtime`, `civil::timegm`, `civil::lemma_wday_epoch`, `civil::lemma_wday_step` | `civil::gmtime`, `civil::timegm` | proved | not recorded |

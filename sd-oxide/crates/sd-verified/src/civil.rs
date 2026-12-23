@@ -24,12 +24,18 @@
 //! - [`gmtime`] returns fields within their ranges that stand for the
 //!   second it was given, and [`timegm`], where it does not fail, returns
 //!   fields within their ranges and, given such fields, the second they
-//!   stand for (their postconditions).
-//!
-//! Not proved: that [`timegm`] puts fields out of their ranges where glibc
-//! puts them (a month 12 is January of the next year, a day 0 the last day
-//! of the month before). The differential test of calendar expressions
-//! compares the results with v263, whose `find_next()` relies on it.
+//!   stand for (their postconditions);
+//! - [`timegm`] puts fields out of their ranges where glibc puts them: a
+//!   month count carries into the year (a month 12 is January of the next
+//!   year) and the day counts on from the first of its month (a day 0 is
+//!   the last day of the month before), so its seconds are
+//!   `timegm_secs_spec()` for any fields with a non-negative month count;
+//! - the day of the week [`gmtime`] and [`timegm`] return is the
+//!   calendar's: Thursday on 1970-01-01 and one further each day
+//!   (`lemma_wday_epoch`, `lemma_wday_step`);
+//! - [`timegm`] does not fail on the fields [`gmtime`] returned and gives
+//!   them back unchanged, with the same second
+//!   (`gmtime_timegm_roundtrip`).
 //!
 //! To check: `tools/verus.sh`.
 //!
@@ -333,6 +339,107 @@ pub open spec fn tm_secs_spec(t: Tm) -> int {
     days_spec(t.year + 1900, t.mon + 1, t.mday as int) * 86400 + t.hour * 3600 + t.min * 60 + t.sec
 }
 
+/// The seconds since 1970-01-01 00:00:00 UTC of fields that may lie
+/// outside their ranges, as glibc's `timegm()` reads them: the months are
+/// an absolute count that carries into the year (so a month of 12 is
+/// January of the next year), and the day counts on from the first of its
+/// month (so a day of 0 is the last day of the month before). Stated for
+/// a non-negative month count, where the `/` and `%` are unambiguous.
+pub open spec fn timegm_secs_spec(t: Tm) -> int {
+    let total_months = (t.year + 1900) * 12 + t.mon;
+    let y = total_months / 12;
+    let m = total_months % 12 + 1;
+    days_spec(y, m, t.mday as int) * 86400 + t.hour * 3600 + t.min * 60 + t.sec
+}
+
+/// The absolute month count of `timegm()`'s fields, counting months of
+/// 12 from year 0; a month outside 0..11 carries into the year.
+pub open spec fn timegm_total_months(t: Tm) -> int {
+    (t.year + 1900) * 12 + t.mon
+}
+
+/// The epoch day number of the date `timegm()`'s fields name.
+pub open spec fn timegm_day_spec(t: Tm) -> int {
+    days_spec(timegm_total_months(t) / 12, timegm_total_months(t) % 12 + 1, t.mday as int)
+}
+
+/// The seconds of the day of `timegm()`'s fields.
+pub open spec fn timegm_hms(t: Tm) -> int {
+    t.hour * 3600 + t.min * 60 + t.sec
+}
+
+/// Moving a day number by `k` times the days of 400 years moves the date
+/// it names on by `k` times 400 years, with the same month and day: a
+/// whole era is a whole repetition of the calendar.
+pub proof fn lemma_civil_shift(z: int, k: int)
+    requires
+        z + 719468 >= 0,
+        z + 146097 * k + 719468 >= 0,
+    ensures
+        civil_spec(z + 146097 * k).0 == civil_spec(z).0 + 400 * k,
+        civil_spec(z + 146097 * k).1 == civil_spec(z).1,
+        civil_spec(z + 146097 * k).2 == civil_spec(z).2,
+{
+    reveal(civil_spec);
+    let z2 = z + 719468;
+    let era = z2 / 146097;
+    let doe = z2 - era * 146097;
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(z2, 146097);
+    vstd::arithmetic::div_mod::lemma_mod_bound(z2, 146097);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+        z2 + 146097 * k,
+        146097,
+        era + k,
+        doe,
+    );
+}
+
+/// `days_spec()` is linear in the day: the day number of day `d` of a
+/// month is `d - 1` days after its first, whether or not `d` lies inside
+/// the month.
+pub proof fn lemma_days_linear(y: int, m: int, d: int)
+    ensures
+        days_spec(y, m, d) == days_spec(y, m, 1) + (d - 1),
+{
+    reveal(days_spec);
+}
+
+/// Adding a whole number of weeks does not change the day of the week.
+pub proof fn lemma_mod_shift_week(a: int, k: int)
+    ensures
+        (a + 7 * k) % 7 == a % 7,
+{
+    vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(k, a, 7);
+}
+
+/// The calendar's day of the week, `wday`, for the day that is `z` days
+/// after the epoch 1970-01-01. `wday` 0 is Sunday, so Thursday is 4.
+pub open spec fn wday_spec(z: int) -> int {
+    (z + 4) % 7
+}
+
+/// The day of the week `timegm()` returns: that of the epoch day of the
+/// date the fields name, with the month count carried into the year.
+pub open spec fn timegm_wday_spec(t: Tm) -> int {
+    let total_months = (t.year + 1900) * 12 + t.mon;
+    wday_spec(days_spec(total_months / 12, total_months % 12 + 1, t.mday as int))
+}
+
+/// 1970-01-01, the epoch day, is a Thursday.
+pub proof fn lemma_wday_epoch()
+    ensures
+        wday_spec(0) == 4,
+{
+}
+
+/// The day of the week advances by one each day and wraps after Saturday.
+pub proof fn lemma_wday_step(z: int)
+    ensures
+        wday_spec(z + 1) == (wday_spec(z) + 1) % 7,
+{
+    vstd::arithmetic::div_mod::lemma_add_mod_noop(z + 4, 1, 7);
+}
+
 /// The second `s`, counted from 0000-03-01 of the year that lies
 /// `year_shift` years before the one wanted, as fields. `None` where the
 /// year does not fit an `int`.
@@ -347,7 +454,14 @@ fn tm_of_shifted(s: u64, year_shift: u64) -> (r: Option<Tm>)
             &&& t.mon + 1 == civil_spec((s / 86400) as int - 719468).1
             &&& t.mday == civil_spec((s / 86400) as int - 719468).2
             &&& t.hour * 3600 + t.min * 60 + t.sec == s % 86400
+            &&& t.hour == (s % 86400) / 3600
+            &&& t.min == (s % 86400) % 3600 / 60
+            &&& t.sec == (s % 86400) % 60
+            &&& t.wday == ((s / 86400) as int + 3) % 7
+            &&& t.isdst == 0
         },
+        -2147483648 <= civil_spec((s / 86400) as int - 719468).0 - year_shift - 1900 <= 2147483647
+            ==> r is Some,
 {
     let days = s / SECS_PER_DAY;
     let rem = s - days * SECS_PER_DAY;
@@ -396,7 +510,18 @@ pub fn gmtime(secs: u64) -> (r: Option<Tm>)
     requires
         secs <= 100_000_000_000_000_000,
     ensures
-        r matches Some(t) ==> tm_normal(t) && tm_secs_spec(t) == secs,
+        r matches Some(t) ==> {
+            &&& tm_normal(t)
+            &&& tm_secs_spec(t) == secs
+            &&& t.year + 1900 == civil_spec(secs as int / 86400).0
+            &&& t.mon + 1 == civil_spec(secs as int / 86400).1
+            &&& t.mday == civil_spec(secs as int / 86400).2
+            &&& t.hour == (secs as int % 86400) / 3600
+            &&& t.min == (secs as int % 86400) % 3600 / 60
+            &&& t.sec == (secs as int % 86400) % 60
+            &&& t.wday == (secs as int / 86400 + 4) % 7
+            &&& t.isdst == 0
+        },
 {
     let r = tm_of_shifted(secs + EPOCH_SHIFT * SECS_PER_DAY, 0);
     proof {
@@ -405,6 +530,10 @@ pub fn gmtime(secs: u64) -> (r: Option<Tm>)
             assert((secs + 719468 * 86400) / 86400 == z + 719468);
             assert((secs + 719468 * 86400) % 86400 == secs % 86400);
             lemma_civil_days(z);
+            // 719468 days is a whole number of weeks plus one, so the day
+            // of the week at the shifted second is one past the epoch's.
+            lemma_mod_shift_week(z + 4, 102781);
+            assert((z + 719471) % 7 == (z + 4) % 7);
         }
     }
     r
@@ -428,6 +557,47 @@ pub fn offtime(secs: i64) -> (r: Option<Tm>)
     tm_of_shifted((secs + lift) as u64, 4_000_000_000)
 }
 
+/// The shifted second [`timegm`] hands to [`tm_of_shifted`]: the epoch day
+/// of the fields (the month count carried into the year, the day counting
+/// on from the first) plus 20 000 000 whole eras, times a day, plus the
+/// seconds of the day. Lets the caller reason about the fields of the
+/// result, and whether it fails, through `civil_spec` of that epoch day.
+proof fn lemma_timegm_total(
+    tm: Tm,
+    months: int,
+    y: int,
+    m: int,
+    first: int,
+    extra: int,
+    total: int,
+)
+    requires
+        timegm_total_months(tm) >= 0,
+        months == (tm.year + 1900) * 12 + tm.mon + 48_000_000_000,
+        y == months / 12,
+        m == months % 12 + 1,
+        first == days_spec(y, m, 1) + 719468,
+        extra == (tm.mday as int - 1) * 86400 + timegm_hms(tm),
+        total == first * 86400 + 126_227_808_000_000_000 + extra,
+    ensures
+        total == 86400 * (timegm_day_spec(tm) + 2_921_940_719_468) + timegm_hms(tm),
+{
+    let tmo = timegm_total_months(tm);
+    let q = tmo / 12;
+    let rr = tmo % 12;
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(tmo, 12);
+    vstd::arithmetic::div_mod::lemma_mod_bound(tmo, 12);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+        tmo + 48_000_000_000,
+        12,
+        q + 4_000_000_000,
+        rr,
+    );
+    lemma_days_shift(q, rr + 1, 1, 10_000_000);
+    lemma_days_linear(q, rr + 1, tm.mday as int);
+    assert(86400 * 2_921_940_719_468 == 252_455_678_162_035_200) by (compute);
+}
+
 /// `timegm()`: the seconds since 1970-01-01 00:00:00 UTC of the fields,
 /// which may lie outside their ranges, and the fields put right, with the
 /// day of the week. The seconds may be negative. `None` is glibc's
@@ -437,7 +607,22 @@ pub fn timegm(tm: &Tm) -> (r: Option<(i64, Tm)>)
         r matches Some((s, t)) ==> {
             &&& tm_normal(t)
             &&& tm_normal(*tm) && 70 <= tm.year <= 1_000_000 ==> s == tm_secs_spec(*tm)
+            &&& timegm_total_months(*tm) >= 0 ==> s == timegm_secs_spec(*tm)
+            &&& timegm_total_months(*tm) >= 0 && 0 <= timegm_hms(*tm) < 86400 ==> t.wday
+                == timegm_wday_spec(*tm)
+            &&& timegm_total_months(*tm) >= 0 && 0 <= timegm_hms(*tm) < 86400 && timegm_day_spec(*tm)
+                >= 0 ==> {
+                &&& t.year + 1900 == civil_spec(timegm_day_spec(*tm)).0
+                &&& t.mon + 1 == civil_spec(timegm_day_spec(*tm)).1
+                &&& t.mday == civil_spec(timegm_day_spec(*tm)).2
+                &&& t.hour == timegm_hms(*tm) / 3600
+                &&& t.min == timegm_hms(*tm) % 3600 / 60
+                &&& t.sec == timegm_hms(*tm) % 60
+                &&& t.isdst == 0
+            }
         },
+        timegm_total_months(*tm) >= 0 && 0 <= timegm_hms(*tm) < 86400 && timegm_day_spec(*tm) >= 0 && -2147483648
+            <= civil_spec(timegm_day_spec(*tm)).0 - 1900 <= 2147483647 ==> r is Some,
 {
     // Months since the year -YEAR_SHIFT; never negative.
     let months = ((tm.year as i64 + 1900) * 12 + tm.mon as i64 + 48_000_000_000) as u64;
@@ -457,7 +642,42 @@ pub fn timegm(tm: &Tm) -> (r: Option<(i64, Tm)>)
     assert(lift == 10_000_000 * 146097 * 86400) by (compute);
     let total = ((first * SECS_PER_DAY + lift) as i64 + extra) as u64;
     // total counts from 0000-03-01 of the year -(YEAR_SHIFT + 4e9).
-    let t = tm_of_shifted(total, 8_000_000_000)?;
+    let ghost tmo = timegm_total_months(*tm);
+    let ghost hms = timegm_hms(*tm);
+    let ghost day = timegm_day_spec(*tm);
+    let maybe = tm_of_shifted(total, 8_000_000_000);
+    // Where the resulting date fits an `int`, `tm_of_shifted` does not
+    // fail: the date is 20 000 000 eras past the epoch day, so one era is
+    // a whole repetition of the calendar (`lemma_civil_shift`).
+    assert(tmo >= 0 && 0 <= hms < 86400 && day >= 0 && -2147483648 <= civil_spec(day).0 - 1900
+        <= 2147483647 ==> maybe is Some) by {
+        if tmo >= 0 && 0 <= hms < 86400 && day >= 0 && -2147483648 <= civil_spec(day).0 - 1900
+            <= 2147483647 {
+            assert(months as int == tmo + 48_000_000_000);
+            assert(extra as int == (tm.mday as int - 1) * 86400 + hms);
+            assert(total as int == first as int * 86400 + 126_227_808_000_000_000 + extra as int);
+            lemma_timegm_total(
+                *tm,
+                months as int,
+                y as int,
+                m as int,
+                first as int,
+                extra as int,
+                total as int,
+            );
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+                total as int,
+                86400,
+                day + 2_921_940_719_468,
+                hms,
+            );
+            assert((total / 86400) as int - 719468 == day + 146097 * 20_000_000);
+            lemma_civil_shift(day, 20_000_000);
+            assert(civil_spec((total / 86400) as int - 719468).0 == civil_spec(day).0
+                + 8_000_000_000);
+        }
+    }
+    let t = maybe?;
     // 20 000 000 eras and the days from 0000-03-01 to 1970-01-01, in
     // seconds.
     let base: i64 = 252_455_678_162_035_200;
@@ -469,8 +689,161 @@ pub fn timegm(tm: &Tm) -> (r: Option<(i64, Tm)>)
             assert(y == tm.year + 1900 + 4_000_000_000 && m == tm.mon + 1);
             lemma_timegm(tm.year + 1900, m as int, tm.mday as int);
         }
+        if tmo >= 0 {
+            assert(months as int == tmo + 48_000_000_000);
+            assert(extra as int == (tm.mday as int - 1) * 86400 + hms);
+            assert(total as int == first as int * 86400 + 126_227_808_000_000_000 + extra as int);
+            lemma_timegm_total(
+                *tm,
+                months as int,
+                y as int,
+                m as int,
+                first as int,
+                extra as int,
+                total as int,
+            );
+            assert(86400 * 2_921_940_719_468 == 252_455_678_162_035_200) by (compute);
+            // secs is the epoch day times a day plus the seconds of the day.
+            assert(secs as int == timegm_secs_spec(*tm));
+            if 0 <= hms < 86400 {
+                vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+                    total as int,
+                    86400,
+                    day + 2_921_940_719_468,
+                    hms,
+                );
+                assert((total / 86400) as int == day + 2_921_940_719_468);
+                // The day of the week: 20 000 000 eras and 719468 days are
+                // whole weeks but for that one day.
+                lemma_mod_shift_week(day + 4, 417_420_102_781);
+                assert(t.wday == timegm_wday_spec(*tm));
+                if day >= 0 {
+                    assert((total / 86400) as int - 719468 == day + 146097 * 20_000_000);
+                    lemma_civil_shift(day, 20_000_000);
+                    assert(t.year + 1900 == civil_spec(day).0);
+                    assert(t.mon + 1 == civil_spec(day).1);
+                    assert(t.mday == civil_spec(day).2);
+                }
+            }
+        }
     }
     Some((secs, t))
+}
+
+/// `timegm()` inverts `gmtime()`, on the specifications: given the fields
+/// `gmtime()` returns for a non-negative second (a valid civil
+/// decomposition of a day from the epoch on), `timegm()`'s own result is
+/// that second again, and the date reads back as the same fields. This is
+/// the content of the round trip; [`gmtime_timegm_roundtrip`] runs it
+/// through the two executable functions, failure and all.
+pub proof fn lemma_timegm_inverts_gmtime(t: Tm, secs: int)
+    requires
+        0 <= secs,
+        tm_normal(t),
+        tm_secs_spec(t) == secs,
+        t.year + 1900 == civil_spec(secs / 86400).0,
+        t.mon + 1 == civil_spec(secs / 86400).1,
+        t.mday == civil_spec(secs / 86400).2,
+    ensures
+        timegm_total_months(t) >= 0,
+        0 <= timegm_hms(t) < 86400,
+        timegm_day_spec(t) == secs / 86400,
+        timegm_secs_spec(t) == secs,
+        civil_spec(timegm_day_spec(t)).0 == t.year + 1900,
+        civil_spec(timegm_day_spec(t)).1 == t.mon + 1,
+        civil_spec(timegm_day_spec(t)).2 == t.mday,
+{
+    let z = secs / 86400;
+    // z >= 0 is a date after the epoch, so the day number round-trips and
+    // its year is at least 1.
+    lemma_civil_days(z);
+    let ddt = days_spec(t.year + 1900, t.mon + 1, t.mday as int);
+    let hms_t = timegm_hms(t);
+    // tm_secs_spec(t) splits as the epoch day times a day plus hms_t.
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(secs, 86400, ddt, hms_t);
+    // the month count gives back the year and a month 1..12.
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+        timegm_total_months(t),
+        12,
+        t.year + 1900,
+        t.mon as int,
+    );
+}
+
+/// The round trip: [`timegm`] does not fail on the fields [`gmtime`]
+/// returned, and gives them back unchanged, with the same second. This
+/// executable harness verifies that claim for every `secs` in `gmtime`'s
+/// range; its asserts are the proof, erased from the compiled code (so the
+/// result `r` is read only in the erased `proof` block).
+#[allow(unused_variables)]
+pub fn gmtime_timegm_roundtrip(secs: u64)
+    requires
+        secs <= 100_000_000_000_000_000,
+{
+    if let Some(t) = gmtime(secs) {
+        let r = timegm(&t);
+        proof {
+            let z = secs as int / 86400;
+            lemma_civil_days(z);
+            let ddt = days_spec(t.year + 1900, t.mon + 1, t.mday as int);
+            let hms_t = t.hour * 3600 + t.min * 60 + t.sec;
+            // secs splits into the epoch day and the seconds of the day.
+            assert(secs as int == ddt * 86400 + hms_t);
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+                secs as int,
+                86400,
+                ddt,
+                hms_t,
+            );
+            // the month count of t gives back its year and month 1..12
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+                timegm_total_months(t),
+                12,
+                t.year + 1900,
+                t.mon as int,
+            );
+            // so the guard of timegm's postconditions holds for t: it does
+            // not fail, and gives the fields and second back unchanged.
+            assert(timegm_day_spec(t) == z);
+            assert(timegm_total_months(t) >= 0);
+            assert(0 <= timegm_hms(t) < 86400);
+            assert(timegm_day_spec(t) >= 0);
+            assert(-2147483648 <= civil_spec(timegm_day_spec(t)).0 - 1900 <= 2147483647);
+            assert(timegm_secs_spec(t) == secs as int);
+            // the seconds of the day split into hour, minute and second
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+                hms_t,
+                3600,
+                t.hour as int,
+                t.min * 60 + t.sec,
+            );
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+                t.min * 60 + t.sec,
+                60,
+                t.min as int,
+                t.sec as int,
+            );
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+                hms_t,
+                60,
+                t.hour * 60 + t.min,
+                t.sec as int,
+            );
+            assert(r is Some);
+            if let Some((s2, t2)) = r {
+                assert(s2 == secs as i64);
+                assert(t2.year == t.year);
+                assert(t2.mon == t.mon);
+                assert(t2.mday == t.mday);
+                assert(t2.hour == t.hour);
+                assert(t2.min == t.min);
+                assert(t2.sec == t.sec);
+                assert(t2.wday == t.wday);
+                assert(t2.isdst == t.isdst);
+                assert(t2 == t);
+            }
+        }
+    }
 }
 
 /// What [`timegm`] leans on: the month's first day, found 4 000 000 000
