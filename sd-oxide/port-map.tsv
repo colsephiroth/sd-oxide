@@ -10481,7 +10481,7 @@ src/shared/format-table.c	table_print_full	283	partial	sd_unit_file::format_tabl
 src/shared/format-table.c	table_print_json	13	not-started
 src/shared/format-table.c	table_print_or_warn	7	not-started
 src/shared/format-table.c	table_print_with_pager	18	not-started
-src/shared/format-table.c	table_set_align_percent	13	not-started
+src/shared/format-table.c	table_set_align_percent	13	tested	sd_unit_file::format_table::Table::set_align_percent	format_table_differential
 src/shared/format-table.c	table_set_cell_height_max	5	not-started
 src/shared/format-table.c	table_set_color	10	not-started
 src/shared/format-table.c	table_set_column_width	11	not-started

@@ -10,6 +10,11 @@
 //! weighting or ellipsization happens. Cells are ASCII strings, header
 //! cells, the plain integer types, and empty (NULL-data) cells. ASCII keeps
 //! display width equal to byte length; wider display semantics are deferred.
+//! Each cell either keeps its default/inherited alignment or is given an
+//! explicit `align_percent` from {0, 25, 50, 75, 100}, across every column
+//! including the last, so both the default-resolution path (including a
+//! column inheriting an alignment set one row up) and the explicit
+//! `table_set_align_percent()` override are compared against the oracle.
 //!
 //! `planted_bugs_are_noticed` renders our side with one deliberate change
 //! at a time and fails unless each change shows up as a difference, so the
@@ -49,6 +54,11 @@ enum Bug {
     NarrowColumns,
     /// Emit a carriage return instead of a newline at end of row.
     CrLineEnd,
+    /// Ignore `align_percent` entirely and always left-align.
+    IgnoreAlign,
+    /// Mis-split the padding: round the left share up instead of down
+    /// (`ceil` instead of `floor`), so centre/odd splits land wrong.
+    MisSplitCenter,
 }
 
 const BUGS: &[Bug] = &[
@@ -58,6 +68,8 @@ const BUGS: &[Bug] = &[
     Bug::RightAlign,
     Bug::NarrowColumns,
     Bug::CrLineEnd,
+    Bug::IgnoreAlign,
+    Bug::MisSplitCenter,
 ];
 
 /// One cell, remembered with enough to emit both the oracle wire form and
@@ -75,7 +87,7 @@ enum GenCell {
 }
 
 impl GenCell {
-    fn wire(&self, out: &mut Vec<u8>) {
+    fn wire(&self, out: &mut Vec<u8>, align: Option<u32>) {
         let (tag, payload): (&str, Vec<u8>) = match self {
             GenCell::Nul => ("nul", Vec::new()),
             GenCell::Str(s) => ("str", s.clone()),
@@ -86,7 +98,14 @@ impl GenCell {
             GenCell::U64(v) => ("u64", v.to_string().into_bytes()),
             GenCell::I64(v) => ("i64", v.to_string().into_bytes()),
         };
-        out.extend_from_slice(format!("cell {tag} {}\n", payload.len()).as_bytes());
+        match align {
+            // Third field present => oracle applies table_set_align_percent.
+            Some(p) => {
+                out.extend_from_slice(format!("cell {tag} {} {p}\n", payload.len()).as_bytes());
+            }
+            // Omitted => oracle leaves the default/inherited alignment.
+            None => out.extend_from_slice(format!("cell {tag} {}\n", payload.len()).as_bytes()),
+        }
         out.extend_from_slice(&payload);
         out.push(b'\n');
     }
@@ -113,6 +132,9 @@ struct Case {
     /// Row-major cells, `n_rows * n_columns` of them; the first row is the
     /// header row.
     cells: Vec<GenCell>,
+    /// Parallel to `cells`: `Some(p)` when that cell's `align_percent` is set
+    /// explicitly (to `p`), `None` when it keeps the default/inherited one.
+    aligns: Vec<Option<u32>>,
 }
 
 /// Printable ASCII, excluding whitespace and backslash, so that a cell's
@@ -151,18 +173,33 @@ fn gen_cell(rng: &mut Rng, header_row: bool) -> GenCell {
     }
 }
 
+/// An explicit `align_percent` for roughly one cell in three, drawn from the
+/// percentages upstream's split rounds differently; the rest keep the
+/// default/inherited alignment (`None`).
+fn gen_align(rng: &mut Rng) -> Option<u32> {
+    if rng.below(3) == 0 {
+        const PERCENTS: &[u32] = &[0, 25, 50, 75, 100];
+        Some(PERCENTS[rng.below(PERCENTS.len())])
+    } else {
+        None
+    }
+}
+
 fn gen_case(rng: &mut Rng) -> Case {
     let n_columns = 1 + rng.below(5); // 1..=5
     let data_rows = rng.below(6); // 0..=5 data rows, plus the header row
     let n_rows = 1 + data_rows;
     let header = rng.below(4) != 0; // header shown 3/4 of the time
     let mut cells = Vec::with_capacity(n_rows * n_columns);
+    let mut aligns = Vec::with_capacity(n_rows * n_columns);
     for row in 0..n_rows {
         for _ in 0..n_columns {
             cells.push(gen_cell(rng, row == 0));
+            // Every column, header row included, may carry an explicit align.
+            aligns.push(gen_align(rng));
         }
     }
-    Case { n_columns, header, cells }
+    Case { n_columns, header, cells, aligns }
 }
 
 impl Case {
@@ -171,8 +208,8 @@ impl Case {
         out.extend_from_slice(
             format!("case {} 0 {} {}\n", self.n_columns, u8::from(self.header), n_rows).as_bytes(),
         );
-        for c in &self.cells {
-            c.wire(out);
+        for (c, a) in self.cells.iter().zip(&self.aligns) {
+            c.wire(out, *a);
         }
     }
 
@@ -180,10 +217,29 @@ impl Case {
         let mut t = Table::new(self.n_columns);
         t.set_header(self.header);
         t.set_width(0);
-        for c in &self.cells {
-            t.add_cell(c.to_cell());
+        for (c, a) in self.cells.iter().zip(&self.aligns) {
+            let idx = t.add_cell(c.to_cell());
+            if let Some(p) = a {
+                t.set_align_percent(idx, *p);
+            }
         }
         t
+    }
+
+    /// The resolved `align_percent` of every cell, mirroring upstream's rule:
+    /// an explicit value wins; otherwise the cell copies the resolved value
+    /// of the cell one row up in the same column (set explicitly or itself
+    /// inherited), else `0`. Used only by `render_buggy`.
+    fn resolved_aligns(&self) -> Vec<u32> {
+        let n = self.n_columns;
+        let mut out = vec![0u32; self.cells.len()];
+        for i in 0..self.cells.len() {
+            out[i] = match self.aligns[i] {
+                Some(p) => p,
+                None => i.checked_sub(n).map(|above| out[above]).unwrap_or(0),
+            };
+        }
+        out
     }
 
     /// Our rendering, optionally with a planted bug.
@@ -224,6 +280,7 @@ impl Case {
             }
         };
 
+        let aligns = self.resolved_aligns();
         let formatted: Vec<Vec<Vec<u8>>> =
             rows.iter().map(|r| r.iter().map(&fmt).collect()).collect();
         let mut width = vec![1usize; n];
@@ -235,7 +292,7 @@ impl Case {
                 }
             }
         }
-        for frow in formatted.iter().skip(start) {
+        for (ri, frow) in formatted.iter().enumerate().skip(start) {
             for (j, f) in frow.iter().enumerate() {
                 let mut colw = width[j];
                 if bug == Bug::NarrowColumns && colw > 0 {
@@ -249,32 +306,35 @@ impl Case {
                     }
                 }
                 let last = j + 1 == n;
-                let pad = colw.saturating_sub(l);
-                if last && bug != Bug::PadLastColumn {
-                    if l < colw {
-                        let mut aligned = f.clone();
-                        if bug == Bug::RightAlign {
-                            let mut v = vec![b' '; pad];
-                            v.extend_from_slice(f);
-                            aligned = v;
-                        } else {
-                            aligned.resize(aligned.len() + pad, b' ');
-                        }
+                if l < colw {
+                    let space = colw - l;
+                    // Resolved alignment for this cell, with the align-faults
+                    // injected here.
+                    let mut percent = aligns[ri * n + j];
+                    if bug == Bug::IgnoreAlign {
+                        percent = 0; // always left
+                    }
+                    if bug == Bug::RightAlign {
+                        percent = 100; // always right
+                    }
+                    let lspace = if bug == Bug::MisSplitCenter {
+                        // ceil instead of floor
+                        (space * percent as usize).div_ceil(100)
+                    } else {
+                        space * percent as usize / 100
+                    };
+                    let lspace = lspace.min(space);
+                    let rspace = space - lspace;
+                    let mut aligned = Vec::with_capacity(colw);
+                    aligned.resize(lspace, b' ');
+                    aligned.extend_from_slice(f);
+                    aligned.resize(aligned.len() + rspace, b' ');
+                    if last && bug != Bug::PadLastColumn {
                         while aligned.last().is_some_and(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r')) {
                             aligned.pop();
                         }
-                        out.extend_from_slice(&aligned);
-                    } else {
-                        out.extend_from_slice(f);
                     }
-                } else if l < colw {
-                    if bug == Bug::RightAlign {
-                        out.resize(out.len() + pad, b' ');
-                        out.extend_from_slice(f);
-                    } else {
-                        out.extend_from_slice(f);
-                        out.resize(out.len() + pad, b' ');
-                    }
+                    out.extend_from_slice(&aligned);
                 } else {
                     out.extend_from_slice(f);
                 }

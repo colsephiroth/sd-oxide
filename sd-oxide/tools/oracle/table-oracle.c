@@ -9,19 +9,26 @@
  * This increment exercises only the width-unconstrained path: every table
  * is printed with width 0 ("as wide as necessary"), so no shrinking,
  * weighting or ellipsization happens. Cell types are limited to the plain
- * string and integer types.
+ * string and integer types. Each cell's alignment (align_percent) is
+ * exercised too: either left at the type/inherited default, or set
+ * explicitly with table_set_align_percent() right after the cell is added.
  *
  * Input grammar (bytes, read strictly sequentially):
  *
  *   For each case, a control line
  *       case <N_COLUMNS> <WIDTH> <HEADER:0|1> <N_ROWS>\n
  *   then N_ROWS * N_COLUMNS cells in row-major order, each as
- *       cell <TYPE> <BYTE_LEN>\n
+ *       cell <TYPE> <BYTE_LEN> [<ALIGN_PERCENT>]\n
  *       <BYTE_LEN bytes><\n>
  *   where TYPE is one of: nul str hdr int u32 u64 i64 uint. For str/hdr the
  *   bytes are the cell string; for the numeric types they are the decimal
  *   text of the value; nul (length 0) adds a cell with NULL data, which
- *   upstream patches to TABLE_EMPTY.
+ *   upstream patches to TABLE_EMPTY. The optional third field ALIGN_PERCENT
+ *   (0…100), when present, is applied with table_set_align_percent() after
+ *   the cell is added; when absent, the cell keeps the default alignment
+ *   table_add_cell_full() gives it (the previous row's cell in the same
+ *   column, else left/0). This third field is backward-compatible: older
+ *   two-field cell lines still parse and exercise the default.
  *
  * Output: for each case
  *       #out <LEN>\n
@@ -93,9 +100,13 @@ int main(void) {
                                         die("short read on cell line");
 
                                 char type[16];
-                                unsigned long len;
-                                if (sscanf(cline, "cell %15s %lu", type, &len) != 2)
+                                unsigned long len, align;
+                                int got = sscanf(cline, "cell %15s %lu %lu", type, &len, &align);
+                                if (got < 2)
                                         die("malformed cell line");
+                                bool have_align = got == 3;
+                                if (have_align && align > 100)
+                                        die("align_percent out of range");
 
                                 char *payload = malloc(len + 1);
                                 if (!payload)
@@ -105,34 +116,41 @@ int main(void) {
                                 expect_newline();
 
                                 int r;
+                                TableCell *cell = NULL;
                                 if (strcmp(type, "nul") == 0)
                                         /* NULL data is patched to TABLE_EMPTY by table_add_cell_full(). */
-                                        r = table_add_cell(t, NULL, TABLE_STRING, NULL);
+                                        r = table_add_cell(t, &cell, TABLE_STRING, NULL);
                                 else if (strcmp(type, "str") == 0)
-                                        r = table_add_cell(t, NULL, TABLE_STRING, payload);
+                                        r = table_add_cell(t, &cell, TABLE_STRING, payload);
                                 else if (strcmp(type, "hdr") == 0)
-                                        r = table_add_cell(t, NULL, TABLE_HEADER, payload);
+                                        r = table_add_cell(t, &cell, TABLE_HEADER, payload);
                                 else if (strcmp(type, "int") == 0) {
                                         int v = (int) strtol(payload, NULL, 10);
-                                        r = table_add_cell(t, NULL, TABLE_INT, &v);
+                                        r = table_add_cell(t, &cell, TABLE_INT, &v);
                                 } else if (strcmp(type, "uint") == 0) {
                                         unsigned v = (unsigned) strtoul(payload, NULL, 10);
-                                        r = table_add_cell(t, NULL, TABLE_UINT, &v);
+                                        r = table_add_cell(t, &cell, TABLE_UINT, &v);
                                 } else if (strcmp(type, "u32") == 0) {
                                         uint32_t v = (uint32_t) strtoul(payload, NULL, 10);
-                                        r = table_add_cell(t, NULL, TABLE_UINT32, &v);
+                                        r = table_add_cell(t, &cell, TABLE_UINT32, &v);
                                 } else if (strcmp(type, "u64") == 0) {
                                         uint64_t v = (uint64_t) strtoull(payload, NULL, 10);
-                                        r = table_add_cell(t, NULL, TABLE_UINT64, &v);
+                                        r = table_add_cell(t, &cell, TABLE_UINT64, &v);
                                 } else if (strcmp(type, "i64") == 0) {
                                         int64_t v = (int64_t) strtoll(payload, NULL, 10);
-                                        r = table_add_cell(t, NULL, TABLE_INT64, &v);
+                                        r = table_add_cell(t, &cell, TABLE_INT64, &v);
                                 } else
                                         die("unknown cell type");
 
                                 free(payload);
                                 if (r < 0)
                                         die("table_add_cell failed");
+
+                                /* Apply the explicit alignment after adding, exactly as a
+                                 * consumer would, so the default path (no third field) and the
+                                 * explicit-override path are both exercised. */
+                                if (have_align && table_set_align_percent(t, cell, (unsigned) align) < 0)
+                                        die("table_set_align_percent failed");
                         }
 
                 table_set_width(t, (size_t) width);
