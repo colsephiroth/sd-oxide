@@ -268,7 +268,7 @@ fn compare_versions_match_upstream() {
             assert!(seen.get(kind).copied().unwrap_or(0) > 0, "no case was {kind}");
         }
     }
-    report("compare-versions", work.len(), &failures, &s.version);
+    report("cases", work.len(), &failures, &s.version);
 }
 
 #[test]
