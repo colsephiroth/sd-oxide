@@ -27,6 +27,11 @@
 # After tools/gate.sh nothing needs to be set: an oracle that is not named
 # below is taken from the gate's build directory if it is there.
 #
+# When a test fails, or gives no result though its oracle is there, the
+# script goes on with the rest, names every one of them at its end, leaves
+# README.md as it is and exits with 1. The rows of such a run are not to be
+# committed.
+#
 # Rows measured on the code that origin/sd-oxide holds get "merged":true.
 # The figures and the graph in README.md use only those.
 #
@@ -34,7 +39,8 @@
 #   GATE_BUILD_DIR    as in tools/gate.sh (default: build-gate at the
 #                     repository root)
 #   SD_STATS_COMMIT   the commit to record (default: HEAD)
-#   SD_ORACLE_ESCAPE  systemd-escape to compare against (default: from $PATH)
+#   SD_ORACLE_ESCAPE  systemd-escape to compare against (default: from $PATH);
+#                     the one oracle that has to be there, and be 263
 #   SD_ORACLE_CASES   cases per escape mode (default 5000)
 #   SD_ORACLE_EXTRACT extract_first_word() oracle from
 #                     tools/oracle/build-extract-word-oracle.sh; the word
@@ -54,7 +60,7 @@
 #                     systemd-analyze and systemctl for the unit file
 #                     resolution row, skipped if the first is unset
 #   SD_ORACLE_UNIT    manager oracle from tools/oracle/build-unit-oracle.sh;
-#                     the specifier rows are skipped if unset
+#                     the specifier and drop-in rows are skipped if unset
 #                     (the settings rows need it, SD_ORACLE_ANALYZE and
 #                     SD_ORACLE_SYSTEMCTL)
 #   VERUS             the verus binary; without it the "verified" row says
@@ -201,84 +207,100 @@ if [ -n "$counts_only" ]; then
     exec tools/readme-status.py --write
 fi
 
+# What failed, one line each. A file, since some tests run in a subshell.
+failures=$(mktemp) || exit 1
+tree=""
+trap 'rm -rf "$failures" ${tree:+"$tree"}' EXIT
+
+failed() { # what; the output that says why is in $out
+    printf '%s\n' "$1" >>"$failures"
+    echo "stats.sh: $1" >&2
+    { printf '%s\n' "$out" | grep -A 3 'panicked at' | head -n 40
+      printf '%s\n' "$out" | tail -n 12; } | sed 's/^/   | /' >&2
+}
+
+run_test() { # argument of cargo test...: runs it and leaves its output in $out.
+    # $label, if set, tells apart what runs more than once.
+    local label=${label:-}
+    test_failed=""
+    out=$(cargo test --release --quiet "$@" -- --nocapture 2>&1) || test_failed=1
+    printf '%s\n' "$out" >>"$log"
+    # The dot of a test that ended can stand before the next one's line.
+    out=$(printf '%s\n' "$out" | sed 's/^\.*//')
+    [ -z "$test_failed" ] || failed "cargo test $* failed${label:+ ($label)}"
+}
+
+no_result() { # what; after what sets $test_failed
+    # One that failed is named already.
+    [ -n "$test_failed" ] || failed "$1 produced no result"
+}
+
 cargo build --release --quiet || exit 1
 
 # 1. Unit name escaping against systemd-escape.
-out=$(cargo test --release --quiet --test escape_differential -- --nocapture 2>&1)
-printf '%s\n' "$out" >>"$log"
+run_test --test escape_differential
 oracle=$(printf '%s\n' "$out" | sed -n 's/^oracle: .*: \(systemd [0-9][^ ]*\).*/\1/p' | head -1)
 counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
 if [ -n "$counts" ]; then
     record escape-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown}" "$counts"
 else
-    echo "escape differential test produced no result:" >&2
-    printf '%s\n' "$out" | tail -5 >&2
+    no_result "escape differential test"
 fi
 
 # 2. Unit name parsing against systemd-escape, on generated names.
-out=$(cargo test --release --quiet --test name_differential matches_systemd_escape_on_generated_names -- --nocapture 2>&1)
-printf '%s\n' "$out" >>"$log"
+run_test --test name_differential matches_systemd_escape_on_generated_names
 counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
 accepted=$(printf '%s\n' "$out" | sed -n 's/^upstream accepted \([0-9]*\) of .*/"accepted":\1/p' | head -1)
 if [ -n "$counts" ]; then
     record name-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown}" "$counts${accepted:+,$accepted}"
 else
-    echo "name differential test produced no result:" >&2
-    printf '%s\n' "$out" | tail -5 >&2
+    no_result "name differential test"
 fi
 
 # 3. Word splitting against upstream's extract_first_word(), through the
 #    oracle built by tools/oracle/build-extract-word-oracle.sh.
 if [ -n "${SD_ORACLE_EXTRACT:-}" ]; then
-    out=$(cargo test --release --quiet --test words_differential -- --nocapture 2>&1)
-    printf '%s\n' "$out" >>"$log"
+    run_test --test words_differential
     counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
     given=$(printf '%s\n' "$out" | sed -n 's/^upstream gave \([0-9]*\) words and \([0-9]*\) errors$/"words":\1,"errors":\2/p' | head -1)
     if [ -n "$counts" ]; then
         record words-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} libbasic" "$counts${given:+,$given}"
     else
-        echo "words differential test produced no result:" >&2
-        printf '%s\n' "$out" | tail -5 >&2
+        no_result "words differential test"
     fi
 fi
 
 # 3a. Cgroup path helpers against upstream's cgroup-util.c, through the
 #     oracle built by tools/oracle/build-cgroup-oracle.sh.
 if [ -n "${SD_ORACLE_CGROUP:-}${SD_ORACLE_LIBSYSTEMD:-}" ]; then
-    out=$(cargo test --release --quiet --test cgroup_differential -- --nocapture 2>&1)
-    printf '%s\n' "$out" >>"$log"
+    run_test --test cgroup_differential
     counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
     if [ -n "$counts" ]; then
         record cgroup-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} libbasic" "$counts"
     else
-        echo "cgroup differential test produced no result:" >&2
-        printf '%s\n' "$out" | tail -5 >&2
+        no_result "cgroup differential test"
     fi
 fi
 
 # 3f. Conditions and asserts against systemd-analyze condition.
 if [ -n "${SD_ORACLE_ANALYZE:-}" ]; then
-    out=$(cargo test --release --quiet --test condition_differential -- --nocapture 2>&1)
-    printf '%s\n' "$out" >>"$log"
+    run_test --test condition_differential
     counts=$(printf '%s\n' "$out" | awk '/^compared [0-9]* cases, [0-9]* differences$/ { c += $2; d += $4; n++ } END { if (n) printf "\"cases\":%d,\"differences\":%d", c, d }')
     if [ -n "$counts" ]; then
         record condition-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} analyze" "$counts"
     else
-        echo "condition differential test produced no result:" >&2
-        printf '%s\n' "$out" | tail -5 >&2
+        no_result "condition differential test"
     fi
 fi
 
 # 3b. Unit file resolution against systemd-analyze and systemctl.
 if [ -n "${SD_ORACLE_ANALYZE:-}" ]; then
-    out=$(cargo test --release --quiet --test resolve_differential -- --nocapture 2>&1)
-    printf '%s\n' "$out" >>"$log"
+    run_test --test resolve_differential
     counts=$(printf '%s\n' "$out" | awk '/^compared [0-9]* cases, [0-9]* differences$/ { c += $2; d += $4; n++ } END { if (n) printf "\"cases\":%d,\"differences\":%d", c, d }')
     if [ -n "$counts" ]; then
         record resolve-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} analyze${SD_ORACLE_SYSTEMCTL:+ systemctl}" "$counts"
     else
-        echo "resolve differential test produced no result:" >&2
-        printf '%s\n' "$out" | tail -5 >&2
+        no_result "resolve differential test"
     fi
 fi
 
@@ -286,45 +308,39 @@ fi
 #      several values of TZ: error, normalized form and the next five
 #      elapses.
 if [ -n "${SD_ORACLE_ANALYZE:-}" ]; then
-    out=$(cargo test --release --quiet --test calendar_differential -- --nocapture 2>&1)
-    printf '%s\n' "$out" >>"$log"
+    run_test --test calendar_differential
     counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
     given=$(printf '%s\n' "$out" | sed -n 's/^[0-9]* expressions: \([0-9]*\) rejected, \([0-9]*\) with elapses, \([0-9]*\) that never elapse, \([0-9]*\) in a state of the time zone code.*/"rejected":\1,"elapsing":\2,"never":\3,"unsupported":\4/p' | head -1)
     if [ -n "$counts" ]; then
         record calendar-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} analyze" "$counts${given:+,$given}"
     else
-        echo "calendar differential test produced no result:" >&2
-        printf '%s\n' "$out" | tail -5 >&2
+        no_result "calendar differential test"
     fi
 fi
 
 # 3b3. Time spans and timestamps against upstream's functions, under
 #      several values of TZ.
 if [ -n "${SD_ORACLE_TIME:-}${SD_ORACLE_LIBSYSTEMD:-}" ]; then
-    out=$(cargo test --release --quiet --test time_differential -- --nocapture 2>&1)
-    printf '%s\n' "$out" >>"$log"
+    run_test --test time_differential
     counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
     given=$(printf '%s\n' "$out" | sed -n 's/^\([0-9]*\) time spans printed, \([0-9]*\) parsed, \([0-9]*\) timestamps printed, \([0-9]*\) relative, \([0-9]*\) parsed: \([0-9]*\) accepted, [0-9]* that depend on the clock; \([0-9]*\) cases in a state of the time zone code.*/"timestamps_parsed":\5,"accepted":\6,"unsupported":\7/p' | head -1)
     if [ -n "$counts" ]; then
         record time-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} libbasic" "$counts${given:+,$given}"
     else
-        echo "time differential test produced no result:" >&2
-        printf '%s\n' "$out" | tail -5 >&2
+        no_result "time differential test"
     fi
 fi
 
 # 3b4. Local time against glibc: localtime_r(), gmtime_r(), mktime() and
 #      timegm() in sequences of calls, one oracle process per sequence.
 if [ -n "${SD_ORACLE_TIME:-}${SD_ORACLE_LIBSYSTEMD:-}" ]; then
-    out=$(cargo test --release --quiet --test tz_differential -- --nocapture 2>&1)
-    printf '%s\n' "$out" >>"$log"
+    run_test --test tz_differential
     counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
     given=$(printf '%s\n' "$out" | sed -n 's/^local time: \([0-9]*\) sessions, \([0-9]*\) of them cut short.*/"sessions":\1,"cut_short":\2/p' | head -1)
     if [ -n "$counts" ]; then
         record tz-diff "generated seed=${SD_ORACLE_SEED:-default}" "glibc $(getconf GNU_LIBC_VERSION 2>/dev/null | cut -d' ' -f2)" "$counts${given:+,$given}"
     else
-        echo "local time differential test produced no result:" >&2
-        printf '%s\n' "$out" | tail -5 >&2
+        no_result "local time differential test"
     fi
 fi
 
@@ -332,7 +348,7 @@ fi
 #     strings and on every value with a % in the collected distro corpus.
 if [ -n "${SD_ORACLE_UNIT:-}" ]; then
     for t in generated_strings corpus_values; do
-        out=$(cargo test --release --quiet --test specifier_differential "matches_upstream_on_$t" -- --nocapture 2>&1)
+        run_test --test specifier_differential "matches_upstream_on_$t"
         counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
         given=$(printf '%s\n' "$out" | sed -n 's/^upstream expanded \([0-9]*\) strings and refused \([0-9]*\)$/"expanded":\1,"refused":\2/p' | head -1)
         if [ "$t" = generated_strings ]; then
@@ -344,10 +360,22 @@ if [ -n "${SD_ORACLE_UNIT:-}" ]; then
         if [ -n "$counts" ]; then
             record specifier-diff "$what" "${oracle:-unknown} libsystemd-core" "$counts${given:+,$given}"
         else
-            echo "specifier differential test produced no result for $t:" >&2
-            printf '%s\n' "$out" | tail -5 >&2
+            no_result "specifier differential test for $t"
         fi
     done
+fi
+
+# 3c2. Drop-ins against a v263 manager's functions: the path and the escapes
+#      on generated strings, and what writing one leaves behind, under
+#      several umasks. Two tests, so two lines.
+if [ -n "${SD_ORACLE_UNIT:-}" ]; then
+    run_test --test dropin_differential
+    counts=$(printf '%s\n' "$out" | awk '/^compared [0-9]* cases, [0-9]* differences$/ { c += $2; d += $4; n++ } END { if (n == 2) printf "\"cases\":%d,\"differences\":%d", c, d }')
+    if [ -n "$counts" ]; then
+        record dropin-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} libsystemd-core" "$counts"
+    else
+        no_result "drop-in differential test"
+    fi
 fi
 
 # 3d. Typed settings against a v263 manager in test mode, read with 263's
@@ -361,14 +389,13 @@ if [ -n "${SD_ORACLE_UNIT:-}" ] && [ -n "${SD_ORACLE_ANALYZE:-}" ] && [ -n "${SD
             [ -n "${SD_CORPUS:-}" ] || continue
             what=$(cat "$SD_CORPUS/ID" 2>/dev/null || basename "$SD_CORPUS")
         fi
-        out=$(cargo test --release --quiet --test settings_differential "matches_upstream_on_$t" -- --nocapture 2>&1)
+        run_test --test settings_differential "matches_upstream_on_$t"
         counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
         given=$(printf '%s\n' "$out" | sed -n 's/^[a-z]*: [0-9]* units, \([0-9]*\) properties, \([0-9]*\) dependencies, \([0-9]*\) conditions, \([0-9]*\) complaints.*$/"properties":\1,"dependencies":\2,"conditions":\3,"complaints":\4/p' | head -1)
         if [ -n "$counts" ]; then
             record settings-diff "$what" "${oracle:-unknown} libsystemd-core systemctl analyze" "$counts${given:+,$given}"
         else
-            echo "settings differential test produced no result for $t:" >&2
-            printf '%s\n' "$out" | tail -5 >&2
+            no_result "settings differential test for $t"
         fi
     done
 fi
@@ -378,23 +405,19 @@ fi
 #     reenable, add-wants, add-requires, set-default and revert do to such
 #     trees.
 if [ -n "${SD_ORACLE_SYSTEMCTL:-}" ]; then
-    out=$(cargo test --release --quiet --test install_differential matches_upstream_on_generated_trees -- --nocapture 2>&1)
-    printf '%s\n' "$out" >>"$log"
+    run_test --test install_differential matches_upstream_on_generated_trees
     counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
     if [ -n "$counts" ]; then
         record install-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} systemctl" "$counts"
     else
-        echo "install differential test produced no result:" >&2
-        printf '%s\n' "$out" | tail -5 >&2
+        no_result "install differential test"
     fi
-    out=$(cargo test --release --quiet --test install_differential matches_upstream_on_changes -- --nocapture 2>&1)
-    printf '%s\n' "$out" >>"$log"
+    run_test --test install_differential matches_upstream_on_changes
     counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
     if [ -n "$counts" ]; then
         record install-change-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} systemctl" "$counts"
     else
-        echo "install change differential test produced no result:" >&2
-        printf '%s\n' "$out" | tail -5 >&2
+        no_result "install change differential test"
     fi
 fi
 
@@ -420,15 +443,13 @@ names_corpus() { # name, file list on stdin (NUL separated)
     list=$(mktemp)
     xargs -0 -r -n1 printf '%s\n' | sed -e 's|\.d/[^/]*\.conf$||' -e 's|.*/||' | sort -u >"$list"
     if [ -s "$list" ]; then
-        out=$(SD_ORACLE_NAMES="$list" cargo test --release --quiet --test name_differential matches_systemd_escape_on_names -- --nocapture 2>&1)
-        printf '%s\n' "$out" >>"$log"
+        label="$name" SD_ORACLE_NAMES="$list" run_test --test name_differential matches_systemd_escape_on_names
         counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
         kinds=$(printf '%s\n' "$out" | sed -n 's/^names: \([0-9]*\) plain, \([0-9]*\) template, \([0-9]*\) instance, \([0-9]*\) invalid$/"plain":\1,"template":\2,"instance":\3,"invalid":\4/p' | head -1)
         if [ -n "$counts" ]; then
             record name-corpus-diff "$name" "${oracle:-unknown}" "$counts${kinds:+,$kinds}"
         else
-            echo "name corpus test produced no result for $name:" >&2
-            printf '%s\n' "$out" | tail -5 >&2
+            no_result "name corpus test for $name"
         fi
     fi
     rm -f "$list"
@@ -453,10 +474,9 @@ fi
 #    symlinks first: the lexer takes the unit type from the file name.
 if [ -f "$corpus/provenance.jsonl" ]; then
     tree=$(mktemp -d)
-    trap 'rm -rf "$tree"' EXIT
     corpus_id=$(basename "$(cd "$corpus" && pwd -P)")
     [ -f "$corpus/ID" ] && corpus_id=$(cat "$corpus/ID")
-    python3 - "$corpus" "$tree" <<'PY'
+    python3 - "$corpus" "$tree" <<'PY' || out="" failed "the corpus cannot be laid out"
 import json, os, sys
 corpus, tree = os.path.abspath(sys.argv[1]), sys.argv[2]
 for line in open(os.path.join(corpus, "provenance.jsonl")):
@@ -506,7 +526,12 @@ def tally(r, prefix):
 different = sum(1 for name in set(on) | set(off) if on.get(name) != off.get(name))
 print("%s,%s,\"different\":%d" % (tally(on, "on"), tally(off, "off"), different))
 PY
-    ) && record swap-tests "upstream ${tag:-v263} meson test" "the same tests with -Dsd-oxide=false" "$counts"
+    )
+    if [ -n "$counts" ]; then
+        record swap-tests "upstream ${tag:-v263} meson test" "the same tests with -Dsd-oxide=false" "$counts"
+    else
+        out="" failed "the results of upstream's tests cannot be read"
+    fi
 fi
 
 # 5c. The libsystemd track: the Rust libsystemd.so.0 (sd-daemon, sd-id128,
@@ -516,28 +541,33 @@ fi
 #     its ELF interface, and by real programs run on both.
 if [ -n "${SD_ORACLE_LIBSYSTEMD:-}" ]; then
     for api in id128 daemon bus_names bus_message json login device path journal_send; do
-        out=$(cargo test --release --quiet -p libsystemd --test "${api}_differential" -- --nocapture 2>&1)
+        run_test -p libsystemd --test "${api}_differential"
         counts=$(printf '%s\n' "$out" | awk '/compared [0-9]+ cases, [0-9]+ differences$/ { c += $(NF-3); d += $(NF-1); n++ } END { if (n) printf "\"cases\":%d,\"differences\":%d,\"tests\":%d", c, d, n }')
         if [ -n "$counts" ] && ! printf '%s\n' "$out" | grep -q 'test result: FAILED'; then
             record "libsystemd-$api-diff" "generated seed=${SD_ORACLE_SEED:-default}" "${tag:-v263} libsystemd.so.0" "$counts"
         else
-            echo "libsystemd $api differential test produced no result or failed:" >&2
-            printf '%s\n' "$out" | tail -5 >&2
+            no_result "libsystemd $api differential test"
         fi
     done
     if out=$(tools/build-libsystemd.sh >/dev/null && tools/check-libsystemd-abi.sh "$SD_ORACLE_LIBSYSTEMD/libsystemd.so.0"); then
         counts=$(printf '%s\n' "$out" | sed -n 's/^abi: soname \([^,]*\), \([0-9]*\) of upstream.s \([0-9]*\) functions exported, \([0-9]*\) version nodes, \([0-9]*\) differences$/"soname":"\1","exported":\2,"upstream_exported":\3,"version_nodes":\4,"differences":\5/p')
-        [ -n "$counts" ] && record libsystemd-abi "target/libsystemd/libsystemd.so.0" "readelf of ${tag:-v263} libsystemd.so.0" "$counts"
+        if [ -n "$counts" ]; then
+            record libsystemd-abi "target/libsystemd/libsystemd.so.0" "readelf of ${tag:-v263} libsystemd.so.0" "$counts"
+        else
+            failed "the ABI check of the Rust libsystemd.so.0 produced no result"
+        fi
     else
-        echo "the ABI check of the Rust libsystemd.so.0 failed" >&2
+        failed "the ABI check of the Rust libsystemd.so.0 failed"
     fi
     if [ -n "${SD_SWAP_BUILD_ON:-}" ] && [ -n "${SD_SWAP_BUILD_OFF:-}" ]; then
-        out=$(tools/libsystemd-programs.py "$SD_SWAP_BUILD_OFF" "$SD_SWAP_BUILD_ON" 2>&1 | tail -1)
+        test_failed=""
+        out=$(tools/libsystemd-programs.py "$SD_SWAP_BUILD_OFF" "$SD_SWAP_BUILD_ON" 2>&1) || test_failed=1
+        [ -z "$test_failed" ] || failed "tools/libsystemd-programs.py failed"
         counts=$(printf '%s\n' "$out" | sed -n 's/^programs: \([0-9]*\) runs compared, \([0-9]*\) differences$/"runs":\1,"differences":\2/p')
         if [ -n "$counts" ]; then
             record libsystemd-programs "man example, systemd-notify, systemd-socket-activate with a service" "the same runs on ${tag:-v263} C" "$counts"
         else
-            echo "tools/libsystemd-programs.py produced no result: $out" >&2
+            no_result "tools/libsystemd-programs.py"
         fi
     fi
 fi
@@ -545,11 +575,17 @@ fi
 # 6. Progress: how much of upstream has a port, and how much of our Rust
 #    Verus checks. tools/progress.py counts both; docs/progress.md says
 #    how.
-tools/progress.py --check ||
-    echo "tools/progress.py --check failed: fix that, the converted row below is not to be trusted" >&2
-tools/progress.py --json | record_progress
+out=$(tools/progress.py --check 2>&1) || failed "tools/progress.py --check failed"
+out=$(tools/progress.py --json) || failed "tools/progress.py --json failed"
+printf '%s\n' "$out" | record_progress
+case $out in *'"verus":"failed'*) out="" failed "tools/verus.sh failed" ;; esac
 
 # 7. The "Status" figures and the graph of README.md, from the rows above.
+if [ -s "$failures" ]; then
+    echo "stats.sh: $(wc -l <"$failures") failed, do not commit these rows:" >&2
+    sed 's/^/  /' "$failures" >&2
+    exit 1
+fi
 [ -n "$to" ] && exit 0
 tools/readme-status.py --write ||
     echo "tools/readme-status.py --write failed: the README's figures are not updated" >&2

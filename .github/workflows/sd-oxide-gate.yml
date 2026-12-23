@@ -96,12 +96,15 @@ jobs:
               sd-oxide/tools/gate.sh --skip vm
 
       # On what sd-oxide holds, the rows are marked so: that takes its tip.
+      # Fails, and with it the check, when one of its tests does.
       - name: Measure
+        id: measure
         env:
           SD_STATS_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           git fetch --no-tags --depth=1 origin +refs/heads/sd-oxide:refs/remotes/origin/sd-oxide
-          docker run --rm -v "$PWD":/src -e SD_STATS_COMMIT sd-oxide-dev \
+          docker run --rm -v "$PWD":/src -e SD_STATS_COMMIT \
+              -e SD_STATS_LOG=/src/build-gate/logs/stats.log sd-oxide-dev \
               sd-oxide/tools/stats.sh --to build-gate/stats.jsonl
           totals=$(sd-oxide/tools/readme-status.py --totals build-gate/stats.jsonl)
           echo "::notice title=sd-oxide totals::$totals"
@@ -114,11 +117,15 @@ jobs:
 
       - name: Summary
         if: always()
+        env:
+          MEASURED: ${{ steps.measure.outcome }}
         run: |
           if [ -f build-gate/logs/summary.txt ]; then
               { echo '```'; cat build-gate/logs/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
-          if [ -s build-gate/stats.jsonl ]; then
+          if [ "$MEASURED" = failure ]; then
+              { echo; echo "Measuring failed; the end of that step's log says what."; } >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$MEASURED" = success ]; then
               { echo; echo "Measured:"; echo
                 sd-oxide/tools/readme-status.py --of build-gate/stats.jsonl; } >> "$GITHUB_STEP_SUMMARY"
           fi
