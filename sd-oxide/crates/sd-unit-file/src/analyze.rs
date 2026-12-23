@@ -10,6 +10,7 @@
 use crate::condition::{parse_compare_operator, version_or_fnmatch_compare, CompareFlags};
 use crate::conf_files::{self, CatConfig, ConfFile};
 use crate::path;
+use crate::syscall_filter::{self, SyscallFilterSet};
 use sd_verified::vercmp::{comparison_operator, strverscmp_improved, version_is_valid};
 
 /// What a verb would write and the status it would exit with. `systemd-analyze`
@@ -220,6 +221,89 @@ fn cat_file(out: &mut Vec<u8>, file: &ConfFile, newline: &mut bool) {
     if file.contents.last() != Some(&b'\n') {
         out.push(b'\n');
     }
+}
+
+/// `dump_syscall_filter()` off a terminal: the set's name, a `    # help`
+/// line, then each member indented by four spaces. All ANSI (highlight,
+/// normal, the underline a `@group` member would get) is empty when the
+/// output is piped, which is how the differential test captures it, so the
+/// members print verbatim.
+///
+/// Upstream: `dump_syscall_filter()` in
+/// `src/analyze/analyze-syscall-filter.c`.
+fn dump_syscall_filter(out: &mut Vec<u8>, set: &SyscallFilterSet) {
+    out.extend_from_slice(set.name);
+    out.push(b'\n');
+    out.extend_from_slice(b"    # ");
+    out.extend_from_slice(set.help);
+    out.push(b'\n');
+    for member in set.members {
+        out.extend_from_slice(b"    ");
+        out.extend_from_slice(member);
+        out.push(b'\n');
+    }
+}
+
+/// `verb_syscall_filters()` (`#if HAVE_SECCOMP`): list the known system-call
+/// filter sets. With one or more NAME arguments, dump each set in turn,
+/// separated by a blank line (`puts("")`); the first NAME that is not a set
+/// prints `Filter set "NAME" not found.` to standard error and stops
+/// immediately with exit status 1 (upstream returns `-ENOENT`, which the
+/// positive-failure main maps to 1). With no argument, dump every set in
+/// table order, separated by a blank line.
+///
+/// This increment covers the two deterministic forms only: named sets and
+/// the no-argument dump under `--quiet`. The non-quiet no-argument tail —
+/// the "Ungrouped System Calls" section (set arithmetic over `@known`) and
+/// the "Unlisted System Calls" section (the running kernel's syscalls from
+/// `/sys/kernel/tracing/available_events`) — is deferred, so the non-quiet
+/// output currently equals the quiet output. The differential test
+/// exercises only the forms implemented here.
+///
+/// Upstream: `verb_syscall_filters()` in
+/// `src/analyze/analyze-syscall-filter.c`. This is the verb's glue; the
+/// table and lookup it reaches (`syscall_filter::SYSCALL_FILTER_SETS`,
+/// `syscall_filter::find`) carry the `// port:` annotations.
+pub fn syscall_filter(args: &[&[u8]], quiet: bool) -> Output {
+    let mut out = Output::default();
+
+    if !args.is_empty() {
+        for (i, name) in args.iter().enumerate() {
+            // puts("") before every argument but the first.
+            if i > 0 {
+                out.stdout.push(b'\n');
+            }
+            match syscall_filter::find(name) {
+                Some(set) => dump_syscall_filter(&mut out.stdout, set),
+                None => {
+                    out.stderr.extend_from_slice(b"Filter set \"");
+                    out.stderr.extend_from_slice(name);
+                    out.stderr.extend_from_slice(b"\" not found.\n");
+                    out.exit = 1;
+                    return out;
+                }
+            }
+        }
+    } else {
+        for (i, set) in syscall_filter::SYSCALL_FILTER_SETS.iter().enumerate() {
+            if i > 0 {
+                out.stdout.push(b'\n');
+            }
+            dump_syscall_filter(&mut out.stdout, set);
+        }
+
+        // Upstream's `if (arg_quiet) return 0;` stops before the two tail
+        // sections. We stop here regardless, because those sections are
+        // deferred (see the doc comment); for now the non-quiet output is
+        // the same as the quiet one.
+        if quiet {
+            return out;
+        }
+        // TODO: port the non-quiet "Ungrouped System Calls" and "Unlisted
+        // System Calls" sections.
+    }
+
+    out
 }
 
 #[cfg(test)]

@@ -58,6 +58,10 @@ Usage:
                                 configuration file and its drop-ins across /etc, /run,
                                 /usr/local/lib and /usr/lib, each file after a \"# path\" header,
                                 separated by a blank line
+  sd-unit syscall-filter [--quiet] [NAME...]
+                                Like systemd-analyze syscall-filter: dump each named system-call
+                                filter set, or, with no NAME, every set in table order, separated
+                                by a blank line; an unknown NAME prints an error and exits 1
 ";
 
 fn main() -> ExitCode {
@@ -75,6 +79,7 @@ fn main() -> ExitCode {
         Some("condition") => return condition(args.collect()),
         Some("compare-versions") => return compare_versions(args.collect()),
         Some("cat-config") => return cat_config(args.collect()),
+        Some("syscall-filter") => return syscall_filter(args.collect()),
         Some("calendar") => calendar(args.collect()),
         _ => {
             eprint!("{USAGE}");
@@ -617,6 +622,26 @@ fn cat_config(args: Vec<OsString>) -> ExitCode {
     }
     let refs: Vec<&[u8]> = names.iter().map(Vec::as_slice).collect();
     let out = analyze::cat_config(&refs, root.as_deref().map(|r| r.as_bytes()));
+    let _ = io::stdout().lock().write_all(&out.stdout);
+    let _ = io::stderr().lock().write_all(&out.stderr);
+    ExitCode::from(out.exit)
+}
+
+/// `verb_syscall_filters()` of `systemd-analyze syscall-filter`: the pure
+/// logic is `analyze::syscall_filter`; this parses `--quiet` and writes its
+/// bytes.
+fn syscall_filter(args: Vec<OsString>) -> ExitCode {
+    let mut quiet = false;
+    let mut names: Vec<Vec<u8>> = Vec::new();
+    for a in args {
+        if a.as_bytes() == b"--quiet" || a.as_bytes() == b"-q" {
+            quiet = true;
+        } else {
+            names.push(a.into_vec());
+        }
+    }
+    let refs: Vec<&[u8]> = names.iter().map(Vec::as_slice).collect();
+    let out = analyze::syscall_filter(&refs, quiet);
     let _ = io::stdout().lock().write_all(&out.stdout);
     let _ = io::stderr().lock().write_all(&out.stderr);
     ExitCode::from(out.exit)
