@@ -12143,7 +12143,7 @@ src/shared/seccomp-util.c	seccomp_restrict_realtime_full	71	not-started
 src/shared/seccomp-util.c	seccomp_restrict_suid_sgid	30	not-started
 src/shared/seccomp-util.c	seccomp_restrict_sxid	158	not-started
 src/shared/seccomp-util.c	seccomp_suppress_sync	47	not-started
-src/shared/seccomp-util.c	syscall_filter_set_find	8	not-started
+src/shared/seccomp-util.c	syscall_filter_set_find	8	tested	sd_unit_file::syscall_filter::find	syscall_filter_differential
 src/shared/seccomp-util.h	ERRNO_IS_NEG_SECCOMP_FATAL	7	not-started
 src/shared/seccomp-util.h	ERRNO_IS_SECCOMP_FATAL	1	not-started
 src/shared/seccomp-util.h	is_seccomp_available	3	not-started

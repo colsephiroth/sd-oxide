@@ -30,6 +30,7 @@ pub mod settings;
 pub mod settings_table;
 pub mod builtin_units;
 pub mod specifier;
+pub mod syscall_filter;
 pub mod timestamp;
 pub mod name;
 pub mod parse;
