@@ -44,6 +44,7 @@
 #![allow(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+use core::marker::PhantomData;
 use core::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CStr};
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
 use vstd::prelude::*;
@@ -81,16 +82,34 @@ unsafe extern "C" {
     fn ppoll(fds: *mut PollFd, n: u64, timeout: *const TimeSpec, sigmask: *const c_void) -> c_int;
     fn name_to_handle_at(dirfd: c_int, path: *const c_char, handle: *mut FileHandle, mount_id: *mut c_int, flags: c_int) -> c_int;
     fn getrandom(buf: *mut c_void, len: usize, flags: c_uint) -> isize;
+    fn memfd_create(name: *const c_char, flags: c_uint) -> c_int;
+    fn writev(fd: c_int, iov: *const IoVec, n: c_int) -> isize;
+    fn strerror_r(errnum: c_int, buf: *mut c_char, buflen: usize) -> *mut c_char;
     fn secure_getenv(name: *const c_char) -> *const c_char;
     fn getenv(name: *const c_char) -> *const c_char;
     fn setlocale(category: c_int, locale: *const c_char) -> *const c_char;
     fn unsetenv(name: *const c_char) -> c_int;
+    safe fn __errno_location() -> *mut c_int;
+    static mut program_invocation_short_name: *const c_char;
     safe fn getpid() -> c_int;
     safe fn fork() -> c_int;
     safe fn _exit(status: c_int) -> !;
     safe fn kill(pid: c_int, sig: c_int) -> c_int;
     safe fn usleep(usec: c_uint) -> c_int;
     fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int;
+    fn getpwuid_r(uid: c_uint, pwd: *mut Passwd, buf: *mut c_char, buflen: usize, result: *mut *mut Passwd) -> c_int;
+}
+
+/// `struct passwd` of glibc on Linux.
+#[repr(C)]
+struct Passwd {
+    name: *mut c_char,
+    passwd: *mut c_char,
+    uid: c_uint,
+    gid: c_uint,
+    gecos: *mut c_char,
+    dir: *mut c_char,
+    shell: *mut c_char,
 }
 
 #[repr(C)]
@@ -105,9 +124,21 @@ struct MsgHdr {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct IoVec {
     base: *const c_void,
     len: usize,
+}
+
+/// The one control message that passes one descriptor: `struct cmsghdr`,
+/// the descriptor, and the padding to `CMSG_SPACE(sizeof(int))`.
+#[repr(C)]
+struct PassFd {
+    len: usize,
+    level: c_int,
+    ty: c_int,
+    fd: c_int,
+    pad: c_int,
 }
 
 #[repr(C)]
@@ -132,6 +163,10 @@ struct FileHandle {
 
 pub const EPERM: i32 = 1;
 pub const ENOENT: i32 = 2;
+pub const EAGAIN: i32 = 11;
+pub const EMSGSIZE: i32 = 90;
+pub const EREMOTE: i32 = 66;
+pub const ESRCH: i32 = 3;
 pub const EINTR: i32 = 4;
 pub const EIO: i32 = 5;
 pub const ENXIO: i32 = 6;
@@ -171,6 +206,7 @@ pub const SOCK_DGRAM: c_int = 2;
 pub const SOCK_SEQPACKET: c_int = 5;
 pub const SOCK_CLOEXEC: c_int = 0o2000000;
 pub const SOL_SOCKET: c_int = 1;
+const SCM_RIGHTS: c_int = 1;
 pub const SO_TYPE: c_int = 3;
 pub const SO_SNDBUF: c_int = 7;
 pub const SO_ACCEPTCONN: c_int = 30;
@@ -188,10 +224,23 @@ pub const PROC_SUPER_MAGIC: u64 = 0x9fa0;
 const O_CLOEXEC: c_int = 0o2000000;
 const F_GETFD: c_int = 1;
 const F_SETFD: c_int = 2;
+const F_GETFL: c_int = 3;
+const F_SETFL: c_int = 4;
+const O_NONBLOCK: c_int = 0o4000;
+const F_ADD_SEALS: c_int = 1033;
+const F_SEAL_SEAL: c_uint = 0x0001;
+const F_SEAL_SHRINK: c_uint = 0x0002;
+const F_SEAL_GROW: c_uint = 0x0004;
+const F_SEAL_WRITE: c_uint = 0x0008;
+const MFD_CLOEXEC: c_uint = 0x0001;
+const MFD_ALLOW_SEALING: c_uint = 0x0002;
+const MFD_NOEXEC_SEAL: c_uint = 0x0008;
 const FD_CLOEXEC: c_int = 1;
 const AT_FDCWD: c_int = -100;
 const AT_EMPTY_PATH: c_int = 0x1000;
+const AT_NO_AUTOMOUNT: c_int = 0x800;
 const STATX_BASIC_STATS: c_uint = 0x7ff;
+const SHUT_RD: c_int = 0;
 const SHUT_WR: c_int = 1;
 const GRND_INSECURE: c_uint = 4;
 const SYS_PIDFD_OPEN: c_long = 434;
@@ -343,6 +392,49 @@ pub fn locale_messages() -> (r: Option<Vec<u8>>)
     Some(unsafe { CStr::from_ptr(p) }.to_bytes().to_vec())
 }
 
+/// A list of at most `N` byte strings, laid out as the `struct iovec`
+/// array the kernel joins into one message. It borrows the strings.
+#[verifier::external_body]
+pub struct Iovs<'a, const N: usize> {
+    v: [IoVec; N],
+    n: usize,
+    life: PhantomData<&'a [u8]>,
+}
+
+impl<'a, const N: usize> Iovs<'a, N> {
+    pub uninterp spec fn view(&self) -> Seq<Seq<u8>>;
+
+    #[allow(clippy::new_without_default)]
+    #[verifier::external_body]
+    pub fn new() -> (r: Iovs<'a, N>)
+        ensures
+            r@.len() == 0,
+    {
+        Iovs { v: [IoVec { base: core::ptr::null(), len: 0 }; N], n: 0, life: PhantomData }
+    }
+
+    /// Appends `s`, or says no if the list is full.
+    #[verifier::external_body]
+    pub fn push(&mut self, s: &'a [u8]) -> (r: bool)
+        ensures
+            r == (old(self)@.len() < N),
+            final(self)@ == if r {
+                old(self)@.push(s@)
+            } else {
+                old(self)@
+            },
+    {
+        match self.v.get_mut(self.n) {
+            Some(slot) => {
+                *slot = IoVec { base: s.as_ptr().cast::<c_void>(), len: s.len() };
+                self.n += 1;
+                true
+            },
+            None => false,
+        }
+    }
+}
+
 } // verus!
 
 /// An errno value inside the range upstream's `-ERRNO_MAX..-1` covers.
@@ -409,6 +501,56 @@ pub fn fstat(fd: &Fd) -> Result<Stat, i32> {
 /// `stat(path)`, following symlinks.
 pub fn stat(path: &CStr) -> Result<Stat, i32> {
     statx_call(AT_FDCWD, path, 0)
+}
+
+/// `fstatat(AT_FDCWD, path, AT_NO_AUTOMOUNT)`: as [`stat`], and an
+/// automount point on the way is not mounted for it.
+pub fn stat_no_automount(path: &CStr) -> Result<Stat, i32> {
+    statx_call(AT_FDCWD, path, AT_NO_AUTOMOUNT)
+}
+
+/// `getpwuid_malloc()` as far as the home directory: `pw_dir` of the
+/// entry the user database (NSS) has for `uid`, `None` where the entry
+/// has no such field. `ESRCH` when there is no such user, `EINVAL` for a
+/// `uid` that cannot be one.
+// port: src/basic/user-util.c getpwuid_malloc partial
+pub fn passwd_dir(uid: u32) -> Result<Option<Vec<u8>>, i32> {
+    if !crate::login::uid_is_valid(uid) {
+        return Err(EINVAL);
+    }
+    let mut size: usize = 4096;
+    loop {
+        let mut buf = vec![0u8; size];
+        let null = core::ptr::null_mut::<c_char>();
+        let mut pw = Passwd { name: null, passwd: null, uid: 0, gid: 0, gecos: null, dir: null, shell: null };
+        let mut found = core::ptr::null_mut::<Passwd>();
+        // SAFETY: `pw` and `found` are writable for the call, and `buf` is
+        // writable storage of the length passed.
+        let r = unsafe { getpwuid_r(uid, &mut pw, buf.as_mut_ptr().cast::<c_char>(), buf.len(), &mut found) };
+        if r == 0 {
+            if found.is_null() {
+                return Err(ESRCH);
+            }
+            if pw.dir.is_null() {
+                return Ok(None);
+            }
+            // SAFETY: getpwuid_r() succeeded and found the entry, so
+            // `pw.dir` points to a NUL-terminated string inside `buf`,
+            // which is alive and unchanged until the end of this block.
+            return Ok(Some(unsafe { CStr::from_ptr(pw.dir) }.to_bytes().to_vec()));
+        }
+        // errno_is_user_doesnt_exist()
+        if r == ENOENT || r == ESRCH || r == EBADF || r == EPERM {
+            return Err(ESRCH);
+        }
+        if r != ERANGE {
+            return Err(clamp(r));
+        }
+        if size > usize::MAX / 4 {
+            return Err(ENOMEM);
+        }
+        size *= 2;
+    }
 }
 
 /// `f_type` of `fstatfs(fd)`.
@@ -546,6 +688,11 @@ pub fn pipe_cloexec() -> Result<(OwnedFd, OwnedFd), i32> {
 /// `shutdown(fd, SHUT_WR)`.
 pub fn shutdown_write(fd: &OwnedFd) -> Result<(), i32> {
     check(shutdown(fd.as_raw_fd(), SHUT_WR)).map(|_| ())
+}
+
+/// `shutdown(fd, SHUT_RD)`.
+pub fn shutdown_read(fd: &OwnedFd) -> Result<(), i32> {
+    check(shutdown(fd.as_raw_fd(), SHUT_RD)).map(|_| ())
 }
 
 /// `recv(fd, &c, 1, MSG_NOSIGNAL)`: how many bytes came, 0 or 1.
@@ -777,6 +924,213 @@ pub fn keyring_read16(key: i32) -> Result<(usize, [u8; 16]), i32> {
 pub fn getrandom_insecure(buf: &mut [u8]) -> isize {
     // SAFETY: `buf` is writable storage of the length passed.
     unsafe { getrandom(buf.as_mut_ptr().cast::<c_void>(), buf.len(), GRND_INSECURE) }
+}
+
+/// `memfd_create(name, MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_NOEXEC_SEAL)`,
+/// `memfd_new_full()` with the compat retry for a kernel before 6.3 that
+/// does not know `MFD_NOEXEC_SEAL`.
+// port: src/basic/memfd-util.c memfd_create_wrapper partial
+pub fn memfd_sealable(name: &CStr) -> Result<OwnedFd, i32> {
+    let base = MFD_CLOEXEC | MFD_ALLOW_SEALING;
+    // SAFETY: `name` is a NUL-terminated string; memfd_create() returns a
+    // new descriptor or -1, and touches no memory of ours.
+    let mut fd = unsafe { memfd_create(name.as_ptr(), base | MFD_NOEXEC_SEAL) };
+    if fd < 0 && errno() == EINVAL {
+        // SAFETY: as above.
+        fd = unsafe { memfd_create(name.as_ptr(), base) };
+    }
+    if fd < 0 {
+        return Err(errno());
+    }
+    // SAFETY: memfd_create() just returned this descriptor for this call
+    // alone; nothing else owns it.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// `memfd_set_sealed()`: `fcntl(fd, F_ADD_SEALS, F_SEAL_SEAL | SHRINK |
+/// GROW | WRITE)`.
+// port: src/basic/memfd-util.c memfd_set_sealed
+pub fn memfd_set_sealed(fd: &OwnedFd) -> Result<(), i32> {
+    let seals = F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE;
+    // SAFETY: F_ADD_SEALS takes an int (the seal bits) and touches no
+    // memory; `fd` is a live descriptor for the call.
+    check(unsafe { fcntl(fd.as_raw_fd(), F_ADD_SEALS, seals as c_int) }).map(|_| ())
+}
+
+impl<const N: usize> Iovs<'_, N> {
+    /// The number of bytes of all strings.
+    pub fn total(&self) -> usize {
+        self.v.iter().take(self.n).fold(0, |sum, v| sum.saturating_add(v.len))
+    }
+
+    /// The strings, joined: for tests.
+    pub fn to_vec(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        for v in self.v.iter().take(self.n) {
+            // SAFETY: push() made the entry from a slice that is borrowed
+            // for as long as `self` lives.
+            out.extend_from_slice(unsafe { core::slice::from_raw_parts(v.base.cast::<u8>(), v.len) });
+        }
+        out
+    }
+}
+
+/// `sendmsg(fd, ..., MSG_NOSIGNAL)` of the strings of `data`, joined, to
+/// the address `name`.
+pub fn send_iovs<const N: usize>(fd: &Fd, name: &[u8], data: &Iovs<'_, N>) -> Result<(), i32> {
+    let (name, namelen) = addr_buf(name)?;
+    let msg = MsgHdr {
+        name: (&raw const name).cast::<c_void>(),
+        namelen,
+        iov: data.v.as_ptr(),
+        iovlen: data.n,
+        control: core::ptr::null(),
+        controllen: 0,
+        flags: 0,
+    };
+    // SAFETY: `name` holds `namelen` bytes; the first `n` entries of
+    // `data` were made by push() from slices borrowed for as long as
+    // `data` lives. The kernel only reads them.
+    let n = unsafe { sendmsg(fd.raw(), &raw const msg, MSG_NOSIGNAL) };
+    if n < 0 {
+        Err(errno())
+    } else {
+        Ok(())
+    }
+}
+
+/// One `writev()` of the strings of `data`: how many bytes were taken.
+pub fn write_iovs<const N: usize>(fd: &OwnedFd, data: &Iovs<'_, N>) -> Result<usize, i32> {
+    // SAFETY: as in send_iovs(); `n` is at most N, and more than IOV_MAX
+    // entries are an error the kernel reports.
+    let n = unsafe { writev(fd.as_raw_fd(), data.v.as_ptr(), data.n as c_int) };
+    if n < 0 {
+        Err(errno())
+    } else {
+        Ok(n as usize)
+    }
+}
+
+/// `send_one_fd_sa()`: a message without data to the address `name` that
+/// passes the descriptor `what`.
+// port: src/basic/socket-util.c send_one_fd_sa tested=journal_send_differential
+pub fn send_one_fd(fd: &Fd, name: &[u8], what: &OwnedFd) -> Result<(), i32> {
+    let (name, namelen) = addr_buf(name)?;
+    let control = PassFd { len: 20, level: SOL_SOCKET, ty: SCM_RIGHTS, fd: what.as_raw_fd(), pad: 0 };
+    let msg = MsgHdr {
+        name: (&raw const name).cast::<c_void>(),
+        namelen,
+        iov: core::ptr::null(),
+        iovlen: 0,
+        control: (&raw const control).cast::<c_void>(),
+        controllen: size_of::<PassFd>(),
+        flags: 0,
+    };
+    // SAFETY: `name` holds `namelen` bytes and `control` is one whole
+    // control message of the length stated; there is no data. The kernel
+    // only reads them.
+    let n = unsafe { sendmsg(fd.raw(), &raw const msg, MSG_NOSIGNAL) };
+    if n < 0 {
+        Err(errno())
+    } else {
+        Ok(())
+    }
+}
+
+/// `fd_nonblock()`: 1 if `O_NONBLOCK` had to be changed, else 0.
+// port: src/basic/fd-util.c fd_nonblock
+pub fn fd_nonblock(fd: &Fd, nonblock: bool) -> Result<c_int, i32> {
+    // SAFETY: F_GETFL takes no third argument and F_SETFL an int; neither
+    // touches memory.
+    let flags = check(unsafe { fcntl(fd.raw(), F_GETFL, 0 as c_int) })?;
+    let new = if nonblock { flags | O_NONBLOCK } else { flags & !O_NONBLOCK };
+    if new == flags {
+        return Ok(0);
+    }
+    // SAFETY: as above.
+    check(unsafe { fcntl(fd.raw(), F_SETFL, new) })?;
+    Ok(1)
+}
+
+/// `PROTECT_ERRNO`: puts the C library's `errno` back to what it was when
+/// the value was made, once it goes out of scope. A negative one, which no
+/// function sets, is not put back, as upstream does not either.
+pub struct ErrnoGuard {
+    saved: c_int,
+}
+
+impl ErrnoGuard {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> ErrnoGuard {
+        // SAFETY: the location of this thread's errno is always readable.
+        ErrnoGuard { saved: unsafe { *__errno_location() } }
+    }
+
+    /// The value that will be put back.
+    pub fn saved(&self) -> i32 {
+        self.saved
+    }
+}
+
+impl Drop for ErrnoGuard {
+    fn drop(&mut self) {
+        if self.saved < 0 {
+            return;
+        }
+        // SAFETY: the location of this thread's errno is always writable,
+        // and no reference to it exists.
+        unsafe { *__errno_location() = self.saved };
+    }
+}
+
+/// Calls `f` with the message for `errnum` of `strerror_r()` (the GNU
+/// variant), or with the `errno` it sets. `errno` is 0 while `f` runs, as in
+/// upstream.
+pub fn with_strerror<T>(errnum: i32, f: impl FnOnce(Result<&[u8], i32>) -> T) -> T {
+    let mut buf = [0 as c_char; 257];
+    // SAFETY: this thread's errno is writable; `buf` is writable storage of
+    // the length passed. The GNU strerror_r() returns a NUL-terminated
+    // string, `buf` or one of the C library's own, which stays as it is
+    // while `f` has it.
+    let text = unsafe {
+        *__errno_location() = 0;
+        let p = strerror_r(errnum, buf.as_mut_ptr(), buf.len());
+        if *__errno_location() != 0 || p.is_null() {
+            Err(errno())
+        } else {
+            Ok(CStr::from_ptr(p).to_bytes())
+        }
+    };
+    f(text)
+}
+
+/// Calls `f` with the program's name, `program_invocation_short_name`, or
+/// `None` if that is NULL.
+///
+/// It is not copied, because a signal handler may be asking, and so not
+/// returned: the program may change the variable, and `rename_process()`
+/// the string it points to.
+pub fn with_program_name<T>(f: impl FnOnce(Option<&CStr>) -> T) -> T {
+    // SAFETY: the C library sets this global to a NUL-terminated string
+    // before main(), and whoever changes it owes the same to every reader.
+    // It is read once, as a value. That no other thread changes it or the
+    // string during the call is what upstream relies on as well.
+    unsafe {
+        let p = program_invocation_short_name;
+        f(if p.is_null() { None } else { Some(CStr::from_ptr(p)) })
+    }
+}
+
+/// Whether `secure_getenv(name)` is `value`, or `None` when it is unset.
+/// Nothing is copied.
+pub fn secure_env_is(name: &CStr, value: &CStr) -> Option<bool> {
+    // SAFETY: `name` is a NUL-terminated string.
+    let p = unsafe { secure_getenv(name.as_ptr()) };
+    if p.is_null() {
+        return None;
+    }
+    // SAFETY: as in secure_env(); it is compared at once and not kept.
+    Some(unsafe { CStr::from_ptr(p) } == value)
 }
 
 /// `secure_getenv(name)`, copied: `None` when unset or when the process

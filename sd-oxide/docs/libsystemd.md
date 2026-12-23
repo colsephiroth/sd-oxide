@@ -7,10 +7,11 @@ It has sd-daemon and sd-id128: the 20 and the 12 functions that
 name, prototype, behaviour and symbol version; and of the 308 functions
 of sd-bus the four that validate a name
 (`sd_bus_interface_name_is_valid()`, `sd_bus_service_name_is_valid()`,
-`sd_bus_member_name_is_valid()`, `sd_bus_object_path_is_valid()`); and
-all 71 functions of sd-login. The other 803 symbols
-(the rest of sd-bus, sd-event, sd-journal, sd-device,
-sd-json, sd-varlink, sd-hwdb, sd-path) are not there.
+`sd_bus_member_name_is_valid()`, `sd_bus_object_path_is_valid()`);
+all 71 functions of sd-login; the two of sd-path; and the 12 functions of
+sd-journal that send. The other 789 symbols
+(the rest of sd-bus, sd-event, sd-journal's reader, sd-device,
+sd-json, sd-varlink, sd-hwdb) are not there.
 
 **The library is partial.** A program that needs any symbol outside
 these does not start with it, and it must not be
@@ -63,15 +64,36 @@ How it is built up:
   `sd_device_get_*()` functions for syspath, devpath, sysname, sysnum,
   subsystem, driver subsystem, devtype, devnum, driver, devname, ifindex,
   diskseq and device id, `sd_device_get_sysattr_value()` with its cache),
-  and its parents (`sd_device_get_parent()`,
-  `sd_device_get_parent_with_subsystem_devtype()`). `device.rs` has what
+  its parents (`sd_device_get_parent()`,
+  `sd_device_get_parent_with_subsystem_devtype()`), and what udev's
+  database under `/run/udev/data` says about it: properties
+  (`sd_device_get_property_value()`, `_first()`, `_next()`), tags and
+  current tags (`sd_device_get_tag_first()` and the like,
+  `sd_device_has_tag()`, `sd_device_has_current_tag()`), device links
+  (`sd_device_get_devlink_first()`, `_next()`),
+  `sd_device_get_is_initialized()` and
+  `sd_device_get_usec_initialized()`. Upstream keeps tags and device
+  links in hash sets, in an order that changes from process to process;
+  here they are sorted. `device.rs` has what
   is a function of bytes: the lines and keys of a uevent file, the
   numbers and names taken from it, the names derived from a path, the
-  id (`docs/properties/device.md`). `sd_device.rs` reads the tree and
+  id, the entries of a database file (`docs/properties/device.md`). `sd_device.rs` reads the tree and
   resolves paths as `chase()` does for sd-device, through a `Tree` that
   is the system's `/sys` or, for the tests, a directory that stands for
-  `/`. The udev database, properties, tags and devlinks, the other
-  constructors, the enumerator and the monitor are not there, and no
+  `/`. A device is also made from its device number
+  (`sd_device_new_from_devnum()`), from subsystem and name
+  (`sd_device_new_from_subsystem_sysname()`) and from its id
+  (`sd_device_new_from_device_id()`, but not yet the id of a network
+  interface, `n3`, which needs the kernel's answer for the interface's
+  name). The names of its attributes (`sd_device_get_sysattr_first()`,
+  `_next()`) and its child devices (`sd_device_get_child_first()`,
+  `_next()`) are read from its directory, and sorted like the tags.
+  Not there yet: `sd_device_get_usec_since_initialized()`, the action,
+  sequence number and trigger UUID of an event, writing attributes,
+  triggering an event, opening a device's node, a child device by its
+  path from the device (`sd_device_new_child()`, used inside only), the
+  constructors from a device node, an interface or a `struct stat`, the
+  enumerator and the monitor. No
   `sd_device_*` symbol is exported or swapped until the whole of
   sd-device is: udev uses one `sd_device` object through public and
   private functions alike.
@@ -90,6 +112,26 @@ How it is built up:
   `sd_bus_message_read()` and `readv()` (variadic), `read_array()`,
   `read_strv()`, `copy()`, `verify_type()`, and all of building a
   message.
+- `paths.rs` (tables, and the decisions in `verus!`) and `sd_path.rs` are
+  sd-path: `sd_path_lookup()` and `sd_path_lookup_strv()`, which give the
+  directory or the search list of one of the 78 types of `sd-path.h`,
+  with a suffix below it. They follow `sd-path.c` and what it calls:
+  `get_home_dir()` (`$HOME`, else the user database through
+  `getpwuid_r()`), `tmp_dir()`, the parser of `user-dirs.dirs`,
+  `search_from_environment()`, `default_PATH()`,
+  `generator_binary_paths_internal()`, and for the two unit search paths
+  `sd_unit_file::resolve::search_path()`, the port of
+  `lookup_paths_init()`. `path_differential` runs
+  `tools/oracle/path-oracle.c` on both libraries under generated
+  environments, users, working directories and `user-dirs.dirs` files and
+  compares every type. Two answers depend on the distribution's layout:
+  the library directory of the architecture (`LIBDIR`) and whether `sbin`
+  is a directory of its own (`HAVE_SPLIT_BIN`). They come from
+  `SD_OXIDE_LIBDIR` and `SD_OXIDE_SPLIT_BIN` in the environment of cargo,
+  and are Debian's without them: systemd's build passes its own, the test
+  those in the `config.h` of the build it compares with, and whoever runs
+  `build-libsystemd.sh` for a distribution with `/usr/lib64` sets them.
+  `sd_path.rs` lists the differences from upstream;
 - `login.rs` (in `verus!`) and `sd_login.rs` are the 71 sd-login
   functions: the 35 that read the files of logind and machined under
   `/run/systemd` for a user, session, seat or machine the caller names
@@ -129,6 +171,25 @@ How it is built up:
   as it is, not checked to be a file name. Verus proves that the file
   read for a name the caller passes is directly in its directory, and
   the other properties in `docs/properties/login.md`.
+- `journal_send.rs` (in `verus!`) and `sd_journal_send.rs` are the
+  sending half of sd-journal: `sd_journal_sendv()`, `sd_journal_print()`,
+  `sd_journal_send()`, `sd_journal_perror()` with their `v` and
+  `_with_location` forms, and `sd_journal_stream_fd()`. `journal_send.rs`
+  makes the message: a list of pieces of the caller's memory, nothing is
+  copied. Verus proves that whoever reads it by the rules of the Journal
+  Native Protocol finds exactly the fields given, so that no value can add
+  or hide one (`docs/properties/journal_send.md`). `sd_journal_send.rs`
+  has the socket, which is one for the whole process as upstream's is, the
+  memfd for a message that does not fit a datagram, and the exported
+  functions. The man pages promise that `sd_journal_sendv()`,
+  `sd_journal_sendv_with_location()` and the two `sd_journal_stream_fd()`
+  may be called from a signal handler, and `sd_journal_perror()` has to work
+  when memory has run out: they allocate nothing, as upstream. Where that
+  uses `alloca()` they have arrays of a few sizes on the stack, up to four
+  times as large. The differential test counts the calls of `malloc()` and
+  runs without memory. Only a function name or message of more than 512 KiB
+  is joined on the heap. The sending functions
+  leave `errno` alone.
 - `sd_daemon.rs` and `sd_id128.rs` are the exported functions: `shim!`s
   with safe bodies, outside `verus!`, that read the environment and
   files, make the system calls and call the verified code. They are
@@ -145,32 +206,36 @@ How it is built up:
   is used instead of `stat()` so that no `struct stat` layout is declared.
 - `cabi.rs` is the edge to the C caller: the argument types of the
   `shim!`s (`OptStr`, `Out`, `OutBuf`, `OutNames`, `FdsPtr` with its
-  count, `SockAddrPtr` with its length, `PathPtr`), each a pointer that
+  count, `IoVecsPtr` with its count, `SockAddrPtr` with its length, `PathPtr`), each a pointer that
   only C can make, converted once to a slice, a `&CStr` or a typed
   out-parameter. The helpers the functions end in are proved in `verus!`
   over `external_body` primitives, as in `cmem.rs`
   (`docs/properties/cabi.md`): an out-parameter is written only on
   success, and `sd_listen_fds_with_names()` hands out all names or none.
 - `variadic.c`: `sd_notifyf()`, `sd_pid_notifyf()` and
-  `sd_pid_notifyf_with_fds()` take a `printf()` format and `...`. The
+  `sd_pid_notifyf_with_fds()` take a `printf()` format and `...`, and so do
+  `sd_journal_print()`, `sd_journal_send()` and the four like them. The
   formatting is libc's `vasprintf()` in upstream, and has to be here. So
-  these three are a small C file: each formats the string and calls the
-  Rust function under `sd_pid_notify_with_fds()`. It is compiled by the
+  these nine are a small C file: each formats the strings and calls the
+  Rust function under `sd_pid_notify_with_fds()`, or `sd_journal_sendv()`.
+  `sd_journal_send()` takes several formats in one list of arguments, and
+  steps over the arguments of each with `parse_printf_format()`, as
+  upstream does. It is compiled by the
   script above with `cc`, or by meson in the swapped build; no `cc` crate
   and no `build.rs`. Rust could define them: not with the 1.85 that
   upstream's `.clippy.toml` names as the minimum, but rustc 1.100 accepts a
   C-variadic definition, as an `unsafe extern "C" fn` that passes its
   `VaList` to `vasprintf()` in an `unsafe` block. That would trade the C
-  file for three unsafe functions and a newer compiler; it has not been
+  file for nine unsafe functions and a newer compiler; it has not been
   done.
 
 The rule for `unsafe` is the one of [`c-interface.md`](c-interface.md): only in `cabi.rs`
-(18 blocks: reads of C strings and arrays the caller passed, writes
+(29 blocks: reads of C strings and arrays the caller passed, writes
 through out-parameters, `malloc()`, `strdup()`-style copies and `free()`
-for the name list) and `sys.rs` (30 blocks, one or two per wrapped call),
+for the name list) and `sys.rs` (53 blocks, one or two per wrapped call),
 each block with a `// SAFETY:` comment, no `pub unsafe fn`, the crate
-denies `unsafe_code` and these two modules allow it, `daemon.rs` forbids
-it, and a `shim!` forbids it in its body.
+denies `unsafe_code` and these two modules allow it, `daemon.rs` and
+`journal_send.rs` forbid it, and a `shim!` forbids it in its body.
 
 Tests (`SD_ORACLE_LIBSYSTEMD` names the directory of a real v263
 `libsystemd.so.0`, built without `-Dsd-oxide=true`; without it the
@@ -188,6 +253,22 @@ another version answers differently):
   environments, NULL where it may be passed. They build the library and
   the driver themselves (`SD_OXIDE_LIBSYSTEMD` names a directory that has
   both instead).
+- `tests/journal_send_differential.rs`: the sending functions of
+  sd-journal through the same driver, which defines `sendmsg()`,
+  `connect()` and the functions that open files in front of the C
+  library's and leads `/run/systemd/journal` to a directory of the test. So
+  it needs no journald and no privilege, and the driver can make up what
+  the kernel answers. Compared are the result, `errno` after the call, every
+  datagram that arrives and, of a memfd that is passed, name, mode, seals
+  and content. Generated fields, formats with arguments of every type,
+  locations, namespaces and program names; in a second test the limits
+  (1024 pieces, `LINE_MAX`, 1 MiB, a namespace whose path does not fit an
+  address), every `errno` value as the kernel's answer to the message and
+  to the memfd, no free descriptor, no memory, nobody listening; in a third every
+  byte in a field, a namespace and the program's name.
+- `tests/journal_socket.rs`: that there is one socket for all threads, and
+  that `journal_fd_nonblock()`, which `systemd-coredump` uses in the
+  swapped build, changes that one.
 - `tests/bus_names_differential.rs`: generated and mutated signatures
   (nesting and length around the limits, dict entries in and out of
   arrays), names and paths (lengths around 255 and 65536 bytes) and all
@@ -229,17 +310,24 @@ another version answers differently):
   (devices in devices, uevent files of good, bad and boundary lines,
   `subsystem` and `driver` links that are right, absolute, dangling,
   files or directories, attributes of every kind and around the largest
-  size that is read, links out of `/sys`, in circles and in chains around
+  size that is read, database files with entries of every kind, links
+  out of `/sys`, in circles and in chains around
   the 128 steps a path may take, and in half of the trees directories and
-  files without some permissions, which count when the tests are not run
-  as root), and on
-  each tree paths written every way with random sequences of calls,
+  files without some permissions, and in a quarter files of the database,
+  which count when the tests are not run as root), and on
+  each tree paths written every way, devices named by their number, by a
+  subsystem and name and by a device id (`b8:1`, `+SUBSYSTEM:NAME`, `nx`),
+  with random sequences of calls,
   through v263's library and through ours. v263's runs in
   `tools/oracle/device-oracle.c` (`build-device-oracle.sh`), which is
   linked against the reference build's `libsystemd.so.0` and redirects
-  the library's file system calls on `/`, `/sys` and `/other` into the
+  the library's file system calls on `/`, `/sys`, `/run` and `/other` into the
   generated directory; ours runs in the test, on `Tree::at()`. The
-  results, the values and the order of errors must be the same.
+  results, the values and the order of errors must be the same; tags,
+  device links, the three properties that list them, and the names of
+  attributes and child devices are compared
+  sorted. Apart from the trees: database files around the 64 MiB that
+  upstream reads, and tags and links around the longest that are valid.
 - `tests/login_differential.rs`: trees laid out like `/run/systemd`
   (files, empty files, directories and symbolic links under valid,
   hidden and invalid names; values of the right and the wrong kind in
@@ -353,9 +441,18 @@ hangs. What else was looked at, in all of the crate and what it calls of
   on it in both;
 - the sd-bus functions of `sd_bus.rs` read their argument and nothing
   else: no environment, no allocation, no lock;
+- `sd_journal_sendv()`, `sd_journal_sendv_with_location()` and the
+  functions for the stream allocate nothing and take no lock. The child
+  sends on the socket of its parent, as in upstream's C. Of the other
+  sending functions only `sd_journal_send()` and its `_with_location` form
+  allocate, as upstream's do;
 - the sd-login functions of `sd_login.rs` read files, directories and
   links with `std::fs` and allocate, where upstream reads them with
-  stdio and allocates too.
+  stdio and allocates too;
+- the sd-path functions of `sd_path.rs` read the environment with the C
+  library's `secure_getenv()` and `getenv()`, ask the user database
+  with `getpwuid_r()`, which may take locks of the C library as it does
+  under upstream's code, and allocate.
 
 So all 32 functions of sd-daemon and sd-id128 are as safe after `fork()`
 as upstream's with glibc, with the one difference in the use of

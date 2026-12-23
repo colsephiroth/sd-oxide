@@ -418,13 +418,13 @@ src/basic/devnum-util.c	device_path_make_inaccessible	11	not-started
 src/basic/devnum-util.c	device_path_make_major_minor	12	not-started
 src/basic/devnum-util.c	device_path_parse_major_minor	31	not-started
 src/basic/devnum-util.c	format_devnum	3	not-started
-src/basic/devnum-util.c	parse_devnum	26	not-started
+src/basic/devnum-util.c	parse_devnum	26	tested	libsystemd::device::parse_devnum_pair	device_differential
 src/basic/devnum-util.h	devnum_is_zero	3	not-started
 src/basic/devnum-util.h	devnum_set_and_equal	3	not-started
-src/basic/dirent-util.c	dirent_ensure_type	27	not-started
+src/basic/dirent-util.c	dirent_ensure_type	27	partial	libsystemd::sd_device::entry_kind
 src/basic/dirent-util.c	dirent_is_file	8	tested	libsystemd::sd_login::Login::files	login_differential
 src/basic/dirent-util.c	dirent_is_file_with_suffix	10	not-started
-src/basic/dirent-util.c	readdir_ensure_type	18	not-started
+src/basic/dirent-util.c	readdir_ensure_type	18	partial	libsystemd::sd_device::entry_kind
 src/basic/dirent-util.c	readdir_no_dot	9	not-started
 src/basic/dlfcn-util.c	block_dlopen	3	not-started
 src/basic/dlfcn-util.c	dlopen_many_sym_or_warn_sentinel	18	not-started
@@ -620,7 +620,7 @@ src/basic/fd-util.c	fd_in_set	11	not-started
 src/basic/fd-util.c	fd_is_opath	8	not-started
 src/basic/fd-util.c	fd_is_writable	10	not-started
 src/basic/fd-util.c	fd_move_above_stdio	18	not-started
-src/basic/fd-util.c	fd_nonblock	13	not-started
+src/basic/fd-util.c	fd_nonblock	13	ported	libsystemd::sys::fd_nonblock
 src/basic/fd-util.c	fd_reopen	46	not-started
 src/basic/fd-util.c	fd_reopen_condition	22	not-started
 src/basic/fd-util.c	fd_reopen_propagate_append_and_position	22	not-started
@@ -683,8 +683,8 @@ src/basic/fileio.c	funlockfilep	1	not-started
 src/basic/fileio.c	get_proc_field	29	partial	libsystemd::login::proc_field
 src/basic/fileio.c	open_memstream_unlocked	7	not-started
 src/basic/fileio.c	read_boolean_file_at	10	not-started
-src/basic/fileio.c	read_full_file_full	21	partial	libsystemd::sd_login::Login::read
-src/basic/fileio.c	read_full_stream_full	137	partial	libsystemd::sd_login::Login::read
+src/basic/fileio.c	read_full_file_full	21	partial	libsystemd::sd_login::read_full_file
+src/basic/fileio.c	read_full_stream_full	137	partial	libsystemd::sd_login::read_full_file
 src/basic/fileio.c	read_line_full	63	partial	sd_unit_file::lexer::read_line
 src/basic/fileio.c	read_one_line_file_at	11	not-started
 src/basic/fileio.c	read_stripped_line	19	not-started
@@ -924,7 +924,7 @@ src/basic/hashmap.c	set_put_strdupv_full	11	not-started
 src/basic/hashmap.c	set_put_strndup_full	18	not-started
 src/basic/hashmap.c	set_put_strsplit	14	not-started
 src/basic/hashmap.c	set_remove_and_put	19	not-started
-src/basic/hashmap.c	set_strjoin	36	not-started
+src/basic/hashmap.c	set_strjoin	36	partial	libsystemd::device::join
 src/basic/hashmap.c	set_to_strv	11	not-started
 src/basic/hashmap.c	shared_hash_key_initialize	3	not-started
 src/basic/hashmap.c	skip_free_buckets	8	not-started
@@ -1351,13 +1351,13 @@ src/basic/macro.h	size_add	3	not-started
 src/basic/macro.h	u64_multiply_safe	5	not-started
 src/basic/math-util.c	xexp10i	14	tested	sd_verified::json::xexp10i	json_differential
 src/basic/memfd-util.c	memfd_add_seals	4	not-started
-src/basic/memfd-util.c	memfd_create_wrapper	13	not-started
+src/basic/memfd-util.c	memfd_create_wrapper	13	partial	libsystemd::sys::memfd_sealable
 src/basic/memfd-util.c	memfd_get_sealed	8	not-started
 src/basic/memfd-util.c	memfd_get_seals	10	not-started
 src/basic/memfd-util.c	memfd_get_size	9	not-started
 src/basic/memfd-util.c	memfd_new_and_seal	19	not-started
 src/basic/memfd-util.c	memfd_new_full	21	not-started
-src/basic/memfd-util.c	memfd_set_sealed	3	not-started
+src/basic/memfd-util.c	memfd_set_sealed	3	ported	libsystemd::sys::memfd_set_sealed
 src/basic/memfd-util.c	memfd_set_sealed_gracefully	12	not-started
 src/basic/memfd-util.c	memfd_set_size	4	not-started
 src/basic/memfd-util.h	memfd_new	3	not-started
@@ -1567,8 +1567,8 @@ src/basic/parse-util.h	safe_atou8	3	not-started
 src/basic/parse-util.h	safe_atoux16	3	not-started
 src/basic/parse-util.h	safe_atoux64	4	not-started
 src/basic/parse-util.h	safe_atozu	8	not-started
-src/basic/path-util.c	default_PATH	14	not-started
-src/basic/path-util.c	dir_is_split	9	not-started
+src/basic/path-util.c	default_PATH	14	tested	libsystemd::paths::default_path	path_differential
+src/basic/path-util.c	dir_is_split	9	ported	libsystemd::sd_path::dir_is_split
 src/basic/path-util.c	dot_or_dot_dot	11	not-started
 src/basic/path-util.c	empty_or_root	5	not-started
 src/basic/path-util.c	empty_or_root_harder_to_null	14	not-started
@@ -1600,7 +1600,7 @@ src/basic/path-util.c	path_make_absolute_cwd	19	not-started
 src/basic/path-util.c	path_make_relative	62	tested	libsystemd::device::make_relative	device_differential
 src/basic/path-util.c	path_make_relative_parent	11	not-started
 src/basic/path-util.c	path_simplify_alloc	12	not-started
-src/basic/path-util.c	path_simplify_full	34	partial	sd_unit_file::path::simplify
+src/basic/path-util.c	path_simplify_full	34	tested	libsystemd::paths::simplify_keep	path_differential
 src/basic/path-util.c	path_split_and_make_absolute	14	not-started
 src/basic/path-util.c	path_split_prefix_filename	42	partial	sd_unit_file::path::extract_filename
 src/basic/path-util.c	path_startswith_full	33	tested	sd_unit_file::path::startswith_full_at	cgroup_differential
@@ -1610,7 +1610,7 @@ src/basic/path-util.c	path_strv_make_absolute_cwd	12	tested	sd_unit_file::resolv
 src/basic/path-util.c	path_strv_resolve	61	not-started
 src/basic/path-util.c	path_strv_resolve_uniq	7	not-started
 src/basic/path-util.c	prefixed_path_strv_contains	13	not-started
-src/basic/path-util.c	safe_getcwd	11	not-started
+src/basic/path-util.c	safe_getcwd	11	tested	sd_unit_file::lookup::safe_getcwd	path_differential
 src/basic/path-util.c	skip_leading_slash	3	not-started
 src/basic/path-util.c	skip_slash_or_dot	13	tested	sd_unit_file::path::skip_slash_or_dot	escape_differential
 src/basic/path-util.c	skip_slash_or_dot_backward	14	tested	sd_unit_file::path::skip_slash_or_dot_backward	settings_differential
@@ -1975,7 +1975,7 @@ src/basic/socket-util.c	cmsg_close_all	15	not-started
 src/basic/socket-util.c	cmsg_find	10	not-started
 src/basic/socket-util.c	cmsg_find_and_copy_data	10	not-started
 src/basic/socket-util.c	connect_unix_inode	5	not-started
-src/basic/socket-util.c	connect_unix_path	18	not-started
+src/basic/socket-util.c	connect_unix_path	18	partial	libsystemd::sd_journal_send::connect_unix_path
 src/basic/socket-util.c	connect_unix_path_simple	13	not-started
 src/basic/socket-util.c	fd_set_rcvbuf	18	not-started
 src/basic/socket-util.c	fd_set_sndbuf	18	partial	libsystemd::sd_daemon::fd_inc_sndbuf
@@ -2001,7 +2001,7 @@ src/basic/socket-util.c	receive_one_fd	9	not-started
 src/basic/socket-util.c	receive_one_fd_iov	31	not-started
 src/basic/socket-util.c	recvmsg_safe_full	33	not-started
 src/basic/socket-util.c	send_one_fd_iov_sa	32	not-started
-src/basic/socket-util.c	send_one_fd_sa	8	not-started
+src/basic/socket-util.c	send_one_fd_sa	8	tested	libsystemd::sys::send_one_fd	journal_send_differential
 src/basic/socket-util.c	sockaddr_equal	16	not-started
 src/basic/socket-util.c	sockaddr_in_addr	13	not-started
 src/basic/socket-util.c	sockaddr_len	19	not-started
@@ -2216,7 +2216,7 @@ src/basic/string-util.c	string_extract_line	24	not-started
 src/basic/string-util.c	string_has_ansi_sequence	9	not-started
 src/basic/string-util.c	string_has_cc	10	not-started
 src/basic/string-util.c	string_is_safe	29	partial	libsystemd::device::string_is_safe,sd_unit_file::lexer::string_is_safe
-src/basic/string-util.c	string_replace_char	9	not-started
+src/basic/string-util.c	string_replace_char	9	tested	libsystemd::device::replace_char	device_differential
 src/basic/string-util.c	string_truncate_lines	38	not-started
 src/basic/string-util.c	strip_tab_ansi	81	not-started
 src/basic/string-util.c	strlevenshtein	44	not-started
@@ -2292,7 +2292,7 @@ src/basic/strv.c	strv_free_erase	5	not-started
 src/basic/strv.c	strv_free_many	6	not-started
 src/basic/strv.c	strv_insert	21	not-started
 src/basic/strv.c	strv_is_uniq	6	not-started
-src/basic/strv.c	strv_join_full	27	not-started
+src/basic/strv.c	strv_join_full	27	partial	libsystemd::paths::join_colon
 src/basic/strv.c	strv_length	6	not-started
 src/basic/strv.c	strv_new_ap	25	not-started
 src/basic/strv.c	strv_new_internal	8	not-started
@@ -2711,7 +2711,7 @@ src/basic/user-util.c	fgetsgent_sane	10	not-started
 src/basic/user-util.c	fgetspent_sane	10	not-started
 src/basic/user-util.c	fully_set_uid_gid	14	not-started
 src/basic/user-util.c	get_group_creds	40	not-started
-src/basic/user-util.c	get_home_dir	27	partial	sd_unit_file::lookup::home_dir
+src/basic/user-util.c	get_home_dir	27	tested	libsystemd::sd_path::get_home_dir	path_differential
 src/basic/user-util.c	get_home_root	6	not-started
 src/basic/user-util.c	get_shell	27	not-started
 src/basic/user-util.c	get_user_creds	54	not-started
@@ -2723,7 +2723,7 @@ src/basic/user-util.c	getgroups_alloc	28	not-started
 src/basic/user-util.c	getlogname_malloc	9	not-started
 src/basic/user-util.c	getpw_buffer_size	4	not-started
 src/basic/user-util.c	getpwnam_malloc	35	not-started
-src/basic/user-util.c	getpwuid_malloc	35	not-started
+src/basic/user-util.c	getpwuid_malloc	35	partial	libsystemd::sys::passwd_dir
 src/basic/user-util.c	getusername_malloc	7	not-started
 src/basic/user-util.c	gid_list_has	7	not-started
 src/basic/user-util.c	gid_to_name	17	not-started
@@ -6905,7 +6905,7 @@ src/libsystemd/sd-device/device-monitor.c	string_bloom64	9	not-started
 src/libsystemd/sd-device/device-monitor.c	string_hash32	3	not-started
 src/libsystemd/sd-device/device-private.c	device_action_from_string	1	not-started
 src/libsystemd/sd-device/device-private.c	device_action_to_string	1	not-started
-src/libsystemd/sd-device/device-private.c	device_add_property	14	not-started
+src/libsystemd/sd-device/device-private.c	device_add_property	14	partial	libsystemd::sd_device::Device::add_property_from_string
 src/libsystemd/sd-device/device-private.c	device_add_propertyf	15	not-started
 src/libsystemd/sd-device/device-private.c	device_amend	107	not-started
 src/libsystemd/sd-device/device-private.c	device_append	33	not-started
@@ -6915,7 +6915,7 @@ src/libsystemd/sd-device/device-private.c	device_clone_with_db	36	not-started
 src/libsystemd/sd-device/device-private.c	device_copy_all_tags	12	not-started
 src/libsystemd/sd-device/device-private.c	device_delete_db	11	not-started
 src/libsystemd/sd-device/device-private.c	device_ensure_usec_initialized	9	not-started
-src/libsystemd/sd-device/device-private.c	device_get_db_path	15	not-started
+src/libsystemd/sd-device/device-private.c	device_get_db_path	15	tested	libsystemd::sd_device::Device::read_db	device_differential
 src/libsystemd/sd-device/device-private.c	device_get_devlink_priority	10	not-started
 src/libsystemd/sd-device/device-private.c	device_get_devlinks_generation	4	not-started
 src/libsystemd/sd-device/device-private.c	device_get_devnode_gid	15	not-started
@@ -6929,7 +6929,7 @@ src/libsystemd/sd-device/device-private.c	device_has_db	9	not-started
 src/libsystemd/sd-device/device-private.c	device_has_info	14	not-started
 src/libsystemd/sd-device/device-private.c	device_new_from_nulstr	36	not-started
 src/libsystemd/sd-device/device-private.c	device_new_from_strv	26	not-started
-src/libsystemd/sd-device/device-private.c	device_read_db_internal	11	not-started
+src/libsystemd/sd-device/device-private.c	device_read_db_internal	11	partial	libsystemd::sd_device::Device::read_db
 src/libsystemd/sd-device/device-private.c	device_remove_tag	7	not-started
 src/libsystemd/sd-device/device-private.c	device_seal	4	not-started
 src/libsystemd/sd-device/device-private.c	device_set_action	10	not-started
@@ -6955,7 +6955,7 @@ src/libsystemd/sd-device/device-util.c	add_string_field	18	not-started
 src/libsystemd/sd-device/device-util.c	append_timestamp	39	not-started
 src/libsystemd/sd-device/device-util.c	device_build_default_trigger_args	46	not-started
 src/libsystemd/sd-device/device-util.c	device_get_seat	11	not-started
-src/libsystemd/sd-device/device-util.c	device_in_subsystem_strv	11	partial	libsystemd::sd_device::Device::in_subsystem
+src/libsystemd/sd-device/device-util.c	device_in_subsystem_strv	11	partial	libsystemd::sd_device::Device::in_subsystem_or_none
 src/libsystemd/sd-device/device-util.c	device_is_devtype	11	tested	libsystemd::sd_device::Device::is_devtype	device_differential
 src/libsystemd/sd-device/device-util.c	device_is_subsystem_devtype	10	tested	libsystemd::sd_device::Device::is_subsystem_devtype	device_differential
 src/libsystemd/sd-device/device-util.c	device_make_log_fields	43	not-started
@@ -6967,16 +6967,16 @@ src/libsystemd/sd-device/device-util.c	devname_from_devnum	15	not-started
 src/libsystemd/sd-device/device-util.c	devname_from_stat_rdev	4	not-started
 src/libsystemd/sd-device/device-util.c	get_arg0_or_comm	22	not-started
 src/libsystemd/sd-device/device-util.c	udev_is_running	4	not-started
-src/libsystemd/sd-device/sd-device.c	device_add_devlink	15	not-started
+src/libsystemd/sd-device/sd-device.c	device_add_devlink	15	partial	libsystemd::sd_device::Device::add_devlink
 src/libsystemd/sd-device/sd-device.c	device_add_property_aux	47	partial	libsystemd::sd_device::Device::add_property
-src/libsystemd/sd-device/sd-device.c	device_add_property_internal_from_string	16	not-started
-src/libsystemd/sd-device/sd-device.c	device_add_tag	21	not-started
+src/libsystemd/sd-device/sd-device.c	device_add_property_internal_from_string	16	partial	libsystemd::sd_device::Device::add_property_from_string
+src/libsystemd/sd-device/sd-device.c	device_add_tag	21	tested	libsystemd::sd_device::Device::add_tag	device_differential
 src/libsystemd/sd-device/sd-device.c	device_cache_sysattr_value	3	not-started
 src/libsystemd/sd-device/sd-device.c	device_cache_sysattr_value_full	34	partial	libsystemd::sd_device::Device::cache
 src/libsystemd/sd-device/sd-device.c	device_chase	32	partial	libsystemd::sd_device::Device::chase_attr
 src/libsystemd/sd-device/sd-device.c	device_clear_sysattr_cache	3	not-started
-src/libsystemd/sd-device/sd-device.c	device_enumerate_children	23	not-started
-src/libsystemd/sd-device/sd-device.c	device_enumerate_children_internal	40	not-started
+src/libsystemd/sd-device/sd-device.c	device_enumerate_children	23	tested	libsystemd::sd_device::Device::enumerate_children	device_differential
+src/libsystemd/sd-device/sd-device.c	device_enumerate_children_internal	40	tested	libsystemd::sd_device::Device::children_read_dir	device_differential
 src/libsystemd/sd-device/sd-device.c	device_free	23	not-started
 src/libsystemd/sd-device/sd-device.c	device_get_cached_sysattr_value	17	tested	libsystemd::sd_device::Device::cached	device_differential
 src/libsystemd/sd-device/sd-device.c	device_get_ifname	8	not-started
@@ -6992,14 +6992,14 @@ src/libsystemd/sd-device/sd-device.c	device_new_aux	17	tested	libsystemd::sd_dev
 src/libsystemd/sd-device/sd-device.c	device_new_from_child	22	tested	libsystemd::sd_device::Device::new_from_child	device_differential
 src/libsystemd/sd-device/sd-device.c	device_new_from_devname	21	not-started
 src/libsystemd/sd-device/sd-device.c	device_new_from_main_ifname	7	not-started
-src/libsystemd/sd-device/sd-device.c	device_new_from_mode_and_devnum	35	not-started
-src/libsystemd/sd-device/sd-device.c	device_new_from_path_join	52	not-started
+src/libsystemd/sd-device/sd-device.c	device_new_from_mode_and_devnum	35	partial	libsystemd::sd_device::Device::new_from_mode_and_devnum
+src/libsystemd/sd-device/sd-device.c	device_new_from_path_join	52	tested	libsystemd::sd_device::Device::new_from_path_join	device_differential
 src/libsystemd/sd-device/sd-device.c	device_new_from_syspath	16	partial	libsystemd::sd_device::Device::new_from_syspath
 src/libsystemd/sd-device/sd-device.c	device_open	59	not-started
-src/libsystemd/sd-device/sd-device.c	device_opendir	23	not-started
-src/libsystemd/sd-device/sd-device.c	device_properties_prepare	44	not-started
+src/libsystemd/sd-device/sd-device.c	device_opendir	23	tested	libsystemd::sd_device::Device::open_dir	device_differential
+src/libsystemd/sd-device/sd-device.c	device_properties_prepare	44	tested	libsystemd::sd_device::Device::properties_prepare	device_differential
 src/libsystemd/sd-device/sd-device.c	device_property_name_is_valid	3	tested	libsystemd::device::property_name_is_valid	device_differential
-src/libsystemd/sd-device/sd-device.c	device_read_db_internal_filename	62	not-started
+src/libsystemd/sd-device/sd-device.c	device_read_db_internal_filename	62	partial	libsystemd::device::db_lines,libsystemd::sd_device::Device::read_db
 src/libsystemd/sd-device/sd-device.c	device_read_uevent_file	53	tested	libsystemd::sd_device::Device::read_uevent_file	device_differential
 src/libsystemd/sd-device/sd-device.c	device_remove_cached_sysattr_value	11	not-started
 src/libsystemd/sd-device/sd-device.c	device_remove_devlink	15	not-started
@@ -7014,22 +7014,22 @@ src/libsystemd/sd-device/sd-device.c	device_set_ifindex	13	tested	libsystemd::sd
 src/libsystemd/sd-device/sd-device.c	device_set_subsystem	15	tested	libsystemd::sd_device::Device::set_subsystem	device_differential
 src/libsystemd/sd-device/sd-device.c	device_set_sysname_and_sysnum	19	tested	libsystemd::device::sysname	device_differential
 src/libsystemd/sd-device/sd-device.c	device_set_syspath	81	partial	libsystemd::sd_device::Device::set_syspath
-src/libsystemd/sd-device/sd-device.c	device_set_usec_initialized	11	not-started
-src/libsystemd/sd-device/sd-device.c	device_sysattrs_read_all	21	not-started
-src/libsystemd/sd-device/sd-device.c	device_sysattrs_read_all_internal	54	not-started
-src/libsystemd/sd-device/sd-device.c	handle_db_line	33	not-started
+src/libsystemd/sd-device/sd-device.c	device_set_usec_initialized	11	tested	libsystemd::sd_device::Device::set_usec_initialized	device_differential
+src/libsystemd/sd-device/sd-device.c	device_sysattrs_read_all	21	tested	libsystemd::sd_device::Device::sysattrs_read_all	device_differential
+src/libsystemd/sd-device/sd-device.c	device_sysattrs_read_all_internal	54	tested	libsystemd::sd_device::Device::sysattrs_read_dir	device_differential
+src/libsystemd/sd-device/sd-device.c	handle_db_line	33	partial	libsystemd::sd_device::Device::db_line
 src/libsystemd/sd-device/sd-device.c	handle_uevent_line	37	tested	libsystemd::device::uevent_key	device_differential
-src/libsystemd/sd-device/sd-device.c	is_valid_tag	4	not-started
+src/libsystemd/sd-device/sd-device.c	is_valid_tag	4	tested	libsystemd::device::is_valid_tag	device_differential
 src/libsystemd/sd-device/sd-device.c	mangle_devname	17	tested	libsystemd::device::mangle_devname	device_differential
 src/libsystemd/sd-device/sd-device.c	property_is_valid	10	tested	libsystemd::device::property_is_valid	device_differential
 src/libsystemd/sd-device/sd-device.c	sd_device_get_action	8	not-started
-src/libsystemd/sd-device/sd-device.c	sd_device_get_child_first	13	not-started
-src/libsystemd/sd-device/sd-device.c	sd_device_get_child_next	6	not-started
-src/libsystemd/sd-device/sd-device.c	sd_device_get_current_tag_first	9	not-started
-src/libsystemd/sd-device/sd-device.c	sd_device_get_current_tag_next	9	not-started
+src/libsystemd/sd-device/sd-device.c	sd_device_get_child_first	13	tested	libsystemd::sd_device::Device::child_first	device_differential
+src/libsystemd/sd-device/sd-device.c	sd_device_get_child_next	6	tested	libsystemd::sd_device::Device::child_next	device_differential
+src/libsystemd/sd-device/sd-device.c	sd_device_get_current_tag_first	9	tested	libsystemd::sd_device::Device::current_tag_first	device_differential
+src/libsystemd/sd-device/sd-device.c	sd_device_get_current_tag_next	9	tested	libsystemd::sd_device::Device::current_tag_next	device_differential
 src/libsystemd/sd-device/sd-device.c	sd_device_get_device_id	46	tested	libsystemd::device::id_of_devnum	device_differential
-src/libsystemd/sd-device/sd-device.c	sd_device_get_devlink_first	9	not-started
-src/libsystemd/sd-device/sd-device.c	sd_device_get_devlink_next	9	not-started
+src/libsystemd/sd-device/sd-device.c	sd_device_get_devlink_first	9	tested	libsystemd::sd_device::Device::devlink_first	device_differential
+src/libsystemd/sd-device/sd-device.c	sd_device_get_devlink_next	9	tested	libsystemd::sd_device::Device::devlink_next	device_differential
 src/libsystemd/sd-device/sd-device.c	sd_device_get_devname	13	tested	libsystemd::sd_device::Device::devname	device_differential
 src/libsystemd/sd-device/sd-device.c	sd_device_get_devnum	12	tested	libsystemd::sd_device::Device::devnum	device_differential
 src/libsystemd/sd-device/sd-device.c	sd_device_get_devpath	8	tested	libsystemd::sd_device::Device::devpath	device_differential
@@ -7038,38 +7038,38 @@ src/libsystemd/sd-device/sd-device.c	sd_device_get_diskseq	12	tested	libsystemd:
 src/libsystemd/sd-device/sd-device.c	sd_device_get_driver	23	tested	libsystemd::sd_device::Device::driver	device_differential
 src/libsystemd/sd-device/sd-device.c	sd_device_get_driver_subsystem	13	tested	libsystemd::sd_device::Device::driver_subsystem	device_differential
 src/libsystemd/sd-device/sd-device.c	sd_device_get_ifindex	12	tested	libsystemd::sd_device::Device::ifindex	device_differential
-src/libsystemd/sd-device/sd-device.c	sd_device_get_is_initialized	10	not-started
+src/libsystemd/sd-device/sd-device.c	sd_device_get_is_initialized	10	tested	libsystemd::sd_device::Device::is_initialized	device_differential
 src/libsystemd/sd-device/sd-device.c	sd_device_get_parent	15	tested	libsystemd::sd_device::Device::parent	device_differential
 src/libsystemd/sd-device/sd-device.c	sd_device_get_parent_with_subsystem_devtype	18	tested	libsystemd::sd_device::Device::parent_with_subsystem_devtype	device_differential
-src/libsystemd/sd-device/sd-device.c	sd_device_get_property_first	12	not-started
-src/libsystemd/sd-device/sd-device.c	sd_device_get_property_next	12	not-started
-src/libsystemd/sd-device/sd-device.c	sd_device_get_property_value	15	not-started
+src/libsystemd/sd-device/sd-device.c	sd_device_get_property_first	12	tested	libsystemd::sd_device::Device::property_first	device_differential
+src/libsystemd/sd-device/sd-device.c	sd_device_get_property_next	12	tested	libsystemd::sd_device::Device::property_next	device_differential
+src/libsystemd/sd-device/sd-device.c	sd_device_get_property_value	15	tested	libsystemd::sd_device::Device::property_value	device_differential
 src/libsystemd/sd-device/sd-device.c	sd_device_get_seqnum	8	not-started
 src/libsystemd/sd-device/sd-device.c	sd_device_get_subsystem	34	tested	libsystemd::device::implicit_subsystem	device_differential
-src/libsystemd/sd-device/sd-device.c	sd_device_get_sysattr_first	10	not-started
-src/libsystemd/sd-device/sd-device.c	sd_device_get_sysattr_next	8	not-started
+src/libsystemd/sd-device/sd-device.c	sd_device_get_sysattr_first	10	tested	libsystemd::sd_device::Device::sysattr_first	device_differential
+src/libsystemd/sd-device/sd-device.c	sd_device_get_sysattr_next	8	tested	libsystemd::sd_device::Device::sysattr_next	device_differential
 src/libsystemd/sd-device/sd-device.c	sd_device_get_sysattr_value	3	tested	libsystemd::sd_device::Device::sysattr_value	device_differential
 src/libsystemd/sd-device/sd-device.c	sd_device_get_sysattr_value_with_size	65	tested	libsystemd::sd_device::Device::load_sysattr	device_differential
 src/libsystemd/sd-device/sd-device.c	sd_device_get_sysname	12	tested	libsystemd::sd_device::Device::sysname	device_differential
 src/libsystemd/sd-device/sd-device.c	sd_device_get_sysnum	14	tested	libsystemd::sd_device::Device::sysnum	device_differential
 src/libsystemd/sd-device/sd-device.c	sd_device_get_syspath	7	tested	libsystemd::sd_device::Device::syspath	device_differential
-src/libsystemd/sd-device/sd-device.c	sd_device_get_tag_first	9	not-started
-src/libsystemd/sd-device/sd-device.c	sd_device_get_tag_next	9	not-started
+src/libsystemd/sd-device/sd-device.c	sd_device_get_tag_first	9	tested	libsystemd::sd_device::Device::tag_first	device_differential
+src/libsystemd/sd-device/sd-device.c	sd_device_get_tag_next	9	tested	libsystemd::sd_device::Device::tag_next	device_differential
 src/libsystemd/sd-device/sd-device.c	sd_device_get_trigger_uuid	17	not-started
-src/libsystemd/sd-device/sd-device.c	sd_device_get_usec_initialized	14	not-started
+src/libsystemd/sd-device/sd-device.c	sd_device_get_usec_initialized	14	tested	libsystemd::sd_device::Device::usec_initialized	device_differential
 src/libsystemd/sd-device/sd-device.c	sd_device_get_usec_since_initialized	14	not-started
-src/libsystemd/sd-device/sd-device.c	sd_device_has_current_tag	6	not-started
-src/libsystemd/sd-device/sd-device.c	sd_device_has_tag	6	not-started
-src/libsystemd/sd-device/sd-device.c	sd_device_new_child	23	not-started
-src/libsystemd/sd-device/sd-device.c	sd_device_new_from_device_id	39	not-started
+src/libsystemd/sd-device/sd-device.c	sd_device_has_current_tag	6	tested	libsystemd::sd_device::Device::has_current_tag	device_differential
+src/libsystemd/sd-device/sd-device.c	sd_device_has_tag	6	tested	libsystemd::sd_device::Device::has_tag	device_differential
+src/libsystemd/sd-device/sd-device.c	sd_device_new_child	23	partial	libsystemd::sd_device::Device::new_child
+src/libsystemd/sd-device/sd-device.c	sd_device_new_from_device_id	39	partial	libsystemd::sd_device::Device::new_from_device_id
 src/libsystemd/sd-device/sd-device.c	sd_device_new_from_device_node_fd	8	not-started
 src/libsystemd/sd-device/sd-device.c	sd_device_new_from_devname	3	not-started
-src/libsystemd/sd-device/sd-device.c	sd_device_new_from_devnum	5	not-started
+src/libsystemd/sd-device/sd-device.c	sd_device_new_from_devnum	5	tested	libsystemd::sd_device::Device::new_from_devnum	device_differential
 src/libsystemd/sd-device/sd-device.c	sd_device_new_from_ifindex	22	not-started
 src/libsystemd/sd-device/sd-device.c	sd_device_new_from_ifname	15	not-started
 src/libsystemd/sd-device/sd-device.c	sd_device_new_from_path	7	not-started
 src/libsystemd/sd-device/sd-device.c	sd_device_new_from_stat_rdev	5	not-started
-src/libsystemd/sd-device/sd-device.c	sd_device_new_from_subsystem_sysname	54	not-started
+src/libsystemd/sd-device/sd-device.c	sd_device_new_from_subsystem_sysname	54	tested	libsystemd::sd_device::Device::new_from_subsystem_sysname	device_differential
 src/libsystemd/sd-device/sd-device.c	sd_device_new_from_syspath	3	tested	libsystemd::sd_device::Device::new_from_syspath	device_differential
 src/libsystemd/sd-device/sd-device.c	sd_device_open	15	not-started
 src/libsystemd/sd-device/sd-device.c	sd_device_ref	1	not-started
@@ -8269,8 +8269,8 @@ src/libsystemd/sd-path/path-lookup.c	acquire_generator_dirs	39	partial	sd_unit_f
 src/libsystemd/sd-path/path-lookup.c	acquire_lookup_dirs	60	partial	sd_unit_file::install::InstallPaths::new
 src/libsystemd/sd-path/path-lookup.c	acquire_transient_dir	17	partial	sd_unit_file::install::InstallPaths::new
 src/libsystemd/sd-path/path-lookup.c	config_directory_generic	16	not-started
-src/libsystemd/sd-path/path-lookup.c	generator_binary_paths_internal	34	not-started
-src/libsystemd/sd-path/path-lookup.c	get_paths_from_environ	18	not-started
+src/libsystemd/sd-path/path-lookup.c	generator_binary_paths_internal	34	tested	sd_unit_file::resolve::generator_paths	path_differential
+src/libsystemd/sd-path/path-lookup.c	get_paths_from_environ	18	tested	sd_unit_file::resolve::generator_paths	path_differential
 src/libsystemd/sd-path/path-lookup.c	lookup_paths_done	17	not-started
 src/libsystemd/sd-path/path-lookup.c	lookup_paths_init	182	partial	sd_unit_file::resolve::search_path
 src/libsystemd/sd-path/path-lookup.c	lookup_paths_init_or_warn	8	not-started
@@ -8296,15 +8296,15 @@ src/libsystemd/sd-path/path-lookup.h	xdg_user_config_dir	3	not-started
 src/libsystemd/sd-path/path-lookup.h	xdg_user_data_dir	3	not-started
 src/libsystemd/sd-path/path-lookup.h	xdg_user_runtime_dir	3	not-started
 src/libsystemd/sd-path/path-lookup.h	xdg_user_state_dir	3	not-started
-src/libsystemd/sd-path/sd-path.c	from_environment	16	not-started
-src/libsystemd/sd-path/sd-path.c	from_home_dir	27	tested	sd_unit_file::facts::from_home_dir	specifier_differential
-src/libsystemd/sd-path/sd-path.c	from_xdg_user_dir	62	not-started
-src/libsystemd/sd-path/sd-path.c	get_path	172	not-started
-src/libsystemd/sd-path/sd-path.c	get_path_alloc	22	not-started
-src/libsystemd/sd-path/sd-path.c	get_search	145	not-started
-src/libsystemd/sd-path/sd-path.c	sd_path_lookup	16	partial	sd_unit_file::resolve::lookup
-src/libsystemd/sd-path/sd-path.c	sd_path_lookup_strv	29	not-started
-src/libsystemd/sd-path/sd-path.c	search_from_environment	56	partial	sd_unit_file::resolve::search_dirs
+src/libsystemd/sd-path/sd-path.c	from_environment	16	partial	libsystemd::sd_path::secure_absolute
+src/libsystemd/sd-path/sd-path.c	from_home_dir	27	tested	libsystemd::sd_path::from_home_dir,sd_unit_file::facts::from_home_dir	path_differential,specifier_differential
+src/libsystemd/sd-path/sd-path.c	from_xdg_user_dir	62	tested	libsystemd::sd_path::from_xdg_user_dir	path_differential
+src/libsystemd/sd-path/sd-path.c	get_path	172	tested	libsystemd::paths::source	path_differential
+src/libsystemd/sd-path/sd-path.c	get_path_alloc	22	tested	libsystemd::paths::suffixed	path_differential
+src/libsystemd/sd-path/sd-path.c	get_search	145	tested	libsystemd::paths::search	path_differential
+src/libsystemd/sd-path/sd-path.c	sd_path_lookup	16	swapped	libsystemd::sd_path::lookup	path_differential
+src/libsystemd/sd-path/sd-path.c	sd_path_lookup_strv	29	swapped	libsystemd::sd_path::lookup_strv	path_differential
+src/libsystemd/sd-path/sd-path.c	search_from_environment	56	tested	libsystemd::paths::search_from_env	path_differential
 src/libsystemd/sd-varlink/sd-varlink-idl.c	advance_line_column	12	not-started
 src/libsystemd/sd-varlink/sd-varlink-idl.c	sd_varlink_idl_dump	48	not-started
 src/libsystemd/sd-varlink/sd-varlink-idl.c	sd_varlink_idl_format	3	not-started

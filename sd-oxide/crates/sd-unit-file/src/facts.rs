@@ -175,7 +175,7 @@ fn database_entry(file: &str, id: u32) -> Option<Vec<Vec<u8>>> {
 
 /// `synthesize_nobody()`
 // port: src/basic/user-util.c synthesize_nobody
-pub(crate) fn synthesize_nobody() -> bool {
+pub fn synthesize_nobody() -> bool {
     !Path::new("/etc/systemd/dont-synthesize-nobody").exists()
 }
 
@@ -248,7 +248,7 @@ fn from_home_dir(getenv: Getenv, home: &Fact, var: &str, suffix: &[u8]) -> Fact 
 /// else `def` if that is one.
 // port: src/basic/fs-util.c getenv_tmp_dir tested=specifier_differential
 // port: src/basic/fs-util.c tmp_dir_internal tested=specifier_differential
-fn tmp_dir(getenv: Getenv, def: &[u8]) -> Fact {
+pub fn tmp_dir(getenv: Getenv, def: &[u8]) -> Result<Vec<u8>, i32> {
     fn is_dir(p: &[u8]) -> Result<(), i32> {
         match fs::metadata(to_path(p)) {
             Ok(m) if m.is_dir() => Ok(()),

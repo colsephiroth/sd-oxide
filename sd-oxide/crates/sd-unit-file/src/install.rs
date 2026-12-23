@@ -34,10 +34,10 @@ use crate::dir_fd::DirFd;
 use crate::facts::{self, Getenv};
 use crate::install_rules::{self, DirFindings, InstallMode, UnitFileState};
 use crate::lexer::{lex, Sections};
-use crate::lookup::{chase, conf_files, list, null_or_empty, to_path, ChaseFlags, LookupPaths};
+use crate::lookup::{chase, conf_files, list, null_or_empty, to_path, ChaseFlags, LookupError, LookupPaths};
 use crate::name;
 use crate::path;
-use crate::resolve::{self, PathInput, Scope};
+use crate::resolve::{self, PathError, PathInput, Scope};
 use crate::rm_rf::remove_tree;
 use crate::specifier::{self, PrintfError, Table};
 use crate::words::{extract_first_word, ExtractFlags};
@@ -102,7 +102,10 @@ impl InstallPaths {
     // port: src/libsystemd/sd-path/path-lookup.c acquire_generator_dirs partial
     // port: src/libsystemd/sd-path/path-lookup.c acquire_transient_dir partial
     pub fn new(input: &PathInput) -> Result<InstallPaths, i32> {
-        let lookup = LookupPaths::new(input).map_err(|_| EINVAL)?;
+        let lookup = LookupPaths::new(input).map_err(|e| match e {
+            LookupError::Path(PathError::NoCwd(e)) => e,
+            _ => EINVAL,
+        })?;
         let below = |p: &[u8]| match &input.root {
             Some(root) => [root.as_slice(), p].concat(),
             None => p.to_vec(),

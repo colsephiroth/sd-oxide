@@ -25,7 +25,8 @@
 //! [`FdSize`], a [`SockAddrPtr`] an [`AddrLen`], a [`PathPtr`] a
 //! [`PathLen`], and each of those can only come from C or from a slice
 //! together with its pointer. A body cannot pair a pointer with a length
-//! of its own making.
+//! of its own making. A `const struct iovec *` ([`IoVecsPtr`]) takes an
+//! [`IoVecCount`] in the same way, and each entry's length is in the entry.
 //!
 //! # Trusted and proved
 //!
@@ -924,6 +925,110 @@ impl<T> Drop for ArrSlot<T> {
             // freeing does not look at the length.
             drop(CBuf { ptr, len: 0 });
         }
+    }
+}
+
+/// One `struct iovec` as C lays it out: a pointer and a length.
+#[repr(C)]
+pub struct IoVecC<'a> {
+    base: *const u8,
+    len: usize,
+    life: PhantomData<&'a [u8]>,
+}
+
+/// A `const struct iovec *iov` argument. Its length is the [`IoVecCount`].
+#[repr(transparent)]
+pub struct IoVecsPtr<'a> {
+    ptr: *const IoVecC<'a>,
+}
+
+/// The number of entries of an [`IoVecsPtr`], an `int n` argument.
+#[repr(transparent)]
+pub struct IoVecCount(c_int);
+
+/// The entries of a `const struct iovec *iov, int n` pair.
+pub struct IoVecs<'a> {
+    entries: &'a [IoVecC<'a>],
+}
+
+impl<'a> Arg<'a> for IoVecsPtr<'a> {
+    type Safe = IoVecsPtr<'a>;
+    fn take(self) -> IoVecsPtr<'a> {
+        self
+    }
+}
+
+impl<'a> Arg<'a> for IoVecCount {
+    type Safe = IoVecCount;
+    fn take(self) -> IoVecCount {
+        self
+    }
+}
+
+impl<'a> IoVecsPtr<'a> {
+    /// The entries, or `None` for a NULL pointer or a count that is not
+    /// positive.
+    pub fn with(self, n: IoVecCount) -> Option<IoVecs<'a>> {
+        if self.ptr.is_null() || n.0 <= 0 {
+            return None;
+        }
+        // SAFETY: the one assumption of this module: `iov` points to `n`
+        // entries, readable for the call. The two only come together from
+        // C or from from_slice().
+        Some(IoVecs { entries: unsafe { core::slice::from_raw_parts(self.ptr, n.0 as usize) } })
+    }
+
+    /// The two arguments for a Rust slice, for tests.
+    pub fn from_slice(s: &'a [IoVecC<'a>]) -> (IoVecsPtr<'a>, IoVecCount) {
+        (IoVecsPtr { ptr: s.as_ptr() }, IoVecCount(c_int::try_from(s.len()).unwrap_or(0)))
+    }
+
+    /// A NULL pointer, for tests.
+    pub fn null() -> IoVecsPtr<'a> {
+        IoVecsPtr { ptr: core::ptr::null() }
+    }
+}
+
+impl IoVecCount {
+    /// A count that is not positive, `n` or else 0, for tests: any other
+    /// comes with its pointer, from from_slice().
+    pub fn none(n: c_int) -> IoVecCount {
+        IoVecCount(n.min(0))
+    }
+}
+
+impl<'a> IoVecs<'a> {
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// The bytes of entry `i`, or nothing if its pointer is NULL. An entry
+    /// of a single byte also gives nothing, so that the pointer is not used
+    /// where upstream does not use it (`iov_len <= 1`): no caller tells the
+    /// two apart.
+    pub fn get(&self, i: usize) -> &'a [u8] {
+        match self.entries.get(i) {
+            // No object is larger than isize::MAX.
+            Some(e) if !e.base.is_null() && e.len > 1 && isize::try_from(e.len).is_ok() => {
+                // SAFETY: the one assumption of this module: an entry that
+                // is not NULL points to `len` bytes, readable for the call.
+                unsafe { core::slice::from_raw_parts(e.base, e.len) }
+            },
+            _ => &[],
+        }
+    }
+}
+
+impl<'a> IoVecC<'a> {
+    /// The entry for `b`, for tests.
+    pub fn of(b: &'a [u8]) -> IoVecC<'a> {
+        IoVecC { base: b.as_ptr(), len: b.len(), life: PhantomData }
+    }
+
+    /// An entry with a NULL pointer, for tests.
+    pub fn null() -> IoVecC<'a> {
+        IoVecC { base: core::ptr::null(), len: 7, life: PhantomData }
     }
 }
 
