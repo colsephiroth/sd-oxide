@@ -201,9 +201,9 @@ built takes under a minute.
 in the development container on every pull request into `sd-oxide`, on a
 GitHub-hosted runner. It takes 13 to 20 minutes; the table is in the run's
 summary and the logs of every step are its `gate-logs` artifact. It then
-runs `tools/stats.sh`, whose rows are its `stats` artifact. That runs the
-differential tests once more, some with fewer cases, and the check fails if one
-of them does. The whole workflow runs again on `sd-oxide` after a merge.
+runs `tools/stats.sh`, whose rows are its `stats` artifact. That runs most of
+the differential tests once more, many with fewer cases, and the check fails if
+one of them does. The whole workflow runs again on `sd-oxide` after a merge.
 
 Verus is pinned (see `tools/verus.sh`); use that release.
 

@@ -124,8 +124,8 @@ jobs:
               { echo '```'; cat build-gate/logs/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
           if [ "$MEASURED" = failure ]; then
-              { echo; echo "Measuring failed; the end of that step's log names the tests."; } >> "$GITHUB_STEP_SUMMARY"
-          elif [ -s build-gate/stats.jsonl ]; then
+              { echo; echo "Measuring failed; the end of that step's log says what."; } >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$MEASURED" = success ]; then
               { echo; echo "Measured:"; echo
                 sd-oxide/tools/readme-status.py --of build-gate/stats.jsonl; } >> "$GITHUB_STEP_SUMMARY"
           fi

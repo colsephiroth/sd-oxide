@@ -39,7 +39,8 @@
 #   GATE_BUILD_DIR    as in tools/gate.sh (default: build-gate at the
 #                     repository root)
 #   SD_STATS_COMMIT   the commit to record (default: HEAD)
-#   SD_ORACLE_ESCAPE  systemd-escape to compare against (default: from $PATH)
+#   SD_ORACLE_ESCAPE  systemd-escape to compare against (default: from $PATH);
+#                     the one oracle that has to be there, and be 263
 #   SD_ORACLE_CASES   cases per escape mode (default 5000)
 #   SD_ORACLE_EXTRACT extract_first_word() oracle from
 #                     tools/oracle/build-extract-word-oracle.sh; the word
@@ -182,30 +183,6 @@ record() { # kind corpus oracle rest-of-json
         "$now" "$commit" "$1" "$2" "$3" "$4" "$merged" | tee -a "$history"
 }
 
-# What failed, one line each. A file, since some tests run in a subshell.
-failures=$(mktemp)
-tree=""
-trap 'rm -rf "$failures" ${tree:+"$tree"}' EXIT
-
-failed() { # what; the output that says why is in $out
-    printf '%s\n' "$1" >>"$failures"
-    echo "stats.sh: $1" >&2
-    { printf '%s\n' "$out" | grep -A 3 'panicked at' | head -n 40
-      printf '%s\n' "$out" | tail -n 12; } | sed 's/^/   | /' >&2
-}
-
-run_test() { # argument of cargo test...: runs it and leaves its output in $out
-    test_failed=""
-    out=$(cargo test --release --quiet "$@" -- --nocapture 2>&1) || test_failed=1
-    printf '%s\n' "$out" >>"$log"
-    [ -z "$test_failed" ] || failed "cargo test $* failed"
-}
-
-no_result() { # what; after what sets $test_failed
-    # One that failed is named already.
-    [ -n "$test_failed" ] || failed "$1 produced no result"
-}
-
 record_progress() { # the lines of tools/progress.py --json on stdin
     local kind rest
     while read -r kind rest; do
@@ -229,6 +206,34 @@ if [ -n "$counts_only" ]; then
     tools/progress.py --json | grep -v '^verified' | record_progress
     exec tools/readme-status.py --write
 fi
+
+# What failed, one line each. A file, since some tests run in a subshell.
+failures=$(mktemp) || exit 1
+tree=""
+trap 'rm -rf "$failures" ${tree:+"$tree"}' EXIT
+
+failed() { # what; the output that says why is in $out
+    printf '%s\n' "$1" >>"$failures"
+    echo "stats.sh: $1" >&2
+    { printf '%s\n' "$out" | grep -A 3 'panicked at' | head -n 40
+      printf '%s\n' "$out" | tail -n 12; } | sed 's/^/   | /' >&2
+}
+
+run_test() { # argument of cargo test...: runs it and leaves its output in $out.
+    # $label, if set, tells apart what runs more than once.
+    local label=${label:-}
+    test_failed=""
+    out=$(cargo test --release --quiet "$@" -- --nocapture 2>&1) || test_failed=1
+    printf '%s\n' "$out" >>"$log"
+    # The dot of a test that ended can stand before the next one's line.
+    out=$(printf '%s\n' "$out" | sed 's/^\.*//')
+    [ -z "$test_failed" ] || failed "cargo test $* failed${label:+ ($label)}"
+}
+
+no_result() { # what; after what sets $test_failed
+    # One that failed is named already.
+    [ -n "$test_failed" ] || failed "$1 produced no result"
+}
 
 cargo build --release --quiet || exit 1
 
@@ -362,10 +367,10 @@ fi
 
 # 3c2. Drop-ins against a v263 manager's functions: the path and the escapes
 #      on generated strings, and what writing one leaves behind, under
-#      several umasks.
+#      several umasks. Two tests, so two lines.
 if [ -n "${SD_ORACLE_UNIT:-}" ]; then
     run_test --test dropin_differential
-    counts=$(printf '%s\n' "$out" | awk '/^compared [0-9]* cases, [0-9]* differences$/ { c += $2; d += $4; n++ } END { if (n) printf "\"cases\":%d,\"differences\":%d", c, d }')
+    counts=$(printf '%s\n' "$out" | awk '/^compared [0-9]* cases, [0-9]* differences$/ { c += $2; d += $4; n++ } END { if (n == 2) printf "\"cases\":%d,\"differences\":%d", c, d }')
     if [ -n "$counts" ]; then
         record dropin-diff "generated seed=${SD_ORACLE_SEED:-default}" "${oracle:-unknown} libsystemd-core" "$counts"
     else
@@ -438,7 +443,7 @@ names_corpus() { # name, file list on stdin (NUL separated)
     list=$(mktemp)
     xargs -0 -r -n1 printf '%s\n' | sed -e 's|\.d/[^/]*\.conf$||' -e 's|.*/||' | sort -u >"$list"
     if [ -s "$list" ]; then
-        SD_ORACLE_NAMES="$list" run_test --test name_differential matches_systemd_escape_on_names
+        label="$name" SD_ORACLE_NAMES="$list" run_test --test name_differential matches_systemd_escape_on_names
         counts=$(printf '%s\n' "$out" | sed -n 's/^compared \([0-9]*\) cases, \([0-9]*\) differences$/"cases":\1,"differences":\2/p' | head -1)
         kinds=$(printf '%s\n' "$out" | sed -n 's/^names: \([0-9]*\) plain, \([0-9]*\) template, \([0-9]*\) instance, \([0-9]*\) invalid$/"plain":\1,"template":\2,"instance":\3,"invalid":\4/p' | head -1)
         if [ -n "$counts" ]; then
@@ -471,7 +476,7 @@ if [ -f "$corpus/provenance.jsonl" ]; then
     tree=$(mktemp -d)
     corpus_id=$(basename "$(cd "$corpus" && pwd -P)")
     [ -f "$corpus/ID" ] && corpus_id=$(cat "$corpus/ID")
-    python3 - "$corpus" "$tree" <<'PY'
+    python3 - "$corpus" "$tree" <<'PY' || out="" failed "the corpus cannot be laid out"
 import json, os, sys
 corpus, tree = os.path.abspath(sys.argv[1]), sys.argv[2]
 for line in open(os.path.join(corpus, "provenance.jsonl")):
@@ -571,7 +576,7 @@ fi
 #    Verus checks. tools/progress.py counts both; docs/progress.md says
 #    how.
 out=$(tools/progress.py --check 2>&1) || failed "tools/progress.py --check failed"
-out=$(tools/progress.py --json)
+out=$(tools/progress.py --json) || failed "tools/progress.py --json failed"
 printf '%s\n' "$out" | record_progress
 case $out in *'"verus":"failed'*) out="" failed "tools/verus.sh failed" ;; esac
 
