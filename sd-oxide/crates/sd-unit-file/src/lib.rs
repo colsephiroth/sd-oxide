@@ -5,7 +5,10 @@
 //! source file it follows.
 #![forbid(unsafe_code)]
 
+pub mod analyze;
+pub mod architecture;
 pub mod calendar;
+pub mod capability;
 pub mod cgroup;
 pub mod command;
 pub mod condition;
@@ -16,6 +19,7 @@ pub mod dropin;
 pub mod env;
 pub mod env_file;
 pub mod escape;
+pub mod exit_status;
 pub mod format_table;
 pub mod facts;
 pub mod install;

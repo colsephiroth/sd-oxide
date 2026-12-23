@@ -586,51 +586,17 @@ fn signal_to_string(sig: i32) -> String {
     }
 }
 
-/// `CAP_MASK_ALL`
-const CAP_MASK_ALL: u64 = 0x7fff_ffff_ffff_ffff;
-/// `CAP_LIMIT`
-const CAP_LIMIT: u32 = 62;
-/// The capabilities of `linux/capability.h` that v263 is built with, by number.
-const CAPABILITIES: &[&str] = &[
-    "cap_chown", "cap_dac_override", "cap_dac_read_search", "cap_fowner", "cap_fsetid", "cap_kill", "cap_setgid",
-    "cap_setuid", "cap_setpcap", "cap_linux_immutable", "cap_net_bind_service", "cap_net_broadcast", "cap_net_admin",
-    "cap_net_raw", "cap_ipc_lock", "cap_ipc_owner", "cap_sys_module", "cap_sys_rawio", "cap_sys_chroot",
-    "cap_sys_ptrace", "cap_sys_pacct", "cap_sys_admin", "cap_sys_boot", "cap_sys_nice", "cap_sys_resource",
-    "cap_sys_time", "cap_sys_tty_config", "cap_mknod", "cap_lease", "cap_audit_write", "cap_audit_control",
-    "cap_setfcap", "cap_mac_override", "cap_mac_admin", "cap_syslog", "cap_wake_alarm", "cap_block_suspend",
-    "cap_audit_read", "cap_perfmon", "cap_bpf", "cap_checkpoint_restore",
-];
+// The capability name table and lookups (`CAP_MASK_ALL`, `CAPABILITIES`,
+// `cap_last_cap()`, `all_capabilities()`, `capability_from_name()`) live in
+// `crate::capability`, shared with `systemd-analyze capability`.
+use crate::capability::{all_capabilities, capability_from_name, cap_last_cap, CAPABILITIES, CAP_MASK_ALL};
+
 const CAP_SYS_MODULE: u32 = 16;
 const CAP_SYS_RAWIO: u32 = 17;
 const CAP_SYS_TIME: u32 = 25;
 const CAP_MKNOD: u32 = 27;
 const CAP_SYSLOG: u32 = 34;
 const CAP_WAKE_ALARM: u32 = 35;
-
-/// `cap_last_cap()`: the highest capability of the running kernel.
-// port: src/basic/capability-util.c cap_last_cap partial
-fn cap_last_cap() -> u32 {
-    std::fs::read_to_string("/proc/sys/kernel/cap_last_cap")
-        .ok()
-        .and_then(|s| s.trim().parse::<u32>().ok())
-        .map_or(40, |c| c.min(CAP_LIMIT))
-}
-
-/// `all_capabilities()`
-// port: src/basic/capability-util.h all_capabilities tested=settings_differential
-fn all_capabilities() -> u64 {
-    u64::MAX >> (63 - cap_last_cap())
-}
-
-/// `capability_from_name()`: a number up to `CAP_LIMIT`, or a name in any case.
-// port: src/basic/capability-list.c capability_from_name tested=settings_differential
-fn capability_from_name(name: &[u8]) -> Option<u32> {
-    if let Ok(i) = atoi(name) {
-        return u32::try_from(i).ok().filter(|i| *i <= CAP_LIMIT);
-    }
-    let n = CAPABILITIES.iter().position(|c| c.as_bytes().eq_ignore_ascii_case(name))?;
-    u32::try_from(n).ok()
-}
 
 /// `capability_set_to_string()`
 // port: src/basic/capability-list.c capability_set_to_string tested=settings_differential

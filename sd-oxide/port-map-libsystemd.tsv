@@ -84,8 +84,8 @@ src/basic/ansi-seq.c	ansi_seq_parser_feed	107	not-started
 src/basic/ansi-seq.c	ansi_seq_parser_feed_harder	8	not-started
 src/basic/ansi-seq.c	ansi_seq_parser_push_string	14	not-started
 src/basic/ansi-seq.c	ansi_seq_parser_string	6	not-started
-src/basic/architecture.c	architecture_from_string	1	not-started
-src/basic/architecture.c	architecture_to_string	1	not-started
+src/basic/architecture.c	architecture_from_string	1	tested	sd_unit_file::architecture::from_string	analyze_table_differential
+src/basic/architecture.c	architecture_to_string	1	tested	sd_unit_file::architecture::to_string	analyze_table_differential
 src/basic/architecture.c	uname_architecture	96	not-started
 src/basic/argv-util.c	invoked_as	8	not-started
 src/basic/argv-util.c	invoked_by_systemd	19	not-started
@@ -108,15 +108,15 @@ src/basic/btrfs-util.c	extract_subvolume_name	14	not-started
 src/basic/bus-label.c	bus_label_escape	21	not-started
 src/basic/bus-label.c	bus_label_unescape_n	28	not-started
 src/basic/bus-label.h	bus_label_unescape	3	not-started
-src/basic/capability-list.c	capability_from_name	15	tested	sd_unit_file::settings::capability_from_name	settings_differential
-src/basic/capability-list.c	capability_list_length	3	not-started
+src/basic/capability-list.c	capability_from_name	15	tested	sd_unit_file::capability::capability_from_name	settings_differential
+src/basic/capability-list.c	capability_list_length	3	tested	sd_unit_file::capability::capability_list_length	analyze_table_differential
 src/basic/capability-list.c	capability_set_from_string	22	not-started
 src/basic/capability-list.c	capability_set_to_string	20	tested	sd_unit_file::settings::capability_set_to_string	settings_differential
 src/basic/capability-list.c	capability_set_to_string_negative	20	not-started
 src/basic/capability-list.c	capability_set_to_strv	17	not-started
-src/basic/capability-list.c	capability_to_name	7	not-started
+src/basic/capability-list.c	capability_to_name	7	tested	sd_unit_file::capability::capability_to_name	analyze_table_differential
 src/basic/capability-list.c	capability_to_string	12	not-started
-src/basic/capability-util.c	cap_last_cap	29	partial	sd_unit_file::settings::cap_last_cap
+src/basic/capability-util.c	cap_last_cap	29	partial	sd_unit_file::capability::cap_last_cap
 src/basic/capability-util.c	capability_ambient_set_apply	41	not-started
 src/basic/capability-util.c	capability_apply	20	not-started
 src/basic/capability-util.c	capability_bounding_set_drop	32	not-started
@@ -135,7 +135,7 @@ src/basic/capability-util.c	have_effective_cap	9	not-started
 src/basic/capability-util.c	have_inheritable_cap	9	not-started
 src/basic/capability-util.c	keep_capability	3	not-started
 src/basic/capability-util.c	pidref_get_capability	54	not-started
-src/basic/capability-util.h	all_capabilities	3	tested	sd_unit_file::settings::all_capabilities	settings_differential
+src/basic/capability-util.h	all_capabilities	3	tested	sd_unit_file::capability::all_capabilities	settings_differential
 src/basic/capability-util.h	cap_test_all	3	not-started
 src/basic/capability-util.h	capability_is_set	3	not-started
 src/basic/capability-util.h	capability_quintet_equal	7	not-started

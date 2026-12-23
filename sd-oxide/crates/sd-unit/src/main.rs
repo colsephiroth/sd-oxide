@@ -47,6 +47,15 @@ Usage:
                                 elapse after the base time (or never, or unsupported where glibc's
                                 own time zone code has no defined answer), or
                                 SPEC<TAB>error<TAB>ERRNO
+  sd-unit exit-status [NAME|STATUS...]
+                                Like systemd-analyze exit-status: print the exit-status table
+                                (NAME, STATUS, CLASS), the whole set or just the ones named
+  sd-unit architectures [NAME...]
+                                Like systemd-analyze architectures: print the architecture table
+                                (NAME, SUPPORT), the whole set or just the ones named
+  sd-unit capability [NAME|NUMBER...]
+                                Like systemd-analyze capability: print the capability table
+                                (NAME, NUMBER), the whole set or just the ones named
 ";
 
 fn main() -> ExitCode {
@@ -63,6 +72,9 @@ fn main() -> ExitCode {
         Some("settings") => settings(args.collect()),
         Some("condition") => return condition(args.collect()),
         Some("calendar") => calendar(args.collect()),
+        Some("exit-status") => analyze_verb(sd_unit_file::analyze::exit_status, args.collect()),
+        Some("architectures") => analyze_verb(sd_unit_file::analyze::architectures, args.collect()),
+        Some("capability") => analyze_verb(sd_unit_file::analyze::capabilities, args.collect()),
         _ => {
             eprint!("{USAGE}");
             return ExitCode::from(2);
@@ -78,6 +90,22 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Run an analyze table verb: build its [`Output`], write stdout and stderr
+/// as it would, and report success. Mirrors `systemd-analyze`'s mapping of a
+/// verb's return to an exit status.
+///
+/// [`Output`]: sd_unit_file::analyze::Output
+fn analyze_verb(
+    verb: impl Fn(&[Vec<u8>]) -> sd_unit_file::analyze::Output,
+    args: Vec<OsString>,
+) -> io::Result<bool> {
+    let args: Vec<Vec<u8>> = args.into_iter().map(OsString::into_vec).collect();
+    let out = verb(&args);
+    io::stdout().lock().write_all(&out.stdout)?;
+    io::stderr().lock().write_all(&out.stderr)?;
+    Ok(out.success)
 }
 
 fn print_diagnostics(view: &UnitView) -> bool {
