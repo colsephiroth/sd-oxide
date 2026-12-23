@@ -33,8 +33,10 @@
 //!     set width, and ellipsization. [`Table::set_width`] stores the value
 //!     but only width `0` (unconstrained) renders correctly.
 //!   - minimum/maximum per-column widths beyond the implicit minimum of 1.
-//!   - true character/grapheme display width: here a cell's display width
-//!     is its byte length, which is correct only for printable ASCII.
+//!   - combining-character display width: a cell's display width is
+//!     upstream's `utf8_console_width()` (tab 8, East-Asian-wide 2, every
+//!     other character 1; see [`display_width`]), which, like upstream,
+//!     does not yet give combining characters a width of 0.
 //!   - colour, underline and clickable-URL cosmetics.
 //!   - sorting, hiding/reversing/remapping columns, the uppercase/lowercase
 //!     toggles beyond the header default, and vertical (field-name) tables.
@@ -346,10 +348,111 @@ fn uint_bytes(mut v: u64) -> ByteString {
     s
 }
 
-/// The display width of a formatted cell. For printable ASCII this is the
-/// byte length; true character/grapheme width is deferred.
+/// The display width of a formatted cell, mirroring upstream's
+/// `utf8_console_width()` (`src/basic/utf8.c`): the sum of each character's
+/// console width, where a tab is 8, a character in the East-Asian-wide
+/// ranges ([`unichar_iswide`]) is 2, and every other is 1. Combining
+/// characters are not detected (upstream's own TODO), so their width is 1
+/// too. For ASCII this is the byte length, as before. Bytes that are not
+/// valid UTF-8 are counted one column each; upstream instead gives the whole
+/// string the width `SIZE_MAX`, but these tables are only ever built from
+/// valid UTF-8, so that path is not reproduced.
+///
+// port: src/basic/utf8.c utf8_console_width partial
+// port: src/basic/utf8.c unichar_console_width partial
 fn display_width(s: &[u8]) -> usize {
-    s.len()
+    let mut n = 0usize;
+    let mut rest = s;
+    while let Some(&b) = rest.first() {
+        // Decode one UTF-8 scalar value. A valid byte sequence of length
+        // 1..=4 at the front is one character; anything else counts as a
+        // single column and advances one byte.
+        let len = utf8_len(b);
+        if let Ok(text) = core::str::from_utf8(rest.get(..len).unwrap_or(&[])) {
+            if let Some(c) = text.chars().next() {
+                n = n.saturating_add(char_console_width(c));
+                rest = rest.get(len..).unwrap_or(&[]);
+                continue;
+            }
+        }
+        n = n.saturating_add(1);
+        rest = rest.get(1..).unwrap_or(&[]);
+    }
+    n
+}
+
+/// The length in bytes of the UTF-8 sequence that a leading byte begins, per
+/// `utf8_skip_data` in `src/basic/gunicode.c` (`1` for a continuation or
+/// invalid byte, so a malformed sequence advances one byte at a time).
+fn utf8_len(b: u8) -> usize {
+    match b {
+        0x00..=0x7f => 1,
+        0xc0..=0xdf => 2,
+        0xe0..=0xef => 3,
+        0xf0..=0xf7 => 4,
+        _ => 1,
+    }
+}
+
+/// `unichar_console_width()`: a tab is 8 columns, a wide character 2, every
+/// other character 1.
+fn char_console_width(c: char) -> usize {
+    if c == '\t' {
+        8
+    } else if unichar_iswide(c as u32) {
+        2
+    } else {
+        1
+    }
+}
+
+/// `unichar_iswide()` of `src/basic/gunicode.c`: whether a character is
+/// typically drawn in a double-width cell. The ranges are copied verbatim
+/// from upstream (generated from the Unicode Character Database, last
+/// updated there for Unicode 6.0).
+///
+// port: src/basic/gunicode.c unichar_iswide
+fn unichar_iswide(c: u32) -> bool {
+    /// The East-Asian-wide ranges, inclusive, in ascending order.
+    const WIDE: &[(u32, u32)] = &[
+        (0x1100, 0x115F),
+        (0x2329, 0x232A),
+        (0x2E80, 0x2E99),
+        (0x2E9B, 0x2EF3),
+        (0x2F00, 0x2FD5),
+        (0x2FF0, 0x2FFB),
+        (0x3000, 0x303E),
+        (0x3041, 0x3096),
+        (0x3099, 0x30FF),
+        (0x3105, 0x312D),
+        (0x3131, 0x318E),
+        (0x3190, 0x31BA),
+        (0x31C0, 0x31E3),
+        (0x31F0, 0x321E),
+        (0x3220, 0x3247),
+        (0x3250, 0x32FE),
+        (0x3300, 0x4DBF),
+        (0x4E00, 0xA48C),
+        (0xA490, 0xA4C6),
+        (0xA960, 0xA97C),
+        (0xAC00, 0xD7A3),
+        (0xF900, 0xFAFF),
+        (0xFE10, 0xFE19),
+        (0xFE30, 0xFE52),
+        (0xFE54, 0xFE66),
+        (0xFE68, 0xFE6B),
+        (0xFF01, 0xFF60),
+        (0xFFE0, 0xFFE6),
+        (0x1B000, 0x1B001),
+        (0x1F200, 0x1F202),
+        (0x1F210, 0x1F23A),
+        (0x1F240, 0x1F248),
+        (0x1F250, 0x1F251),
+        (0x1F300, 0x1F567),
+        (0x20000, 0x2FFFD),
+        (0x30000, 0x3FFFD),
+    ];
+    WIDE.iter().any(|&(start, end)| start <= c && c <= end)
 }
 
 /// Upstream `WHITESPACE` is `" \t\n\r"`.
@@ -421,6 +524,24 @@ mod tests {
         let c = t.add_cell(Cell::str("x"));
         t.set_align_percent(c, 100); // "   x", left padding survives the strip
         assert_eq!(render_str(&t), "WIDE\n   x\n");
+    }
+
+    #[test]
+    fn console_width_counts_characters_not_bytes() {
+        // The μ (GREEK SMALL LETTER MU, 2 bytes) is one console column, so a
+        // right-aligned vertical table pads "μs:" to the same visible width
+        // as the ASCII field names. This is the timespan-verb case.
+        assert_eq!(display_width("μs:".as_bytes()), 3);
+        assert_eq!(display_width(b"Original:"), 9);
+        let mut t = Table::new(2);
+        t.add_cell(Cell::header("key"));
+        let k = t.cells.len() - 1;
+        t.set_align_percent(k, 100);
+        t.add_cell(Cell::header("value"));
+        t.set_header(false);
+        t.add_row([Cell::str("Original:"), Cell::str("1h")]);
+        t.add_row([Cell::str("μs:".as_bytes()), Cell::str("3600000000")]);
+        assert_eq!(render_str(&t), "Original: 1h\n      μs: 3600000000\n");
     }
 
     #[test]
