@@ -356,7 +356,7 @@ src/basic/compress.h	compressor_freep	1	not-started
 src/basic/compress.h	decompress_stream	3	not-started
 src/basic/compress.h	default_compression_extension	3	not-started
 src/basic/compress.h	dlopen_compress_default	3	not-started
-src/basic/conf-files.c	conf_file_chase_and_verify	96	not-started
+src/basic/conf-files.c	conf_file_chase_and_verify	96	partial	sd_unit_file::conf_files::examine
 src/basic/conf-files.c	conf_file_free	11	not-started
 src/basic/conf-files.c	conf_file_new	26	not-started
 src/basic/conf-files.c	conf_file_new_at	58	not-started
@@ -379,7 +379,7 @@ src/basic/conf-files.c	conf_files_log_level	3	not-started
 src/basic/conf-files.c	conf_files_need_stat	3	not-started
 src/basic/conf-files.c	copy_and_sort_files_from_hashmap	52	not-started
 src/basic/conf-files.c	dump_files	22	not-started
-src/basic/conf-files.c	files_add	80	not-started
+src/basic/conf-files.c	files_add	80	tested	sd_unit_file::conf_files::locate_dropins	cat_config_differential
 src/basic/conf-files.c	insert_replacement	22	not-started
 src/basic/conf-files.c	prepare_dirs	42	not-started
 src/basic/conf-files.h	conf_file_freep	1	not-started

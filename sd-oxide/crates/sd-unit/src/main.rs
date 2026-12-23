@@ -53,6 +53,11 @@ Usage:
                                 \"V1 <|==|> V2\" and exit 12 (older), 11 (newer) or 0 (equal); with
                                 an OP (lt le eq ne ge gt or < <= == != >= > <> $= !$=), exit 0 if it
                                 holds, else 1
+  sd-unit cat-config [--root DIR] NAME...
+                                Like systemd-analyze cat-config: for each NAME show the main
+                                configuration file and its drop-ins across /etc, /run,
+                                /usr/local/lib and /usr/lib, each file after a \"# path\" header,
+                                separated by a blank line
 ";
 
 fn main() -> ExitCode {
@@ -69,6 +74,7 @@ fn main() -> ExitCode {
         Some("settings") => settings(args.collect()),
         Some("condition") => return condition(args.collect()),
         Some("compare-versions") => return compare_versions(args.collect()),
+        Some("cat-config") => return cat_config(args.collect()),
         Some("calendar") => calendar(args.collect()),
         _ => {
             eprint!("{USAGE}");
@@ -589,6 +595,28 @@ fn compare_versions(args: Vec<OsString>) -> ExitCode {
     let owned: Vec<Vec<u8>> = args.into_iter().map(OsString::into_vec).collect();
     let refs: Vec<&[u8]> = owned.iter().map(Vec::as_slice).collect();
     let out = analyze::compare_versions(&refs);
+    let _ = io::stdout().lock().write_all(&out.stdout);
+    let _ = io::stderr().lock().write_all(&out.stderr);
+    ExitCode::from(out.exit)
+}
+
+/// `verb_cat_config()` of `systemd-analyze cat-config`: the pure logic is
+/// `analyze::cat_config`; this parses `--root` and writes its bytes.
+fn cat_config(args: Vec<OsString>) -> ExitCode {
+    let mut root: Option<OsString> = None;
+    let mut names: Vec<Vec<u8>> = Vec::new();
+    let mut args = args.into_iter();
+    while let Some(a) = args.next() {
+        if a.as_bytes() == b"--root" {
+            root = args.next();
+        } else if let Some(dir) = a.as_bytes().strip_prefix(b"--root=") {
+            root = Some(OsString::from_vec(dir.to_vec()));
+        } else {
+            names.push(a.into_vec());
+        }
+    }
+    let refs: Vec<&[u8]> = names.iter().map(Vec::as_slice).collect();
+    let out = analyze::cat_config(&refs, root.as_deref().map(|r| r.as_bytes()));
     let _ = io::stdout().lock().write_all(&out.stdout);
     let _ = io::stderr().lock().write_all(&out.stderr);
     ExitCode::from(out.exit)
