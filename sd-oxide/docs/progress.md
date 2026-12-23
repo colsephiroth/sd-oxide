@@ -23,7 +23,8 @@ down.
   and of the comparisons are older.
 - Those come from a full run. The gate workflow does one on `sd-oxide` after
   a merge (only the last of a batch finishes) and prints their totals as a
-  notice. Once it has finished, this adds the totals, in the same or a later
+  notice. It fails, and prints none, when one of its tests fails or gives no
+  result. Once it has finished, this adds the totals, in the same or a later
   pull request:
 
       sd-oxide/tools/stats.sh --from-gate
