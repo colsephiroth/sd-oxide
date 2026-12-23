@@ -136,7 +136,7 @@ when it no longer matches the tables.
 | [login](login.md) | 14 | 0 | 2 | 0 | 0 |
 | [name](name.md) | 8 | 0 | 4 | 0 | 0 |
 | [num](num.md) | 3 | 0 | 1 | 0 | 0 |
-| [parse](parse.md) | 13 | 0 | 7 | 3 | 1 |
+| [parse](parse.md) | 14 | 0 | 6 | 3 | 1 |
 | [path](path.md) | 7 | 0 | 3 | 0 | 0 |
 | [paths](paths.md) | 7 | 0 | 2 | 0 | 0 |
 | [percent](percent.md) | 3 | 0 | 1 | 1 | 0 |
@@ -145,11 +145,11 @@ when it no longer matches the tables.
 | [siphash](siphash.md) | 0 | 0 | 1 | 0 | 0 |
 | [specifier](specifier.md) | 2 | 0 | 3 | 0 | 0 |
 | [sys](sys.md) | 1 | 0 | 1 | 0 | 3 |
-| [timestamp](timestamp.md) | 1 | 0 | 3 | 0 | 0 |
+| [timestamp](timestamp.md) | 2 | 0 | 2 | 0 | 0 |
 | [tz](tz.md) | 0 | 0 | 4 | 0 | 0 |
 | [unit_name](unit_name.md) | 2 | 0 | 1 | 0 | 0 |
 | [utf8](utf8.md) | 3 | 0 | 1 | 0 | 0 |
 | [vercmp](vercmp.md) | 1 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 4 | 0 | 5 | 1 | 0 |
-| all | 241 | 0 | 92 | 26 | 18 |
+| all | 243 | 0 | 90 | 26 | 18 |
 <!-- end of index -->
