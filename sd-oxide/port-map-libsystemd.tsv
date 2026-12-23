@@ -1452,7 +1452,7 @@ src/basic/path-util.c	fsck_exists	3	not-started
 src/basic/path-util.c	fsck_exists_for_fstype	12	not-started
 src/basic/path-util.c	hidden_or_backup_file	32	tested	sd_unit_file::path::hidden_or_backup_file	settings_differential
 src/basic/path-util.c	is_device_path	4	tested	sd_unit_file::path::is_device_path	name_differential
-src/basic/path-util.c	is_path	5	not-started
+src/basic/path-util.c	is_path	5	ported	sd_systemctl::file_verbs::is_path
 src/basic/path-util.c	last_path_component	15	not-started
 src/basic/path-util.c	open_and_check_executable	37	not-started
 src/basic/path-util.c	path_compare	34	partial	sd_unit_file::path::equal,sd_unit_file::settings::path_compare
@@ -1466,7 +1466,7 @@ src/basic/path-util.c	path_implies_directory	7	tested	sd_unit_file::command::imp
 src/basic/path-util.c	path_is_normalized	9	tested	sd_unit_file::path::is_normalized	escape_differential
 src/basic/path-util.c	path_is_valid_full	14	tested	sd_unit_file::path::is_valid_full	escape_differential
 src/basic/path-util.c	path_make_absolute	6	not-started
-src/basic/path-util.c	path_make_absolute_cwd	19	not-started
+src/basic/path-util.c	path_make_absolute_cwd	19	partial	sd_systemctl::file_verbs::make_absolute_cwd
 src/basic/path-util.c	path_make_relative	62	tested	libsystemd::device::make_relative	device_differential
 src/basic/path-util.c	path_make_relative_parent	11	not-started
 src/basic/path-util.c	path_simplify_alloc	12	not-started

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! The `systemctl` binary. This increment implements the command-line surface
-//! that ends before the service manager is contacted; a command line that
-//! would reach the manager, the unit-file store, or a compatibility command
-//! is reported as not yet implemented rather than carried out.
+//! The `systemctl` binary. It parses the command line and carries out the
+//! file-based verbs that `--root=` runs offline (`enable`, `disable`,
+//! `is-enabled`, `set-default`, …); a command line that would reach the
+//! service manager, or a compatibility command (halt/poweroff/reboot/
+//! shutdown), is reported as not yet implemented rather than carried out.
 #![forbid(unsafe_code)]
 
 use sd_systemctl::systemctl::{self, Outcome};

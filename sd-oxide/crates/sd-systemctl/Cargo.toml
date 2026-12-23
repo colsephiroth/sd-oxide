@@ -15,5 +15,8 @@ path = "src/main.rs"
 name = "sd_systemctl"
 path = "src/lib.rs"
 
+[dependencies]
+sd-unit-file = { path = "../sd-unit-file" }
+
 [lints]
 workspace = true
