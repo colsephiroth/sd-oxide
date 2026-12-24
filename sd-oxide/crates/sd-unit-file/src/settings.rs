@@ -68,6 +68,7 @@ use crate::localtime;
 use crate::cpu_set::{self, CpuSet, ParsedCpuSet, Problem};
 use crate::dropin::{cescape_char, xescape};
 use crate::env::{self, ARG_MAX};
+use crate::escape;
 use crate::facts::{self, FactsError, Getenv, UnitInput};
 use crate::lexer::{lex, Sections};
 use crate::lookup::{self, DependencyEntry, ResolvedUnit, UnitFiles};
@@ -423,6 +424,7 @@ const PORTED: &[&str] = &[
     "config_parse_delegate",
     "config_parse_delegate_subgroup",
     "config_parse_device_policy",
+    "config_parse_disable_controllers",
     "config_parse_documentation",
     "config_parse_emergency_action",
     "config_parse_environ",
@@ -521,6 +523,7 @@ const PORTED: &[&str] = &[
     "config_parse_unit_env_file",
     "config_parse_unit_mounts_for",
     "config_parse_unit_path_printf",
+    "config_parse_unit_slice",
     "config_parse_unit_string_printf",
     "config_parse_unset_environ",
     "config_parse_unsigned",
@@ -3355,6 +3358,8 @@ impl Loader<'_> {
                 self.warn(format!("{key}= setting not supported for this unit type, ignoring."))
             }
             "config_parse_delegate" => self.delegate(value),
+            "config_parse_disable_controllers" => self.disable_controllers(value),
+            "config_parse_unit_slice" => self.unit_slice(value),
             "config_parse_capability_set" => self.capability_set(key, value),
             "config_parse_namespace_flags" => self.namespace_flags(key, value),
             "config_parse_set_status" => self.set_status(key, value),
@@ -3967,22 +3972,6 @@ impl Loader<'_> {
     /// `config_parse_delegate()`, in a unit type that can delegate.
     // port: src/core/load-fragment.c config_parse_delegate partial
     fn delegate(&mut self, value: &[u8]) -> Flow {
-        const CONTROLLERS: &[&str] = &[
-            "cpu",
-            "cpuacct",
-            "cpuset",
-            "io",
-            "blkio",
-            "memory",
-            "devices",
-            "pids",
-            "bpf-firewall",
-            "bpf-devices",
-            "bpf-foreign",
-            "bpf-socket-bind",
-            "bpf-restrict-network-interfaces",
-            "bpf-bind-network-interface",
-        ];
         if value.is_empty() {
             return self.set("Delegate", Value::Bool(true));
         }
@@ -3991,7 +3980,7 @@ impl Loader<'_> {
         }
         let mut p = Some(value);
         while let Some(word) = self.word(&mut p, ExtractFlags::UNQUOTE, value) {
-            if !CONTROLLERS.iter().any(|c| c.as_bytes() == word) {
+            if !CGROUP_CONTROLLERS.iter().any(|c| c.as_bytes() == word) {
                 self.warn(format!("Invalid controller name '{}', ignoring", String::from_utf8_lossy(&word)));
             }
         }
@@ -4000,6 +3989,160 @@ impl Loader<'_> {
             return Flow::Continue;
         }
         self.set("Delegate", Value::Bool(true))
+    }
+
+    /// `config_parse_disable_controllers()`: a space-separated list of
+    /// control group controller names, accumulated into a mask. An empty
+    /// assignment makes every controller eligible again (clears the mask);
+    /// a non-empty one with no recognized controller is ignored with a
+    /// warning and leaves the mask untouched (`cg_mask_from_string()`
+    /// skips unknown names). `systemctl show` renders the mask as the
+    /// controller names in control-group-controller order
+    /// (`property_get_cgroup_mask()`).
+    // port: src/core/load-fragment.c config_parse_disable_controllers tested=settings_differential
+    fn disable_controllers(&mut self, value: &[u8]) -> Flow {
+        // 1. Empty: all controllers eligible again.
+        if value.is_empty() {
+            self.unit.values.remove("DisableControllers");
+            return Flow::Continue;
+        }
+        // cg_mask_from_string(): extract_first_word(separators=NULL, flags=0),
+        // mapping each known controller name to its mask bit, skipping the
+        // rest.
+        let controller_bit = |name: &[u8]| CGROUP_CONTROLLERS.iter().position(|c| c.as_bytes() == name).map(|i| 1u16 << i);
+        let mut mask: u16 = 0;
+        let mut p = Some(value);
+        loop {
+            match extract_first_word(&mut p, None, ExtractFlags::NONE) {
+                Ok(Some(word)) => {
+                    if let Some(bit) = controller_bit(&word) {
+                        mask |= bit;
+                    }
+                }
+                Ok(None) => break,
+                // extract_first_word() < 0: cg_mask_from_string() returns it.
+                Err(_) => {
+                    return self
+                        .warn(format!("Invalid cgroup string: {}, ignoring", String::from_utf8_lossy(value)));
+                }
+            }
+        }
+        // r == 0 but disabled_mask <= 0: nothing recognized.
+        if mask == 0 {
+            return self.warn(format!("Invalid cgroup string: {}, ignoring", String::from_utf8_lossy(value)));
+        }
+        // c->disable_controllers |= disabled_mask: union with what is there.
+        if let Some(Value::Strv(cur)) = self.unit.values.get("DisableControllers") {
+            for name in cur {
+                if let Some(bit) = controller_bit(name) {
+                    mask |= bit;
+                }
+            }
+        }
+        // property_get_cgroup_mask() renders the names in controller order.
+        let list: Vec<Vec<u8>> = CGROUP_CONTROLLERS
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| mask & (1u16 << i) != 0)
+            .map(|(_, c)| c.as_bytes().to_vec())
+            .collect();
+        self.set("DisableControllers", Value::Strv(list))
+    }
+
+    /// `config_parse_unit_slice()`: the slice unit the unit belongs to.
+    /// The value is specifier-expanded (`unit_name_printf()`), then loaded
+    /// (`manager_load_unit()`) and assigned (`unit_set_slice()`). The
+    /// assignment succeeds only for a non-slice unit given a loadable slice
+    /// name; a slice unit (its parent is derived from its name), a
+    /// non-slice target or an unloadable name are each refused with a
+    /// warning and leave the slice unchanged, as upstream logs and ignores.
+    /// The slice is stored here, when it is assigned (`unit_set_slice()`
+    /// runs during parsing), so it survives a later load failure; the
+    /// default, when nothing is assigned, is [`Loader::set_default_slice`]
+    /// (`unit_set_default_slice()`, run later in `service_add_extras()`).
+    // port: src/core/load-fragment.c config_parse_unit_slice tested=settings_differential
+    fn unit_slice(&mut self, value: &[u8]) -> Flow {
+        // unit_name_printf()
+        let k = match self.printf(value, specifier::UNIT_NAME_MAX, Table::UnitName) {
+            Ok(k) => k,
+            Err(e) => return self.unresolved(value, e),
+        };
+        // unit_set_slice(): slices derive their parent from their own name,
+        // so Slice= in a [Slice] unit is always refused (-EINVAL).
+        if self.unit.name.ends_with(b".slice") {
+            return self.warn(format!(
+                "Failed to assign slice {}, ignoring: Invalid argument",
+                String::from_utf8_lossy(&k)
+            ));
+        }
+        // manager_load_unit() refuses a name that is not a loadable unit;
+        // unit_set_slice() then refuses one whose type is not a slice. Both
+        // are logged and ignored, leaving the slice (and so the default)
+        // in place.
+        if !(k.ends_with(b".slice") && name::is_valid_bytes(&k, name::NameFlags::PLAIN)) {
+            return self.warn(format!("Failed to load slice unit {}, ignoring", String::from_utf8_lossy(&k)));
+        }
+        // unit_set_slice() takes effect now, before service_add_extras(), so
+        // an assigned slice shows even when the unit later fails to load.
+        self.unit.values.insert("Slice", Value::Str(k));
+        Flow::Continue
+    }
+
+    /// `unit_set_default_slice()`: the slice a non-slice unit with a control
+    /// group context falls into when no `Slice=` is assigned. Instanced
+    /// units go into a per-template slice, a user manager's app units into a
+    /// per-app slice, everything else into `system.slice` (`app.slice` for a
+    /// user manager). The root and extrinsic cases do not arise for the unit
+    /// types this port covers.
+    // port: src/core/unit.c unit_set_default_slice partial
+    fn default_slice(&self) -> Vec<u8> {
+        // MANAGER_IS_USER: the app ID naming scheme comes first.
+        if self.scope != Scope::System {
+            if let Some(app) = unit_name_to_app_id(&self.unit.name) {
+                return [b"app-".to_vec(), escape::escape(&app), b".slice".to_vec()].concat();
+            }
+        }
+        // u->instance: a per-template slice, the prefix escaped again so a
+        // "-" in it does not read as a slice separator.
+        if let Some(parts) = resolve::parse(&self.unit.name) {
+            if parts.is_instance() {
+                let prefix = self.unit.name.get(..parts.prefix_len()).unwrap_or_default();
+                let escaped = escape::escape(prefix);
+                let lead: &[u8] = if self.scope == Scope::System { b"system-" } else { b"app-" };
+                return [lead.to_vec(), escaped, b".slice".to_vec()].concat();
+            }
+        }
+        // SPECIAL_SYSTEM_SLICE / SPECIAL_APP_SLICE.
+        if self.scope == Scope::System {
+            b"system.slice".to_vec()
+        } else {
+            b"app.slice".to_vec()
+        }
+    }
+
+    /// Stores the unit's slice as `systemctl show` renders it
+    /// (`property_get_slice()` over `unit_slice_name()`): the one `Slice=`
+    /// assigned, or else the default from [`Loader::default_slice`]. Run
+    /// for a non-slice unit with a control group context once its fragment
+    /// and drop-ins have been read (`service_add_extras()` and its kin),
+    /// the point at which `unit_set_default_slice()` runs.
+    fn set_default_slice(&mut self) {
+        // unit_set_default_slice() leaves an already-assigned slice alone.
+        if self.unit.values.contains_key("Slice") {
+            return;
+        }
+        let v = self.default_slice();
+        self.unit.values.insert("Slice", Value::Str(v));
+    }
+
+    /// Stores a slice unit's parent slice (`slice_add_parent_slice()` over
+    /// `slice_build_parent_slice()`), which `systemctl show` renders as
+    /// `Slice=`. The root slice has none, and so shows nothing.
+    // port: src/core/slice.c slice_add_parent_slice partial
+    fn set_slice_parent(&mut self) {
+        if let Ok(Some(parent)) = name::slice_build_parent_bytes(&self.unit.name) {
+            self.unit.values.insert("Slice", Value::Str(parent));
+        }
     }
 
     /// `config_parse_load_credential()` and
@@ -4295,6 +4438,10 @@ impl Loader<'_> {
             self.unit.load_error = errno;
             return;
         }
+        // service_add_extras(): the slice, assigned or the default, after
+        // unit_patch_contexts() and before service_verify() can fail the
+        // unit (so a bad-setting service still carries its slice).
+        self.set_default_slice();
         // service_add_extras(): each LUOSession= is handed to the service
         // through the fd store, so the store must be large enough to hold
         // them all (`n_fd_store_max += strv_length(s->luo_sessions)`), which
@@ -4868,6 +5015,39 @@ pub fn builtin_unit_lookup(name: &[u8]) -> Option<&'static str> {
     crate::builtin_units::UNITS.iter().find(|(n, _)| n.as_bytes() == name).map(|(_, data)| *data)
 }
 
+/// `unit_name_to_app_id()` for a `.service`: the application ID of the
+/// `app[-<launcher>]-<ApplicationID>[@<instance>].service` naming scheme,
+/// unescaped, or `None` when the name does not follow it. The scope case
+/// (`.scope`) is not needed here, since only services take a default slice
+/// through this path in the covered unit types.
+// port: src/basic/unit-name.c unit_name_to_app_id partial
+fn unit_name_to_app_id(name: &[u8]) -> Option<Vec<u8>> {
+    if !name.ends_with(b".service") {
+        return None;
+    }
+    let parts = resolve::parse(name)?;
+    // A pure template has no concrete unit to load.
+    if parts.is_template() {
+        return None;
+    }
+    // unit_name_to_prefix(): the name up to the "@" or the type.
+    let prefix = name.get(..parts.prefix_len())?;
+    // startswith(prefix, "app-")
+    let mut escaped = prefix.strip_prefix(b"app-")?;
+    // The optional "<launcher>-" is dropped; an empty launcher is refused.
+    if let Some(sep) = escaped.iter().position(|&c| c == b'-') {
+        if sep == 0 {
+            return None;
+        }
+        escaped = escaped.get(sep + 1..)?;
+    }
+    // What is left is the application ID, which carries no further "-".
+    if escaped.is_empty() || escaped.contains(&b'-') {
+        return None;
+    }
+    escape::unescape(escaped).ok()
+}
+
 /// `manager_load_unit()` for a unit that is not loaded yet: the unit
 /// `name` as the manager of `scope` reads it from `files`.
 // port: src/core/manager.c manager_load_unit partial
@@ -4997,6 +5177,11 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
         l.unit.load_error = EINVAL;
         return Ok(l.unit);
     }
+    if suffix == "slice" && l.unit.load_state == LoadState::Loaded {
+        // slice_add_parent_slice(): the parent derived from the name, which
+        // `systemctl show` renders as Slice= (the root slice has none).
+        l.set_slice_parent();
+    }
     l.describe_by_path(suffix);
     if l.unit.load_state == LoadState::Loaded {
         // unit_load() fails with what unit_add_oomd_dependencies() returns.
@@ -5071,9 +5256,31 @@ const CGROUP_PROPERTIES: &[&str] = &[
     "ManagedOOMSwap", "ManagedOOMMemoryPressure", "OOMRules",
     "CPUPressureWatch", "IOPressureWatch", "CPUSetPartition", "AllowedCPUs", "StartupAllowedCPUs", "AllowedMemoryNodes",
     "StartupAllowedMemoryNodes", "DelegateSubgroup", "DevicePolicy", "CoredumpReceive", "IOAccounting", "IPAccounting",
-    "MemoryAccounting", "MemoryZSwapWriteback", "TasksAccounting", "Delegate", "MemoryMin", "MemoryLow", "StartupMemoryLow",
+    "MemoryAccounting", "MemoryZSwapWriteback", "TasksAccounting", "Delegate", "DisableControllers", "MemoryMin", "MemoryLow", "StartupMemoryLow",
     "MemoryHigh", "StartupMemoryHigh", "MemoryMax", "StartupMemoryMax", "MemorySwapMax", "StartupMemorySwapMax", "MemoryZSwapMax",
     "StartupMemoryZSwapMax",
+];
+
+/// The control group controller names, in `CGroupController` order
+/// (`cgroup_controller_table` in `src/basic/cgroup-util.c`). This is the
+/// order `property_get_cgroup_mask()` walks when it renders a mask, and the
+/// set of names `cg_mask_from_string()` and `config_parse_delegate()`
+/// recognize.
+const CGROUP_CONTROLLERS: &[&str] = &[
+    "cpu",
+    "cpuacct",
+    "cpuset",
+    "io",
+    "blkio",
+    "memory",
+    "devices",
+    "pids",
+    "bpf-firewall",
+    "bpf-devices",
+    "bpf-foreign",
+    "bpf-socket-bind",
+    "bpf-restrict-network-interfaces",
+    "bpf-bind-network-interface",
 ];
 
 /// The defaults of the settings of `[Slice]`: the control group ones,
@@ -5212,6 +5419,7 @@ fn service_defaults() -> Vec<(&'static str, Value)> {
         b("RootEphemeral", false),
         b("MemoryKSM", false),
         b("Delegate", false),
+        ("DisableControllers", Value::Strv(Vec::new())),
         b("ProtectHostname", false),
         ("MemoryMin", Value::U64(0)),
         ("MemoryLow", Value::U64(0)),
@@ -5295,6 +5503,12 @@ impl Unit {
         // Tags= of [Unit], shown for every unit type (bus_unit_vtable).
         if let Some(text) = self.values.get("Tags").and_then(|v| format_value("Tags", v)) {
             line("Tags", text);
+        }
+        // Slice (bus_unit_vtable, property_get_slice()): the slice a unit
+        // belongs to, stored only for the types that have one. Empty (the
+        // root slice, or a unit with no cgroup context) prints nothing.
+        if let Some(text) = self.values.get("Slice").and_then(|v| format_value("Slice", v)) {
+            line("Slice", text);
         }
 
         let service = self.name.ends_with(b".service");
@@ -5600,6 +5814,8 @@ impl Unit {
         if name.ends_with(b".slice") {
             names.extend(slice_defaults().iter().map(|(n, _)| (*n).to_owned()));
             names.push("TasksMax".to_owned());
+            // A slice's parent slice (bus_unit_vtable), empty for the root.
+            names.push("Slice".to_owned());
         }
         if name.ends_with(b".path") {
             for n in ["Unit", "Paths", "MakeDirectory", "DirectoryMode", "Result", "TriggerLimitIntervalUSec", "TriggerLimitBurst"] {
@@ -5639,6 +5855,8 @@ impl Unit {
                 "SyslogLevel", "SyslogFacility", "CoredumpFilter",
                 "SmackProcessLabel", "LogExtraFields", "LUOSession", "OpenFile", "TimerSlackNSec",
                 "BindPaths", "BindReadOnlyPaths", "TemporaryFileSystem", "StandardInputData",
+                // The slice the service belongs to (bus_unit_vtable).
+                "Slice",
             ] {
                 names.push(n.to_owned());
             }

@@ -2687,7 +2687,7 @@ src/basic/unit-name.c	unit_name_path_unescape	27	swapped	sd_unit_file::escape::p
 src/basic/unit-name.c	unit_name_prefix_equal	16	swapped	sd_unit_file::name::prefix_equal_bytes
 src/basic/unit-name.c	unit_name_replace_instance_full	31	swapped	sd_unit_file::name::replace_instance_bytes	name_differential
 src/basic/unit-name.c	unit_name_template	18	swapped	sd_unit_file::name::template_bytes	name_differential
-src/basic/unit-name.c	unit_name_to_app_id	49	not-started
+src/basic/unit-name.c	unit_name_to_app_id	49	partial	sd_unit_file::settings::unit_name_to_app_id
 src/basic/unit-name.c	unit_name_to_instance	23	swapped	sd_unit_file::name::instance_range	name_differential
 src/basic/unit-name.c	unit_name_to_path	11	swapped	sd_unit_file::name::to_path_bytes
 src/basic/unit-name.c	unit_name_to_prefix	17	swapped	sd_unit_file::name::prefix_end
@@ -4273,7 +4273,7 @@ src/core/load-fragment.c	config_parse_delegate	58	partial	sd_unit_file::settings
 src/core/load-fragment.c	config_parse_delegate_subgroup	29	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_device_allow	51	not-started
 src/core/load-fragment.c	config_parse_device_policy	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
-src/core/load-fragment.c	config_parse_disable_controllers	26	not-started
+src/core/load-fragment.c	config_parse_disable_controllers	26	tested	sd_unit_file::settings::Loader::disable_controllers	settings_differential
 src/core/load-fragment.c	config_parse_documentation	37	tested	sd_unit_file::settings::Loader::documentation	settings_differential
 src/core/load-fragment.c	config_parse_emergency_action	30	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_environ	60	tested	sd_unit_file::settings::Loader::environment	settings_differential
@@ -4399,7 +4399,7 @@ src/core/load-fragment.c	config_parse_unit_env_file	36	tested	sd_unit_file::sett
 src/core/load-fragment.c	config_parse_unit_mounts_for	45	tested	sd_unit_file::settings::Loader::mounts_for	settings_differential
 src/core/load-fragment.c	config_parse_unit_path_printf	27	tested	sd_unit_file::settings::Loader::path_setting	settings_differential
 src/core/load-fragment.c	config_parse_unit_path_strv_printf	47	not-started
-src/core/load-fragment.c	config_parse_unit_slice	35	not-started
+src/core/load-fragment.c	config_parse_unit_slice	35	tested	sd_unit_file::settings::Loader::unit_slice	settings_differential
 src/core/load-fragment.c	config_parse_unit_string_printf	24	tested	sd_unit_file::settings::Loader::string	settings_differential
 src/core/load-fragment.c	config_parse_unit_strv_printf	24	not-started
 src/core/load-fragment.c	config_parse_unset_environ	56	tested	sd_unit_file::env::names_parse	settings_differential
@@ -5183,7 +5183,7 @@ src/core/show-status.h	show_status_on	3	not-started
 src/core/slice.c	slice_activating_concurrency_max_reached	10	not-started
 src/core/slice.c	slice_active_state	4	not-started
 src/core/slice.c	slice_add_default_dependencies	13	not-started
-src/core/slice.c	slice_add_parent_slice	11	not-started
+src/core/slice.c	slice_add_parent_slice	11	partial	sd_unit_file::settings::Loader::set_slice_parent
 src/core/slice.c	slice_can_freeze	8	not-started
 src/core/slice.c	slice_coldplug	7	not-started
 src/core/slice.c	slice_concurrency_hard_max_reached	10	not-started
@@ -5706,7 +5706,7 @@ src/core/unit.c	unit_remove_transient	30	not-started
 src/core/unit.c	unit_reserve_dependencies	25	not-started
 src/core/unit.c	unit_reset_failed	8	not-started
 src/core/unit.c	unit_set_debug_invocation	16	not-started
-src/core/unit.c	unit_set_default_slice	43	not-started
+src/core/unit.c	unit_set_default_slice	43	partial	sd_unit_file::settings::Loader::default_slice
 src/core/unit.c	unit_set_description	12	not-started
 src/core/unit.c	unit_set_description_escaped	9	not-started
 src/core/unit.c	unit_set_exec_params	39	not-started
