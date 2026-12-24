@@ -474,8 +474,8 @@ src/basic/errno-list.c	errno_name_no_fallback	12	not-started
 src/basic/errno-list.h	errno_is_valid	3	not-started
 src/basic/escape.c	cescape_char	55	tested	sd_unit_file::dropin::cescape_char	dropin_differential
 src/basic/escape.c	cescape_length	16	tested	sd_unit_file::dropin::cescape	dropin_differential
-src/basic/escape.c	cunescape_length_with_prefix	52	not-started
-src/basic/escape.c	cunescape_one	135	partial	sd_unit_file::words::cunescape_one
+src/basic/escape.c	cunescape_length_with_prefix	52	partial	sd_unit_file::settings::cunescape
+src/basic/escape.c	cunescape_one	135	partial	sd_unit_file::settings::cunescape_one,sd_unit_file::words::cunescape_one
 src/basic/escape.c	decescape	23	not-started
 src/basic/escape.c	escape_non_printable_full	8	not-started
 src/basic/escape.c	octescape_full	23	not-started
@@ -907,7 +907,7 @@ src/basic/hexdecoct.c	base32hexmem	89	not-started
 src/basic/hexdecoct.c	base64_append	14	not-started
 src/basic/hexdecoct.c	base64_append_width	45	not-started
 src/basic/hexdecoct.c	base64char	4	not-started
-src/basic/hexdecoct.c	base64mem_full	54	not-started
+src/basic/hexdecoct.c	base64mem_full	54	partial	sd_unit_file::settings::base64mem
 src/basic/hexdecoct.c	decchar	3	not-started
 src/basic/hexdecoct.c	hexchar	4	tested	sd_verified::hex::hexchar	escape_differential
 src/basic/hexdecoct.c	hexmem	14	tested	sd_verified::hex::hexmem	settings_differential
@@ -917,7 +917,7 @@ src/basic/hexdecoct.c	unbase32hexchar	9	not-started
 src/basic/hexdecoct.c	unbase32hexmem	164	not-started
 src/basic/hexdecoct.c	unbase64_next	27	not-started
 src/basic/hexdecoct.c	unbase64char	18	not-started
-src/basic/hexdecoct.c	unbase64mem_full	69	not-started
+src/basic/hexdecoct.c	unbase64mem_full	69	partial	sd_unit_file::settings::unbase64mem
 src/basic/hexdecoct.c	undecchar	5	not-started
 src/basic/hexdecoct.c	unhex_next	21	not-started
 src/basic/hexdecoct.c	unhexchar	9	tested	sd_unit_file::words::unhexchar,sd_verified::hex::unhexchar	escape_differential,words_differential

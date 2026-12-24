@@ -80,7 +80,8 @@ use crate::settings_table::{Item, ITEMS};
 use crate::specifier::{self, Facts, PrintfError, Table};
 use crate::unit::sections_for_unit_type;
 use crate::words::{extract_first_word, extract_many_words, ExtractError, ExtractFlags};
-use sd_verified::hex::hexmem;
+use sd_verified::hex::{hexmem, unhexchar};
+use sd_verified::utf8::{push_utf8, unichar_is_valid};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -89,6 +90,8 @@ use std::path::{Path, PathBuf};
 /// `SD_BUS_MAXIMUM_NAME_LENGTH`
 const BUS_NAME_MAX: usize = 255;
 const ENOEXEC: i32 = 8;
+/// `EXEC_STDIN_DATA_MAX`: the cap on a service's accumulated standard input.
+const EXEC_STDIN_DATA_MAX: usize = 64 * 1024 * 1024;
 
 /// `UnitLoadState`, as far as loading from files gets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,6 +177,25 @@ pub struct BindMount {
     pub recursive: bool,
     /// The `-` prefix on the source, rendered as a leading `-`.
     pub ignore_enoent: bool,
+}
+
+/// One `SetCredential=`/`SetCredentialEncrypted=` entry (`ExecSetCredential`
+/// in `src/core/exec-credential.h`). `systemctl show` renders these as the
+/// struct arrays `SetCredential=`/`SetCredentialEncrypted=` ("a(say)"), which
+/// it does not print in its text output, so the only property they move is
+/// `Type=`: a successfully stored credential makes
+/// `exec_context_has_credentials()` true, which defaults an unset `Type=` to
+/// `exec`. The data itself is kept only for that presence check, so it is not
+/// stored. An empty assignment of either key clears the whole list, and a
+/// later entry with an id already present replaces it (last wins,
+/// `exec_context_put_set_credential()`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetCredential {
+    /// The credential name, already specifier-expanded and validated by
+    /// `credential_name_valid()`.
+    pub id: Vec<u8>,
+    /// `SetCredentialEncrypted=` rather than `SetCredential=`.
+    pub encrypted: bool,
 }
 
 /// One `Condition…=` or `Assert…=`.
@@ -272,6 +294,23 @@ pub struct Unit {
     /// (`temporary_filesystem_add()` appends; options empty when none is
     /// given). An empty assignment clears it.
     pub temporary_filesystems: Vec<(Vec<u8>, Vec<u8>)>,
+    /// `SetCredential=` and `SetCredentialEncrypted=` of a service's
+    /// `ExecContext`, the stored (valid) credentials deduplicated by id with
+    /// the last assignment of an id winning (`exec_context_put_set_credential`
+    /// over a hashmap). `systemctl show` does not print them, but their
+    /// presence defaults an unset `Type=` to `exec`
+    /// (`exec_context_has_credentials()`). An empty assignment of either key
+    /// clears the list.
+    pub set_credentials: Vec<SetCredential>,
+    /// The accumulated standard input of a service, from `StandardInputText=`
+    /// (C-unescaped, specifier-expanded, with a trailing newline) and
+    /// `StandardInputData=` (Base64-decoded), appended in the order the files
+    /// give them (`c->stdin_data`). `systemctl show` renders it Base64-encoded
+    /// as `StandardInputData=`, and omits the line when it is empty. A
+    /// non-empty value with `StandardInput=` left at its `null` default makes
+    /// `service_fix_stdio()` set `StandardInput=data`. An empty assignment of
+    /// either key resets it.
+    pub stdin_data: Vec<u8>,
     pub conditions: Vec<Condition>,
     pub asserts: Vec<Condition>,
     /// `ExecStart=` and its relatives, under their key.
@@ -394,6 +433,8 @@ const PORTED: &[&str] = &[
     "config_parse_exec_cpu_sched_prio",
     "config_parse_exec_directories",
     "config_parse_exec_input",
+    "config_parse_exec_input_data",
+    "config_parse_exec_input_text",
     "config_parse_exec_io_class",
     "config_parse_exec_io_priority",
     "config_parse_exec_keyring_mode",
@@ -463,6 +504,7 @@ const PORTED: &[&str] = &[
     "config_parse_service_timeout_abort",
     "config_parse_service_timeout_failure_mode",
     "config_parse_service_type",
+    "config_parse_set_credential",
     "config_parse_set_status",
     "config_parse_signal",
     "config_parse_tags",
@@ -836,6 +878,269 @@ fn valid_user_group_name(u: &[u8]) -> bool {
 // port: src/basic/fd-util.c fdname_is_valid tested=settings_differential
 fn fdname_is_valid(s: &[u8]) -> bool {
     s.len() <= specifier::FDNAME_MAX && s.iter().all(|&c| (32..127).contains(&c) && c != b':')
+}
+
+/// What one escape of [`cunescape`] decoded.
+struct OneEscape {
+    /// The code point, or the byte when `eight_bit` is set.
+    value: u32,
+    /// Copy `value` as one byte instead of encoding it as UTF-8.
+    eight_bit: bool,
+    /// Bytes consumed after the backslash.
+    consumed: usize,
+}
+
+/// `unoctchar()`: the value of one octal digit.
+fn unoctchar(c: u8) -> Option<u32> {
+    (b'0'..=b'7').contains(&c).then(|| u32::from(c - b'0'))
+}
+
+/// `cunescape_one()`: decode the escape whose characters are `p` (the bytes
+/// after the backslash). `accept_nul` carries `UNESCAPE_ACCEPT_NUL`, which
+/// allows escapes that decode to a NUL. `None` is a bad escape.
+// port: src/basic/escape.c cunescape_one partial
+fn cunescape_one(p: &[u8], accept_nul: bool) -> Option<OneEscape> {
+    let c0 = *p.first()?;
+    let simple = match c0 {
+        b'a' => Some(0x07),
+        b'b' => Some(0x08),
+        b'f' => Some(0x0c),
+        b'n' => Some(u32::from(b'\n')),
+        b'r' => Some(u32::from(b'\r')),
+        b't' => Some(u32::from(b'\t')),
+        b'v' => Some(0x0b),
+        b'\\' => Some(u32::from(b'\\')),
+        b'"' => Some(u32::from(b'"')),
+        b'\'' => Some(u32::from(b'\'')),
+        // An extension of the XDG syntax files.
+        b's' => Some(u32::from(b' ')),
+        _ => None,
+    };
+    if let Some(v) = simple {
+        return Some(OneEscape { value: v, eight_bit: false, consumed: 1 });
+    }
+    match c0 {
+        b'x' => {
+            // Two hex digits, a byte; not NUL unless accepted.
+            let a = unhexchar(*p.get(1)?)?;
+            let b = unhexchar(*p.get(2)?)?;
+            if a == 0 && b == 0 && !accept_nul {
+                return None;
+            }
+            Some(OneEscape { value: (u32::from(a) << 4) | u32::from(b), eight_bit: true, consumed: 3 })
+        }
+        b'u' => {
+            // Four hex digits, a 16-bit code point; not NUL (unless accepted)
+            // and not a surrogate.
+            let mut cc: u32 = 0;
+            for k in 1..=4 {
+                cc = (cc << 4) | u32::from(unhexchar(*p.get(k)?)?);
+            }
+            if cc == 0 && !accept_nul {
+                return None;
+            }
+            if (0xd800..=0xdfff).contains(&cc) {
+                return None;
+            }
+            Some(OneEscape { value: cc, eight_bit: false, consumed: 5 })
+        }
+        b'U' => {
+            // Eight hex digits, a valid code point; not NUL unless accepted.
+            let mut cc: u32 = 0;
+            for k in 1..=8 {
+                cc = (cc << 4) | u32::from(unhexchar(*p.get(k)?)?);
+            }
+            if cc == 0 && !accept_nul {
+                return None;
+            }
+            if !unichar_is_valid(cc) {
+                return None;
+            }
+            Some(OneEscape { value: cc, eight_bit: false, consumed: 9 })
+        }
+        b'0'..=b'7' => {
+            // Three octal digits, a byte 0..=255; not NUL unless accepted.
+            let a = unoctchar(*p.first()?)?;
+            let b = unoctchar(*p.get(1)?)?;
+            let c = unoctchar(*p.get(2)?)?;
+            if a == 0 && b == 0 && c == 0 && !accept_nul {
+                return None;
+            }
+            let m = (a << 6) | (b << 3) | c;
+            if m > 255 {
+                return None;
+            }
+            Some(OneEscape { value: m, eight_bit: true, consumed: 3 })
+        }
+        _ => None,
+    }
+}
+
+/// `cunescape_length_with_prefix()` with no prefix and `UNESCAPE_RELAX` off:
+/// undo C-style escaping, or `None` on a bad escape (the whole string is
+/// then rejected, as both callers here do). `accept_nul` carries
+/// `UNESCAPE_ACCEPT_NUL`.
+// port: src/basic/escape.c cunescape_length_with_prefix partial
+fn cunescape(s: &[u8], accept_nul: bool) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while let Some(&c) = s.get(i) {
+        if c != b'\\' {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        // A trailing backslash fails without UNESCAPE_RELAX.
+        let one = cunescape_one(s.get(i + 1..)?, accept_nul)?;
+        if one.eight_bit {
+            out.push((one.value & 0xff) as u8);
+        } else {
+            push_utf8(&mut out, one.value);
+        }
+        i += 1 + one.consumed;
+    }
+    Some(out)
+}
+
+/// `unbase64char()`: the 6-bit value of one Base64 character, over both the
+/// regular (`+`, `/`) and URL-safe (`-`, `_`) alphabets.
+fn unbase64char(c: u8) -> Option<u8> {
+    match c {
+        b'A'..=b'Z' => Some(c - b'A'),
+        b'a'..=b'z' => Some(c - b'a' + 26),
+        b'0'..=b'9' => Some(c - b'0' + 52),
+        b'+' | b'-' => Some(62),
+        b'/' | b'_' => Some(63),
+        _ => None,
+    }
+}
+
+/// What [`unbase64_next`] read.
+enum B64 {
+    /// A decoded 6-bit value.
+    Val(u8),
+    /// A `=` padding character.
+    Pad,
+    /// The end of the input (`-EPIPE`).
+    End,
+    /// A character that is not Base64 (`-EINVAL`).
+    Invalid,
+}
+
+/// `unbase64_next()`: the next non-whitespace character decoded, skipping any
+/// whitespace before it and after it. `pos` is advanced past both.
+fn unbase64_next(s: &[u8], pos: &mut usize) -> B64 {
+    let blank = |c: &u8| crate::words::WHITESPACE.contains(c);
+    while s.get(*pos).is_some_and(blank) {
+        *pos += 1;
+    }
+    let ret = match s.get(*pos) {
+        None => return B64::End,
+        Some(b'=') => B64::Pad,
+        Some(&c) => match unbase64char(c) {
+            Some(v) => B64::Val(v),
+            None => return B64::Invalid,
+        },
+    };
+    *pos += 1;
+    while s.get(*pos).is_some_and(blank) {
+        *pos += 1;
+    }
+    ret
+}
+
+/// `unbase64mem_full()`: decode Base64 (ignoring whitespace), or `None` when
+/// it is not valid. The result is non-empty for a non-empty input.
+// port: src/basic/hexdecoct.c unbase64mem_full partial
+fn unbase64mem(s: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    loop {
+        let a = match unbase64_next(s, &mut pos) {
+            B64::End => break,
+            // Padding is not allowed at the first character of a 4ch block.
+            B64::Pad | B64::Invalid => return None,
+            B64::Val(v) => v,
+        };
+        let b = match unbase64_next(s, &mut pos) {
+            // Padding is not allowed at the second character either.
+            B64::Val(v) => v,
+            _ => return None,
+        };
+        let c = match unbase64_next(s, &mut pos) {
+            B64::Val(v) => Some(v),
+            B64::Pad => None,
+            B64::End | B64::Invalid => return None,
+        };
+        let d = match unbase64_next(s, &mut pos) {
+            B64::Val(v) => Some(v),
+            B64::Pad => None,
+            B64::End | B64::Invalid => return None,
+        };
+        match (c, d) {
+            // Padding at the third character: the fourth must be too, the
+            // low bits of b must be clear, and nothing but whitespace may
+            // follow.
+            (None, d) => {
+                if d.is_some() || b & 15 != 0 || pos < s.len() {
+                    return None;
+                }
+                out.push((a << 2) | (b >> 4));
+                break;
+            }
+            // Padding at the fourth character only.
+            (Some(c), None) => {
+                if c & 3 != 0 || pos < s.len() {
+                    return None;
+                }
+                out.push((a << 2) | (b >> 4));
+                out.push((b << 4) | (c >> 2));
+                break;
+            }
+            (Some(c), Some(d)) => {
+                out.push((a << 2) | (b >> 4));
+                out.push((b << 4) | (c >> 2));
+                out.push((c << 6) | d);
+            }
+        }
+    }
+    Some(out)
+}
+
+/// `base64mem()`: encode bytes as Base64 with the regular alphabet and `=`
+/// padding, as `systemctl show` renders a byte-array ("ay") property.
+// port: src/basic/hexdecoct.c base64mem_full partial
+fn base64mem(data: &[u8]) -> Vec<u8> {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = Vec::new();
+    let enc = |out: &mut Vec<u8>, v: usize| out.push(*ALPHABET.get(v & 63).unwrap_or(&b'A'));
+    let mut chunks = data.chunks_exact(3);
+    for chunk in chunks.by_ref() {
+        if let &[a, b, c] = chunk {
+            let (x, y, z) = (usize::from(a), usize::from(b), usize::from(c));
+            enc(&mut out, x >> 2);
+            enc(&mut out, (x << 4) | (y >> 4));
+            enc(&mut out, (y << 2) | (z >> 6));
+            enc(&mut out, z);
+        }
+    }
+    match chunks.remainder() {
+        [x] => {
+            let x = usize::from(*x);
+            enc(&mut out, x >> 2);
+            enc(&mut out, x << 4);
+            out.extend_from_slice(b"==");
+        }
+        [x, y] => {
+            let (x, y) = (usize::from(*x), usize::from(*y));
+            enc(&mut out, x >> 2);
+            enc(&mut out, (x << 4) | (y >> 4));
+            enc(&mut out, y << 2);
+            out.push(b'=');
+        }
+        _ => {}
+    }
+    out
 }
 
 /// `OBJECT_TAGS_MAX` in `src/shared/object-tags.h`.
@@ -1277,6 +1582,8 @@ impl<'a> Loader<'a> {
                 smack_process_label: None,
                 bind_mounts: Vec::new(),
                 temporary_filesystems: Vec::new(),
+                set_credentials: Vec::new(),
+                stdin_data: Vec::new(),
                 install: Install::default(),
                 diagnostics: Vec::new(),
                 dependency_warnings: Vec::new(),
@@ -2810,6 +3117,9 @@ impl Loader<'_> {
             "config_parse_exec_smack_process_label" => self.smack_process_label(value),
             "config_parse_log_extra_fields" => self.log_extra_fields(value),
             "config_parse_bind_paths" => self.bind_paths(key, value),
+            "config_parse_set_credential" => self.set_credential(item.ltype != "0", value),
+            "config_parse_exec_input_text" => self.exec_input_text(value),
+            "config_parse_exec_input_data" => self.exec_input_data(value),
             "config_parse_temporary_filesystems" => self.temporary_filesystems(value),
             "config_parse_luo_sessions" => self.luo_sessions(value),
             "config_parse_open_file" => self.open_file(key, value),
@@ -3751,6 +4061,122 @@ impl Loader<'_> {
         self.set(prop, Value::Strv(list))
     }
 
+    /// `config_parse_set_credential()`: `SetCredential=` (`encrypted` false)
+    /// and `SetCredentialEncrypted=` (true), each `id:value`. The id is
+    /// specifier-expanded (`unit_cred_printf()`) and validated by
+    /// `credential_name_valid()`. For `SetCredential=` the value is
+    /// C-unescaped (with `UNESCAPE_ACCEPT_NUL`) and stored as raw bytes; for
+    /// `SetCredentialEncrypted=` it is Base64 text, which only has to decode.
+    /// The decoded bytes are not kept: `systemctl show` does not print these
+    /// properties, so the only thing they move is `Type=` (via
+    /// `exec_context_has_credentials()`). An empty assignment clears the list;
+    /// a later entry with an id already present replaces it (last wins).
+    // port: src/core/load-fragment.c config_parse_set_credential tested=settings_differential
+    fn set_credential(&mut self, encrypted: bool, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            // Empty assignment resets the list.
+            self.unit.set_credentials.clear();
+            return Flow::Continue;
+        }
+        let mut p = Some(value);
+        let word = match extract_first_word(&mut p, Some(b":"), ExtractFlags::DONT_COALESCE_SEPARATORS) {
+            Ok(Some(w)) => w,
+            _ => return self.warn(format!("Failed to extract credential name, ignoring: {}", String::from_utf8_lossy(value))),
+        };
+        let rest = p.unwrap_or_default();
+        // Upstream: r == 0 || isempty(p) is invalid syntax.
+        if rest.is_empty() {
+            return self.warn(format!("Invalid syntax, ignoring: {}", String::from_utf8_lossy(value)));
+        }
+        // unit_cred_printf()
+        let id = match self.printf(&word, specifier::FDNAME_MAX, Table::UnitFull) {
+            Ok(id) => id,
+            Err(e) => return self.unresolved(&word, e),
+        };
+        // credential_name_valid()
+        if !(command::filename_is_valid(&id) && fdname_is_valid(&id)) {
+            return self.warn(format!("Credential name \"{}\" not valid, ignoring.", String::from_utf8_lossy(&id)));
+        }
+        // The data only has to be well-formed: cunescape (accepting NUL) for
+        // the plain form, valid Base64 for the encrypted one.
+        let ok = if encrypted { unbase64mem(rest).is_some() } else { cunescape(rest, true).is_some() };
+        if !ok {
+            return if encrypted {
+                self.warn("Encrypted credential data not valid Base64 data, ignoring.".to_owned())
+            } else {
+                self.warn(format!("Can't unescape \"{}\", ignoring.", String::from_utf8_lossy(rest)))
+            };
+        }
+        // exec_context_put_set_credential(): last wins on the id.
+        if let Some(c) = self.unit.set_credentials.iter_mut().find(|c| c.id == id) {
+            c.encrypted = encrypted;
+        } else {
+            self.unit.set_credentials.push(SetCredential { id, encrypted });
+        }
+        Flow::Continue
+    }
+
+    /// `config_parse_exec_input_text()`: `StandardInputText=`, C-unescaped,
+    /// then specifier-expanded, with a trailing newline, appended to the
+    /// accumulated standard input. An empty assignment resets it. Too much
+    /// data (over `EXEC_STDIN_DATA_MAX`) is ignored.
+    // port: src/core/load-fragment.c config_parse_exec_input_text tested=settings_differential
+    fn exec_input_text(&mut self, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            // Reset if the empty string is assigned.
+            self.unit.stdin_data.clear();
+            return Flow::Continue;
+        }
+        let Some(unescaped) = cunescape(value, false) else {
+            return self.warn(format!("Failed to decode C escaped text '{}', ignoring.", String::from_utf8_lossy(value)));
+        };
+        let resolved = match self.printf(&unescaped, EXEC_STDIN_DATA_MAX, Table::UnitFull) {
+            Ok(r) => r,
+            Err(e) => {
+                return self
+                    .warn(format!("Failed to resolve unit specifiers in '{}', ignoring: {e}", String::from_utf8_lossy(&unescaped)));
+            }
+        };
+        let sz = resolved.len();
+        // The appended newline is the + 1; guard against overflow and the max.
+        if self.unit.stdin_data.len().checked_add(sz).and_then(|n| n.checked_add(1)).is_none_or(|n| n > EXEC_STDIN_DATA_MAX) {
+            return self.warn(format!(
+                "Standard input data too large ({}), maximum of {} permitted, ignoring.",
+                self.unit.stdin_data.len() + sz,
+                EXEC_STDIN_DATA_MAX
+            ));
+        }
+        self.unit.stdin_data.extend_from_slice(&resolved);
+        self.unit.stdin_data.push(b'\n');
+        Flow::Continue
+    }
+
+    /// `config_parse_exec_input_data()`: `StandardInputData=`, Base64-decoded
+    /// and appended to the accumulated standard input. An empty assignment
+    /// resets it. Invalid Base64 or too much data is ignored.
+    // port: src/core/load-fragment.c config_parse_exec_input_data tested=settings_differential
+    fn exec_input_data(&mut self, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            // Reset if the empty string is assigned.
+            self.unit.stdin_data.clear();
+            return Flow::Continue;
+        }
+        let Some(decoded) = unbase64mem(value) else {
+            return self.warn(format!("Failed to decode base64 data, ignoring: {}", String::from_utf8_lossy(value)));
+        };
+        // unbase64mem() asserts a non-empty result for a non-empty input.
+        let sz = decoded.len();
+        if self.unit.stdin_data.len().checked_add(sz).is_none_or(|n| n > EXEC_STDIN_DATA_MAX) {
+            return self.warn(format!(
+                "Standard input data too large ({}), maximum of {} permitted, ignoring.",
+                self.unit.stdin_data.len() + sz,
+                EXEC_STDIN_DATA_MAX
+            ));
+        }
+        self.unit.stdin_data.extend_from_slice(&decoded);
+        Flow::Continue
+    }
+
     /// `[Install]`: the manager does not read it. `unit_file_load()` in
     /// `src/shared/install.c` does, without expanding anything yet.
     // port: src/shared/install.c unit_file_load partial
@@ -3842,9 +4268,11 @@ impl Loader<'_> {
         let has = |u: &Unit, k: &str| u.commands.get(k).is_some_and(|l| !l.is_empty());
         let start = has(&self.unit, "ExecStart");
         if !self.unit.values.contains_key("Type") {
-            let credentials = ["LoadCredential", "ImportCredential"]
-                .iter()
-                .any(|p| matches!(self.unit.values.get(p), Some(Value::Strv(l)) if !l.is_empty()));
+            // exec_context_has_credentials(): set, load or import credentials.
+            let credentials = !self.unit.set_credentials.is_empty()
+                || ["LoadCredential", "ImportCredential"]
+                    .iter()
+                    .any(|p| matches!(self.unit.values.get(p), Some(Value::Strv(l)) if !l.is_empty()));
             let t = if !self.get_str("BusName").is_empty() {
                 "dbus"
             } else if credentials {
@@ -4013,7 +4441,12 @@ impl Loader<'_> {
     /// ones: `journal` for output, `inherit` for errors.
     // port: src/core/service.c service_fix_stdio partial
     fn fix_stdio(&mut self) {
-        let input = self.text("StandardInput", "null");
+        // An unset StandardInput= with accumulated stdin data becomes "data".
+        let mut input = self.text("StandardInput", "null");
+        if input == "null" && !self.unit.stdin_data.is_empty() {
+            self.unit.values.insert("StandardInput", str_value("data"));
+            input = "data".to_owned();
+        }
         // exec_input_is_inheritable()
         if matches!(input.as_str(), "tty" | "tty-force" | "tty-fail" | "tty-graceful" | "broker" | "broker-log" | "socket" | "fd") {
             return;
@@ -5135,6 +5568,11 @@ impl Unit {
         if let Some(text) = self.values.get("TimerSlackNSec").and_then(|v| format_value("TimerSlackNSec", v)) {
             line("TimerSlackNSec", text);
         }
+        // StandardInputData ("ay"): the accumulated standard input, rendered
+        // Base64-encoded. systemctl omits the line when the array is empty.
+        if !self.stdin_data.is_empty() {
+            line("StandardInputData", base64mem(&self.stdin_data));
+        }
         out
     }
 
@@ -5200,7 +5638,7 @@ impl Unit {
                 "IOSchedulingPriority", "FailureActionExitStatus", "SuccessActionExitStatus", "TasksMax",
                 "SyslogLevel", "SyslogFacility", "CoredumpFilter",
                 "SmackProcessLabel", "LogExtraFields", "LUOSession", "OpenFile", "TimerSlackNSec",
-                "BindPaths", "BindReadOnlyPaths", "TemporaryFileSystem",
+                "BindPaths", "BindReadOnlyPaths", "TemporaryFileSystem", "StandardInputData",
             ] {
                 names.push(n.to_owned());
             }
