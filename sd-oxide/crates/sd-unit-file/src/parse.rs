@@ -72,6 +72,17 @@
 //!   `lemma_time_infinity`); and a plain number N is exactly N units, or
 //!   `-ERANGE` (`lemma_time_plain_number`; "a stand-alone number specifies
 //!   a time in seconds");
+//! - the `format_timespan()` round trip (systemd.time(7), Description, and the
+//!   comment "The result of this function can be parsed with parse_sec"): a
+//!   declarative model of what `format_timespan()` prints at an accuracy of 0
+//!   (`format_timespan_spec()`, built from the place-value decomposition
+//!   `span_terms()`) is read back by `parse_sec()`/`parse_time()` as the same
+//!   number of microseconds, for `1 <= t < span_round_trip_max()`
+//!   (`lemma_format_timespan_round_trip`, through the term-list parse lemma
+//!   `lemma_time_spec_terms`). The bound is not cosmetic: at and above it the
+//!   printed year count reaches `u64::MAX / USEC_PER_YEAR`, which the parser
+//!   itself rejects with `-ERANGE` (e.g. `584542y`), so the round trip fails
+//!   there — the documented claim is false at the very top of the range;
 //! - sizes (systemd.resource-control(5), "with the base 1024"): digits with
 //!   one suffix, or none, are the number times the suffix's factor exactly
 //!   when that fits 64 bits, and `-ERANGE` when it does not
@@ -90,11 +101,11 @@
 //!
 //! Not proved:
 //!
-//! - that a time span with several terms, or with a fraction, is the sum of
-//!   its terms' values, other than through `terms_spec()` itself; that
-//!   `format_timespan()` (in `settings.rs`, not verified) and `parse_time()`
-//!   are inverses; that the prefixes may come in any order, as the manual
-//!   page says, with the same result;
+//! - that the declarative `format_timespan_spec()` is the byte-for-byte output
+//!   of the executable `timestamp::format_timespan` (the round trip above is
+//!   proved of the model, not yet linked to the formatter's own bytes); that
+//!   the prefixes may come in any order, as the manual page says, with the
+//!   same result;
 //! - sizes with a fraction or a sign: there upstream does wrap around
 //!   (docs/upstream-issues.md, 17 and 18), and the specification says so;
 //! - `fraction()`, the floating point computation of `parse_size()`'s
@@ -2320,6 +2331,1449 @@ pub fn valid_user_group_name(u: &[u8], allow_numeric: bool, relax: bool) -> bool
         }
         n <= 31
     }
+}
+
+// ===========================================================================
+// format_timespan() ↔ parse_sec()/parse_time() round trip.
+//
+// A declarative description of what `format_timespan()` prints at an accuracy
+// of 0 (`timestamp::format_timespan_spec`, built from the same unit
+// decomposition), and a proof that `parse_time()` reads it back as the same
+// number of microseconds: `time_spec(format_timespan_spec(t), unit) == Ok(t)`
+// for every finite `t` and every `unit`. This is the round trip the comment
+// in upstream's `format_timespan()` promises ("The result of this function can
+// be parsed with parse_sec").
+// ===========================================================================
+
+/// The microseconds a run of fraction digits `s[b..end]` spells, each digit
+/// worth a tenth of the one before it and the first worth `m`. The value
+/// [`fraction_sum_spec`] adds to `usec` when nothing overflows, written on its
+/// own so a term's value can be stated without the `Result`.
+pub open spec fn frac_val(s: Seq<u8>, b: int, end: int, m: int) -> int
+    decreases end - b,
+{
+    if b >= end || b < 0 || b >= s.len() {
+        0
+    } else {
+        (s[b] - b'0') * m + frac_val(s, b + 1, end, m / 10)
+    }
+}
+
+/// `frac_val()` is never negative when the field is digits and `m >= 0`.
+pub proof fn lemma_frac_val_nonneg(s: Seq<u8>, b: int, end: int, m: int)
+    requires
+        m >= 0,
+        forall|i: int| b <= i < end ==> b'0' <= #[trigger] s[i] <= b'9',
+    ensures
+        frac_val(s, b, end, m) >= 0,
+    decreases end - b,
+{
+    if b >= end || b < 0 || b >= s.len() {
+    } else {
+        lemma_frac_val_nonneg(s, b + 1, end, m / 10);
+        assert((s[b] - b'0') * m >= 0) by (nonlinear_arith)
+            requires
+                s[b] >= b'0',
+                m >= 0,
+        ;
+    }
+}
+
+/// When the whole run fits, [`fraction_sum_spec`] is exactly `usec + frac_val`.
+pub proof fn lemma_fraction_sum(s: Seq<u8>, b: int, end: int, m: int, usec: int)
+    requires
+        0 <= b <= end <= s.len(),
+        0 <= usec,
+        0 <= m,
+        forall|i: int| b <= i < end ==> b'0' <= #[trigger] s[i] <= b'9',
+        usec + frac_val(s, b, end, m) < u64::MAX,
+    ensures
+        fraction_sum_spec(s, b, end, m, usec) == Ok::<int, i32>(usec + frac_val(s, b, end, m)),
+    decreases end - b,
+{
+    if b >= end || b < 0 || b >= s.len() {
+    } else {
+        assert(b'0' <= s[b] <= b'9');
+        let k = (s[b] - b'0') * m;
+        assert((s[b] - b'0') * m >= 0) by (nonlinear_arith)
+            requires
+                s[b] >= b'0',
+                m >= 0,
+        ;
+        lemma_frac_val_nonneg(s, b + 1, end, m / 10);
+        // k <= frac_val(s, b, end, m), so k fits and the recursion's input
+        // usec + k still leaves the rest below u64::MAX.
+        lemma_fraction_sum(s, b + 1, end, m / 10, usec + k);
+    }
+}
+
+/// Ten to the `n`.
+pub open spec fn pow10(n: nat) -> int
+    decreases n,
+{
+    if n == 0 {
+        1
+    } else {
+        10 * pow10((n - 1) as nat)
+    }
+}
+
+/// `pow10` is positive, so dividing it by ten undoes a step.
+pub proof fn lemma_pow10_step(n: nat)
+    ensures
+        pow10(n) >= 1,
+        n >= 1 ==> pow10(n) / 10 == pow10((n - 1) as nat),
+{
+    lemma_pow10_pos(n);
+    if n >= 1 {
+        assert(pow10(n) == 10 * pow10((n - 1) as nat));
+        lemma_pow10_pos((n - 1) as nat);
+    }
+}
+
+proof fn lemma_pow10_pos(n: nat)
+    ensures
+        pow10(n) >= 1,
+    decreases n,
+{
+    if n == 0 {
+    } else {
+        lemma_pow10_pos((n - 1) as nat);
+    }
+}
+
+/// A number's leading digit is worth its place value: the standard way to
+/// peel the first digit off `digits_value()`.
+pub proof fn lemma_digits_value_front(s: Seq<u8>, b: int, end: int)
+    requires
+        0 <= b < end <= s.len(),
+    ensures
+        digits_value(s, b, end, 10) == digit_spec(s[b]) * pow10((end - 1 - b) as nat) + digits_value(
+            s,
+            b + 1,
+            end,
+            10,
+        ),
+    decreases end - b,
+{
+    if end - b == 1 {
+        assert(digits_value(s, b, b, 10) == 0);
+        assert(digits_value(s, b + 1, end, 10) == 0);
+        assert(pow10(0) == 1);
+    } else {
+        lemma_digits_value_front(s, b, end - 1);
+        lemma_pow10_step((end - 1 - b) as nat);
+        // digits_value(s, b, end, 10) == digits_value(s, b, end-1, 10) * 10 + digit(s[end-1])
+        assert(digit_spec(s[b]) * pow10((end - 1 - b) as nat) == digit_spec(s[b]) * (10 * pow10(
+            (end - 2 - b) as nat,
+        ))) by {
+            assert(pow10((end - 1 - b) as nat) == 10 * pow10((end - 2 - b) as nat));
+        }
+        assert(digit_spec(s[b]) * (10 * pow10((end - 2 - b) as nat)) == (digit_spec(s[b]) * pow10(
+            (end - 2 - b) as nat,
+        )) * 10) by (nonlinear_arith);
+    }
+}
+
+/// A run of digits read as a positional number (`frac_val` with the first
+/// digit worth `10^(width-1)`) spells the same value as `digits_value()`.
+pub proof fn lemma_frac_val_eq_digits_value(s: Seq<u8>, b: int, end: int)
+    requires
+        0 <= b <= end <= s.len(),
+        forall|i: int| b <= i < end ==> b'0' <= #[trigger] s[i] <= b'9',
+    ensures
+        frac_val(s, b, end, pow10((end - 1 - b) as nat)) == digits_value(s, b, end, 10),
+    decreases end - b,
+{
+    if b >= end {
+        assert(digits_value(s, b, end, 10) == 0);
+    } else {
+        let n = (end - 1 - b) as nat;
+        let m = pow10(n);
+        lemma_pow10_step(n);
+        lemma_frac_val_eq_digits_value(s, b + 1, end);
+        lemma_digits_value_front(s, b, end);
+        assert(b'0' <= s[b] <= b'9');
+        assert(digit_spec(s[b]) == s[b] - b'0');
+        // frac_val peels its first digit with weight m, recursing on m / 10.
+        assert(frac_val(s, b, end, m) == (s[b] - b'0') * m + frac_val(s, b + 1, end, m / 10));
+        if b + 1 < end {
+            // n >= 1, so m / 10 == pow10(n - 1) == pow10((end - 1 - (b + 1)) as nat).
+            assert(m / 10 == pow10((end - 1 - (b + 1)) as nat));
+        } else {
+            // The tail is empty: frac_val is 0 whatever the weight.
+            assert(frac_val(s, b + 1, end, m / 10) == 0);
+            assert(frac_val(s, b + 1, end, pow10((end - 1 - (b + 1)) as nat)) == 0);
+        }
+    }
+}
+
+/// The nine unit suffixes `format_timespan()` prints, each paired with the
+/// microseconds it stands for: `y month w d h min s ms us`.
+pub open spec fn valid_suffix(suf: Seq<u8>, mult: int) -> bool {
+    (suf == seq![b'y'] && mult == USEC_PER_YEAR) || (suf == seq![b'm', b'o', b'n', b't', b'h']
+        && mult == USEC_PER_MONTH) || (suf == seq![b'w'] && mult == USEC_PER_WEEK) || (suf == seq![
+        b'd',
+    ] && mult == USEC_PER_DAY) || (suf == seq![b'h'] && mult == USEC_PER_HOUR) || (suf == seq![
+        b'm',
+        b'i',
+        b'n',
+    ] && mult == USEC_PER_MINUTE) || (suf == seq![b's'] && mult == USEC_PER_SEC) || (suf == seq![
+        b'm',
+        b's',
+    ] && mult == USEC_PER_MSEC) || (suf == seq![b'u', b's'] && mult == 1)
+}
+
+/// A literal whose byte `k` differs from the prefix actually present does not
+/// match there.
+proof fn lemma_no_match(s: Seq<u8>, p1: int, suf: Seq<u8>, lit: Seq<u8>, k: int)
+    requires
+        has_prefix(s, p1, suf),
+        0 <= k < suf.len(),
+        k < lit.len(),
+        lit[k] != suf[k],
+    ensures
+        !has_prefix(s, p1, lit),
+{
+    if has_prefix(s, p1, lit) {
+        assert(s[p1 + k] == lit[k]);
+        assert(s[p1 + k] == suf[k]);
+    }
+}
+
+/// A literal that extends `suf` by one or more letters does not match when a
+/// blank or the end of the string follows `suf`.
+proof fn lemma_no_extend(s: Seq<u8>, p1: int, suf: Seq<u8>, lit: Seq<u8>)
+    requires
+        has_prefix(s, p1, suf),
+        p1 + suf.len() == s.len() || blank_spec(s[p1 + suf.len()]),
+        suf.len() < lit.len(),
+        forall|i: int| 0 <= i < suf.len() ==> lit[i] == suf[i],
+        !blank_spec(lit[suf.len() as int]),
+    ensures
+        !has_prefix(s, p1, lit),
+{
+    if has_prefix(s, p1, lit) {
+        assert(p1 + lit.len() <= s.len());
+        assert(s[p1 + suf.len()] == lit[suf.len() as int]);
+    }
+}
+
+/// `extract_multiplier()` reads one of the nine canonical suffixes back as the
+/// unit it prints, when a blank or the end of the string follows it (so no
+/// longer suffix can match). The default `unit` is never used.
+pub proof fn lemma_multiplier_exact(s: Seq<u8>, p1: int, suf: Seq<u8>, mult: int, unit: int)
+    requires
+        valid_suffix(suf, mult),
+        0 <= p1,
+        p1 + suf.len() <= s.len(),
+        has_prefix(s, p1, suf),
+        p1 + suf.len() == s.len() || blank_spec(s[p1 + suf.len()]),
+        unit > 0,
+    ensures
+        multiplier_spec(s, p1, unit) == (p1 + suf.len() as int, mult),
+{
+    // Make the first byte concrete; refute every earlier branch of the
+    // chain; then the if-else resolves to this suffix.
+    reveal(multiplier_spec);
+    assert(s[p1] == suf[0]);
+    if suf == seq![b's'] {
+        lemma_no_extend(s, p1, suf, seq![b's', b'e', b'c', b'o', b'n', b'd', b's']);
+        lemma_no_extend(s, p1, suf, seq![b's', b'e', b'c', b'o', b'n', b'd']);
+        lemma_no_extend(s, p1, suf, seq![b's', b'e', b'c']);
+    } else if suf == seq![b'm', b'i', b'n'] {
+        lemma_no_match(s, p1, suf, seq![b's', b'e', b'c', b'o', b'n', b'd', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b's', b'e', b'c', b'o', b'n', b'd'], 0);
+        lemma_no_match(s, p1, suf, seq![b's', b'e', b'c'], 0);
+        lemma_no_match(s, p1, suf, seq![b's'], 0);
+        lemma_no_extend(s, p1, suf, seq![b'm', b'i', b'n', b'u', b't', b'e', b's']);
+        lemma_no_extend(s, p1, suf, seq![b'm', b'i', b'n', b'u', b't', b'e']);
+    } else if suf == seq![b'm', b'o', b'n', b't', b'h'] {
+        lemma_no_match(s, p1, suf, seq![b's', b'e', b'c', b'o', b'n', b'd', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b's', b'e', b'c', b'o', b'n', b'd'], 0);
+        lemma_no_match(s, p1, suf, seq![b's', b'e', b'c'], 0);
+        lemma_no_match(s, p1, suf, seq![b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'i', b'n', b'u', b't', b'e', b's'], 1);
+        lemma_no_match(s, p1, suf, seq![b'm', b'i', b'n', b'u', b't', b'e'], 1);
+        lemma_no_match(s, p1, suf, seq![b'm', b'i', b'n'], 1);
+        lemma_no_extend(s, p1, suf, seq![b'm', b'o', b'n', b't', b'h', b's']);
+    } else if suf == seq![b'm', b's'] {
+        lemma_no_match(s, p1, suf, seq![b's', b'e', b'c', b'o', b'n', b'd', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b's', b'e', b'c', b'o', b'n', b'd'], 0);
+        lemma_no_match(s, p1, suf, seq![b's', b'e', b'c'], 0);
+        lemma_no_match(s, p1, suf, seq![b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'i', b'n', b'u', b't', b'e', b's'], 1);
+        lemma_no_match(s, p1, suf, seq![b'm', b'i', b'n', b'u', b't', b'e'], 1);
+        lemma_no_match(s, p1, suf, seq![b'm', b'i', b'n'], 1);
+        lemma_no_match(s, p1, suf, seq![b'm', b'o', b'n', b't', b'h', b's'], 1);
+        lemma_no_match(s, p1, suf, seq![b'm', b'o', b'n', b't', b'h'], 1);
+        lemma_no_match(s, p1, suf, seq![b'M'], 0);
+        lemma_no_extend(s, p1, suf, seq![b'm', b's', b'e', b'c']);
+    } else if suf == seq![b'h'] {
+        lemma_no_match(s, p1, suf, seq![b's', b'e', b'c', b'o', b'n', b'd', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b's', b'e', b'c', b'o', b'n', b'd'], 0);
+        lemma_no_match(s, p1, suf, seq![b's', b'e', b'c'], 0);
+        lemma_no_match(s, p1, suf, seq![b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'i', b'n', b'u', b't', b'e', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'i', b'n', b'u', b't', b'e'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'i', b'n'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'o', b'n', b't', b'h', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'o', b'n', b't', b'h'], 0);
+        lemma_no_match(s, p1, suf, seq![b'M'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b's', b'e', b'c'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm'], 0);
+        lemma_no_extend(s, p1, suf, seq![b'h', b'o', b'u', b'r', b's']);
+        lemma_no_extend(s, p1, suf, seq![b'h', b'o', b'u', b'r']);
+        lemma_no_extend(s, p1, suf, seq![b'h', b'r']);
+    } else if suf == seq![b'd'] {
+        lemma_no_match(s, p1, suf, seq![b's', b'e', b'c', b'o', b'n', b'd', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b's', b'e', b'c', b'o', b'n', b'd'], 0);
+        lemma_no_match(s, p1, suf, seq![b's', b'e', b'c'], 0);
+        lemma_no_match(s, p1, suf, seq![b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'i', b'n', b'u', b't', b'e', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'i', b'n', b'u', b't', b'e'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'i', b'n'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'o', b'n', b't', b'h', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'o', b'n', b't', b'h'], 0);
+        lemma_no_match(s, p1, suf, seq![b'M'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b's', b'e', b'c'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm'], 0);
+        lemma_no_match(s, p1, suf, seq![b'h', b'o', b'u', b'r', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'h', b'o', b'u', b'r'], 0);
+        lemma_no_match(s, p1, suf, seq![b'h', b'r'], 0);
+        lemma_no_match(s, p1, suf, seq![b'h'], 0);
+        lemma_no_extend(s, p1, suf, seq![b'd', b'a', b'y', b's']);
+        lemma_no_extend(s, p1, suf, seq![b'd', b'a', b'y']);
+    } else if suf == seq![b'w'] {
+        lemma_no_match(s, p1, suf, seq![b's', b'e', b'c', b'o', b'n', b'd', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b's', b'e', b'c', b'o', b'n', b'd'], 0);
+        lemma_no_match(s, p1, suf, seq![b's', b'e', b'c'], 0);
+        lemma_no_match(s, p1, suf, seq![b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'i', b'n', b'u', b't', b'e', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'i', b'n', b'u', b't', b'e'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'i', b'n'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'o', b'n', b't', b'h', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'o', b'n', b't', b'h'], 0);
+        lemma_no_match(s, p1, suf, seq![b'M'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b's', b'e', b'c'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm'], 0);
+        lemma_no_match(s, p1, suf, seq![b'h', b'o', b'u', b'r', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'h', b'o', b'u', b'r'], 0);
+        lemma_no_match(s, p1, suf, seq![b'h', b'r'], 0);
+        lemma_no_match(s, p1, suf, seq![b'h'], 0);
+        lemma_no_match(s, p1, suf, seq![b'd', b'a', b'y', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'd', b'a', b'y'], 0);
+        lemma_no_match(s, p1, suf, seq![b'd'], 0);
+        lemma_no_extend(s, p1, suf, seq![b'w', b'e', b'e', b'k', b's']);
+        lemma_no_extend(s, p1, suf, seq![b'w', b'e', b'e', b'k']);
+    } else if suf == seq![b'y'] {
+        lemma_no_match(s, p1, suf, seq![b's', b'e', b'c', b'o', b'n', b'd', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b's', b'e', b'c', b'o', b'n', b'd'], 0);
+        lemma_no_match(s, p1, suf, seq![b's', b'e', b'c'], 0);
+        lemma_no_match(s, p1, suf, seq![b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'i', b'n', b'u', b't', b'e', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'i', b'n', b'u', b't', b'e'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'i', b'n'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'o', b'n', b't', b'h', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'o', b'n', b't', b'h'], 0);
+        lemma_no_match(s, p1, suf, seq![b'M'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b's', b'e', b'c'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm'], 0);
+        lemma_no_match(s, p1, suf, seq![b'h', b'o', b'u', b'r', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'h', b'o', b'u', b'r'], 0);
+        lemma_no_match(s, p1, suf, seq![b'h', b'r'], 0);
+        lemma_no_match(s, p1, suf, seq![b'h'], 0);
+        lemma_no_match(s, p1, suf, seq![b'd', b'a', b'y', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'd', b'a', b'y'], 0);
+        lemma_no_match(s, p1, suf, seq![b'd'], 0);
+        lemma_no_match(s, p1, suf, seq![b'w', b'e', b'e', b'k', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'w', b'e', b'e', b'k'], 0);
+        lemma_no_match(s, p1, suf, seq![b'w'], 0);
+        lemma_no_extend(s, p1, suf, seq![b'y', b'e', b'a', b'r', b's']);
+        lemma_no_extend(s, p1, suf, seq![b'y', b'e', b'a', b'r']);
+    } else if suf == seq![b'u', b's'] {
+        lemma_no_match(s, p1, suf, seq![b's', b'e', b'c', b'o', b'n', b'd', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b's', b'e', b'c', b'o', b'n', b'd'], 0);
+        lemma_no_match(s, p1, suf, seq![b's', b'e', b'c'], 0);
+        lemma_no_match(s, p1, suf, seq![b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'i', b'n', b'u', b't', b'e', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'i', b'n', b'u', b't', b'e'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'i', b'n'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'o', b'n', b't', b'h', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b'o', b'n', b't', b'h'], 0);
+        lemma_no_match(s, p1, suf, seq![b'M'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b's', b'e', b'c'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'm'], 0);
+        lemma_no_match(s, p1, suf, seq![b'h', b'o', b'u', b'r', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'h', b'o', b'u', b'r'], 0);
+        lemma_no_match(s, p1, suf, seq![b'h', b'r'], 0);
+        lemma_no_match(s, p1, suf, seq![b'h'], 0);
+        lemma_no_match(s, p1, suf, seq![b'd', b'a', b'y', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'd', b'a', b'y'], 0);
+        lemma_no_match(s, p1, suf, seq![b'd'], 0);
+        lemma_no_match(s, p1, suf, seq![b'w', b'e', b'e', b'k', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'w', b'e', b'e', b'k'], 0);
+        lemma_no_match(s, p1, suf, seq![b'w'], 0);
+        lemma_no_match(s, p1, suf, seq![b'y', b'e', b'a', b'r', b's'], 0);
+        lemma_no_match(s, p1, suf, seq![b'y', b'e', b'a', b'r'], 0);
+        lemma_no_match(s, p1, suf, seq![b'y'], 0);
+        lemma_no_extend(s, p1, suf, seq![b'u', b's', b'e', b'c']);
+    }
+}
+
+/// `skip_blank()` never moves backwards and never past the end.
+pub proof fn lemma_skip_blank_bound(s: Seq<u8>, i: int)
+    requires
+        0 <= i <= s.len(),
+    ensures
+        i <= skip_blank(s, i) <= s.len(),
+    decreases s.len() - i,
+{
+    if 0 <= i < s.len() && blank_spec(s[i]) {
+        lemma_skip_blank_bound(s, i + 1);
+    }
+}
+
+/// The digits of the whole-number part of a term: `a` printed in base ten.
+pub open spec fn ipart(a: nat) -> Seq<u8> {
+    digits_spec(a as int, 10)
+}
+
+/// The bytes one term of a time span prints as: the whole-number part, an
+/// optional `.` and fraction digits, then the unit suffix.
+pub open spec fn term_render(a: nat, frac: Seq<u8>, suf: Seq<u8>) -> Seq<u8> {
+    ipart(a) + (if frac.len() > 0 {
+        seq![b'.'] + frac
+    } else {
+        Seq::<u8>::empty()
+    }) + suf
+}
+
+/// The microseconds one term is worth: `a` units plus the fraction.
+pub open spec fn term_value(a: nat, frac: Seq<u8>, mult: int) -> int {
+    a * mult + frac_val(frac, 0, frac.len() as int, mult / 10)
+}
+
+/// Every byte of a term is a digit, a `.`, or a letter of a suffix: in
+/// particular never a blank, so a blank or the end of the string is enough to
+/// tell one term from the next.
+pub open spec fn wf_term(a: nat, frac: Seq<u8>, mult: int, suf: Seq<u8>) -> bool {
+    &&& valid_suffix(suf, mult)
+    &&& 1 <= a <= i64::MAX
+    &&& a < u64::MAX as int / mult
+    &&& (forall|i: int| 0 <= i < frac.len() ==> b'0' <= #[trigger] frac[i] <= b'9')
+    &&& (frac.len() > 0 ==> mult / 10 == pow10((frac.len() - 1) as nat))
+}
+
+/// One term of [`terms_spec`]: when `s`, from the first non-blank at or after
+/// `p`, holds a well-formed term `term_render(a, frac, suf)` and then a blank
+/// or the end of the string, `terms_spec()` consumes it, adding its value, and
+/// carries on from just after it.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
+pub proof fn lemma_terms_step(
+    s: Seq<u8>,
+    p: int,
+    a: nat,
+    frac: Seq<u8>,
+    mult: int,
+    suf: Seq<u8>,
+    usec: int,
+    sth: bool,
+    unit: int,
+)
+    requires
+        0 <= p <= s.len(),
+        wf_term(a, frac, mult, suf),
+        unit > 0,
+        0 <= usec,
+        usec + term_value(a, frac, mult) < u64::MAX,
+        ({
+            let pd = skip_blank(s, p);
+            let r = term_render(a, frac, suf);
+            &&& pd + r.len() <= s.len()
+            &&& s.subrange(pd, pd + r.len()) == r
+            &&& (pd + r.len() == s.len() || blank_spec(s[pd + r.len()]))
+        }),
+    ensures
+        ({
+            let pd = skip_blank(s, p);
+            let r = term_render(a, frac, suf);
+            terms_spec(s, p, usec, sth, unit) == terms_spec(
+                s,
+                pd + r.len(),
+                usec + term_value(a, frac, mult),
+                true,
+                unit,
+            )
+        }),
+{
+    let pd = skip_blank(s, p);
+    let da = ipart(a);
+    let r = term_render(a, frac, suf);
+    let dot = frac.len() > 0;
+    let la = da.len() as int;
+    let flen = frac.len() as int;
+    let suflen = suf.len() as int;
+    let mid: Seq<u8> = if dot {
+        seq![b'.'] + frac
+    } else {
+        Seq::<u8>::empty()
+    };
+    let midlen = if dot {
+        1 + flen
+    } else {
+        0int
+    };
+    // Positions: integer digits [pd, pd+la); then the fraction (with its dot);
+    // the suffix starts at p1 and ends at next.
+    let e = pd + la;
+    let p1 = pd + la + midlen;
+    let next = p1 + suflen;
+    // The whole-number part reads back as `a`, with no leading zero.
+    lemma_digits_round_trip(a as int, 10);
+    assert(la >= 1);
+    assert(da[0] != b'0');
+    assert(digit_spec(da[0]) < 10);
+    assert(da[0] != b'-');
+    assert(da[0] != b'.');
+    assert(digits_value(da, 0, la, 10) == a);
+    // `r == da + mid + suf`, `r.len() == la + midlen + suflen`.
+    assert(r =~= da + mid + suf);
+    assert(r.len() == la + midlen + suflen);
+    assert(next == pd + r.len());
+    // Each byte of `s` across the term equals the matching byte of `r`.
+    lemma_skip_blank_bound(s, p);
+    assert(pd + r.len() <= s.len());
+    assert(0 <= pd);
+    assert(s.subrange(pd, pd + r.len()) == r);
+    assert forall|k: int| 0 <= k < r.len() implies s[pd + k] == r[k] by {
+        assert(s.subrange(pd, pd + r.len())[k] == s[pd + k]);
+    }
+    // Segment equalities of `r`, then of `s`.
+    assert(r.subrange(0, la) =~= da);
+    assert(s.subrange(pd, e) =~= da) by {
+        assert forall|k: int| 0 <= k < la implies s.subrange(pd, e)[k] == da[k] by {
+            assert(s[pd + k] == r[k]);
+            assert(r[k] == (da + mid + suf)[k]);
+        }
+    }
+    assert(r.subrange(la + midlen, la + midlen + suflen) =~= suf);
+    assert(s.subrange(p1, next) =~= suf) by {
+        assert forall|k: int| 0 <= k < suflen implies s.subrange(p1, next)[k] == suf[k] by {
+            assert(s[pd + (la + midlen + k)] == r[la + midlen + k]);
+            assert(r[la + midlen + k] == (da + mid + suf)[la + midlen + k]);
+        }
+    }
+    // `digit_spec` of the suffix's first letter and of `.` are ≥ 10.
+    assert(valid_suffix(suf, mult));
+    assert(digit_spec(suf[0]) >= 10);
+    // The byte just past the integer digits: `.` when there is a fraction,
+    // else the suffix's first letter — never another digit.
+    if dot {
+        assert(s[e] == r[la]);
+        assert(r[la] == (da + mid + suf)[la]);
+        assert((da + mid + suf)[la] == mid[0]);
+        assert(mid[0] == b'.');
+        assert(s[e] == b'.');
+        // The fraction digits, at [e+1, p1).
+        assert(frac =~= mid.subrange(1, 1 + flen));
+        assert(s.subrange(e + 1, p1) =~= frac) by {
+            assert forall|k: int| 0 <= k < flen implies s.subrange(e + 1, p1)[k] == frac[k] by {
+                assert(s[pd + (la + 1 + k)] == r[la + 1 + k]);
+                assert(r[la + 1 + k] == (da + mid + suf)[la + 1 + k]);
+                assert((da + mid + suf)[la + 1 + k] == mid[1 + k]);
+            }
+        }
+    } else {
+        assert(s[e] == r[la]);
+        assert(r[la] == (da + mid + suf)[la]);
+        assert((da + mid + suf)[la] == suf[0]);
+        assert(digit_spec(s[e]) >= 10);
+    }
+    // --- Now follow terms_spec through this one term. ---
+    // skip_blank lands on the first digit.
+    assert(skip_blank(s, p) == pd);
+    assert(pd < s.len());
+    assert(s[pd] == da[0]);
+    // strtoll: no sign, base ten, digits [pd, e), value a.
+    assert(scan_spec(s, pd, 10) == (pd, 10 as int, false)) by {
+        assert(skip_space(s, pd) == pd);
+    }
+    assert(digits_end(s, pd, 10) == e) by {
+        assert forall|j: int| pd <= j < e implies digit_spec(s[j]) < 10 by {
+            assert(s.subrange(pd, e)[j - pd] == s[j]);
+            assert(s.subrange(pd, e)[j - pd] == da[j - pd]);
+        }
+        assert(digit_spec(s[e]) >= 10) by {
+            if dot {
+                assert(s[e] == b'.');
+            }
+        }
+        lemma_digits_end(s, pd, e, 10);
+    }
+    lemma_digits_value_part(s, pd, e, da, 10);
+    assert(digits_value(s, pd, e, 10) == a);
+    // The suffix is read back as `mult`, ending at `next`.
+    assert(skip_blank(s, p1) == p1) by {
+        assert(s[p1] == suf[0]);
+        assert(!blank_spec(suf[0]));
+    }
+    assert(has_prefix(s, p1, suf)) by {
+        assert forall|i: int| 0 <= i < suflen implies s[p1 + i] == suf[i] by {
+            assert(s.subrange(p1, next)[i] == s[p1 + i]);
+        }
+    }
+    lemma_multiplier_exact(s, p1, suf, mult, unit);
+    assert(multiplier_spec(s, p1, unit) == (next, mult));
+    // The term's value fits; neither parser guard trips.
+    lemma_frac_val_nonneg(frac, 0, flen, mult / 10);
+    assert(a * mult <= usec + term_value(a, frac, mult)) by {
+        assert(frac_val(frac, 0, flen, mult / 10) >= 0);
+    }
+    assert(a < u64::MAX as int / mult);
+    // The fraction, when present, adds exactly its value.
+    if dot {
+        // The fraction field is all digits.
+        assert forall|j: int| e + 1 <= j < p1 implies b'0' <= #[trigger] s[j] <= b'9' by {
+            assert(s.subrange(e + 1, p1)[j - (e + 1)] == s[j]);
+            assert(s.subrange(e + 1, p1)[j - (e + 1)] == frac[j - (e + 1)]);
+        }
+        assert(digits_end(s, e + 1, 10) == p1) by {
+            assert(digit_spec(s[p1]) >= 10) by {
+                assert(s[p1] == suf[0]);
+            }
+            lemma_digits_end(s, e + 1, p1, 10);
+        }
+        // frac_val over s equals frac_val over `frac` (both are digits_value).
+        assert(mult / 10 == pow10((flen - 1) as nat));
+        assert(p1 - 1 - (e + 1) == flen - 1);
+        assert((flen - 1) as nat == (p1 - 1 - (e + 1)) as nat);
+        lemma_frac_val_eq_digits_value(s, e + 1, p1);
+        lemma_frac_val_eq_digits_value(frac, 0, flen);
+        lemma_digits_value_part(s, e + 1, p1, frac, 10);
+        assert(frac_val(s, e + 1, p1, mult / 10) == frac_val(frac, 0, flen, mult / 10));
+        assert((usec + a * mult) + frac_val(s, e + 1, p1, mult / 10) < u64::MAX);
+        lemma_fraction_sum(s, e + 1, p1, mult / 10, usec + a * mult);
+        assert(fraction_sum_spec(s, e + 1, p1, mult / 10, usec + a * mult) == Ok::<int, i32>(
+            usec + term_value(a, frac, mult),
+        ));
+        assert(p1 != e + 1);
+    } else {
+        assert(frac_val(frac, 0, flen, mult / 10) == 0);
+        assert(usec + a * mult == usec + term_value(a, frac, mult));
+    }
+    assert(p < next <= s.len());
+    assert(terms_spec(s, p, usec, sth, unit) == terms_spec(
+        s,
+        next,
+        usec + term_value(a, frac, mult),
+        true,
+        unit,
+    ));
+}
+
+/// One term of a formatted time span: a whole number `a` of `mult`
+/// microseconds each, an optional fraction, and the unit suffix.
+pub struct FmtTerm {
+    pub a: nat,
+    pub frac: Seq<u8>,
+    pub mult: int,
+    pub suf: Seq<u8>,
+}
+
+/// The bytes a term prints as.
+pub open spec fn trender(t: FmtTerm) -> Seq<u8> {
+    term_render(t.a, t.frac, t.suf)
+}
+
+/// The microseconds a term is worth.
+pub open spec fn tvalue(t: FmtTerm) -> int {
+    term_value(t.a, t.frac, t.mult)
+}
+
+/// A term is well formed.
+pub open spec fn twf(t: FmtTerm) -> bool {
+    wf_term(t.a, t.frac, t.mult, t.suf)
+}
+
+/// The bytes a list of terms prints as, one blank between each.
+pub open spec fn render_terms(ts: Seq<FmtTerm>) -> Seq<u8>
+    decreases ts.len(),
+{
+    if ts.len() == 0 {
+        Seq::<u8>::empty()
+    } else if ts.len() == 1 {
+        trender(ts[0])
+    } else {
+        trender(ts[0]) + seq![b' '] + render_terms(ts.subrange(1, ts.len() as int))
+    }
+}
+
+/// The microseconds a list of terms is worth.
+pub open spec fn value_terms(ts: Seq<FmtTerm>) -> int
+    decreases ts.len(),
+{
+    if ts.len() == 0 {
+        0
+    } else {
+        tvalue(ts[0]) + value_terms(ts.subrange(1, ts.len() as int))
+    }
+}
+
+/// Every term of the list is well formed.
+pub open spec fn all_wf(ts: Seq<FmtTerm>) -> bool {
+    forall|i: int| 0 <= i < ts.len() ==> twf(#[trigger] ts[i])
+}
+
+/// A well-formed term is worth at least zero microseconds.
+pub proof fn lemma_tvalue_nonneg(t: FmtTerm)
+    requires
+        twf(t),
+    ensures
+        tvalue(t) >= 0,
+{
+    lemma_frac_val_nonneg(t.frac, 0, t.frac.len() as int, t.mult / 10);
+    assert(t.a * t.mult >= 0) by (nonlinear_arith)
+        requires
+            t.a >= 0,
+            t.mult > 0,
+    ;
+}
+
+/// A list of well-formed terms is worth at least zero microseconds.
+pub proof fn lemma_value_terms_nonneg(ts: Seq<FmtTerm>)
+    requires
+        all_wf(ts),
+    ensures
+        value_terms(ts) >= 0,
+    decreases ts.len(),
+{
+    if ts.len() > 0 {
+        lemma_tvalue_nonneg(ts[0]);
+        assert(all_wf(ts.subrange(1, ts.len() as int))) by {
+            assert forall|i: int| 0 <= i < ts.len() - 1 implies twf(
+                #[trigger] ts.subrange(1, ts.len() as int)[i],
+            ) by {
+                assert(ts.subrange(1, ts.len() as int)[i] == ts[i + 1]);
+            }
+        }
+        lemma_value_terms_nonneg(ts.subrange(1, ts.len() as int));
+    }
+}
+
+/// [`terms_spec`] reads a whole list of well-formed terms, printed one blank
+/// apart and filling the rest of `s`, back as the sum of their values. The
+/// heart of the `format_timespan()` round trip.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
+pub proof fn lemma_parse_terms(s: Seq<u8>, p: int, ts: Seq<FmtTerm>, usec: int, sth: bool, unit: int)
+    requires
+        0 <= p <= s.len(),
+        unit > 0,
+        0 <= usec,
+        ts.len() >= 1,
+        all_wf(ts),
+        usec + value_terms(ts) < u64::MAX,
+        ({
+            let pd = skip_blank(s, p);
+            &&& pd + render_terms(ts).len() == s.len()
+            &&& s.subrange(pd, s.len() as int) == render_terms(ts)
+        }),
+    ensures
+        terms_spec(s, p, usec, sth, unit) == Ok::<int, i32>(usec + value_terms(ts)),
+    decreases ts.len(),
+{
+    lemma_skip_blank_bound(s, p);
+    let pd = skip_blank(s, p);
+    let t0 = ts[0];
+    let r0 = trender(t0);
+    let rt = render_terms(ts);
+    lemma_value_terms_nonneg(ts);
+    // ts[0] is well formed.
+    assert(twf(t0));
+    // `s` from `pd` is `r0` followed by the rest.
+    assert(s.subrange(pd, pd + r0.len()) =~= r0) by {
+        assert forall|k: int| 0 <= k < r0.len() implies s.subrange(pd, pd + r0.len())[k] == r0[k] by {
+            assert(s.subrange(pd, s.len() as int)[k] == rt[k]);
+            assert(rt[k] == r0[k]);
+        }
+    }
+    let next = pd + r0.len();
+    assert(value_terms(ts) == tvalue(t0) + value_terms(ts.subrange(1, ts.len() as int)));
+    lemma_tvalue_nonneg(t0);
+    if ts.len() == 1 {
+        // Single term: it fills `s` to the end.
+        assert(rt == r0);
+        assert(next == s.len());
+        assert(value_terms(ts.subrange(1, ts.len() as int)) == 0);
+        assert(usec + tvalue(t0) < u64::MAX);
+        lemma_terms_step(s, p, t0.a, t0.frac, t0.mult, t0.suf, usec, sth, unit);
+        // terms_spec at the end returns the running total.
+        assert(skip_blank(s, next) == next);
+        assert(terms_spec(s, next, usec + tvalue(t0), true, unit) == Ok::<int, i32>(
+            usec + tvalue(t0),
+        ));
+    } else {
+        // More terms follow after one blank.
+        let tail = ts.subrange(1, ts.len() as int);
+        let tr = render_terms(tail);
+        assert(rt =~= r0 + seq![b' '] + tr);
+        // The blank after term 0, then term 1's first digit.
+        assert(s[next] == b' ') by {
+            assert(s.subrange(pd, s.len() as int)[r0.len() as int] == s[next]);
+            assert(rt[r0.len() as int] == b' ');
+        }
+        assert(all_wf(tail)) by {
+            assert forall|i: int| 0 <= i < tail.len() implies twf(#[trigger] tail[i]) by {
+                assert(tail[i] == ts[i + 1]);
+            }
+        }
+        lemma_value_terms_nonneg(tail);
+        // The next term's first byte is a digit, so skip_blank clears exactly
+        // the one blank.
+        assert(s[next + 1] == tr[0]) by {
+            assert(s.subrange(pd, s.len() as int)[r0.len() as int + 1] == s[next + 1]);
+            assert(rt[r0.len() as int + 1] == tr[0]);
+        }
+        // tr[0] is term 1's first digit: nonzero, hence not a blank.
+        assert(twf(tail[0]));
+        lemma_digits_round_trip(tail[0].a as int, 10);
+        let d1 = ipart(tail[0].a);
+        assert(d1.len() >= 1 && d1[0] != b'0' && digit_spec(d1[0]) < 10);
+        assert(trender(tail[0]).len() >= 1);
+        assert(trender(tail[0])[0] == d1[0]);
+        assert(render_terms(tail)[0] == trender(tail[0])[0]);
+        assert(tr[0] == d1[0]);
+        assert(b'1' <= s[next + 1] <= b'9');
+        assert(!blank_spec(s[next + 1]));
+        assert(next < s.len());
+        assert(blank_spec(s[next]));
+        assert(skip_blank(s, next) == skip_blank(s, next + 1));
+        assert(skip_blank(s, next + 1) == next + 1);
+        assert(skip_blank(s, next) == next + 1);
+        // One step of terms_spec consumes term 0.
+        lemma_terms_step(s, p, t0.a, t0.frac, t0.mult, t0.suf, usec, sth, unit);
+        // The rest of `s` is the tail's rendering, filling to the end.
+        assert(s.subrange(next + 1, s.len() as int) =~= tr) by {
+            assert forall|k: int| 0 <= k < tr.len() implies s.subrange(next + 1, s.len() as int)[k]
+                == tr[k] by {
+                assert(s.subrange(pd, s.len() as int)[r0.len() as int + 1 + k] == s[next + 1 + k]);
+                assert(rt[r0.len() as int + 1 + k] == tr[k]);
+            }
+        }
+        assert(next + 1 + tr.len() == s.len());
+        lemma_parse_terms(s, next, tail, usec + tvalue(t0), true, unit);
+        assert(value_terms(ts) == tvalue(t0) + value_terms(tail));
+    }
+}
+
+/// [`parse_time`]/[`parse_sec`] (through [`time_spec`]) read a rendered list of
+/// well-formed terms back as the sum of their values. The default `unit` never
+/// matters, since every term carries its own suffix. This is the parse side of
+/// the `format_timespan()` round trip: whatever `format_timespan()` prints at
+/// an accuracy of 0 is such a rendered term list.
+pub proof fn lemma_time_spec_terms(s: Seq<u8>, ts: Seq<FmtTerm>, unit: int)
+    requires
+        unit > 0,
+        ts.len() >= 1,
+        all_wf(ts),
+        value_terms(ts) < u64::MAX,
+        s == render_terms(ts),
+    ensures
+        time_spec(s, unit) == Ok::<int, i32>(value_terms(ts)),
+{
+    // The string starts with a digit, so it is neither blank nor `infinity`.
+    let t0 = ts[0];
+    assert(twf(t0));
+    lemma_digits_round_trip(t0.a as int, 10);
+    let d0 = ipart(t0.a);
+    assert(d0.len() >= 1 && d0[0] != b'0' && digit_spec(d0[0]) < 10);
+    assert(trender(t0).len() >= 1 && trender(t0)[0] == d0[0]);
+    assert(render_terms(ts)[0] == trender(t0)[0]);
+    assert(s.len() >= 1 && b'1' <= s[0] <= b'9');
+    assert(skip_blank(s, 0) == 0) by {
+        assert(!blank_spec(s[0]));
+    }
+    assert(!has_prefix(s, 0, seq![b'i', b'n', b'f', b'i', b'n', b'i', b't', b'y'])) by {
+        if has_prefix(s, 0, seq![b'i', b'n', b'f', b'i', b'n', b'i', b't', b'y']) {
+            assert(s[0] == b'i');
+        }
+    }
+    lemma_value_terms_nonneg(ts);
+    assert(s.subrange(0, s.len() as int) =~= s);
+    assert(render_terms(ts).len() == s.len());
+    lemma_parse_terms(s, 0, ts, 0, false, unit);
+}
+
+/// The value of a concatenation of term lists is the sum of their values.
+pub proof fn lemma_value_terms_concat(a: Seq<FmtTerm>, b: Seq<FmtTerm>)
+    ensures
+        value_terms(a + b) == value_terms(a) + value_terms(b),
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        assert(a + b =~= b);
+    } else {
+        assert((a + b)[0] == a[0]);
+        assert((a + b).subrange(1, (a + b).len() as int) =~= a.subrange(1, a.len() as int) + b);
+        lemma_value_terms_concat(a.subrange(1, a.len() as int), b);
+    }
+}
+
+/// `n` copies of the digit `0`.
+pub open spec fn zeros(n: nat) -> Seq<u8> {
+    Seq::new(n, |i: int| b'0')
+}
+
+/// The value of a run of digits does not change when zeros are put in front.
+pub proof fn lemma_zeros_value(k: nat, d: Seq<u8>)
+    ensures
+        digits_value(zeros(k) + d, 0, (k + d.len()) as int, 10) == digits_value(d, 0, d.len() as int, 10),
+    decreases k,
+{
+    if k == 0 {
+        assert(zeros(0) + d =~= d);
+    } else {
+        let z = zeros(k) + d;
+        assert(z[0] == b'0') by {
+            assert(zeros(k)[0] == b'0');
+        }
+        lemma_digits_value_leading_zero(z, 0, (k + d.len()) as int, 10);
+        assert(z.subrange(1, (k + d.len()) as int) =~= zeros((k - 1) as nat) + d);
+        lemma_digits_value_part(z, 1, (k + d.len()) as int, zeros((k - 1) as nat) + d, 10);
+        lemma_zeros_value((k - 1) as nat, d);
+    }
+}
+
+/// `f`, printed as a fixed field of `w` digits, zero-padded on the left.
+pub open spec fn frac_field(f: nat, w: nat) -> Seq<u8> {
+    zeros((w - digits_spec(f as int, 10).len()) as nat) + digits_spec(f as int, 10)
+}
+
+/// A zero-padded field of `w` digits for `f < 10^w` is `w` digits long, is all
+/// digits, and reads back as `f` under [`frac_val`] with first weight `10^(w-1)`.
+pub proof fn lemma_frac_field(f: nat, w: nat)
+    requires
+        w >= 1,
+        f < pow10(w),
+    ensures
+        frac_field(f, w).len() == w,
+        forall|i: int| 0 <= i < w ==> b'0' <= #[trigger] frac_field(f, w)[i] <= b'9',
+        frac_val(frac_field(f, w), 0, w as int, pow10((w - 1) as nat)) == f,
+{
+    lemma_digits_round_trip(f as int, 10);
+    let d = digits_spec(f as int, 10);
+    lemma_digits_spec_len_bound(f, w);
+    let k = (w - d.len()) as nat;
+    let field = frac_field(f, w);
+    assert(field == zeros(k) + d);
+    assert(field.len() == w);
+    assert forall|i: int| 0 <= i < w implies b'0' <= #[trigger] field[i] <= b'9' by {
+        if i < k {
+            assert(field[i] == zeros(k)[i]);
+            assert(zeros(k)[i] == b'0');
+        } else {
+            assert(field[i] == d[i - k]);
+            assert(digit_spec(d[i - k]) < 10);
+        }
+    }
+    // digits_value(field) == digits_value(d) == f.
+    lemma_zeros_value(k, d);
+    assert(digits_value(field, 0, w as int, 10) == digits_value(d, 0, d.len() as int, 10));
+    assert(digits_value(field, 0, w as int, 10) == f);
+    // frac_val with weight 10^(w-1) equals digits_value.
+    lemma_frac_val_eq_digits_value(field, 0, w as int);
+    assert((w - 1) as nat == (w as int - 1 - 0) as nat);
+}
+
+/// The decimal of `f < 10^w` is at most `w` digits (for `w >= 1`).
+pub proof fn lemma_digits_spec_len_bound(f: nat, w: nat)
+    requires
+        w >= 1,
+        f < pow10(w),
+    ensures
+        digits_spec(f as int, 10).len() <= w,
+    decreases f,
+{
+    lemma_digits_round_trip(f as int, 10);
+    if f < 10 {
+        // A single digit.
+        assert(digits_spec(f as int, 10).len() == 1);
+    } else {
+        // f >= 10 forces w >= 2, and f / 10 < 10^(w-1).
+        assert(w >= 2) by {
+            if w == 1 {
+                assert(pow10(1) == 10);
+            }
+        }
+        lemma_pow10_step(w);
+        lemma_pow10_pos((w - 1) as nat);
+        assert(f as int / 10 < pow10((w - 1) as nat));
+        lemma_digits_spec_len_bound((f / 10) as nat, (w - 1) as nat);
+        assert(digits_spec(f as int, 10) =~= digits_spec(f as int / 10, 10).push(
+            digit_char_spec(f as int % 10),
+        ));
+    }
+}
+
+/// A whole-unit term `a × mult`, printed only when `a >= 1` (as
+/// `format_timespan()` skips a unit with a zero count).
+pub open spec fn big_term(a: nat, mult: int, suf: Seq<u8>) -> Seq<FmtTerm> {
+    if a >= 1 {
+        seq![FmtTerm { a, frac: Seq::<u8>::empty(), mult, suf }]
+    } else {
+        Seq::<FmtTerm>::empty()
+    }
+}
+
+/// A whole-unit term is worth `a × mult`, whether printed or skipped.
+pub proof fn lemma_big_value(a: nat, mult: int, suf: Seq<u8>)
+    ensures
+        value_terms(big_term(a, mult, suf)) == a * mult,
+{
+    if a >= 1 {
+        let t = FmtTerm { a, frac: Seq::<u8>::empty(), mult, suf };
+        assert(big_term(a, mult, suf) == seq![t]);
+        assert(seq![t].subrange(1, 1) =~= Seq::<FmtTerm>::empty());
+        assert(value_terms(Seq::<FmtTerm>::empty()) == 0);
+        assert(frac_val(Seq::<u8>::empty(), 0, 0, mult / 10) == 0);
+        assert(tvalue(t) == a * mult);
+        assert(value_terms(seq![t]) == tvalue(t));
+    } else {
+        assert(a == 0);
+        assert(value_terms(Seq::<FmtTerm>::empty()) == 0);
+    }
+}
+
+/// The sub-minute remainder, as `format_timespan()` prints it at accuracy 0:
+/// seconds with a six-digit fraction, else milliseconds with a three-digit
+/// fraction, else microseconds; a zero fraction is omitted.
+pub open spec fn sub_term(sub: nat) -> Seq<FmtTerm> {
+    if sub >= USEC_PER_SEC as nat {
+        let a = sub / USEC_PER_SEC as nat;
+        let f = sub % USEC_PER_SEC as nat;
+        seq![FmtTerm {
+            a,
+            frac: if f > 0 { frac_field(f, 6) } else { Seq::<u8>::empty() },
+            mult: USEC_PER_SEC as int,
+            suf: seq![b's'],
+        }]
+    } else if sub >= USEC_PER_MSEC as nat {
+        let a = sub / USEC_PER_MSEC as nat;
+        let f = sub % USEC_PER_MSEC as nat;
+        seq![FmtTerm {
+            a,
+            frac: if f > 0 { frac_field(f, 3) } else { Seq::<u8>::empty() },
+            mult: USEC_PER_MSEC as int,
+            suf: seq![b'm', b's'],
+        }]
+    } else if sub >= 1 {
+        seq![FmtTerm { a: sub, frac: Seq::<u8>::empty(), mult: 1, suf: seq![b'u', b's'] }]
+    } else {
+        Seq::<FmtTerm>::empty()
+    }
+}
+
+/// The sub-minute remainder term is worth exactly `sub` microseconds.
+pub proof fn lemma_sub_value(sub: nat)
+    ensures
+        value_terms(sub_term(sub)) == sub,
+{
+    assert(pow10(6) == 1000000) by (compute);
+    assert(pow10(5) == 100000) by (compute);
+    assert(pow10(3) == 1000) by (compute);
+    assert(pow10(2) == 100) by (compute);
+    if sub >= USEC_PER_SEC as nat {
+        let a = sub / USEC_PER_SEC as nat;
+        let f = sub % USEC_PER_SEC as nat;
+        assert(a * (USEC_PER_SEC as int) + f == sub);
+        let frac = if f > 0 {
+            frac_field(f, 6)
+        } else {
+            Seq::<u8>::empty()
+        };
+        assert((USEC_PER_SEC as int) / 10 == pow10(5));
+        if f > 0 {
+            lemma_frac_field(f, 6);
+            assert(frac.len() == 6);
+            assert(frac_val(frac, 0, frac.len() as int, (USEC_PER_SEC as int) / 10) == f);
+        } else {
+            assert(frac_val(frac, 0, 0, (USEC_PER_SEC as int) / 10) == 0);
+        }
+        let term = sub_term(sub)[0];
+        assert(term.frac == frac && term.a == a && term.mult == USEC_PER_SEC as int);
+        assert(tvalue(term) == sub);
+        assert(sub_term(sub).subrange(1, 1) =~= Seq::<FmtTerm>::empty());
+        assert(value_terms(Seq::<FmtTerm>::empty()) == 0);
+        assert(value_terms(sub_term(sub)) == tvalue(term));
+    } else if sub >= USEC_PER_MSEC as nat {
+        let a = sub / USEC_PER_MSEC as nat;
+        let f = sub % USEC_PER_MSEC as nat;
+        assert(a * (USEC_PER_MSEC as int) + f == sub);
+        let frac = if f > 0 {
+            frac_field(f, 3)
+        } else {
+            Seq::<u8>::empty()
+        };
+        assert((USEC_PER_MSEC as int) / 10 == pow10(2));
+        if f > 0 {
+            lemma_frac_field(f, 3);
+            assert(frac.len() == 3);
+            assert(frac_val(frac, 0, frac.len() as int, (USEC_PER_MSEC as int) / 10) == f);
+        } else {
+            assert(frac_val(frac, 0, 0, (USEC_PER_MSEC as int) / 10) == 0);
+        }
+        let term = sub_term(sub)[0];
+        assert(term.frac == frac && term.a == a && term.mult == USEC_PER_MSEC as int);
+        assert(tvalue(term) == sub);
+        assert(sub_term(sub).subrange(1, 1) =~= Seq::<FmtTerm>::empty());
+        assert(value_terms(Seq::<FmtTerm>::empty()) == 0);
+        assert(value_terms(sub_term(sub)) == tvalue(term));
+    } else if sub >= 1 {
+        let term = sub_term(sub)[0];
+        assert(term.a == sub && term.mult == 1 && term.frac == Seq::<u8>::empty());
+        assert(frac_val(Seq::<u8>::empty(), 0, 0, 1int / 10) == 0);
+        assert(tvalue(term) == sub);
+        assert(sub_term(sub).subrange(1, 1) =~= Seq::<FmtTerm>::empty());
+        assert(value_terms(Seq::<FmtTerm>::empty()) == 0);
+        assert(value_terms(sub_term(sub)) == tvalue(term));
+    } else {
+        assert(sub == 0);
+        assert(value_terms(Seq::<FmtTerm>::empty()) == 0);
+    }
+}
+
+/// The term list `format_timespan()` prints for a finite `t > 0` at accuracy
+/// 0: the place-value decomposition into years, months, weeks, days, hours,
+/// minutes, and the sub-minute remainder, each unit skipped when its count is
+/// zero.
+pub open spec fn span_terms(t: nat) -> Seq<FmtTerm> {
+    let y = t / USEC_PER_YEAR as nat;
+    let r1 = t % USEC_PER_YEAR as nat;
+    let mo = r1 / USEC_PER_MONTH as nat;
+    let r2 = r1 % USEC_PER_MONTH as nat;
+    let w = r2 / USEC_PER_WEEK as nat;
+    let r3 = r2 % USEC_PER_WEEK as nat;
+    let d = r3 / USEC_PER_DAY as nat;
+    let r4 = r3 % USEC_PER_DAY as nat;
+    let h = r4 / USEC_PER_HOUR as nat;
+    let r5 = r4 % USEC_PER_HOUR as nat;
+    let mi = r5 / USEC_PER_MINUTE as nat;
+    let sub = r5 % USEC_PER_MINUTE as nat;
+    big_term(y, USEC_PER_YEAR as int, seq![b'y']) + big_term(
+        mo,
+        USEC_PER_MONTH as int,
+        seq![b'm', b'o', b'n', b't', b'h'],
+    ) + big_term(w, USEC_PER_WEEK as int, seq![b'w']) + big_term(d, USEC_PER_DAY as int, seq![b'd'])
+        + big_term(h, USEC_PER_HOUR as int, seq![b'h']) + big_term(
+        mi,
+        USEC_PER_MINUTE as int,
+        seq![b'm', b'i', b'n'],
+    ) + sub_term(sub)
+}
+
+/// The decomposition sums back to `t`: place value plus the sub-minute term.
+pub proof fn lemma_span_value(t: nat)
+    ensures
+        value_terms(span_terms(t)) == t,
+{
+    let y = t / USEC_PER_YEAR as nat;
+    let r1 = t % USEC_PER_YEAR as nat;
+    let mo = r1 / USEC_PER_MONTH as nat;
+    let r2 = r1 % USEC_PER_MONTH as nat;
+    let w = r2 / USEC_PER_WEEK as nat;
+    let r3 = r2 % USEC_PER_WEEK as nat;
+    let d = r3 / USEC_PER_DAY as nat;
+    let r4 = r3 % USEC_PER_DAY as nat;
+    let h = r4 / USEC_PER_HOUR as nat;
+    let r5 = r4 % USEC_PER_HOUR as nat;
+    let mi = r5 / USEC_PER_MINUTE as nat;
+    let sub = r5 % USEC_PER_MINUTE as nat;
+    let by_ = big_term(y, USEC_PER_YEAR as int, seq![b'y']);
+    let bmo = big_term(mo, USEC_PER_MONTH as int, seq![b'm', b'o', b'n', b't', b'h']);
+    let bw = big_term(w, USEC_PER_WEEK as int, seq![b'w']);
+    let bd = big_term(d, USEC_PER_DAY as int, seq![b'd']);
+    let bh = big_term(h, USEC_PER_HOUR as int, seq![b'h']);
+    let bmi = big_term(mi, USEC_PER_MINUTE as int, seq![b'm', b'i', b'n']);
+    let st = sub_term(sub);
+    let p2 = by_ + bmo;
+    let p3 = p2 + bw;
+    let p4 = p3 + bd;
+    let p5 = p4 + bh;
+    let p6 = p5 + bmi;
+    assert(span_terms(t) == p6 + st);
+    lemma_value_terms_concat(by_, bmo);
+    lemma_value_terms_concat(p2, bw);
+    lemma_value_terms_concat(p3, bd);
+    lemma_value_terms_concat(p4, bh);
+    lemma_value_terms_concat(p5, bmi);
+    lemma_value_terms_concat(p6, st);
+    lemma_big_value(y, USEC_PER_YEAR as int, seq![b'y']);
+    lemma_big_value(mo, USEC_PER_MONTH as int, seq![b'm', b'o', b'n', b't', b'h']);
+    lemma_big_value(w, USEC_PER_WEEK as int, seq![b'w']);
+    lemma_big_value(d, USEC_PER_DAY as int, seq![b'd']);
+    lemma_big_value(h, USEC_PER_HOUR as int, seq![b'h']);
+    lemma_big_value(mi, USEC_PER_MINUTE as int, seq![b'm', b'i', b'n']);
+    lemma_sub_value(sub);
+    // Place value: each remainder splits into count × unit plus the next.
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(t as int, USEC_PER_YEAR as int);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(r1 as int, USEC_PER_MONTH as int);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(r2 as int, USEC_PER_WEEK as int);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(r3 as int, USEC_PER_DAY as int);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(r4 as int, USEC_PER_HOUR as int);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(r5 as int, USEC_PER_MINUTE as int);
+    assert(t == y * (USEC_PER_YEAR as int) + r1);
+    assert(r1 == mo * (USEC_PER_MONTH as int) + r2);
+    assert(r2 == w * (USEC_PER_WEEK as int) + r3);
+    assert(r3 == d * (USEC_PER_DAY as int) + r4);
+    assert(r4 == h * (USEC_PER_HOUR as int) + r5);
+    assert(r5 == mi * (USEC_PER_MINUTE as int) + sub);
+}
+
+/// Well-formedness carries over a concatenation of term lists.
+pub proof fn lemma_all_wf_concat(a: Seq<FmtTerm>, b: Seq<FmtTerm>)
+    requires
+        all_wf(a),
+        all_wf(b),
+    ensures
+        all_wf(a + b),
+{
+    assert forall|i: int| 0 <= i < (a + b).len() implies twf(#[trigger] (a + b)[i]) by {
+        if i < a.len() {
+            assert((a + b)[i] == a[i]);
+        } else {
+            assert((a + b)[i] == b[i - a.len()]);
+        }
+    }
+}
+
+/// A count stays below `k` when the remainder it comes from is below `k × unit`.
+pub proof fn lemma_count_small(rem: nat, unit: nat, k: nat)
+    requires
+        unit > 0,
+        rem < k * unit,
+    ensures
+        rem / unit < k,
+{
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(rem as int, unit as int);
+    vstd::arithmetic::div_mod::lemma_mod_bound(rem as int, unit as int);
+    assert((rem / unit) as int == (rem as int) / (unit as int));
+    assert(rem / unit < k) by (nonlinear_arith)
+        requires
+            (rem as int) == (unit as int) * ((rem as int) / (unit as int)) + (rem as int) % (
+            unit as int),
+            (rem as int) % (unit as int) >= 0,
+            rem < k * unit,
+            unit > 0,
+            (rem / unit) as int == (rem as int) / (unit as int),
+    ;
+}
+
+/// A whole-unit term is well formed when its count fits the parser's bounds.
+pub proof fn lemma_big_wf(a: nat, mult: int, suf: Seq<u8>)
+    requires
+        valid_suffix(suf, mult),
+        a >= 1 ==> (a <= i64::MAX && a < u64::MAX as int / mult),
+    ensures
+        all_wf(big_term(a, mult, suf)),
+{
+    if a >= 1 {
+        let t = FmtTerm { a, frac: Seq::<u8>::empty(), mult, suf };
+        assert(big_term(a, mult, suf) == seq![t]);
+        assert(twf(t));
+    }
+}
+
+/// The sub-minute remainder term is always well formed.
+pub proof fn lemma_sub_wf(sub: nat)
+    requires
+        sub < USEC_PER_MINUTE as nat,
+    ensures
+        all_wf(sub_term(sub)),
+{
+    assert(pow10(5) == 100000) by (compute);
+    assert(pow10(2) == 100) by (compute);
+    if sub >= USEC_PER_SEC as nat {
+        let a = sub / USEC_PER_SEC as nat;
+        let f = sub % USEC_PER_SEC as nat;
+        lemma_count_small(sub, USEC_PER_SEC as nat, 60);
+        assert(a < 60 && a >= 1);
+        assert(a < u64::MAX as int / (USEC_PER_SEC as int)) by (compute);
+        let frac = if f > 0 {
+            frac_field(f, 6)
+        } else {
+            Seq::<u8>::empty()
+        };
+        if f > 0 {
+            assert(f < pow10(6)) by (compute);
+            lemma_frac_field(f, 6);
+            assert((USEC_PER_SEC as int) / 10 == pow10((6 - 1) as nat));
+        }
+        let t = sub_term(sub)[0];
+        assert(t.a == a && t.frac == frac && t.mult == USEC_PER_SEC as int && t.suf == seq![b's']);
+        assert(twf(t));
+        assert(sub_term(sub) == seq![t]);
+    } else if sub >= USEC_PER_MSEC as nat {
+        let a = sub / USEC_PER_MSEC as nat;
+        let f = sub % USEC_PER_MSEC as nat;
+        lemma_count_small(sub, USEC_PER_MSEC as nat, 1000);
+        assert(a < 1000 && a >= 1);
+        assert(a < u64::MAX as int / (USEC_PER_MSEC as int)) by (compute);
+        let frac = if f > 0 {
+            frac_field(f, 3)
+        } else {
+            Seq::<u8>::empty()
+        };
+        if f > 0 {
+            assert(f < pow10(3)) by (compute);
+            lemma_frac_field(f, 3);
+            assert((USEC_PER_MSEC as int) / 10 == pow10((3 - 1) as nat));
+        }
+        let t = sub_term(sub)[0];
+        assert(t.a == a && t.frac == frac && t.mult == USEC_PER_MSEC as int && t.suf == seq![
+            b'm',
+            b's',
+        ]);
+        assert(twf(t));
+        assert(sub_term(sub) == seq![t]);
+    } else if sub >= 1 {
+        let t = sub_term(sub)[0];
+        assert(sub < USEC_PER_MSEC as nat);
+        assert(sub < u64::MAX as int / 1);
+        assert(t.a == sub && t.mult == 1 && t.suf == seq![b'u', b's'] && t.frac
+            == Seq::<u8>::empty());
+        assert(twf(t));
+        assert(sub_term(sub) == seq![t]);
+    }
+}
+
+/// The largest `t` the round trip covers: `format_timespan()` prints the year
+/// count straight, and [`parse_sec`] rejects a year count of
+/// `u64::MAX / USEC_PER_YEAR` or more with `-ERANGE` — so the round trip holds
+/// below that threshold and fails at it (see the module note).
+pub open spec fn span_round_trip_max() -> int {
+    (u64::MAX as int / USEC_PER_YEAR as int) * USEC_PER_YEAR as int
+}
+
+/// Under the year bound, every term of the decomposition is well formed.
+pub proof fn lemma_span_wf(t: nat)
+    requires
+        (t as int) / (USEC_PER_YEAR as int) < (u64::MAX as int) / (USEC_PER_YEAR as int),
+    ensures
+        all_wf(span_terms(t)),
+{
+    let y = t / USEC_PER_YEAR as nat;
+    let r1 = t % USEC_PER_YEAR as nat;
+    let mo = r1 / USEC_PER_MONTH as nat;
+    let r2 = r1 % USEC_PER_MONTH as nat;
+    let w = r2 / USEC_PER_WEEK as nat;
+    let r3 = r2 % USEC_PER_WEEK as nat;
+    let d = r3 / USEC_PER_DAY as nat;
+    let r4 = r3 % USEC_PER_DAY as nat;
+    let h = r4 / USEC_PER_HOUR as nat;
+    let r5 = r4 % USEC_PER_HOUR as nat;
+    let mi = r5 / USEC_PER_MINUTE as nat;
+    let sub = r5 % USEC_PER_MINUTE as nat;
+    // Remainder bounds.
+    vstd::arithmetic::div_mod::lemma_mod_bound(t as int, USEC_PER_YEAR as int);
+    vstd::arithmetic::div_mod::lemma_mod_bound(r1 as int, USEC_PER_MONTH as int);
+    vstd::arithmetic::div_mod::lemma_mod_bound(r2 as int, USEC_PER_WEEK as int);
+    vstd::arithmetic::div_mod::lemma_mod_bound(r3 as int, USEC_PER_DAY as int);
+    vstd::arithmetic::div_mod::lemma_mod_bound(r4 as int, USEC_PER_HOUR as int);
+    vstd::arithmetic::div_mod::lemma_mod_bound(r5 as int, USEC_PER_MINUTE as int);
+    // Each count is small; the year count is below the parser's threshold.
+    assert((y as int) == (t as int) / (USEC_PER_YEAR as int));
+    assert((u64::MAX as int) / (USEC_PER_YEAR as int) <= i64::MAX) by (compute);
+    assert(USEC_PER_YEAR as nat <= 13 * (USEC_PER_MONTH as nat)) by (compute);
+    assert(USEC_PER_MONTH as nat <= 5 * (USEC_PER_WEEK as nat)) by (compute);
+    assert(USEC_PER_WEEK as nat <= 7 * (USEC_PER_DAY as nat)) by (compute);
+    assert(USEC_PER_DAY as nat <= 24 * (USEC_PER_HOUR as nat)) by (compute);
+    assert(USEC_PER_HOUR as nat <= 60 * (USEC_PER_MINUTE as nat)) by (compute);
+    lemma_count_small(r1, USEC_PER_MONTH as nat, 13);
+    lemma_count_small(r2, USEC_PER_WEEK as nat, 5);
+    lemma_count_small(r3, USEC_PER_DAY as nat, 7);
+    lemma_count_small(r4, USEC_PER_HOUR as nat, 24);
+    lemma_count_small(r5, USEC_PER_MINUTE as nat, 60);
+    assert(13 <= (u64::MAX as int) / (USEC_PER_MONTH as int)) by (compute);
+    assert(5 <= (u64::MAX as int) / (USEC_PER_WEEK as int)) by (compute);
+    assert(7 <= (u64::MAX as int) / (USEC_PER_DAY as int)) by (compute);
+    assert(24 <= (u64::MAX as int) / (USEC_PER_HOUR as int)) by (compute);
+    assert(60 <= (u64::MAX as int) / (USEC_PER_MINUTE as int)) by (compute);
+    // Well-formedness of each part.
+    lemma_big_wf(y, USEC_PER_YEAR as int, seq![b'y']);
+    lemma_big_wf(mo, USEC_PER_MONTH as int, seq![b'm', b'o', b'n', b't', b'h']);
+    lemma_big_wf(w, USEC_PER_WEEK as int, seq![b'w']);
+    lemma_big_wf(d, USEC_PER_DAY as int, seq![b'd']);
+    lemma_big_wf(h, USEC_PER_HOUR as int, seq![b'h']);
+    lemma_big_wf(mi, USEC_PER_MINUTE as int, seq![b'm', b'i', b'n']);
+    lemma_sub_wf(sub);
+    // Compose.
+    let by_ = big_term(y, USEC_PER_YEAR as int, seq![b'y']);
+    let bmo = big_term(mo, USEC_PER_MONTH as int, seq![b'm', b'o', b'n', b't', b'h']);
+    let bw = big_term(w, USEC_PER_WEEK as int, seq![b'w']);
+    let bd = big_term(d, USEC_PER_DAY as int, seq![b'd']);
+    let bh = big_term(h, USEC_PER_HOUR as int, seq![b'h']);
+    let bmi = big_term(mi, USEC_PER_MINUTE as int, seq![b'm', b'i', b'n']);
+    let st = sub_term(sub);
+    lemma_all_wf_concat(by_, bmo);
+    lemma_all_wf_concat(by_ + bmo, bw);
+    lemma_all_wf_concat(by_ + bmo + bw, bd);
+    lemma_all_wf_concat(by_ + bmo + bw + bd, bh);
+    lemma_all_wf_concat(by_ + bmo + bw + bd + bh, bmi);
+    lemma_all_wf_concat(by_ + bmo + bw + bd + bh + bmi, st);
+    assert(span_terms(t) == by_ + bmo + bw + bd + bh + bmi + st);
+}
+
+/// What `format_timespan()` prints for a finite `t` at an accuracy of 0: `0`
+/// for zero, `infinity` for `USEC_INFINITY`, else the term decomposition. This
+/// is a declarative model of the output; linking it byte-for-byte to the
+/// executable `timestamp::format_timespan` is a separate obligation.
+pub open spec fn format_timespan_spec(t: nat) -> Seq<u8> {
+    if t == 0 {
+        seq![b'0']
+    } else if t == u64::MAX as nat {
+        seq![b'i', b'n', b'f', b'i', b'n', b'i', b't', b'y']
+    } else {
+        render_terms(span_terms(t))
+    }
+}
+
+/// The documented round trip, in the range where it holds: what
+/// `format_timespan()` prints at accuracy 0 for `0 < t < u64::MAX/USEC_PER_YEAR
+/// × USEC_PER_YEAR`, `parse_sec`/`parse_time` read back as exactly `t`
+/// microseconds. (At or above that threshold the year count overflows the
+/// parser; see the module note.)
+pub proof fn lemma_format_timespan_round_trip(t: nat, unit: int)
+    requires
+        unit > 0,
+        1 <= t,
+        (t as int) / (USEC_PER_YEAR as int) < (u64::MAX as int) / (USEC_PER_YEAR as int),
+    ensures
+        time_spec(format_timespan_spec(t), unit) == Ok::<int, i32>(t as int),
+{
+    // t is below u64::MAX, so format_timespan_spec is the term rendering.
+    assert(t < span_round_trip_max()) by {
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(t as int, USEC_PER_YEAR as int);
+        vstd::arithmetic::div_mod::lemma_mod_bound(t as int, USEC_PER_YEAR as int);
+    }
+    assert(span_round_trip_max() < u64::MAX as int) by (compute);
+    assert(t != u64::MAX as nat);
+    lemma_span_value(t);
+    lemma_span_wf(t);
+    // Non-empty: a zero-value list could not sum to t >= 1.
+    assert(span_terms(t).len() >= 1) by {
+        if span_terms(t).len() == 0 {
+            assert(value_terms(span_terms(t)) == 0);
+        }
+    }
+    lemma_time_spec_terms(render_terms(span_terms(t)), span_terms(t), unit);
+    assert(format_timespan_spec(t) == render_terms(span_terms(t)));
 }
 
 } // verus!
