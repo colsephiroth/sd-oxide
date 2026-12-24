@@ -1067,6 +1067,15 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
         "config_parse_documentation" => several(rng, URLS),
         "config_parse_unit_deps" | "config_parse_obsolete_unit_deps" | "config_parse_service_sockets" => several(rng, NAMES),
         "config_parse_unit_mounts_for" => several(rng, PATHS),
+        // One path; path_simplify_and_warn() wants it absolute.
+        "config_parse_path_spec" => pick(rng, PATHS).to_owned(),
+        // The unit a .path triggers: mostly a concrete name, with a few that
+        // name no valid type, or the unit itself (via %n).
+        "config_parse_trigger_unit" => pick(
+            rng,
+            &["a.service", "b.target", "other.service", "x.service", "c.socket", "d.timer", "e.path", "%n", "%p.service", "bad name", "nosuffix", "foo.bogus"],
+        )
+        .to_owned(),
         "config_parse_unit_condition_path" | "config_parse_unit_condition_string" => pick(rng, CONDITIONS).to_owned(),
         "config_parse_unit_path_printf" | "config_parse_pid_file" | "config_parse_working_directory" | "config_parse_unit_env_file" => {
             pick(rng, PATHS).to_owned()
@@ -1366,6 +1375,8 @@ fn gen_file(rng: &mut Rng, name: &str, dropin: bool) -> String {
         &["Unit", "Service", "Install"]
     } else if name.ends_with(".slice") {
         &["Unit", "Slice", "Install"]
+    } else if name.ends_with(".path") {
+        &["Unit", "Path", "Install"]
     } else {
         &["Unit", "Install"]
     };
@@ -1373,6 +1384,7 @@ fn gen_file(rng: &mut Rng, name: &str, dropin: bool) -> String {
         let n = match *section {
             "Unit" => rng.below(6),
             "Service" | "Slice" => rng.below(if dropin { 5 } else { 10 }),
+            "Path" => rng.below(if dropin { 4 } else { 7 }),
             _ => rng.below(3),
         };
         if n == 0 && rng.below(2) == 0 {
@@ -1549,6 +1561,42 @@ fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
     names.push(b"not-there.target".to_vec());
     names.push(b"foo@.service".to_vec());
     names.push(b"bad name.service".to_vec());
+    // Path units. Added last so the units above keep their files whatever
+    // changes here. Each gets random [Path] assignments, sometimes a
+    // drop-in and a dependency directory, plus a few crafted ones that pin
+    // down the trigger and spec corners.
+    for n in 0..6 {
+        let (file, name) = match n {
+            0 => (format!("pt{n}@.path"), format!("pt{n}@inst.path")),
+            _ => (format!("pt{n}.path"), format!("pt{n}.path")),
+        };
+        match rng.below(12) {
+            0 => world.write(&file, b""),
+            1 => {} // No unit file: not-found.
+            _ => world.write(&file, gen_file(rng, &file, false).as_bytes()),
+        }
+        for d in 0..rng.below(3).saturating_sub(rng.below(2)) {
+            let dir = if rng.below(4) == 0 { format!("{file}.d") } else { format!("{name}.d") };
+            world.write(&format!("{dir}/{}0-x.conf", 5 - d), gen_file(rng, &file, true).as_bytes());
+        }
+        for _ in 0..rng.below(3).saturating_sub(1) {
+            gen_dependency_entry(rng, world, &file, &name);
+        }
+        names.push(name.into_bytes());
+    }
+    // Crafted corners: the implicit trigger when nothing is set, an explicit
+    // one, the self-trigger, a second Unit= that is ignored, an empty
+    // assignment that clears the specs, and a relative path that is refused.
+    world.write("pcraft1.path", b"[Path]\nPathExists=/run/a\nPathChanged=/run/b\n");
+    world.write("pcraft2.path", b"[Path]\nUnit=a.service\nPathExists=/run/c\nMakeDirectory=yes\nDirectoryMode=0700\nTriggerLimitIntervalSec=5s\nTriggerLimitBurst=7\n");
+    world.write("pcraft3.path", b"[Path]\nPathExists=/run/d\nUnit=pcraft3.path\n");
+    world.write("pcraft4.path", b"[Path]\nPathModified=/run/e\nUnit=x.service\nUnit=y.service\n");
+    world.write("pcraft5.path", b"[Path]\nPathExists=/run/f\nPathExists=\nDirectoryNotEmpty=/run/g\nPathExistsGlob=/run/h/*\n");
+    world.write("pcraft6.path", b"[Path]\nPathExists=rel/ative\n");
+    world.write("pcraft7.path", b"[Unit]\nDescription=p\n");
+    for n in ["pcraft1.path", "pcraft2.path", "pcraft3.path", "pcraft4.path", "pcraft5.path", "pcraft6.path", "pcraft7.path"] {
+        names.push(n.as_bytes().to_vec());
+    }
     names
 }
 
