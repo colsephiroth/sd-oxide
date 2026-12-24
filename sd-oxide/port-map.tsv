@@ -10786,8 +10786,8 @@ src/shared/install-printf.c	specifier_last_component	14	tested	sd_unit_file::spe
 src/shared/install-printf.c	specifier_name	6	tested	sd_unit_file::specifier::install_names	specifier_differential
 src/shared/install-printf.c	specifier_prefix	4	tested	sd_unit_file::specifier::install_names	specifier_differential
 src/shared/install-printf.c	specifier_prefix_and_instance	18	tested	sd_unit_file::specifier::install_names	specifier_differential
-src/shared/install.c	ERRNO_IS_NEG_UNIT_ISSUE	15	not-started
-src/shared/install.c	alias_provided_below	61	not-started
+src/shared/install.c	ERRNO_IS_NEG_UNIT_ISSUE	15	tested	sd_unit_file::install::is_unit_issue	install_differential
+src/shared/install.c	alias_provided_below	61	tested	sd_unit_file::install::Context::alias_provided_below	install_differential
 src/shared/install.c	cached_search_path_done	5	not-started
 src/shared/install.c	cached_search_path_scan	74	partial	sd_unit_file::install::scan
 src/shared/install.c	cached_symlink_list_free	10	not-started
@@ -10805,13 +10805,13 @@ src/shared/install.c	dependency_entry_is_symlink	13	tested	sd_unit_file::install
 src/shared/install.c	dependency_entry_is_used	34	tested	sd_unit_file::install::InstallPaths::dependency_entry_is_used	install_differential
 src/shared/install.c	dependency_is_enablement	43	tested	sd_unit_file::install::Context::dependency_is_enablement	install_differential
 src/shared/install.c	dependency_name_matches	14	tested	sd_unit_file::install::dependency_name_matches	install_differential
-src/shared/install.c	dependency_provided_below	54	not-started
+src/shared/install.c	dependency_provided_below	54	tested	sd_unit_file::install::InstallPaths::dependency_provided_below	install_differential
 src/shared/install.c	dependency_symlink_matches	25	tested	sd_unit_file::install::Context::find_symlinks	install_differential
 src/shared/install.c	dependency_symlinks_list	54	partial	sd_unit_file::install::dependency_symlinks_list,sd_unit_file::install::dependency_symlinks_list_following
 src/shared/install.c	direct_symlink_matches	20	tested	sd_unit_file::install_rules::direct_symlink	install_differential
 src/shared/install.c	do_unit_file_disable	41	tested	sd_unit_file::install::disable	install_differential
 src/shared/install.c	do_unit_file_enable	28	tested	sd_unit_file::install::do_enable	install_differential
-src/shared/install.c	execute_preset	43	not-started
+src/shared/install.c	execute_preset	43	tested	sd_unit_file::install::execute_preset	install_differential
 src/shared/install.c	find_symlinks	48	tested	sd_unit_file::install::Context::find_symlinks	install_differential
 src/shared/install.c	find_symlinks_in_scope	74	partial	sd_unit_file::install::Context::find_symlinks_in_scope,sd_unit_file::install_rules::ScopeFindings::add
 src/shared/install.c	in_search_path	10	tested	sd_unit_file::install::InstallPaths::in_search_path,sd_unit_file::install::link	install_differential
@@ -10833,7 +10833,7 @@ src/shared/install.c	install_info_add_auto	15	tested	sd_unit_file::install::Cont
 src/shared/install.c	install_info_apply	30	tested	sd_unit_file::install::Context::apply_info	install_differential
 src/shared/install.c	install_info_clear	14	not-started
 src/shared/install.c	install_info_collect_vendor_symlinks	51	not-started
-src/shared/install.c	install_info_discover	20	partial	sd_unit_file::install::Context::discover
+src/shared/install.c	install_info_discover	20	tested	sd_unit_file::install::Context::discover_recording	install_differential
 src/shared/install.c	install_info_discover_and_check	15	tested	sd_unit_file::install::Context::discover_and_check	install_differential
 src/shared/install.c	install_info_find	7	tested	sd_unit_file::install::Context::find	install_differential
 src/shared/install.c	install_info_follow	18	tested	sd_unit_file::install::Context::follow	install_differential
@@ -10857,15 +10857,15 @@ src/shared/install.c	path_is_generator	13	tested	sd_unit_file::install::InstallP
 src/shared/install.c	path_is_mask	9	tested	sd_unit_file::install::InstallPaths::path_is_mask	install_differential
 src/shared/install.c	path_is_runtime	23	tested	sd_unit_file::install::InstallPaths::is_runtime	install_differential
 src/shared/install.c	path_is_transient	10	tested	sd_unit_file::install::InstallPaths::is_transient	install_differential
-src/shared/install.c	path_is_usr_local	9	not-started
+src/shared/install.c	path_is_usr_local	9	tested	sd_unit_file::install::InstallPaths::is_usr_local	install_differential
 src/shared/install.c	path_is_vendor	11	tested	sd_unit_file::install::InstallPaths::is_vendor	install_differential
 src/shared/install.c	path_is_vendor_or_generator	9	tested	sd_unit_file::install::InstallPaths::is_vendor_or_generator	install_differential
 src/shared/install.c	path_shall_revert	12	tested	sd_unit_file::install::InstallPaths::shall_revert	install_differential
-src/shared/install.c	pattern_match_multiple_instances	37	not-started
+src/shared/install.c	pattern_match_multiple_instances	37	tested	sd_unit_file::install::pattern_match_multiple_instances	install_differential
 src/shared/install.c	preset_action_past_tense_to_string	1	not-started
-src/shared/install.c	preset_prepare_one	45	not-started
+src/shared/install.c	preset_prepare_one	45	tested	sd_unit_file::install::preset_prepare_one	install_differential
 src/shared/install.c	presets_find_config	27	partial	sd_unit_file::install::presets_find_config
-src/shared/install.c	query_presets	34	partial	sd_unit_file::install::query_presets
+src/shared/install.c	query_presets	34	partial	sd_unit_file::install::query_presets,sd_unit_file::install::query_presets_instances
 src/shared/install.c	read_presets	78	partial	sd_unit_file::install::parse_presets,sd_unit_file::install::read_presets
 src/shared/install.c	remove_marked_symlinks	36	partial	sd_unit_file::install::InstallPaths::remove_marked
 src/shared/install.c	remove_marked_symlinks_fd	130	partial	sd_unit_file::install::InstallPaths::remove_marked_in
@@ -10890,8 +10890,8 @@ src/shared/install.c	unit_file_load_or_readlink	27	tested	sd_unit_file::install:
 src/shared/install.c	unit_file_lookup_state	7	partial	sd_unit_file::install::unit_file_state
 src/shared/install.c	unit_file_lookup_state_cached	74	partial	sd_unit_file::install::unit_file_state
 src/shared/install.c	unit_file_mask	34	tested	sd_unit_file::install::mask	install_differential
-src/shared/install.c	unit_file_preset	34	not-started
-src/shared/install.c	unit_file_preset_all	47	not-started
+src/shared/install.c	unit_file_preset	34	tested	sd_unit_file::install::preset	install_differential
+src/shared/install.c	unit_file_preset_all	47	tested	sd_unit_file::install::preset_all	install_differential
 src/shared/install.c	unit_file_preset_mode_from_string	1	not-started
 src/shared/install.c	unit_file_preset_mode_to_string	1	not-started
 src/shared/install.c	unit_file_preset_rule_done	5	not-started

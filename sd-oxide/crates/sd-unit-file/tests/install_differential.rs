@@ -51,7 +51,7 @@
 mod common;
 
 use common::{report, Rng};
-use sd_unit_file::install::{self, unit_file_state, Change, Dependency, Flags, InstallPaths};
+use sd_unit_file::install::{self, unit_file_state, Change, Dependency, Flags, InstallPaths, UnitFilePresetMode};
 use sd_unit_file::lookup::LookupPaths;
 use sd_unit_file::resolve::Scope;
 use std::collections::BTreeMap;
@@ -926,10 +926,14 @@ fn gen_operation(rng: &mut Rng, world: &World) -> Operation {
     let verb = rng.pick(&[
         "mask", "unmask", "unmask", "link", "disable", "disable", "disable", "enable", "enable", "enable", "enable", "enable",
         "reenable", "reenable", "add-wants", "add-wants", "add-requires", "set-default", "set-default", "get-default",
-        "revert", "revert", "revert",
+        "revert", "revert", "revert", "preset", "preset", "preset", "preset-all",
     ]);
     if verb == "get-default" {
         return Operation { verb, runtime: false, force: false, names: Vec::new() };
+    }
+    // `preset-all` takes no names; it enumerates the whole search path.
+    if verb == "preset-all" {
+        return Operation { verb, runtime: rng.below(4) == 0, force: rng.below(3) == 0, names: Vec::new() };
     }
     if verb == "set-default" {
         let name = rng.pick(&["d.target", "multi-user.target", "multi-user.target", "multi-user.target", "u@.target", "u@i.target", "default.target", "a.service", "missing.target"]);
@@ -1003,6 +1007,27 @@ fn gen_fixtures(world: &World) {
     world.write(&format!("{}/sub/x.service", world.dirs()[0]), "[Unit]\n");
     world.write(&format!("{}{}/sub/x.service", world.root.display(), world.dirs()[0]), "[Unit]\n");
     world.write(&format!("{}{}/y.service", world.root.display(), world.dirs()[0]), "[Unit]\n");
+    gen_preset_files(world);
+}
+
+/// The `.preset` files both copies of a tree get, so that `preset` and
+/// `preset-all` have rules to apply. System scope reads `system-preset`
+/// directories, the units of all users read `user-preset`. Two files in
+/// different directories exercise the precedence and first-match-wins
+/// matching of `read_presets`/`query_presets`, and include template rules
+/// with instances, globs, and `enable`/`disable`/`ignore` keywords.
+fn gen_preset_files(world: &World) {
+    let kind = if world.scope == Scope::System { "system-preset" } else { "user-preset" };
+    // Higher precedence: /etc. First match wins across all files in order.
+    world.write(
+        &format!("/etc/systemd/{kind}/50-test.preset"),
+        "# test presets\nenable a.service\ndisable b.service\nenable t@.service i j def\nignore c.socket\n",
+    );
+    // Lower precedence, read after the /etc file.
+    world.write(
+        &format!("/usr/lib/systemd/{kind}/90-test.preset"),
+        "enable u@.target i\ndisable al.service\nenable e.timer\ndisable d.target\nenable t@def.service\ndisable f.*\nenable *\n",
+    );
 }
 
 impl World {
@@ -1023,6 +1048,9 @@ impl World {
         }
         if op.force {
             cmd.arg("--force");
+        }
+        if op.verb == "preset" || op.verb == "preset-all" {
+            cmd.arg("--preset-mode=full");
         }
         let out = cmd.arg(op.verb).arg("--").args(&op.names).output().expect("systemctl does not run");
         let stderr = String::from_utf8_lossy(&out.stderr).replace(NOTICE_TEXT, &format!("{NOTICE}\n"));
@@ -1083,12 +1111,25 @@ impl World {
             }
             "get-default" => Ok(()),
             "revert" => install::revert(&paths, &names, &mut changes),
+            // `preset`/`preset-all` show no "no installation config" notice
+            // (systemctl leaves carries_install_info unset for them), so the
+            // bool is not tracked here.
+            "preset" => install::preset(&paths, flags, &names, UnitFilePresetMode::Full, &getenv, &mut changes),
+            "preset-all" => install::preset_all(&paths, flags, UnitFilePresetMode::Full, &getenv, &mut changes),
             other => panic!("unknown verb {other}"),
         };
         if mutation == Some("silent") {
             changes.clear();
         }
+        // `systemctl preset-all` dumps its changes but does not propagate a
+        // per-unit failure: its exit status is `unit_file_preset_all`'s own
+        // return, not the gathered change errors. Every other verb takes the
+        // dump's gathered result.
+        let raw_result = result;
         let (lines, mut result) = install::changes_dump(result, dump_verb(op.verb), &changes, false);
+        if op.verb == "preset-all" {
+            result = raw_result;
+        }
         let mut lines: Vec<String> = lines.iter().map(|l| self.neutral(l)).collect();
         // What `systemctl` does around the default target: it prints it,
         // or after setting it says so when another unit is the default.
@@ -1118,6 +1159,8 @@ fn dump_verb(verb: &str) -> &str {
     match verb {
         "add-wants" | "add-requires" => "add dependency on",
         "set-default" => "set default",
+        // `systemctl preset-all` dumps its changes with the verb "preset all".
+        "preset-all" => "preset all",
         other => other,
     }
 }
@@ -1218,7 +1261,7 @@ fn matches_upstream_on_changes() {
     let total = run_changes(&systemctl, &scratch.dir, seed, cases.div_ceil(5).max(1), None);
     eprintln!("changes: {:?}, {} lines compared, {} other lines of systemctl not compared", total.outcomes, total.lines, total.other_lines);
     if std::env::var_os("SD_ORACLE_CASES").is_none() {
-        for outcome in ["mask ok", "mask failed", "unmask ok", "link ok", "link failed", "disable ok", "disable failed", "enable ok", "enable failed", "reenable ok", "reenable failed", "add-wants ok", "add-wants failed", "add-requires ok", "set-default ok", "set-default failed", "get-default ok", "get-default failed", "revert ok"] {
+        for outcome in ["mask ok", "mask failed", "unmask ok", "link ok", "link failed", "disable ok", "disable failed", "enable ok", "enable failed", "reenable ok", "reenable failed", "add-wants ok", "add-wants failed", "add-requires ok", "set-default ok", "set-default failed", "get-default ok", "get-default failed", "revert ok", "preset ok", "preset-all ok"] {
             assert!(total.outcomes.get(outcome).copied().unwrap_or(0) > 0, "no operation with the outcome {outcome:?}");
         }
     }

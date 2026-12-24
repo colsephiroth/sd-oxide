@@ -209,6 +209,15 @@ impl InstallPaths {
             || path::equal(rest, b"/usr/lib/systemd/system")
             || path::equal(rest, b"/usr/lib/systemd/user")
     }
+
+    /// The unit directories below `/usr/local`, which hold what the
+    /// administrator, not the vendor, supplies.
+    // port: src/shared/install.c path_is_usr_local tested=install_differential
+    fn is_usr_local(&self, path: &[u8]) -> bool {
+        install_rules::skip_root(self.root(), path)
+            .and_then(|at| path.get(at..))
+            .is_some_and(|rest| path::startswith(rest, b"/usr/local").is_some())
+    }
 }
 
 /// `InstallInfo`: what is known of one unit file.
@@ -345,9 +354,13 @@ fn same_inode(a: &[u8], b: &[u8]) -> bool {
 
 impl InstallPaths {
     /// `unit_file_find_dropin_entry()`: the path `unit_file_find_dropin_paths()`
-    /// gives for the file `entry` in the `suffix` directories of `unit`.
+    /// gives for the file `entry` in the `suffix` directories of `unit`,
+    /// together with the search directory (`ret_lookup_path`) the winning
+    /// drop-in directory sits in — the unresolved one, so that resolving a
+    /// directory symlink does not turn an administrator entry into a vendor
+    /// entry.
     // port: src/shared/dropin.c unit_file_find_dropin_entry tested=install_differential
-    fn find_dropin_entry(&self, search_path: &Vec<Vec<u8>>, suffix: &[u8], unit: &[u8], entry: &[u8]) -> Option<Vec<u8>> {
+    fn find_dropin_entry(&self, search_path: &Vec<Vec<u8>>, suffix: &[u8], unit: &[u8], entry: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
         let root = self.root();
         let follow = ChaseFlags { nofollow: false, nonexistent: false };
         for dir in resolve::dropin_dirs(search_path, &vec![unit.to_vec()], suffix) {
@@ -367,7 +380,8 @@ impl InstallPaths {
             if chase(&result, root, ChaseFlags { nofollow: false, nonexistent: true }).is_err() {
                 continue;
             }
-            return Some(result);
+            let lookup_dir = path::extract_directory(&dir).ok()?;
+            return Some((result, lookup_dir));
         }
         None
     }
@@ -391,7 +405,7 @@ impl InstallPaths {
         let (unit, suffix) = dir.split_at(at);
         // A directory such as target.wants/ holds no unit name to look up.
         if resolve::parse(unit).is_some() {
-            let Some(winner) = self.find_dropin_entry(search_path, suffix, unit, name) else {
+            let Some((winner, _)) = self.find_dropin_entry(search_path, suffix, unit, name) else {
                 return Ok(false);
             };
             if !(path::equal(&winner, &path) || same_inode(&winner, &path)) {
@@ -2060,8 +2074,21 @@ impl<'a> Context<'a> {
     }
 
     /// `install_info_symlink_alias()`: one symlink per `Alias=`.
+    ///
+    /// `preset` is `UNIT_FILE_APPLYING_PRESET` (which also implies
+    /// `UNIT_FILE_IGNORE_AUXILIARY_FAILURE`, since only a preset sets it):
+    /// an alias the vendor already provides below the configuration
+    /// directory is not written again, and a conflicting alias already in
+    /// place (`EEXIST`) does not fail the preset.
     // port: src/shared/install.c install_info_symlink_alias partial
-    fn symlink_alias(&self, info: &InstallInfo, config_path: &[u8], force: bool, changes: &mut Vec<Change>) -> Result<i32, i32> {
+    fn symlink_alias(
+        &self,
+        info: &InstallInfo,
+        config_path: &[u8],
+        force: bool,
+        preset: bool,
+        changes: &mut Vec<Change>,
+    ) -> Result<i32, i32> {
         let path = info.path.as_deref().unwrap_or_default();
         let mut ret = Ok(0);
         for alias in &info.aliases {
@@ -2081,6 +2108,13 @@ impl<'a> Context<'a> {
                     continue;
                 }
             };
+            // A preset does not re-create an alias the vendor already
+            // provides below the configuration directory. The skipped
+            // symlink still counts as installation information.
+            if preset && self.alias_provided_below(config_path, &dst, info)? {
+                take_count(&mut ret, Ok(1));
+                continue;
+            }
             // path_make_absolute()
             let alias_path = if dst.first() == Some(&b'/') { dst } else { join(config_path, &dst) };
             // A unit file outside of the search path was linked into the
@@ -2096,6 +2130,11 @@ impl<'a> Context<'a> {
                 }
             };
             let q = self.paths.create_symlink(&alias_target, &alias_path, force || broken, changes).map(|()| 1);
+            // A conflicting alias (`EEXIST`) does not fail a preset: the
+            // change is recorded, but the preset carries on with the rest.
+            if preset && q == Err(EEXIST) {
+                continue;
+            }
             take_count(&mut ret, q);
         }
         ret
@@ -2111,6 +2150,7 @@ impl<'a> Context<'a> {
         config_path: &[u8],
         list: &[Vec<u8>],
         suffix: &[u8],
+        preset: bool,
         changes: &mut Vec<Change>,
     ) -> Result<i32, i32> {
         if list.is_empty() {
@@ -2153,6 +2193,13 @@ impl<'a> Context<'a> {
                 Some(p) => !instances_only || p.is_instance() || p.is_template(),
             };
             if !fits {
+                // A preset passes `UNIT_FILE_IGNORE_AUXILIARY_FAILURE`, so a
+                // name that cannot be realized (a template with no instance,
+                // say `preset serial-getty@.service`) is skipped quietly
+                // rather than reported, unlike `enable`.
+                if preset {
+                    continue;
+                }
                 let e = if parts.is_some() {
                     failure(changes, EIDRM, &dst, Some(&n))
                 } else {
@@ -2161,7 +2208,21 @@ impl<'a> Context<'a> {
                 gather_count(&mut r, Err(e));
                 continue;
             }
-            let link = join(config_path, &[dst.as_slice(), suffix, n.as_slice()].concat());
+            let rel = [dst.as_slice(), suffix, n.as_slice()].concat();
+            // A preset does not re-create a dependency symlink the vendor
+            // already provides below the configuration directory. The
+            // skipped symlink still counts as installation information.
+            if preset {
+                match self.paths.dependency_provided_below(config_path, &rel) {
+                    Ok(true) => {
+                        take_count(&mut r, Ok(1));
+                        continue;
+                    }
+                    Ok(false) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            let link = join(config_path, &rel);
             let q = self.paths.create_symlink(path, &link, true, changes).map(|()| 1);
             take_count(&mut r, q);
             // unit_file_exists(): only a unit that is not found is told.
@@ -2177,17 +2238,24 @@ impl<'a> Context<'a> {
     /// `install_info_apply()`: the symlinks that enable one unit. The
     /// number is 0 when its `[Install]` section asks for none.
     // port: src/shared/install.c install_info_apply tested=install_differential
-    fn apply_info(&self, info: &InstallInfo, config_path: &[u8], force: bool, changes: &mut Vec<Change>) -> Result<i32, i32> {
+    fn apply_info(
+        &self,
+        info: &InstallInfo,
+        config_path: &[u8],
+        force: bool,
+        preset: bool,
+        changes: &mut Vec<Change>,
+    ) -> Result<i32, i32> {
         // Without the unit file linked in, the other symlinks would lead
         // to nothing or to the wrong unit.
         self.symlink_link(info, config_path, force, changes)?;
-        let mut r = self.symlink_alias(info, config_path, force, changes);
+        let mut r = self.symlink_alias(info, config_path, force, preset, changes);
         for (list, suffix) in [
             (&info.wanted_by, b".wants/".as_slice()),
             (&info.required_by, b".requires/".as_slice()),
             (&info.upheld_by, b".upholds/".as_slice()),
         ] {
-            let q = self.symlink_wants(info, config_path, list, suffix, changes);
+            let q = self.symlink_wants(info, config_path, list, suffix, preset, changes);
             take_count(&mut r, q);
         }
         r
@@ -2197,7 +2265,14 @@ impl<'a> Context<'a> {
     /// their `Also=` names. The number of units that had something to
     /// enable.
     // port: src/shared/install.c install_context_apply tested=install_differential
-    fn apply(&mut self, config_path: &[u8], force: bool, flags: Search, changes: &mut Vec<Change>) -> Result<i32, i32> {
+    fn apply(
+        &mut self,
+        config_path: &[u8],
+        force: bool,
+        flags: Search,
+        preset: bool,
+        changes: &mut Vec<Change>,
+    ) -> Result<i32, i32> {
         let mut r: Result<i32, i32> = Ok(0);
         while let Some(i) = self.infos.iter().position(|info| !info.processed) {
             if let Some(info) = self.infos.get_mut(i) {
@@ -2225,7 +2300,7 @@ impl<'a> Context<'a> {
                 Some(InstallMode::Regular) => {}
                 _ => continue,
             }
-            let q = self.apply_info(info, config_path, force, changes);
+            let q = self.apply_info(info, config_path, force, preset, changes);
             r = match (r, q) {
                 (Ok(n), Ok(m)) => Ok(n + m),
                 (Ok(_), Err(e)) => Err(e),
@@ -2301,7 +2376,7 @@ fn do_enable(
     }
     // The number of symlinks that were to be made, not of those made:
     // whether the units had anything to install at all.
-    let n = ctx.apply(config_path, flags.force, Search { load: true, follow_config_symlinks: false, dropin: false }, changes)?;
+    let n = ctx.apply(config_path, flags.force, Search { load: true, follow_config_symlinks: false, dropin: false }, false, changes)?;
     ctx.unmask_dependencies(config_path, changes)?;
     Ok(n > 0)
 }
@@ -2405,7 +2480,7 @@ pub fn add_dependency(
         };
         *list = vec![target_name.clone()];
     }
-    ctx.apply(config_path, flags.force, search, changes).map(|_| ())
+    ctx.apply(config_path, flags.force, search, false, changes).map(|_| ())
 }
 
 /// `SPECIAL_DEFAULT_TARGET`
@@ -2806,6 +2881,413 @@ pub fn read_presets(scope: Scope, root: Option<&[u8]>) -> Result<Vec<PresetRule>
 pub fn unit_file_query_preset(scope: Scope, root: Option<&[u8]>, name: &[u8]) -> Result<PresetAction, i32> {
     let rules = read_presets(scope, root)?;
     query_presets(&rules, name)
+}
+
+// ---------------------------------------------------------------------------
+// preset, preset-all
+// ---------------------------------------------------------------------------
+
+/// `UnitFilePresetMode`: whether `preset` applies the enable rules, the
+/// disable rules, or both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnitFilePresetMode {
+    /// `UNIT_FILE_PRESET_FULL`: both the disable and the enable rules.
+    Full,
+    /// `UNIT_FILE_PRESET_ENABLE_ONLY`.
+    EnableOnly,
+    /// `UNIT_FILE_PRESET_DISABLE_ONLY`.
+    DisableOnly,
+}
+
+/// What `pattern_match_multiple_instances()` found for one rule and name.
+enum InstanceMatch {
+    /// The rule's pattern does not match the name through its instances.
+    /// The caller still tries the rule's `fnmatch` glob.
+    None,
+    /// A template name matched: the rule's stored instances substituted
+    /// into it, one unit name each (`unit_name_replace_instance`).
+    Template(Vec<Vec<u8>>),
+    /// An instance name matched: the rule's instances contain it. No
+    /// substituted list is produced.
+    Instance,
+}
+
+/// `pattern_match_multiple_instances()`: match `name` against one rule by
+/// its stored instances. The rule's pattern must equal the template of
+/// `name` (`unit_name_template`); then a template name yields the list of
+/// `unit_name_replace_instance(name, inst)` for each stored instance, and
+/// an instance name matches when the rule's instances contain its instance.
+/// A rule with no stored instances never matches here.
+///
+/// Any name or instance error upstream returns as a negative value that
+/// `query_presets()` reads as "not matched" (it is not `> 0`); here such a
+/// case is `InstanceMatch::None`, so the caller falls through to `fnmatch`.
+// port: src/shared/install.c pattern_match_multiple_instances tested=install_differential
+fn pattern_match_multiple_instances(rule: &PresetRule, name: &[u8]) -> InstanceMatch {
+    // A rule without stored instances cannot match this way.
+    if rule.instances.is_empty() {
+        return InstanceMatch::None;
+    }
+    // `unit_name_template()` fails for a plain name; upstream treats the
+    // negative return as "not matched".
+    let Ok(templated) = name::template_bytes(name) else {
+        return InstanceMatch::None;
+    };
+    if rule.pattern != templated {
+        return InstanceMatch::None;
+    }
+    if name::is_valid_bytes(name, name::NameFlags::TEMPLATE) {
+        let mut out = Vec::new();
+        for inst in &rule.instances {
+            match name::replace_instance_bytes(name, inst, false) {
+                Ok(n) => out.push(n),
+                // A substitution error is upstream's negative return.
+                Err(_) => return InstanceMatch::None,
+            }
+        }
+        InstanceMatch::Template(out)
+    } else {
+        // An instance name: match when the rule names its instance.
+        match name::instance_range(name) {
+            Some((_, Some((a, b)))) => {
+                let instance = name.get(a..b).unwrap_or_default();
+                if rule.instances.iter().any(|i| i.as_slice() == instance) {
+                    InstanceMatch::Instance
+                } else {
+                    InstanceMatch::None
+                }
+            }
+            _ => InstanceMatch::None,
+        }
+    }
+}
+
+/// `query_presets()` with an instance list, the full upstream match: a rule
+/// matches when `pattern_match_multiple_instances()` matches it through the
+/// rule's stored instances or when the rule's `fnmatch` glob matches the
+/// name. The first matching rule wins; no match yields `Enable`. The second
+/// member is the substituted instance names when a template name matched a
+/// rule's stored instances, else empty.
+///
+/// `query_presets()` above is the `instance_name_list = NULL` form used by
+/// `unit_file_query_preset`; this is the form `preset_prepare_one` uses.
+// port: src/shared/install.c query_presets partial
+fn query_presets_instances(rules: &[PresetRule], name: &[u8]) -> Result<(PresetAction, Vec<Vec<u8>>), i32> {
+    if !name::is_valid_bytes(name, name::NameFlags::ANY) {
+        return Err(EINVAL);
+    }
+    for rule in rules {
+        match pattern_match_multiple_instances(rule, name) {
+            InstanceMatch::Template(list) => return Ok((rule.action, list)),
+            InstanceMatch::Instance => return Ok((rule.action, Vec::new())),
+            InstanceMatch::None => {
+                if fnmatch(&rule.pattern, name, false) {
+                    return Ok((rule.action, Vec::new()));
+                }
+            }
+        }
+    }
+    Ok((PresetAction::Enable, Vec::new()))
+}
+
+impl InstallPaths {
+    /// `dependency_provided_below()`: whether the vendor already provides the
+    /// dependency symlink `rel` (`dst.wants/name` and the like) in a search
+    /// directory below `config_path`, so that a preset need not write its
+    /// own. A symlink in `config_path` takes precedence over the directories
+    /// below it, so an existing non-mask entry there means "not provided";
+    /// a mask there is looked past. Only a vendor entry counts, not one in
+    /// `/run`, from a generator, or below `/usr/local/` (the
+    /// administrator's).
+    // port: src/shared/install.c dependency_provided_below tested=install_differential
+    fn dependency_provided_below(&self, config_path: &[u8], rel: &[u8]) -> Result<bool, i32> {
+        let path = join(config_path, rel);
+        match chase(&path, self.root(), ChaseFlags { nofollow: true, nonexistent: false }) {
+            Ok(resolved) => match self.path_is_mask(&resolved) {
+                // A real entry already sits in config_path: not provided.
+                Ok(false) => return Ok(false),
+                Ok(true) => {}
+                Err(e) => return Err(e),
+            },
+            // Nothing in config_path: look at the directories below it.
+            Err(e) if errno(&e) == ENOENT => {}
+            // Anything else we cannot look at: write our own symlink.
+            Err(_) => return Ok(false),
+        }
+
+        // The search directories after config_path, lower in precedence.
+        let Some(pos) = self.lookup.search_path.iter().position(|d| path::equal(d, config_path)) else {
+            return Ok(false);
+        };
+        let below: Vec<Vec<u8>> = self.lookup.search_path.iter().skip(pos + 1).cloned().collect();
+
+        let dir = path::extract_directory(rel)?;
+        let (fstart, flen) = path::extract_filename(rel)?;
+        let entry = rel.get(fstart..fstart + flen).unwrap_or_default();
+        let Some(at) = install_rules::dependency_dir_suffix(&dir) else {
+            return Ok(false);
+        };
+        let (unit, suffix) = dir.split_at(at);
+
+        let Some((winner, lookup_dir)) = self.find_dropin_entry(&below, suffix, unit, entry) else {
+            return Ok(false);
+        };
+        if !dependency_entry_is_symlink(&winner, self.root()) {
+            return Ok(false);
+        }
+        // Only what the vendor provides counts, not /usr/local/.
+        Ok(self.is_vendor(&lookup_dir) && !self.is_usr_local(&lookup_dir))
+    }
+}
+
+impl<'a> Context<'a> {
+    /// `alias_provided_below()`: whether the vendor already provides the
+    /// alias `rel` for `info` in a search directory below `config_path`, so
+    /// that a preset need not write it again. Only a vendor symlink that
+    /// leads to the same unit file counts; a mask, a non-symlink, a
+    /// `/usr/local/` entry, or anything that cannot be looked at means "not
+    /// provided", so the preset writes its own symlink.
+    // port: src/shared/install.c alias_provided_below tested=install_differential
+    fn alias_provided_below(&self, config_path: &[u8], rel: &[u8], info: &InstallInfo) -> Result<bool, i32> {
+        let mut below = false;
+        for p in &self.paths.lookup.search_path {
+            if !below {
+                below = path::equal(p, config_path);
+                if !below {
+                    continue;
+                }
+            }
+            let path = join(p, rel);
+            let entry = match chase(&path, self.root(), ChaseFlags { nofollow: true, nonexistent: false }) {
+                Ok(entry) => entry,
+                Err(e) if matches!(errno(&e), ENOENT | ENOTDIR) => continue,
+                // Anything we cannot look at: write our own symlink.
+                Err(_) => return Ok(false),
+            };
+            let Ok(st) = fs::symlink_metadata(to_path(&entry)) else {
+                return Ok(false);
+            };
+            // An entry in config_path itself: write our own symlink.
+            if path::equal(p, config_path) {
+                return Ok(false);
+            }
+            match self.paths.path_is_mask(&entry) {
+                Ok(true) => return Ok(false),
+                Ok(false) => {}
+                Err(_) => return Ok(false),
+            }
+            // Only a vendor symlink, not /usr/local/, counts.
+            if !st.file_type().is_symlink() || !self.paths.is_vendor(p) || self.paths.is_usr_local(p) {
+                return Ok(false);
+            }
+            let Ok(dest) = fs::read_link(to_path(&entry)) else {
+                return Ok(false);
+            };
+            let dest = dest.into_os_string().into_vec();
+            let (dstart, dlen) = path::extract_filename(&dest)?;
+            let dest_name = dest.get(dstart..dstart + dlen).unwrap_or_default();
+            if !resolve::symlink_name_compatible(&info.name, dest_name, true) {
+                return Ok(false);
+            }
+            let resolved = match chase(&entry, self.root(), ChaseFlags { nofollow: false, nonexistent: false }) {
+                Ok(r) => r,
+                Err(_) => return Ok(false),
+            };
+            let target = info.path.as_deref().unwrap_or_default();
+            return Ok(path::equal(&resolved, target) || same_inode(&resolved, target));
+        }
+        Ok(false)
+    }
+
+    /// `install_info_discover()` recording a failure in `changes`, as the
+    /// preset paths want: like `discover()`, but a lookup error is added as
+    /// a change the way `systemctl` reports it, and then returned.
+    // port: src/shared/install.c install_info_discover tested=install_differential
+    fn discover_recording(&mut self, name: &[u8], flags: Search, changes: &mut Vec<Change>) -> Result<usize, i32> {
+        match self.discover(name, flags) {
+            Ok(i) => Ok(i),
+            Err(e) => Err(failure(changes, e, name, None)),
+        }
+    }
+}
+
+/// Whether `e` is one of the per-unit issues the preset verbs swallow so
+/// that one bad unit does not stop the rest: `ERRNO_IS_NEG_UNIT_ISSUE()`.
+// port: src/shared/install.c ERRNO_IS_NEG_UNIT_ISSUE tested=install_differential
+fn is_unit_issue(e: i32) -> bool {
+    matches!(
+        e,
+        EEXIST | ERFKILL | EADDRNOTAVAIL | ETXTBSY | EBADSLT | EIDRM | EUCLEAN | ELOOP | EXDEV | ENOENT | ENOLINK | EUNATCH
+    )
+}
+
+/// `preset_prepare_one()`: work out the preset policy for `name` and sort it
+/// into the enable context `plus` or the disable context `minus`. A name
+/// already in either context is left; a name that is an alias for another
+/// unit is skipped. For an `enable` policy a template with stored instances
+/// adds each substituted instance, otherwise the name itself; a `disable`
+/// policy adds the name to `minus`; `ignore` does nothing.
+// port: src/shared/install.c preset_prepare_one tested=install_differential
+fn preset_prepare_one(
+    paths: &InstallPaths,
+    getenv: Getenv,
+    plus: &mut Context,
+    minus: &mut Context,
+    name: &[u8],
+    rules: &[PresetRule],
+    changes: &mut Vec<Change>,
+) -> Result<(), i32> {
+    if plus.find(name).is_some() || minus.find(name).is_some() {
+        return Ok(());
+    }
+    // Discover the name on its own, to see whether it is an alias.
+    let follow = Search { load: false, follow_config_symlinks: true, dropin: false };
+    let mut tmp = Context { paths, getenv, infos: Vec::new() };
+    let i = tmp.discover_recording(name, follow, changes)?;
+    let info_name = tmp.infos.get(i).map(|info| info.name.clone()).ok_or(EINVAL)?;
+    if name != info_name.as_slice() {
+        // An alias for another unit: the other unit carries the policy.
+        return Ok(());
+    }
+
+    let (action, instances) = query_presets_instances(rules, name)?;
+    match action {
+        PresetAction::Enable => {
+            let load = Search { load: true, follow_config_symlinks: true, dropin: false };
+            if instances.is_empty() {
+                plus.discover_and_check(name, load, changes)?;
+            } else {
+                for inst in &instances {
+                    plus.discover_and_check(inst, load, changes)?;
+                }
+            }
+        }
+        PresetAction::Disable => {
+            minus.discover_recording(name, follow, changes)?;
+        }
+        PresetAction::Ignore => {}
+    }
+    Ok(())
+}
+
+/// `execute_preset()`: apply the disable set `minus` (unless `EnableOnly`)
+/// and then the enable set `plus` (unless `DisableOnly`), gathering the
+/// changes. Unlike `disable()`, a preset's "disable" removes the
+/// configuration symlinks but does not mask the vendor's symlinks below
+/// `/usr` (`UNIT_FILE_APPLYING_PRESET`): `mask_dependencies()` is not called.
+/// For the ordinary configuration directory the vendor collection upstream
+/// does under that flag has no effect — `remove_marked()` here never touches
+/// the vendor directories, and upstream drops its vendor argument unless the
+/// configuration directory is itself a vendor path — so omitting the mask
+/// step is the whole difference. The enable side runs with the preset flag,
+/// so a symlink the vendor already provides is not written again.
+// port: src/shared/install.c execute_preset tested=install_differential
+fn execute_preset(
+    paths: &InstallPaths,
+    flags: Flags,
+    plus: &mut Context,
+    minus: &mut Context,
+    config_path: &[u8],
+    mode: UnitFilePresetMode,
+    changes: &mut Vec<Change>,
+) -> Result<i32, i32> {
+    let mut r: Result<i32, i32> = Ok(0);
+    if mode != UnitFilePresetMode::EnableOnly {
+        let mut marked = PathSet::default();
+        minus.mark_for_removal(&mut marked, changes)?;
+        if let Err(e) = paths.remove_marked(&mut marked, config_path, flags.dry_run, changes) {
+            r = Err(e);
+        }
+    }
+    if mode != UnitFilePresetMode::DisableOnly {
+        let search = Search { load: true, follow_config_symlinks: false, dropin: false };
+        let q = plus.apply(config_path, flags.force, search, true, changes);
+        r = match (r, q) {
+            (Ok(n), Ok(m)) => Ok(n + m),
+            (Ok(_), Err(e)) => Err(e),
+            (Err(e), _) => Err(e),
+        };
+        if let (Ok(_), Err(e)) = (&r, plus.unmask_dependencies(config_path, changes)) {
+            r = Err(e);
+        }
+    }
+    r
+}
+
+/// `unit_file_preset()`: apply the preset policy to the named units. The
+/// `.preset` files (`read_presets`) decide, for each name, whether to enable
+/// or disable it; `execute_preset` then makes the changes. A per-unit issue
+/// (a name that does not exist, a masked unit, and the like) is recorded and
+/// passed over so the rest still apply.
+// port: src/shared/install.c unit_file_preset tested=install_differential
+pub fn preset(
+    paths: &InstallPaths,
+    flags: Flags,
+    names: &[Vec<u8>],
+    mode: UnitFilePresetMode,
+    getenv: Getenv,
+    changes: &mut Vec<Change>,
+) -> Result<(), i32> {
+    let config_path = paths.config_path(flags);
+    let rules = read_presets(paths.scope, paths.root())?;
+    let mut plus = Context { paths, getenv, infos: Vec::new() };
+    let mut minus = Context { paths, getenv, infos: Vec::new() };
+    for name in names {
+        match preset_prepare_one(paths, getenv, &mut plus, &mut minus, name, &rules, changes) {
+            Ok(()) => {}
+            Err(e) if is_unit_issue(e) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    execute_preset(paths, flags, &mut plus, &mut minus, config_path, mode, changes).map(|_| ())
+}
+
+/// `unit_file_preset_all()`: apply the preset policy to every unit file in
+/// the search path. The search directories are read in order; each entry
+/// that is a valid unit name and a symlink or regular file is run through
+/// `preset_prepare_one`, then `execute_preset` makes the changes. A
+/// directory that is not there is skipped, as upstream's `opendir` `ENOENT`
+/// arm continues.
+// port: src/shared/install.c unit_file_preset_all tested=install_differential
+pub fn preset_all(
+    paths: &InstallPaths,
+    flags: Flags,
+    mode: UnitFilePresetMode,
+    getenv: Getenv,
+    changes: &mut Vec<Change>,
+) -> Result<(), i32> {
+    let config_path = paths.config_path(flags);
+    let rules = read_presets(paths.scope, paths.root())?;
+    let mut plus = Context { paths, getenv, infos: Vec::new() };
+    let mut minus = Context { paths, getenv, infos: Vec::new() };
+    for dir in &paths.lookup.search_path {
+        // Upstream reads each directory with `opendir`/`readdir`, in the order
+        // the file system lists it, not sorted. The order decides which units
+        // are processed before a non-unit issue aborts the loop and how often
+        // a name that also appears as another unit's instance is recorded, so
+        // the raw order is kept rather than the sorted `list()`.
+        let Ok(entries) = fs::read_dir(to_path(dir)) else {
+            continue;
+        };
+        for de in entries.filter_map(Result::ok) {
+            let entry = de.file_name().into_vec();
+            let Ok(file_type) = de.file_type() else {
+                continue;
+            };
+            if !name::is_valid_bytes(&entry, name::NameFlags::ANY) {
+                continue;
+            }
+            if !(file_type.is_symlink() || file_type.is_file()) {
+                continue;
+            }
+            match preset_prepare_one(paths, getenv, &mut plus, &mut minus, &entry, &rules, changes) {
+                Ok(()) => {}
+                Err(e) if is_unit_issue(e) => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    execute_preset(paths, flags, &mut plus, &mut minus, config_path, mode, changes).map(|_| ())
 }
 
 #[cfg(test)]
