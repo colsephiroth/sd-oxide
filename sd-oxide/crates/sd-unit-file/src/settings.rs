@@ -16,15 +16,15 @@
 //! `settings_table.rs`. [`covers`] says which of those functions are
 //! ported; an assignment of any other key is kept out of the result and
 //! out of the diagnostics. Ported are all of `[Unit]`, all of
-//! `[Install]`, all 10 keys of `[Path]`, all 17 keys of `[Timer]`, 261 of
-//! the 304 keys of `[Service]` and 61 of the 80 of `[Slice]`. Not ported, in the
+//! `[Install]`, all 10 keys of `[Path]`, all 17 keys of `[Timer]`, 275 of
+//! the 304 keys of `[Service]` and 70 of the 80 of `[Slice]`. Not ported, in the
 //! order of how often distributions use them: `SystemCallFilter=`,
-//! `RestrictAddressFamilies=`, `SystemCallArchitectures=`, `Slice=`,
-//! `DeviceAllow=`, `SystemCallErrorNumber=`, `IPAddressAllow=` and
+//! `SystemCallArchitectures=`,
+//! `SystemCallErrorNumber=`, `IPAddressAllow=` and
 //! `IPAddressDeny=`, `SocketBind*=`,
-//! `LogFilterPatterns=`, `SetCredential=`, the images
+//! `LogFilterPatterns=`, the images
 //! and their policies, and the rest of the
-//! cgroup device, I/O and BPF
+//! cgroup BPF
 //! settings. The sections of the other unit types are not read at all.
 //!
 //! The values of single settings are parsed by `parse.rs`, `percent.rs`,
@@ -82,7 +82,7 @@ use crate::specifier::{self, Facts, PrintfError, Table};
 use crate::unit::sections_for_unit_type;
 use crate::words::{extract_first_word, extract_many_words, ExtractError, ExtractFlags};
 use sd_verified::hex::{hexmem, unhexchar};
-use sd_verified::utf8::{push_utf8, unichar_is_valid};
+use sd_verified::utf8::{push_utf8, unichar_is_valid, utf8_valid};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -295,6 +295,35 @@ pub struct Unit {
     /// (`temporary_filesystem_add()` appends; options empty when none is
     /// given). An empty assignment clears it.
     pub temporary_filesystems: Vec<(Vec<u8>, Vec<u8>)>,
+    /// `DeviceAllow=` of a cgroup context, as (path or pattern, the `rwm`
+    /// permission bits), in the order the files give them. The permissions
+    /// are `CGROUP_DEVICE_MKNOD` (1), `_READ` (2) and `_WRITE` (4); an entry
+    /// with no permission bits is stored with all of them set
+    /// (`cgroup_context_add_device_allow()`). `systemctl show` renders each
+    /// as `DeviceAllow=path rwm` and prints them newest first
+    /// (`LIST_PREPEND`). An empty assignment clears the whole list.
+    pub device_allow: Vec<(Vec<u8>, u8)>,
+    /// `IODeviceWeight=` of a cgroup context, as (path, weight 1..=10000) in
+    /// the order the files give them (`LIST_APPEND`). `systemctl show`
+    /// renders each as `IODeviceWeight=path weight`. An empty assignment
+    /// clears the whole list.
+    pub io_device_weights: Vec<(Vec<u8>, u64)>,
+    /// `IODeviceLatencyTargetSec=` of a cgroup context, as (path, µs) in the
+    /// order the files give them (`LIST_APPEND`). `systemctl show` renders
+    /// each as `IODeviceLatencyTargetUSec=path <timespan>`. An empty
+    /// assignment clears the whole list.
+    pub io_device_latencies: Vec<(Vec<u8>, u64)>,
+    /// `IOReadBandwidthMax=`, `IOWriteBandwidthMax=`, `IOReadIOPSMax=` and
+    /// `IOWriteIOPSMax=` of a cgroup context: one entry per device path, in
+    /// the order each path first appears across all four keys
+    /// (`LIST_APPEND` keyed by `path_equal`), holding the four limit values
+    /// (`CGROUP_IO_RBPS_MAX`, `_WBPS_MAX`, `_RIOPS_MAX`, `_WIOPS_MAX` in that
+    /// order), each defaulting to `u64::MAX` (`cgroup_io_limit_defaults`).
+    /// `systemctl show` renders one `KEY=path value` line per entry whose
+    /// value for that key differs from the default. An empty assignment of a
+    /// key resets that one limit in every existing entry (it removes no
+    /// entry).
+    pub io_device_limits: Vec<(Vec<u8>, [u64; 4])>,
     /// `SetCredential=` and `SetCredentialEncrypted=` of a service's
     /// `ExecContext`, the stored (valid) credentials deduplicated by id with
     /// the last assignment of an id winning (`exec_context_put_set_credential`
@@ -424,6 +453,7 @@ const PORTED: &[&str] = &[
     "config_parse_cpuset_partition",
     "config_parse_delegate",
     "config_parse_delegate_subgroup",
+    "config_parse_device_allow",
     "config_parse_device_policy",
     "config_parse_disable_controllers",
     "config_parse_documentation",
@@ -452,6 +482,9 @@ const PORTED: &[&str] = &[
     "config_parse_exec_utmp_mode",
     "config_parse_exit_status",
     "config_parse_import_credential",
+    "config_parse_io_device_latency",
+    "config_parse_io_device_weight",
+    "config_parse_io_limit",
     "config_parse_job_mode",
     "config_parse_job_mode_isolate",
     "config_parse_job_running_timeout_sec",
@@ -545,6 +578,18 @@ pub fn covers(section: &str, key: &str) -> Option<bool> {
 // ---------------------------------------------------------------------------
 // The names of things.
 // ---------------------------------------------------------------------------
+
+/// The cgroup device and I/O device properties `systemctl show` prints for
+/// both a service and a slice ([`Unit::show`]).
+const DEVICE_IO_PROPERTIES: &[&str] = &[
+    "DeviceAllow",
+    "IODeviceWeight",
+    "IOReadBandwidthMax",
+    "IOWriteBandwidthMax",
+    "IOReadIOPSMax",
+    "IOWriteIOPSMax",
+    "IODeviceLatencyTargetUSec",
+];
 
 const SERVICE_TYPES: &[&str] = &["simple", "forking", "oneshot", "dbus", "notify", "notify-reload", "idle", "exec"];
 const SERVICE_RESTARTS: &[&str] =
@@ -1354,6 +1399,68 @@ fn open_file_to_string(of: &OpenFileEntry) -> Vec<u8> {
     s
 }
 
+/// `CGroupDevicePermissions` bits, with the kernel's `BPF_DEVCG_ACC_*`
+/// meanings (`src/core/cgroup.h`).
+const CGROUP_DEVICE_MKNOD: u8 = 1 << 0;
+const CGROUP_DEVICE_READ: u8 = 1 << 1;
+const CGROUP_DEVICE_WRITE: u8 = 1 << 2;
+/// `_CGROUP_DEVICE_PERMISSIONS_ALL`
+const CGROUP_DEVICE_ALL: u8 = CGROUP_DEVICE_MKNOD | CGROUP_DEVICE_READ | CGROUP_DEVICE_WRITE;
+
+/// `cgroup_device_permissions_from_string()`: `r`, `w` and `m` set the
+/// read, write and mknod bits; any other byte makes the whole string
+/// invalid. An empty string is all bits clear.
+fn device_permissions_from_string(s: &[u8]) -> Option<u8> {
+    let mut p = 0u8;
+    for &c in s {
+        match c {
+            b'r' => p |= CGROUP_DEVICE_READ,
+            b'w' => p |= CGROUP_DEVICE_WRITE,
+            b'm' => p |= CGROUP_DEVICE_MKNOD,
+            _ => return None,
+        }
+    }
+    Some(p)
+}
+
+/// `cgroup_device_permissions_to_string()`: the bits as `r`, `w`, `m` in
+/// that canonical order, matching upstream's lookup table.
+fn device_permissions_to_string(p: u8) -> Vec<u8> {
+    let mut s = Vec::new();
+    if p & CGROUP_DEVICE_READ != 0 {
+        s.push(b'r');
+    }
+    if p & CGROUP_DEVICE_WRITE != 0 {
+        s.push(b'w');
+    }
+    if p & CGROUP_DEVICE_MKNOD != 0 {
+        s.push(b'm');
+    }
+    s
+}
+
+/// `valid_device_node_path()`: a superficial check that `path` (already
+/// simplified) could be a device node, without looking at the host. It must
+/// be below `/dev/` or `/run/systemd/inaccessible/`, must not look like a
+/// directory, and must be normalized.
+fn valid_device_node_path(p: &[u8]) -> bool {
+    (path::startswith(p, b"/dev/").is_some() || path::startswith(p, b"/run/systemd/inaccessible/").is_some())
+        && !command::implies_directory(p)
+        && path::is_normalized(p)
+}
+
+/// `cgroup_io_limit_type_from_string()`: the index of an IO limit key in the
+/// four-value tuple, `None` for any other name.
+fn io_limit_type(key: &str) -> Option<usize> {
+    match key {
+        "IOReadBandwidthMax" => Some(0),
+        "IOWriteBandwidthMax" => Some(1),
+        "IOReadIOPSMax" => Some(2),
+        "IOWriteIOPSMax" => Some(3),
+        _ => None,
+    }
+}
+
 /// `service_name_is_valid()` in `src/libsystemd/sd-bus/bus-internal.c`.
 // port: src/libsystemd/sd-bus/bus-internal.c service_name_is_valid tested=settings_differential
 fn bus_service_name_is_valid(p: &[u8]) -> bool {
@@ -1624,6 +1731,10 @@ impl<'a> Loader<'a> {
                 smack_process_label: None,
                 bind_mounts: Vec::new(),
                 temporary_filesystems: Vec::new(),
+                device_allow: Vec::new(),
+                io_device_weights: Vec::new(),
+                io_device_latencies: Vec::new(),
+                io_device_limits: Vec::new(),
                 set_credentials: Vec::new(),
                 stdin_data: Vec::new(),
                 install: Install::default(),
@@ -1716,6 +1827,27 @@ impl Loader<'_> {
                 self.refused_path(p, key, fatal, problem);
                 None
             }
+        }
+    }
+
+    /// `path_simplify_and_warn()` with `flags = 0`: like [`simplify_path`]
+    /// but with neither `PATH_CHECK_ABSOLUTE` nor `PATH_CHECK_RELATIVE`, so a
+    /// relative path is accepted, and with no API-VFS check. Returns the
+    /// simplified path, or `None` after logging why it will not do.
+    fn simplify_path_any(&mut self, p: &[u8], key: &str) -> Option<Vec<u8>> {
+        if !utf8_valid(p) {
+            self.refused_path(p, key, false, PathProblem::InvalidUtf8);
+            return None;
+        }
+        let s = path::simplify(p);
+        if !path::is_valid(&s) {
+            self.refused_path(p, key, false, PathProblem::InvalidLength);
+            None
+        } else if !path::is_normalized(&s) {
+            self.refused_path(p, key, false, PathProblem::NotNormalized);
+            None
+        } else {
+            Some(s)
         }
     }
 
@@ -2421,6 +2553,221 @@ impl Loader<'_> {
                 continue;
             };
             self.unit.temporary_filesystems.push((simplified, options));
+        }
+        Flow::Continue
+    }
+
+    /// `config_parse_device_allow()`: one `DeviceAllow=` entry `path [rwm]`.
+    /// The device path has its specifiers expanded; unless it is a
+    /// `block-`/`char-` subsystem pattern it is then simplified, must be
+    /// absolute and must be a valid device node path. The permission string
+    /// is any mix of `r`, `w` and `m`; an empty one means all three
+    /// (`cgroup_context_add_device_allow()`). An empty assignment clears the
+    /// whole list.
+    // port: src/core/load-fragment.c config_parse_device_allow tested=settings_differential
+    fn device_allow(&mut self, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.device_allow.clear();
+            return Flow::Continue;
+        }
+        let mut p = Some(value);
+        let path = match extract_first_word(&mut p, None, ExtractFlags::UNQUOTE) {
+            Ok(Some(w)) => w,
+            // r <= 0: an extract failure or nothing extracted both warn.
+            Ok(None) | Err(_) => {
+                return self
+                    .warn(format!("Failed to extract device path and rights from '{}', ignoring.", String::from_utf8_lossy(value)));
+            }
+        };
+        let resolved = match self.path(&path) {
+            Ok(r) => r,
+            Err(e) => return self.unresolved(&path, e),
+        };
+        // A "block-"/"char-" subsystem pattern (a literal prefix, not a path
+        // component) skips the path validation.
+        let stored = if resolved.starts_with(b"block-") || resolved.starts_with(b"char-") {
+            resolved
+        } else {
+            let Some(s) = self.simplify_path_any(&resolved, "DeviceAllow") else {
+                return Flow::Continue;
+            };
+            if !valid_device_node_path(&s) {
+                return self.warn(format!("Invalid device node path '{}', ignoring.", String::from_utf8_lossy(&s)));
+            }
+            s
+        };
+        let rest = p.unwrap_or_default();
+        let permissions = if rest.is_empty() {
+            0
+        } else {
+            match device_permissions_from_string(rest) {
+                Some(bits) => bits,
+                None => return self.warn(format!("Invalid device rights '{}', ignoring.", String::from_utf8_lossy(rest))),
+            }
+        };
+        self.add_device_allow(stored, permissions);
+        Flow::Continue
+    }
+
+    /// `cgroup_context_add_device_allow()`: append (upstream prepends, and
+    /// [`Unit::show`] reverses the list to match); no permission bits means
+    /// all three.
+    fn add_device_allow(&mut self, dev: Vec<u8>, permissions: u8) {
+        let permissions = if permissions == 0 { CGROUP_DEVICE_ALL } else { permissions };
+        self.unit.device_allow.push((dev, permissions));
+    }
+
+    /// [`add_device_allow`] for a device given as a byte slice.
+    fn patch_device_allow(&mut self, dev: &[u8], permissions: u8) {
+        self.add_device_allow(dev.to_vec(), permissions);
+    }
+
+    /// `config_parse_io_device_weight()`: one `IODeviceWeight=` entry
+    /// `path weight`. The path has its specifiers expanded, is simplified and
+    /// must be absolute; the weight is `cg_weight_parse()` (1..=10000). An
+    /// empty assignment clears the whole list.
+    // port: src/core/load-fragment.c config_parse_io_device_weight tested=settings_differential
+    fn io_device_weight(&mut self, key: &str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.io_device_weights.clear();
+            return Flow::Continue;
+        }
+        let mut p = Some(value);
+        let path = match extract_first_word(&mut p, None, ExtractFlags::UNQUOTE) {
+            Ok(Some(w)) => w,
+            Err(_) => {
+                return self
+                    .warn(format!("Failed to extract device path and weight from '{}', ignoring.", String::from_utf8_lossy(value)));
+            }
+            Ok(None) => {
+                return self.warn(format!("Invalid device path or weight specified in '{}', ignoring.", String::from_utf8_lossy(value)));
+            }
+        };
+        let rest = p.unwrap_or_default();
+        if rest.is_empty() {
+            return self.warn(format!("Invalid device path or weight specified in '{}', ignoring.", String::from_utf8_lossy(value)));
+        }
+        let resolved = match self.path(&path) {
+            Ok(r) => r,
+            Err(e) => return self.unresolved(&path, e),
+        };
+        let Some(simplified) = self.simplify_path_any(&resolved, key) else {
+            return Flow::Continue;
+        };
+        let weight = match context::cg_weight_parse(rest, false) {
+            Ok(w) => w,
+            Err(_) => return self.warn(format!("IO weight '{}' invalid, ignoring", String::from_utf8_lossy(rest))),
+        };
+        self.unit.io_device_weights.push((simplified, weight));
+        Flow::Continue
+    }
+
+    /// `config_parse_io_device_latency()`: one `IODeviceLatencyTargetSec=`
+    /// entry `path <time>`. The path has its specifiers expanded, is
+    /// simplified and must be absolute; the time is `parse_sec()`. An empty
+    /// assignment clears the whole list.
+    // port: src/core/load-fragment.c config_parse_io_device_latency tested=settings_differential
+    fn io_device_latency(&mut self, key: &str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.io_device_latencies.clear();
+            return Flow::Continue;
+        }
+        let mut p = Some(value);
+        let path = match extract_first_word(&mut p, None, ExtractFlags::UNQUOTE) {
+            Ok(Some(w)) => w,
+            Err(_) => {
+                return self
+                    .warn(format!("Failed to extract device path and latency from '{}', ignoring.", String::from_utf8_lossy(value)));
+            }
+            Ok(None) => {
+                return self.warn(format!("Invalid device path or latency specified in '{}', ignoring.", String::from_utf8_lossy(value)));
+            }
+        };
+        let rest = p.unwrap_or_default();
+        if rest.is_empty() {
+            return self.warn(format!("Invalid device path or latency specified in '{}', ignoring.", String::from_utf8_lossy(value)));
+        }
+        let resolved = match self.path(&path) {
+            Ok(r) => r,
+            Err(e) => return self.unresolved(&path, e),
+        };
+        let Some(simplified) = self.simplify_path_any(&resolved, key) else {
+            return Flow::Continue;
+        };
+        let usec = match parse::parse_sec(rest) {
+            Ok(u) => u,
+            Err(_) => return self.warn(format!("Failed to parse timer value, ignoring: {}", String::from_utf8_lossy(rest))),
+        };
+        self.unit.io_device_latencies.push((simplified, usec));
+        Flow::Continue
+    }
+
+    /// `config_parse_io_limit()`: one entry of `IOReadBandwidthMax=`,
+    /// `IOWriteBandwidthMax=`, `IOReadIOPSMax=` or `IOWriteIOPSMax=`,
+    /// `path <value>`. The path has its specifiers expanded, is simplified
+    /// and must be absolute; the value is `infinity` or `parse_size()` with
+    /// base 1000 and must be positive. The four keys share one list keyed by
+    /// path (`path_equal`); a new path starts an entry whose four limits are
+    /// all `u64::MAX`. An empty assignment resets this key's limit in every
+    /// existing entry.
+    // port: src/core/load-fragment.c config_parse_io_limit tested=settings_differential
+    fn io_limit(&mut self, key: &str, value: &[u8]) -> Flow {
+        // cgroup_io_limit_type_from_string(lvalue) cannot fail: the table
+        // only routes the four keys here.
+        let Some(ty) = io_limit_type(key) else {
+            return Flow::Continue;
+        };
+        if value.is_empty() {
+            for (_, limits) in &mut self.unit.io_device_limits {
+                if let Some(slot) = limits.get_mut(ty) {
+                    *slot = u64::MAX;
+                }
+            }
+            return Flow::Continue;
+        }
+        let mut p = Some(value);
+        let path = match extract_first_word(&mut p, None, ExtractFlags::UNQUOTE) {
+            Ok(Some(w)) => w,
+            Err(_) => {
+                return self
+                    .warn(format!("Failed to extract device node and bandwidth from '{}', ignoring.", String::from_utf8_lossy(value)));
+            }
+            Ok(None) => {
+                return self.warn(format!("Invalid device node or bandwidth specified in '{}', ignoring.", String::from_utf8_lossy(value)));
+            }
+        };
+        let rest = p.unwrap_or_default();
+        if rest.is_empty() {
+            return self.warn(format!("Invalid device node or bandwidth specified in '{}', ignoring.", String::from_utf8_lossy(value)));
+        }
+        let resolved = match self.path(&path) {
+            Ok(r) => r,
+            Err(e) => return self.unresolved(&path, e),
+        };
+        let Some(simplified) = self.simplify_path_any(&resolved, key) else {
+            return Flow::Continue;
+        };
+        let num = if rest == b"infinity" {
+            u64::MAX
+        } else {
+            match parse::parse_size(rest, false) {
+                Ok(n) if n > 0 => n,
+                _ => return self.warn(format!("Invalid IO limit '{}', ignoring.", String::from_utf8_lossy(rest))),
+            }
+        };
+        match self.unit.io_device_limits.iter_mut().find(|(pth, _)| path::equal(pth, &simplified)) {
+            Some((_, limits)) => {
+                if let Some(slot) = limits.get_mut(ty) {
+                    *slot = num;
+                }
+            }
+            None => {
+                let mut limits = [u64::MAX; 4];
+                if let Some(slot) = limits.get_mut(ty) {
+                    *slot = num;
+                }
+                self.unit.io_device_limits.push((simplified, limits));
+            }
         }
         Flow::Continue
     }
@@ -3159,6 +3506,10 @@ impl Loader<'_> {
             "config_parse_exec_smack_process_label" => self.smack_process_label(value),
             "config_parse_log_extra_fields" => self.log_extra_fields(value),
             "config_parse_bind_paths" => self.bind_paths(key, value),
+            "config_parse_device_allow" => self.device_allow(value),
+            "config_parse_io_device_weight" => self.io_device_weight(key, value),
+            "config_parse_io_device_latency" => self.io_device_latency(key, value),
+            "config_parse_io_limit" => self.io_limit(key, value),
             "config_parse_set_credential" => self.set_credential(item.ltype != "0", value),
             "config_parse_exec_input_text" => self.exec_input_text(value),
             "config_parse_exec_input_data" => self.exec_input_data(value),
@@ -4807,6 +5158,27 @@ impl Loader<'_> {
         if self.flag("PrivateDevices") && self.text("DevicePolicy", "auto") == "auto" {
             self.unit.values.insert("DevicePolicy", str_value("closed"));
         }
+        // The device allows a cgroup context with a device policy gets. These
+        // are only added "if needed, as they imply that everything else is
+        // blocked" (`cgroup_context_has_device_policy()`: a non-`auto`
+        // `DevicePolicy=` or any `DeviceAllow=`). The matching modprobe
+        // dependencies are not added here (the differential test's `implied()`
+        // accounts for them). `MountImages=` is not a ported setting, so a
+        // unit that uses only it, not `RootImage=` or `RootMStack=`, misses
+        // the image devices.
+        if self.text("DevicePolicy", "auto") != "auto" || !self.unit.device_allow.is_empty() {
+            if !self.get_str("RootImage").is_empty() || !self.get_str("RootMStack").is_empty() {
+                for dev in [&b"/dev/loop-control"[..], b"/dev/mapper/control"] {
+                    self.patch_device_allow(dev, CGROUP_DEVICE_READ | CGROUP_DEVICE_WRITE);
+                }
+                for dev in [&b"block-loop"[..], b"block-blkext", b"block-device-mapper"] {
+                    self.patch_device_allow(dev, CGROUP_DEVICE_READ | CGROUP_DEVICE_WRITE | CGROUP_DEVICE_MKNOD);
+                }
+            }
+            if self.flag("ProtectClock") {
+                self.patch_device_allow(b"char-rtc", CGROUP_DEVICE_READ);
+            }
+        }
 
         // unit_verify_contexts()
         let has = |l: &Loader, p: &str| !l.get_str(p).is_empty();
@@ -5728,6 +6100,51 @@ impl Unit {
                 }
             }
         }
+        // The cgroup device and I/O device settings, shown for both services
+        // and slices. Each entry is its own `Name=value` line
+        // (systemctl-show.c, one `bus_print_property_valuef()` per array
+        // element).
+        if service || slice {
+            // DeviceAllow ("a(ss)"): "path rwm", printed newest first
+            // (cgroup_context_add_device_allow() prepends).
+            for (path, perms) in self.device_allow.iter().rev() {
+                let mut v = path.clone();
+                v.push(b' ');
+                v.extend_from_slice(&device_permissions_to_string(*perms));
+                line("DeviceAllow", v);
+            }
+            // IODeviceWeight ("a(st)"): "path weight", in file order.
+            for (path, weight) in &self.io_device_weights {
+                let mut v = path.clone();
+                v.push(b' ');
+                v.extend_from_slice(weight.to_string().as_bytes());
+                line("IODeviceWeight", v);
+            }
+            // The four IO limit properties ("a(st)"): "path value", one line
+            // per entry whose value for the key is not the default
+            // (u64::MAX), in the order each path first appeared.
+            for (idx, prop) in ["IOReadBandwidthMax", "IOWriteBandwidthMax", "IOReadIOPSMax", "IOWriteIOPSMax"].into_iter().enumerate() {
+                for (path, limits) in &self.io_device_limits {
+                    if let Some(&v) = limits.get(idx) {
+                        if v != u64::MAX {
+                            let mut text = path.clone();
+                            text.push(b' ');
+                            text.extend_from_slice(v.to_string().as_bytes());
+                            line(prop, text);
+                        }
+                    }
+                }
+            }
+            // IODeviceLatencyTargetUSec ("a(st)"): "path <timespan>", in file
+            // order, the value a timespan at microsecond accuracy
+            // (FORMAT_TIMESPAN(target, 1)).
+            for (path, usec) in &self.io_device_latencies {
+                let mut v = path.clone();
+                v.push(b' ');
+                v.extend_from_slice(&crate::timestamp::format_timespan(*usec, 1));
+                line("IODeviceLatencyTargetUSec", v);
+            }
+        }
         if !service {
             return out;
         }
@@ -5962,6 +6379,8 @@ impl Unit {
             names.push("TasksMax".to_owned());
             // A slice's parent slice (bus_unit_vtable), empty for the root.
             names.push("Slice".to_owned());
+            // The cgroup device and I/O device settings (bus_cgroup_vtable).
+            names.extend(DEVICE_IO_PROPERTIES.iter().map(|n| (*n).to_owned()));
         }
         if name.ends_with(b".path") {
             for n in ["Unit", "Paths", "MakeDirectory", "DirectoryMode", "Result", "TriggerLimitIntervalUSec", "TriggerLimitBurst"] {
@@ -6006,6 +6425,8 @@ impl Unit {
             ] {
                 names.push(n.to_owned());
             }
+            // The cgroup device and I/O device settings (bus_cgroup_vtable).
+            names.extend(DEVICE_IO_PROPERTIES.iter().map(|n| (*n).to_owned()));
             for (hard, soft, _) in RLIMITS {
                 names.push((*hard).to_owned());
                 names.push((*soft).to_owned());

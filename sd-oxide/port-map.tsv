@@ -4271,7 +4271,7 @@ src/core/load-fragment.c	config_parse_cpuset_partition	1	tested	sd_unit_file::se
 src/core/load-fragment.c	config_parse_crash_chvt	21	not-started
 src/core/load-fragment.c	config_parse_delegate	58	partial	sd_unit_file::settings::Loader::delegate
 src/core/load-fragment.c	config_parse_delegate_subgroup	29	tested	sd_unit_file::settings::Loader::apply	settings_differential
-src/core/load-fragment.c	config_parse_device_allow	51	not-started
+src/core/load-fragment.c	config_parse_device_allow	51	tested	sd_unit_file::settings::Loader::device_allow	settings_differential
 src/core/load-fragment.c	config_parse_device_policy	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
 src/core/load-fragment.c	config_parse_disable_controllers	26	tested	sd_unit_file::settings::Loader::disable_controllers	settings_differential
 src/core/load-fragment.c	config_parse_documentation	37	tested	sd_unit_file::settings::Loader::documentation	settings_differential
@@ -4307,9 +4307,9 @@ src/core/load-fragment.c	config_parse_exit_status	27	tested	sd_unit_file::settin
 src/core/load-fragment.c	config_parse_extension_images	118	not-started
 src/core/load-fragment.c	config_parse_fdname	32	not-started
 src/core/load-fragment.c	config_parse_import_credential	48	partial	sd_unit_file::settings::Loader::credential
-src/core/load-fragment.c	config_parse_io_device_latency	59	not-started
-src/core/load-fragment.c	config_parse_io_device_weight	60	not-started
-src/core/load-fragment.c	config_parse_io_limit	75	not-started
+src/core/load-fragment.c	config_parse_io_device_latency	59	tested	sd_unit_file::settings::Loader::io_device_latency	settings_differential
+src/core/load-fragment.c	config_parse_io_device_weight	60	tested	sd_unit_file::settings::Loader::io_device_weight	settings_differential
+src/core/load-fragment.c	config_parse_io_limit	75	tested	sd_unit_file::settings::Loader::io_limit	settings_differential
 src/core/load-fragment.c	config_parse_io_uring_filter	58	not-started
 src/core/load-fragment.c	config_parse_ip_filter_bpf_progs	44	not-started
 src/core/load-fragment.c	config_parse_ip_tos	1	not-started

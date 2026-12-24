@@ -1106,6 +1106,48 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
             rng,
             &["/run", "/run:size=10%", "/tmp:mode=0700,size=16M", "%t/x:ro", "/a/../b", "rel", "/c:", "/d:nr,size=1M", "/e:x:y", "%z/p"],
         ),
+        // DeviceAllow=: one "path [rwm]" entry. A device node, a block-/char-
+        // subsystem pattern, a glob, the inaccessible prefix; the empty-perms
+        // default (all), each rwm combination and order (normalized on show),
+        // an invalid rights char and an embedded space (both refused), a
+        // non-device and a relative path (refused), and specifiers.
+        "config_parse_device_allow" => pick(
+            rng,
+            &["/dev/null rw", "/dev/null", "/dev/sda rwm", "/dev/tty w", "/dev/zero m", "/dev/full mr", "/dev/sd* rwm",
+              "char-* rwm", "char-pts rw", "block-* r", "block-8:0 w", "char-1 wmr", "/run/systemd/inaccessible/chr r",
+              "/etc/passwd rw", "rel rwm", "/dev/null xyz", "/dev/null rw m", "/dev/null rwmrwm", "%t/dev r", "/dev/../etc r",
+              "/dev/null mrw", "/dev/kmsg rwm"],
+        )
+        .to_owned(),
+        // IODeviceWeight=: "path weight", weight 1..=10000. A device path, the
+        // range edges, out-of-range and non-numeric weights, a missing weight,
+        // a relative path (refused), and specifiers.
+        "config_parse_io_device_weight" => pick(
+            rng,
+            &["/dev/sda 100", "/dev/sda 1", "/dev/sda 10000", "/dev/sda 10001", "/dev/sda 0", "/dev/sda", "/dev/sda abc",
+              "/dev/null 500", "rel 50", "%t/d 100", "/dev/sda 9999", "/dev/sda -1"],
+        )
+        .to_owned(),
+        // IODeviceLatencyTargetSec=: "path <time>", parse_sec. A device path,
+        // several time spans, infinity, zero, a bad time, a missing time, a
+        // relative path (refused), and specifiers.
+        "config_parse_io_device_latency" => pick(
+            rng,
+            &["/dev/sda 10ms", "/dev/sda 1s", "/dev/sda 100us", "/dev/sda 1.5s", "/dev/sda 0", "/dev/sda infinity",
+              "/dev/sda bogus", "/dev/sda", "/dev/null 2min", "rel 1s", "%t/d 5ms", "/dev/sda 500ms"],
+        )
+        .to_owned(),
+        // IOReadBandwidthMax=/IOWriteBandwidthMax=/IOReadIOPSMax=/IOWriteIOPSMax=:
+        // "path <value>", size (base 1000) or infinity, positive. A device
+        // path with suffixed and plain values, infinity, zero (refused), a
+        // bad value, a missing value, a relative path (refused), and
+        // specifiers. The same path recurs so one entry gathers several kinds.
+        "config_parse_io_limit" => pick(
+            rng,
+            &["/dev/sda 1M", "/dev/sda 10M", "/dev/sda 5G", "/dev/sda 1000", "/dev/sda infinity", "/dev/sda 0", "/dev/sda",
+              "/dev/sda bogus", "/dev/sda 1K", "/dev/null 2M", "rel 1M", "%t/d 1M", "/dev/sda 500"],
+        )
+        .to_owned(),
         "config_parse_capability_set" => {
             let l = several(
                 rng,
@@ -1907,6 +1949,56 @@ fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
     ] {
         names.push(n.as_bytes().to_vec());
     }
+    // The [Service] and [Slice] device and I/O device keys of U1.9 (#227).
+    // Crafted corners that chance does not reliably bring up: DeviceAllow=
+    // with the empty-perms all-rights default, rwm order normalized on show,
+    // block-/char- subsystem patterns and a glob, a non-device path and an
+    // embedded space in the rights (both refused), the newest-first order,
+    // the empty reset; IODeviceWeight= in append order with an out-of-range
+    // weight refused and the empty reset; IODeviceLatencyTargetSec= with a
+    // span and infinity and the empty reset; the four IO limits sharing one
+    // entry per path (last value wins), base-1000 sizes, an infinity that is
+    // not shown, the per-key empty reset, and the same keys in a [Slice].
+    world.write(
+        "dcraft1.service",
+        b"[Service]\nExecStart=/bin/true\n\
+          DeviceAllow=/dev/null\nDeviceAllow=/dev/sda mrw\nDeviceAllow=char-* rwm\n\
+          DeviceAllow=block-8:0 w\nDeviceAllow=/dev/sd* r\nDeviceAllow=/etc/passwd rw\nDeviceAllow=/dev/null rw m\n\
+          IODeviceWeight=/dev/sda 100\nIODeviceWeight=/dev/sdb 1\nIODeviceWeight=/dev/sdc 10001\n\
+          IODeviceLatencyTargetSec=/dev/sda 10ms\nIODeviceLatencyTargetSec=/dev/sdb infinity\n",
+    );
+    world.write(
+        "dcraft2.service",
+        b"[Service]\nExecStart=/bin/true\n\
+          DeviceAllow=/dev/a r\nDeviceAllow=\nDeviceAllow=/dev/b w\n\
+          IODeviceWeight=/dev/a 50\nIODeviceWeight=\n\
+          IODeviceLatencyTargetSec=/dev/a 1s\nIODeviceLatencyTargetSec=\n\
+          IOReadBandwidthMax=/dev/a 1M\nIOReadBandwidthMax=\n",
+    );
+    world.write(
+        "dcraft3.service",
+        b"[Service]\nExecStart=/bin/true\n\
+          IOReadBandwidthMax=/dev/sda 1M\nIOWriteBandwidthMax=/dev/sda 2M\n\
+          IOReadIOPSMax=/dev/sda 1000\nIOWriteIOPSMax=/dev/sda 2000\n\
+          IOReadBandwidthMax=/dev/sdb 5M\nIOWriteBandwidthMax=/dev/sdb infinity\n\
+          IOReadBandwidthMax=/dev/sda 10M\n",
+    );
+    world.write(
+        "dcraft4.slice",
+        b"[Slice]\n\
+          DeviceAllow=/dev/null rwm\nDeviceAllow=char-* r\nDeviceAllow=/dev/sda wm\n\
+          IODeviceWeight=/dev/sda 200\nIODeviceLatencyTargetSec=/dev/sda 5ms\n\
+          IOReadBandwidthMax=/dev/sda 4M\nIOWriteIOPSMax=/dev/sda 500\nIOReadBandwidthMax=/dev/sda infinity\n",
+    );
+    world.write(
+        "dcraft5.slice",
+        b"[Slice]\n\
+          DeviceAllow=/dev/x r\nDeviceAllow=\nDeviceAllow=/dev/y rw\n\
+          IOWriteBandwidthMax=/dev/x 3M\nIOWriteBandwidthMax=\n",
+    );
+    for n in ["dcraft1.service", "dcraft2.service", "dcraft3.service", "dcraft4.slice", "dcraft5.slice"] {
+        names.push(n.as_bytes().to_vec());
+    }
     names
 }
 
@@ -1978,6 +2070,8 @@ fn matches_upstream_on_generated_units() {
         "MemoryAccounting", "MemoryZSwapWriteback", "TasksAccounting", "Delegate", "MemoryMin", "MemoryLow", "StartupMemoryLow",
         "MemoryHigh", "StartupMemoryHigh", "MemoryMax", "StartupMemoryMax", "MemorySwapMax", "StartupMemorySwapMax",
         "MemoryZSwapMax", "StartupMemoryZSwapMax", "TasksMax", "ConcurrencySoftMax", "ConcurrencyHardMax", "ActivatingConcurrencyMax",
+        "DeviceAllow", "IODeviceWeight", "IOReadBandwidthMax", "IOWriteBandwidthMax", "IOReadIOPSMax", "IOWriteIOPSMax",
+        "IODeviceLatencyTargetUSec",
     ] {
         assert!(of_slice.iter().any(|n| n == name), "{name} of a slice is not compared");
     }
