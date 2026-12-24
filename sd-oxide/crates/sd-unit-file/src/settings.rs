@@ -2,7 +2,8 @@
 //! Typed unit settings: what the manager makes of the assignments in a
 //! unit file and its drop-ins. A port of the `config_parse_*()` functions
 //! of systemd v263's `src/core/load-fragment.c` and
-//! `src/shared/conf-parser.c` for `[Unit]`, `[Install]` and `[Service]`,
+//! `src/shared/conf-parser.c` for `[Unit]`, `[Install]`, `[Service]` and
+//! `[Path]`,
 //! of the loading around them (`unit_load_fragment()`,
 //! `unit_load_dropin()` in `src/core/load-dropin.c`, `unit_load()` in
 //! `src/core/unit.c`, with the `.wants`, `.requires` and `.upholds`
@@ -15,8 +16,8 @@
 //! `settings_table.rs`. [`covers`] says which of those functions are
 //! ported; an assignment of any other key is kept out of the result and
 //! out of the diagnostics. Ported are all of `[Unit]` but `Tags=`, all of
-//! `[Install]`, 253 of the 304 keys of `[Service]` and 61 of the 80 of
-//! `[Slice]`. Not ported, in the
+//! `[Install]`, all 10 keys of `[Path]`, 253 of the 304 keys of `[Service]`
+//! and 61 of the 80 of `[Slice]`. Not ported, in the
 //! order of how often distributions use them: `SystemCallFilter=`,
 //! `RestrictAddressFamilies=`, `SystemCallArchitectures=`, `Slice=`,
 //! `DeviceAllow=`, `SystemCallErrorNumber=`, `IPAddressAllow=` and
@@ -203,6 +204,10 @@ pub struct Unit {
     pub dependencies: Vec<(&'static str, Vec<u8>)>,
     /// `RequiresMountsFor=` and `WantsMountsFor=`, as (key, path).
     pub mounts_for: Vec<(&'static str, Vec<u8>)>,
+    /// A `.path` unit's path specs, in the order the file gives them, as
+    /// (`PathExists` and its like, path). `systemctl show` prints them
+    /// newest first (`config_parse_path_spec()` prepends).
+    pub path_specs: Vec<(&'static str, Vec<u8>)>,
     pub conditions: Vec<Condition>,
     pub asserts: Vec<Condition>,
     /// `ExecStart=` and its relatives, under their key.
@@ -360,6 +365,7 @@ const PORTED: &[&str] = &[
     "config_parse_obsolete_unit_deps",
     "config_parse_oom_policy",
     "config_parse_pass_environ",
+    "config_parse_path_spec",
     "config_parse_personality",
     "config_parse_pid_file",
     "config_parse_pressure_watch",
@@ -390,6 +396,7 @@ const PORTED: &[&str] = &[
     "config_parse_set_status",
     "config_parse_signal",
     "config_parse_tasks_max",
+    "config_parse_trigger_unit",
     "config_parse_tristate",
     "config_parse_tty_size",
     "config_parse_unit_condition_path",
@@ -413,7 +420,7 @@ const PORTED: &[&str] = &[
 /// key upstream does not have.
 pub fn covers(section: &str, key: &str) -> Option<bool> {
     let item = find_item(section, key)?;
-    Some(matches!(section, "Unit" | "Install" | "Service" | "Slice") && PORTED.contains(&item.parser))
+    Some(matches!(section, "Unit" | "Install" | "Service" | "Slice" | "Path") && PORTED.contains(&item.parser))
 }
 
 // ---------------------------------------------------------------------------
@@ -974,6 +981,9 @@ struct Loader<'a> {
     files: &'a UnitFiles,
     file: PathBuf,
     line: u32,
+    /// `UNIT_TRIGGER()` for a `.path`: whether a `Unit=` already named a
+    /// unit to trigger, so a second one is ignored.
+    trigger_set: bool,
     /// `Service.type` is still `_SERVICE_TYPE_INVALID`, and so on: what
     /// the unit files have not set, where upstream keeps track of that.
     start_timeout_defined: bool,
@@ -1011,6 +1021,7 @@ impl<'a> Loader<'a> {
                 asserts: Vec::new(),
                 commands: BTreeMap::new(),
                 environment_files: Vec::new(),
+                path_specs: Vec::new(),
                 install: Install::default(),
                 diagnostics: Vec::new(),
                 dependency_warnings: Vec::new(),
@@ -1020,6 +1031,7 @@ impl<'a> Loader<'a> {
             files,
             file: PathBuf::new(),
             line: 0,
+            trigger_set: false,
             start_timeout_defined: false,
             job_running_timeout_set: false,
             ioprio: (2, 4),
@@ -1369,6 +1381,65 @@ impl Loader<'_> {
             if !self.unit.mounts_for.iter().any(|(k, q)| *k == key && *q == s) {
                 self.unit.mounts_for.push((key, s));
             }
+        }
+        Flow::Continue
+    }
+
+    /// `config_parse_path_spec()`: one entry for `PathExists=` and its like,
+    /// the type being the key (`path_type_from_string()` is the inverse of
+    /// `path_type_to_string()`, which names the entry in `systemctl show`).
+    /// An empty value clears the list, as `path_free_specs()` does.
+    // port: src/core/load-fragment.c config_parse_path_spec tested=settings_differential
+    fn path_spec(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.path_specs.clear();
+            return Flow::Continue;
+        }
+        let k = match self.path(value) {
+            Ok(k) => k,
+            Err(e) => return self.unresolved(value, e),
+        };
+        // path_simplify_and_warn() with PATH_CHECK_ABSOLUTE.
+        let Some(s) = self.simplify_path(&k, key, false, false) else {
+            return Flow::Continue;
+        };
+        // LIST_PREPEND(): the list is newest first, so the file's order is
+        // kept here and reversed when shown.
+        self.unit.path_specs.push((key, s));
+        Flow::Continue
+    }
+
+    /// `config_parse_trigger_unit()`: the unit a `.path` (or `.timer`)
+    /// starts, as a `Before=` and `Triggers=` dependency. Only the first
+    /// `Unit=` is taken. `systemctl show` prints it as `Unit=`
+    /// (`bus_property_get_triggered_unit()`).
+    // port: src/core/load-fragment.c config_parse_trigger_unit tested=settings_differential
+    fn trigger_unit(&mut self, value: &[u8]) -> Flow {
+        if self.trigger_set {
+            return self.warn(format!("Multiple units to trigger specified, ignoring: {}", String::from_utf8_lossy(value)));
+        }
+        // unit_name_printf()
+        let p = match self.printf(value, specifier::UNIT_NAME_MAX, Table::UnitName) {
+            Ok(p) => p,
+            Err(e) => return self.unresolved(value, e),
+        };
+        // unit_name_to_type(): a known type suffix. A name that is otherwise
+        // invalid is caught by add_dependency, with the same net effect (one
+        // warning on this line, no trigger added).
+        if name::type_of_name(&p).is_none() {
+            return self.warn(format!("Unit type not valid, ignoring: {}", String::from_utf8_lossy(value)));
+        }
+        if p == self.unit.name {
+            return self.warn(format!("Units cannot trigger themselves, ignoring: {}", String::from_utf8_lossy(value)));
+        }
+        if self.add_dependency(&["Before", "Triggers"], &p).is_err() {
+            return self.warn(format!("Failed to add trigger on {}, ignoring", String::from_utf8_lossy(&p)));
+        }
+        self.trigger_set = true;
+        // The dependency carries the name after instance resolution, which
+        // is what `systemctl show` prints.
+        if let Some((_, name)) = self.unit.dependencies.iter().rev().find(|(k, _)| *k == "Triggers") {
+            self.unit.values.insert("Unit", Value::Str(name.clone()));
         }
         Flow::Continue
     }
@@ -2085,6 +2156,8 @@ impl Loader<'_> {
                 }
             }
             "config_parse_unit_mounts_for" => self.mounts_for(key, value),
+            "config_parse_path_spec" => self.path_spec(key, value),
+            "config_parse_trigger_unit" => self.trigger_unit(value),
             "config_parse_unit_condition_path" | "config_parse_unit_condition_string" => {
                 match condition_name(item.ltype) {
                     Some(kind) => self.condition(key, kind, item.parser.ends_with("path"), value),
@@ -3185,6 +3258,42 @@ impl Loader<'_> {
         }
     }
 
+    /// `path_add_extras()` and `path_verify()`, run once a `.path`'s files
+    /// have been read. The trigger limit gets its defaults, a `.service` of
+    /// the same name becomes the triggered unit unless `Unit=` named one
+    /// (`UNIT_DEPENDENCY_IMPLICIT`, so not a file dependency), each path spec
+    /// adds a mount requirement, and a unit without a spec is refused.
+    // port: src/core/path.c path_add_extras tested=settings_differential
+    // port: src/core/path.c path_add_trigger_dependencies tested=settings_differential
+    // port: src/core/path.c path_add_mount_dependencies tested=settings_differential
+    // port: src/core/path.c path_verify tested=settings_differential
+    fn path_loaded(&mut self) {
+        // "set a default trigger limit if the user didn't specify any".
+        if matches!(self.unit.values.get("TriggerLimitIntervalUSec"), Some(Value::Usec(USEC_INFINITY))) {
+            self.unit.values.insert("TriggerLimitIntervalUSec", Value::Usec(2 * USEC_PER_SEC));
+        }
+        if matches!(self.unit.values.get("TriggerLimitBurst"), Some(Value::U32(u32::MAX))) {
+            self.unit.values.insert("TriggerLimitBurst", Value::U32(200));
+        }
+        // path_add_trigger_dependencies(): unit_load_related_unit(".service").
+        if !self.trigger_set {
+            if let Ok(related) = name::change_suffix_bytes(&self.unit.name, b".service") {
+                self.unit.values.insert("Unit", Value::Str(related));
+            }
+        }
+        // path_add_mount_dependencies()
+        for (_, path) in self.unit.path_specs.clone() {
+            if !self.unit.mounts_for.iter().any(|(k, q)| *k == "RequiresMountsFor" && *q == path) {
+                self.unit.mounts_for.push(("RequiresMountsFor", path));
+            }
+        }
+        // path_verify(): "Path unit lacks path setting. Refusing."
+        if self.unit.path_specs.is_empty() {
+            self.unit.load_state = LoadState::BadSetting;
+            self.unit.load_error = ENOEXEC;
+        }
+    }
+
     fn flag(&self, prop: &str) -> bool {
         matches!(self.unit.values.get(prop), Some(Value::Bool(true)))
     }
@@ -3413,6 +3522,7 @@ fn sec_property(key: &'static str) -> &'static str {
         "CPUPressureThresholdSec" => "CPUPressureThresholdUSec",
         "IOPressureThresholdSec" => "IOPressureThresholdUSec",
         "CPUQuotaPeriodSec" => "CPUQuotaPeriodUSec",
+        "TriggerLimitIntervalSec" => "TriggerLimitIntervalUSec",
         k => k,
     }
 }
@@ -3645,6 +3755,16 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
         // exec_context_init()
         l.unit.values.insert("KeyringMode", str_value("inherit"));
     }
+    if suffix == "path" {
+        // path_init(): the values `systemctl show` prints before (and when)
+        // the unit loads. The trigger limit begins at RATELIMIT_OFF;
+        // path_add_extras() lowers it to the defaults once the unit loads.
+        l.unit.values.insert("MakeDirectory", Value::Bool(false));
+        l.unit.values.insert("DirectoryMode", Value::U32(0o755));
+        l.unit.values.insert("Result", str_value("success"));
+        l.unit.values.insert("TriggerLimitIntervalUSec", Value::Usec(USEC_INFINITY));
+        l.unit.values.insert("TriggerLimitBurst", Value::U32(u32::MAX));
+    }
     let perpetual = suffix == "slice" && l.perpetual_slice();
     match &found.fragment {
         // "don't allow perpetual units to ever be masked"
@@ -3693,6 +3813,9 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
     l.unit.dropins = found.dropins;
     if suffix == "service" {
         l.service_loaded();
+    }
+    if suffix == "path" {
+        l.path_loaded();
     }
     if suffix == "slice" && l.unit.load_state == LoadState::Loaded && !name::slice_name_is_valid_bytes(&l.unit.name) {
         // slice_load(): slice_add_parent_slice() cannot name the parent
@@ -4040,6 +4163,23 @@ impl Unit {
                 line("TasksMax", text);
             }
         }
+        if self.name.ends_with(b".path") {
+            // bus_path_vtable. Unit= is empty (and so left out) until the
+            // unit loads. The specs are printed newest first.
+            if let Some(text) = self.values.get("Unit").and_then(|v| format_value("Unit", v)) {
+                line("Unit", text);
+            }
+            for (ty, path) in self.path_specs.iter().rev() {
+                let mut v = path.clone();
+                v.extend_from_slice(format!(" ({ty})").as_bytes());
+                line("Paths", v);
+            }
+            for name in ["MakeDirectory", "DirectoryMode", "Result", "TriggerLimitIntervalUSec", "TriggerLimitBurst"] {
+                if let Some(text) = self.values.get(name).and_then(|v| format_value(name, v)) {
+                    line(name, text);
+                }
+            }
+        }
         if !service {
             return out;
         }
@@ -4163,6 +4303,11 @@ impl Unit {
         if name.ends_with(b".slice") {
             names.extend(slice_defaults().iter().map(|(n, _)| (*n).to_owned()));
             names.push("TasksMax".to_owned());
+        }
+        if name.ends_with(b".path") {
+            for n in ["Unit", "Paths", "MakeDirectory", "DirectoryMode", "Result", "TriggerLimitIntervalUSec", "TriggerLimitBurst"] {
+                names.push(n.to_owned());
+            }
         }
         if name.ends_with(b".service") {
             names.extend(service_defaults().iter().map(|(n, _)| (*n).to_owned()));
