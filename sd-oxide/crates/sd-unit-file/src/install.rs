@@ -2570,15 +2570,21 @@ pub fn revert(paths: &InstallPaths, names: &[Vec<u8>], changes: &mut Vec<Change>
 // ---------------------------------------------------------------------------
 // Preset rules.
 //
-// A port of the in-memory core of systemd v263's unit-file preset logic in
-// `src/shared/install.c`: the rule type (`struct UnitFilePresetRule`), the
-// per-line parsing of a `.preset` file's contents into a rule list (the body
-// of `read_presets()`), and the single-unit policy query (`query_presets()`).
+// A port of systemd v263's unit-file preset logic in `src/shared/install.c`:
+// the rule type (`struct UnitFilePresetRule`), the per-line parsing of a
+// `.preset` file's contents (the inner loop of `read_presets()`), the
+// single-unit policy query (`query_presets()`), the on-disk discovery of
+// `.preset` files (`presets_find_config()`), reading and parsing them all
+// (`read_presets()`), and the cached single-unit query
+// (`unit_file_query_preset()`).
 //
 // Deferred, the remaining U6 preset work:
-//   * `presets_find_config()` and the `fopen()` loop of `read_presets()`:
-//     finding the `.preset` files on disk. That needs `conf_files_list`,
-//     which is not ported. We parse only the bytes we are handed.
+//   * The initrd-preset fallback of `presets_find_config()`: upstream chases
+//     `/etc/initrd-release` under the root and, when it is there, prefers the
+//     `systemd/initrd-preset` directories. System scope always uses the
+//     system-preset directories here.
+//   * The `LONG_LINE_MAX` line-length cap of `read_stripped_line()`, which
+//     `parse_presets()` does not enforce.
 //   * `pattern_match_multiple_instances()`: instance-substitution matching
 //     (`enable getty@.service tty1 tty2`). The instances are parsed and
 //     stored on the rule, but a query matches on the pattern alone with
@@ -2650,15 +2656,15 @@ fn split_pattern_into_name_and_instances(parameter: &[u8]) -> Option<(Vec<u8>, V
     Some((unit_name.to_vec(), instances))
 }
 
-/// Parse the contents of a `.preset` file into rules, in file order. The
-/// body of `read_presets()`: split into lines, strip each line, skip empty
-/// and comment lines (first byte `#` or `;`), and match the keyword
+/// Parse the contents of one `.preset` file into rules, in file order: the
+/// inner loop of `read_presets()`. Split into lines, strip each line, skip
+/// empty and comment lines (first byte `#` or `;`), and match the keyword
 /// `enable`/`disable`/`ignore` followed by whitespace. An unparseable or
 /// unknown-keyword non-empty line is skipped (upstream logs and ignores it).
+/// `read_presets` finds the files on disk and calls this on each.
 ///
-/// Partial: this is the per-line parsing alone. Finding the files on disk
-/// (`presets_find_config()` and the `fopen()` loop) is deferred, as is the
-/// `LONG_LINE_MAX` limit of `read_stripped_line()`.
+/// Partial: the `LONG_LINE_MAX` limit of `read_stripped_line()` is not
+/// enforced, so an over-long line is still parsed.
 // port: src/shared/install.c read_presets partial
 pub fn parse_presets(content: &[u8]) -> Vec<PresetRule> {
     let mut rules = Vec::new();
@@ -2710,16 +2716,96 @@ pub fn query_presets(rules: &[PresetRule], name: &[u8]) -> Result<PresetAction, 
     Ok(PresetAction::Enable)
 }
 
-/// Parse `content` as a `.preset` file and query the policy for `name`: the
-/// in-memory equivalent of `unit_file_query_preset()`, which caches
-/// `read_presets()` and then calls `query_presets()`.
+/// Parse `content` as a single `.preset` file and query the policy for
+/// `name`: the in-memory variant of `unit_file_query_preset()`, taking a
+/// file's bytes directly rather than reading the configuration cascade off
+/// disk. `unit_file_query_preset` is the disk-backed form.
 ///
-/// Partial: `content` is the file bytes rather than what
-/// `presets_find_config()` would gather off disk (deferred), and matching is
-/// as in `query_presets`.
+/// Partial: `content` is one file's bytes rather than the concatenation of
+/// every `.preset` file `read_presets()` would gather, and matching is as in
+/// `query_presets`.
 // port: src/shared/install.c unit_file_query_preset partial
 pub fn query_preset_content(content: &[u8], name: &[u8]) -> Result<PresetAction, i32> {
     query_presets(&parse_presets(content), name)
+}
+
+/// The standard cascade of configuration directories for a subpath, highest
+/// precedence first: `/etc/`, `/run/`, `/usr/local/lib/`, `/usr/lib/`, each
+/// with `subpath` appended. This is the `CONF_PATHS(n)` macro from
+/// `src/basic/constants.h` (not a C function, so it carries no port row).
+/// The directories are un-rooted; `conf_files_list` joins each with the root
+/// directory when one is given.
+fn conf_paths(subpath: &[u8]) -> Vec<Vec<u8>> {
+    [b"/etc/".as_slice(), b"/run/", b"/usr/local/lib/", b"/usr/lib/"]
+        .iter()
+        .map(|prefix| [prefix, subpath].concat())
+        .collect()
+}
+
+/// `presets_find_config()`: the `.preset` files for `scope`, in precedence
+/// order, from the standard configuration cascade. The system manager reads
+/// `systemd/system-preset`; the per-user and global scopes read
+/// `systemd/user-preset`. The result is what `conf_files_list` yields: the
+/// root-prefixed `.preset` files, one per basename (the earliest directory
+/// winning) and sorted by basename.
+///
+/// Partial: the initrd-preset fallback is deferred. Upstream, for the system
+/// scope, chases `/etc/initrd-release` under the root and, when it exists,
+/// prefers the `systemd/initrd-preset` directories; here the system scope
+/// always uses the system-preset directories.
+// port: src/shared/install.c presets_find_config partial
+pub fn presets_find_config(scope: Scope, root: Option<&[u8]>) -> Result<Vec<Vec<u8>>, i32> {
+    let dirs = match scope {
+        Scope::System => conf_paths(b"systemd/system-preset"),
+        Scope::Global | Scope::User => conf_paths(b"systemd/user-preset"),
+    };
+    let refs: Vec<&[u8]> = dirs.iter().map(Vec::as_slice).collect();
+    crate::conf_files::conf_files_list(b".preset", root, &refs)
+}
+
+/// `read_presets()`: every preset rule for `scope`, in file order.
+/// `presets_find_config` finds the `.preset` files; each is read and parsed
+/// by `parse_presets`, and the rules of all files are concatenated in the
+/// order the files come back (sorted by basename, the earliest directory
+/// winning). Upstream caches this per manager; this uncached form recomputes
+/// it on each call.
+///
+/// A file that cannot be opened with `ENOENT` is skipped, as upstream's
+/// `fopen()` loop continues past a file that vanished after listing; any
+/// other open or read error is returned, as upstream returns `-errno`.
+///
+/// Partial: the delegated `parse_presets` defers the `LONG_LINE_MAX` cap, and
+/// the delegated `presets_find_config` defers the initrd fallback.
+// port: src/shared/install.c read_presets partial
+pub fn read_presets(scope: Scope, root: Option<&[u8]>) -> Result<Vec<PresetRule>, i32> {
+    let files = presets_find_config(scope, root)?;
+    let mut rules = Vec::new();
+    for path in &files {
+        let content = match fs::read(to_path(path)) {
+            Ok(c) => c,
+            // A file that disappeared after listing: upstream's `fopen`
+            // `ENOENT` arm continues to the next file.
+            Err(e) if errno(&e) == ENOENT => continue,
+            // Any other open or read error is upstream's `return -errno`.
+            Err(e) => return Err(errno(&e)),
+        };
+        rules.extend(parse_presets(&content));
+    }
+    Ok(rules)
+}
+
+/// `unit_file_query_preset()`: the preset policy for `name` under `scope`,
+/// reading the `.preset` files off disk. Equivalent to `read_presets`
+/// followed by `query_presets`. Upstream caches the rules through its
+/// `cached` argument; this form reads them on each call.
+///
+/// Instance substitution is not exercised on this path: upstream passes
+/// `instance_name_list = NULL` to `query_presets` here, so matching by the
+/// rule's `fnmatch` glob alone is faithful for this entry point.
+// port: src/shared/install.c unit_file_query_preset
+pub fn unit_file_query_preset(scope: Scope, root: Option<&[u8]>, name: &[u8]) -> Result<PresetAction, i32> {
+    let rules = read_presets(scope, root)?;
+    query_presets(&rules, name)
 }
 
 #[cfg(test)]
@@ -3008,5 +3094,120 @@ mod tests {
         // The in-memory one-shot path agrees.
         assert_eq!(query_preset_content(b"enable *\n", b"not-a-unit"), Err(EINVAL));
         assert_eq!(query_preset_content(b"disable foo.service\n", b"foo.service"), Ok(PresetAction::Disable));
+    }
+
+    // ----- preset discovery on disk ------------------------------------
+
+    /// Create `<base>/<rel>` and any parent directories, with `content`.
+    fn write_preset(base: &Scratch, rel: &str, content: &[u8]) {
+        let path = base.0.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, content).unwrap();
+    }
+
+    /// `<base>` as a root-directory byte string for the preset functions.
+    fn root_of(base: &Scratch) -> Vec<u8> {
+        base.0.clone().into_os_string().into_vec()
+    }
+
+    /// The last path component of `p`.
+    fn basename(p: &[u8]) -> Vec<u8> {
+        p.rsplit(|b| *b == b'/').next().unwrap().to_vec()
+    }
+
+    #[test]
+    fn preset_find_config_sorted_etc_wins() {
+        let s = Scratch::new("preset2a-find");
+        write_preset(&s, "usr/lib/systemd/system-preset/10-foo.preset", b"enable foo.service\n");
+        write_preset(&s, "etc/systemd/system-preset/20-bar.preset", b"disable bar.service\n");
+        // Same basename in both /etc and /usr/lib: /etc wins (higher
+        // precedence directory), and both are still one 30-shared result.
+        write_preset(&s, "etc/systemd/system-preset/30-shared.preset", b"ignore shared.service\n");
+        write_preset(&s, "usr/lib/systemd/system-preset/30-shared.preset", b"enable shared.service\n");
+
+        let root = root_of(&s);
+        let files = presets_find_config(Scope::System, Some(&root)).unwrap();
+
+        // Sorted by basename, one entry per basename.
+        let names: Vec<_> = files.iter().map(|p| basename(p)).collect();
+        assert_eq!(
+            names,
+            vec![b"10-foo.preset".to_vec(), b"20-bar.preset".to_vec(), b"30-shared.preset".to_vec()]
+        );
+        // 10-foo comes from /usr/lib; 20-bar and the winning 30-shared from
+        // /etc (the /usr/lib 30-shared is shadowed).
+        assert!(files[0].ends_with(b"/usr/lib/systemd/system-preset/10-foo.preset"));
+        assert!(files[1].ends_with(b"/etc/systemd/system-preset/20-bar.preset"));
+        assert!(files[2].ends_with(b"/etc/systemd/system-preset/30-shared.preset"));
+    }
+
+    #[test]
+    fn preset_find_config_user_scope_dirs() {
+        let s = Scratch::new("preset2a-user");
+        // User and global scopes read systemd/user-preset, never
+        // system-preset.
+        write_preset(&s, "etc/systemd/user-preset/10-u.preset", b"enable app.service\n");
+        write_preset(&s, "etc/systemd/system-preset/99-sys.preset", b"enable sys.service\n");
+
+        let root = root_of(&s);
+        for scope in [Scope::Global, Scope::User] {
+            let files = presets_find_config(scope, Some(&root)).unwrap();
+            assert_eq!(files.len(), 1, "{scope:?}");
+            assert!(files[0].ends_with(b"/etc/systemd/user-preset/10-u.preset"), "{scope:?}");
+        }
+    }
+
+    #[test]
+    fn preset_read_presets_concatenates_in_order() {
+        let s = Scratch::new("preset2a-read");
+        write_preset(&s, "usr/lib/systemd/system-preset/10-foo.preset", b"enable foo.service\n");
+        write_preset(&s, "etc/systemd/system-preset/20-bar.preset", b"disable bar.service\n# a comment\n");
+        write_preset(&s, "etc/systemd/system-preset/30-shared.preset", b"ignore shared.service\n");
+        write_preset(&s, "usr/lib/systemd/system-preset/30-shared.preset", b"enable shared.service\n");
+
+        let root = root_of(&s);
+        let rules = read_presets(Scope::System, Some(&root)).unwrap();
+        // Rules in file (= basename) order; the /etc 30-shared shadows the
+        // /usr/lib one, so shared.service is ignore not enable.
+        assert_eq!(
+            rules,
+            vec![
+                rule(b"foo.service", PresetAction::Enable, &[]),
+                rule(b"bar.service", PresetAction::Disable, &[]),
+                rule(b"shared.service", PresetAction::Ignore, &[]),
+            ]
+        );
+    }
+
+    #[test]
+    fn preset_read_presets_empty_when_no_files() {
+        let s = Scratch::new("preset2a-empty");
+        // No preset directories exist under the root: no rules, no error.
+        let root = root_of(&s);
+        assert_eq!(read_presets(Scope::System, Some(&root)), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn preset_unit_file_query_preset_disk() {
+        let s = Scratch::new("preset2a-query");
+        write_preset(&s, "usr/lib/systemd/system-preset/10-foo.preset", b"enable foo.service\n");
+        write_preset(&s, "etc/systemd/system-preset/20-bar.preset", b"disable bar.service\n");
+        write_preset(&s, "etc/systemd/system-preset/30-shared.preset", b"ignore shared.service\n");
+        write_preset(&s, "usr/lib/systemd/system-preset/30-shared.preset", b"enable shared.service\n");
+
+        let root = root_of(&s);
+        let q = |name: &[u8]| unit_file_query_preset(Scope::System, Some(&root), name);
+        assert_eq!(q(b"foo.service"), Ok(PresetAction::Enable));
+        assert_eq!(q(b"bar.service"), Ok(PresetAction::Disable));
+        // /etc wins over /usr/lib for the shared basename.
+        assert_eq!(q(b"shared.service"), Ok(PresetAction::Ignore));
+        // No rule matches: the documented default is enable.
+        assert_eq!(q(b"unmatched.service"), Ok(PresetAction::Enable));
+        // With no preset files at all, every valid name defaults to enable.
+        let empty = Scratch::new("preset2a-query-empty");
+        let eroot = root_of(&empty);
+        assert_eq!(unit_file_query_preset(Scope::System, Some(&eroot), b"foo.service"), Ok(PresetAction::Enable));
+        // An invalid unit name is rejected by query_presets.
+        assert_eq!(q(b"not-a-unit"), Err(EINVAL));
     }
 }

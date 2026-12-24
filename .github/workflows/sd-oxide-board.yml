@@ -25,7 +25,7 @@ jobs:
   board:
     name: Copy the label to the board
     if: >-
-      github.repository == 'colsephiroth/systemd' &&
+      github.repository == 'colsephiroth/sd-oxide' &&
       (startsWith(github.event.label.name, 'status:') ||
        startsWith(github.event.label.name, 'area:') ||
        startsWith(github.event.label.name, 'size:'))

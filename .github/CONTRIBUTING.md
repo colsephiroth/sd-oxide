@@ -7,7 +7,7 @@ the form the coding agents read; `README.md` and the files it links explain the 
 
 Work is claimed and tracked in the
 [GitHub project](https://github.com/users/colsephiroth/projects/2) and its
-[issues](https://github.com/colsephiroth/systemd/issues), one for each
+[issues](https://github.com/colsephiroth/sd-oxide/issues), one for each
 task. Names such as U1 or L3 in commits and pull requests are the start of an
 issue's title.
 
@@ -18,17 +18,21 @@ issue's title.
   upstream file. Assign yourself and set it to In progress; if you cannot, say
   in a comment that you want it. The first claim on the issue holds. Have one
   claim at a time unless agreed; a claim with no pushed work for two weeks is
-  free again. To share a large task, split it into one issue for each part,
-  each naming its upstream files.
+  free again. To share a large task, split it into sub-issues, one for each
+  part and each naming its upstream files. Where a task has sub-issues, claim
+  one of them and not the task itself.
 - **Review.** When you take the pull request out of draft, set the task to
   Waiting for review. The reviewer sets In review on starting, and In progress
   again when asking for changes.
-- **After the merge.** The merge does not close the issue, and the pull
-  request must not say `Closes #NUMBER`, which would close it even with part
-  of the task left. Close it when nothing is left; the project then sets Done
-  (and setting Done in the project closes the issue). Otherwise narrow it to
-  what is left and correct its size, and if you are not going on with it,
-  unassign yourself and set it to Ready.
+- **After the merge.** A pull request that finishes its issue says
+  `Closes #NUMBER` in its description: the merge then closes the issue, and
+  the project sets Done. One that leaves part of the issue says
+  `Task: #NUMBER`, and no closing word (`Closes`, `Fixes`, `Resolves`) before
+  the number there or in a commit message, since GitHub would close the issue
+  all the same. After its merge, narrow the issue to what is left and correct
+  its size, and if you are not going on with it, unassign yourself and set it
+  to Ready. Close a task that has sub-issues by hand, once all of them are
+  closed and nothing else is left in it.
 - **New tasks.** Work uncovered on the way gets its own issue, with an `area:`
   and a `size:` label, and names in its text the tasks it depends on. The
   project adds it as Ready; set it to Blocked if it waits for another task.
@@ -52,9 +56,9 @@ To claim issue 84, for example:
 or, in a session where only `gh api` works (a 404 from the second line means
 that the issue had no such label):
 
-    gh api repos/colsephiroth/systemd/issues/84/assignees -f 'assignees[]=YOUR_LOGIN'
-    gh api -X DELETE repos/colsephiroth/systemd/issues/84/labels/status:Ready
-    gh api repos/colsephiroth/systemd/issues/84/labels -f 'labels[]=status:In progress'
+    gh api repos/colsephiroth/sd-oxide/issues/84/assignees -f 'assignees[]=YOUR_LOGIN'
+    gh api -X DELETE repos/colsephiroth/sd-oxide/issues/84/labels/status:Ready
+    gh api repos/colsephiroth/sd-oxide/issues/84/labels -f 'labels[]=status:In progress'
 
 Most issues have no such labels, and the project then keeps its own values;
 removing a label changes nothing there. Use one label of each kind: with two,
@@ -138,9 +142,9 @@ tests, commit messages, branch names, pull requests, reviews, issues,
 
 1. **Report it to Cole privately.** If Cole gave you a private place for these
    bugs, add it there. Otherwise send a
-   [private report on `colsephiroth/systemd`](https://github.com/colsephiroth/systemd/security/advisories/new),
+   [private report on `colsephiroth/sd-oxide`](https://github.com/colsephiroth/sd-oxide/security/advisories/new),
    or run `gh api --method POST
-   repos/colsephiroth/systemd/security-advisories/reports -f summary=TEXT
+   repos/colsephiroth/sd-oxide/security-advisories/reports -f summary=TEXT
    -F description=@FILE`. Give the upstream file and function, the input, what
    happens and how you ran it. The security policy GitHub shows beside the form
    is upstream's: do not follow its links to systemd/systemd. If GitHub does
@@ -163,7 +167,8 @@ tests, commit messages, branch names, pull requests, reviews, issues,
   upstream and is left alone.
 - One short-lived branch and one pull request per area of work, against
   `sd-oxide`. Open it as a draft early, and name the issue of its task in
-  the description (`Task: #NUMBER`).
+  the description: `Closes #NUMBER` if it finishes the issue, `Task: #NUMBER`
+  if part of it is left ("After the merge", above).
 - Do not push to `sd-oxide` directly. Do not amend, rebase or force-push a
   pushed branch; add commits.
 - The pull request description lists what was tested and what was not.

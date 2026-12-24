@@ -93,7 +93,7 @@ case $file in ""|/*) ;; *) file=$called_from/$file ;; esac
 if [ "${1:-}" = --from-gate ]; then
     # A notice of the run, which GitHub's API serves as an annotation of its
     # job; the full rows are in the run's artifact.
-    repo=repos/${SD_STATS_REPO:-colsephiroth/systemd}
+    repo=repos/${SD_STATS_REPO:-colsephiroth/sd-oxide}
     run=$(gh api "$repo/actions/workflows/sd-oxide-gate.yml/runs?branch=sd-oxide&event=push&status=success&per_page=1" \
         --jq '.workflow_runs[0].id // empty') || exit 1
     [ -n "$run" ] || { echo "stats.sh: no finished run on sd-oxide" >&2; exit 1; }
