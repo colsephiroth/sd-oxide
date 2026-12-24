@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! Comparing version strings, ported from systemd v263's
-//! `strverscmp_improved()` in `src/fundamental/string-util.c`.
+//! `strverscmp_improved()` in `src/fundamental/string-util.c`, with the
+//! `version_is_valid()` check and the `comparison_operator()` sign that
+//! `systemd-analyze compare-versions` prints around it.
 //!
 //! A string is cut into segments of digits or of letters, each of which may
 //! follow one of `~` (a pre-release: older than anything), `-` (a release),
@@ -18,7 +20,7 @@
 //!
 //! To check: `tools/verus.sh`.
 // Verus proves the indexing in bounds and wants its own shapes of loops.
-#![allow(clippy::indexing_slicing, clippy::assign_op_pattern, clippy::manual_range_contains)]
+#![allow(clippy::indexing_slicing, clippy::assign_op_pattern, clippy::manual_range_contains, clippy::len_zero)]
 
 use vstd::prelude::*;
 
@@ -297,6 +299,74 @@ pub fn strverscmp_improved(a: &[u8], b: &[u8]) -> (r: i32)
         }
         i = ii;
         j = jj;
+    }
+}
+
+/// `NAME_MAX`: the longest a filename part may be, without the trailing NUL.
+pub const NAME_MAX: usize = 255;
+
+/// Whether `c` may appear in a version string. The UAPI version charset,
+/// `0-9 a-z A-Z . - ~ ^`, plus `_` and `+` as separators where allowed.
+fn version_char_ok(c: u8, allow_underscore: bool, allow_plus: bool) -> bool {
+    is_digit(c) || is_alpha(c) || c == 46 || c == 45 || c == 126 || c == 94
+        || (allow_underscore && c == 95) || (allow_plus && c == 43)
+}
+
+/// `filename_part_is_valid()`: a C string with no `/` before its NUL and at
+/// most `NAME_MAX` bytes up to it. `.`, `..` and the empty string pass.
+// port: src/basic/path-util.c filename_part_is_valid tested=compare_versions_differential
+fn filename_part_is_valid(p: &[u8]) -> bool {
+    let mut i: usize = 0;
+    while i < p.len() && p[i] != 0
+        invariant
+            i <= p.len(),
+        decreases p.len() - i,
+    {
+        if p[i] == 47 {
+            // '/'
+            return false;
+        }
+        i = i + 1;
+    }
+    i <= NAME_MAX
+}
+
+/// `version_is_valid()`: whether `s`, up to its first NUL, is superficially
+/// a valid version string. `allow_empty` lets the empty string pass;
+/// `allow_underscore` and `allow_plus` add `_` and `+` to the character set.
+/// A null pointer is not representable here, so `allow_empty` only bears on
+/// the empty string.
+// port: src/basic/string-util.c version_is_valid tested=compare_versions_differential
+pub fn version_is_valid(s: &[u8], allow_empty: bool, allow_underscore: bool, allow_plus: bool) -> bool {
+    if !allow_empty && (s.len() == 0 || s[0] == 0) {
+        return false;
+    }
+    if !filename_part_is_valid(s) {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < s.len() && s[i] != 0
+        invariant
+            i <= s.len(),
+        decreases s.len() - i,
+    {
+        if !version_char_ok(s[i], allow_underscore, allow_plus) {
+            return false;
+        }
+        i = i + 1;
+    }
+    true
+}
+
+/// `comparison_operator()`: the sign of `result` printed as `<`, `>` or `==`.
+// port: src/fundamental/string-util.h comparison_operator tested=compare_versions_differential
+pub fn comparison_operator(result: i32) -> &'static [u8] {
+    if result < 0 {
+        b"<"
+    } else if result > 0 {
+        b">"
+    } else {
+        b"=="
     }
 }
 

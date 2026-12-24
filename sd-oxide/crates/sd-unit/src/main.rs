@@ -2,6 +2,7 @@
 //! `sd-unit`: a small CLI over `sd-unit-file`, for differential testing.
 #![forbid(unsafe_code)]
 
+use sd_unit_file::analyze;
 use sd_unit_file::condition::{condition_test_list, Host};
 use sd_unit_file::facts::{self, UnitInput};
 use sd_unit_file::resolve::{Scope, Target};
@@ -47,6 +48,11 @@ Usage:
                                 elapse after the base time (or never, or unsupported where glibc's
                                 own time zone code has no defined answer), or
                                 SPEC<TAB>error<TAB>ERRNO
+  sd-unit compare-versions V1 [OP] V2
+                                Like systemd-analyze compare-versions: with no OP, print
+                                \"V1 <|==|> V2\" and exit 12 (older), 11 (newer) or 0 (equal); with
+                                an OP (lt le eq ne ge gt or < <= == != >= > <> $= !$=), exit 0 if it
+                                holds, else 1
 ";
 
 fn main() -> ExitCode {
@@ -62,6 +68,7 @@ fn main() -> ExitCode {
         Some("printf") => printf(args.collect()),
         Some("settings") => settings(args.collect()),
         Some("condition") => return condition(args.collect()),
+        Some("compare-versions") => return compare_versions(args.collect()),
         Some("calendar") => calendar(args.collect()),
         _ => {
             eprint!("{USAGE}");
@@ -574,4 +581,15 @@ fn condition(args: Vec<OsString>) -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// `verb_compare_versions()` of `systemd-analyze compare-versions`: the pure
+/// logic is `analyze::compare_versions`; this writes its bytes and exits.
+fn compare_versions(args: Vec<OsString>) -> ExitCode {
+    let owned: Vec<Vec<u8>> = args.into_iter().map(OsString::into_vec).collect();
+    let refs: Vec<&[u8]> = owned.iter().map(Vec::as_slice).collect();
+    let out = analyze::compare_versions(&refs);
+    let _ = io::stdout().lock().write_all(&out.stdout);
+    let _ = io::stderr().lock().write_all(&out.stderr);
+    ExitCode::from(out.exit)
 }
