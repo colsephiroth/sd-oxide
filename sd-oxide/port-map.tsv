@@ -4387,7 +4387,7 @@ src/core/load-fragment.c	config_parse_tags	57	not-started
 src/core/load-fragment.c	config_parse_tasks_max	40	tested	sd_unit_file::settings::Loader::tasks_max	settings_differential
 src/core/load-fragment.c	config_parse_temporary_filesystems	60	not-started
 src/core/load-fragment.c	config_parse_timeout_abort	25	not-started
-src/core/load-fragment.c	config_parse_timer	61	not-started
+src/core/load-fragment.c	config_parse_timer	61	tested	sd_unit_file::settings::Loader::timer	settings_differential
 src/core/load-fragment.c	config_parse_trigger_unit	43	tested	sd_unit_file::settings::Loader::trigger_unit	settings_differential
 src/core/load-fragment.c	config_parse_tty_size	21	ported	sd_unit_file::settings::Loader::apply
 src/core/load-fragment.c	config_parse_unit_condition_path	44	tested	sd_unit_file::settings::Loader::condition	settings_differential
@@ -5404,7 +5404,7 @@ src/core/timer.c	activation_details_timer_serialize	6	not-started
 src/core/timer.c	add_random_delay	15	not-started
 src/core/timer.c	timer_active_state	4	not-started
 src/core/timer.c	timer_add_default_dependencies	25	not-started
-src/core/timer.c	timer_add_trigger_dependencies	11	not-started
+src/core/timer.c	timer_add_trigger_dependencies	11	tested	sd_unit_file::settings::Loader::timer_loaded	settings_differential
 src/core/timer.c	timer_base_from_string	1	not-started
 src/core/timer.c	timer_base_to_string	1	not-started
 src/core/timer.c	timer_base_to_usec_string	19	not-started
@@ -5437,7 +5437,7 @@ src/core/timer.c	timer_test_startable	13	not-started
 src/core/timer.c	timer_time_change	16	not-started
 src/core/timer.c	timer_timezone_change	12	not-started
 src/core/timer.c	timer_trigger_notify	25	not-started
-src/core/timer.c	timer_verify	7	not-started
+src/core/timer.c	timer_verify	7	tested	sd_unit_file::settings::Loader::timer_loaded	settings_differential
 src/core/timer.h	TIMER	1	not-started
 src/core/transaction.c	delete_one_unmergeable_job	44	not-started
 src/core/transaction.c	job_is_conflicted_by	7	not-started

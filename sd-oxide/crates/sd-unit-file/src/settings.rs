@@ -2,8 +2,8 @@
 //! Typed unit settings: what the manager makes of the assignments in a
 //! unit file and its drop-ins. A port of the `config_parse_*()` functions
 //! of systemd v263's `src/core/load-fragment.c` and
-//! `src/shared/conf-parser.c` for `[Unit]`, `[Install]`, `[Service]` and
-//! `[Path]`,
+//! `src/shared/conf-parser.c` for `[Unit]`, `[Install]`, `[Service]`,
+//! `[Path]` and `[Timer]`,
 //! of the loading around them (`unit_load_fragment()`,
 //! `unit_load_dropin()` in `src/core/load-dropin.c`, `unit_load()` in
 //! `src/core/unit.c`, with the `.wants`, `.requires` and `.upholds`
@@ -16,8 +16,8 @@
 //! `settings_table.rs`. [`covers`] says which of those functions are
 //! ported; an assignment of any other key is kept out of the result and
 //! out of the diagnostics. Ported are all of `[Unit]` but `Tags=`, all of
-//! `[Install]`, all 10 keys of `[Path]`, 253 of the 304 keys of `[Service]`
-//! and 61 of the 80 of `[Slice]`. Not ported, in the
+//! `[Install]`, all 10 keys of `[Path]`, all 17 keys of `[Timer]`, 253 of
+//! the 304 keys of `[Service]` and 61 of the 80 of `[Slice]`. Not ported, in the
 //! order of how often distributions use them: `SystemCallFilter=`,
 //! `RestrictAddressFamilies=`, `SystemCallArchitectures=`, `Slice=`,
 //! `DeviceAllow=`, `SystemCallErrorNumber=`, `IPAddressAllow=` and
@@ -61,8 +61,10 @@
 //! `WatchdogSec=` is parsed but not shown, since `WatchdogUSec` reads as
 //! infinity before a service has started (docs/upstream-issues.md, 20).
 
+use crate::calendar;
 use crate::command::{self, ExecEnd};
 use crate::context::{self, ExecQuota, OomRules, Refused};
+use crate::localtime;
 use crate::cpu_set::{self, CpuSet, ParsedCpuSet, Problem};
 use crate::dropin::cescape_char;
 use crate::env::{self, ARG_MAX};
@@ -208,6 +210,15 @@ pub struct Unit {
     /// (`PathExists` and its like, path). `systemctl show` prints them
     /// newest first (`config_parse_path_spec()` prepends).
     pub path_specs: Vec<(&'static str, Vec<u8>)>,
+    /// A `.timer` unit's monotonic timer values, in the order the file gives
+    /// them, as (the `…USec` base name `systemctl show` prints,
+    /// e.g. `OnActiveUSec`, the value in µs). `systemctl show` prints them
+    /// newest first (`config_parse_timer()` prepends).
+    pub timer_monotonic: Vec<(&'static str, u64)>,
+    /// A `.timer` unit's calendar timer values, in the order the file gives
+    /// them, each already rendered by `calendar_spec_to_string()`. Printed
+    /// newest first, like the monotonic ones.
+    pub timer_calendar: Vec<Vec<u8>>,
     pub conditions: Vec<Condition>,
     pub asserts: Vec<Condition>,
     /// `ExecStart=` and its relatives, under their key.
@@ -396,6 +407,7 @@ const PORTED: &[&str] = &[
     "config_parse_set_status",
     "config_parse_signal",
     "config_parse_tasks_max",
+    "config_parse_timer",
     "config_parse_trigger_unit",
     "config_parse_tristate",
     "config_parse_tty_size",
@@ -420,7 +432,7 @@ const PORTED: &[&str] = &[
 /// key upstream does not have.
 pub fn covers(section: &str, key: &str) -> Option<bool> {
     let item = find_item(section, key)?;
-    Some(matches!(section, "Unit" | "Install" | "Service" | "Slice" | "Path") && PORTED.contains(&item.parser))
+    Some(matches!(section, "Unit" | "Install" | "Service" | "Slice" | "Path" | "Timer") && PORTED.contains(&item.parser))
 }
 
 // ---------------------------------------------------------------------------
@@ -981,9 +993,15 @@ struct Loader<'a> {
     files: &'a UnitFiles,
     file: PathBuf,
     line: u32,
-    /// `UNIT_TRIGGER()` for a `.path`: whether a `Unit=` already named a
-    /// unit to trigger, so a second one is ignored.
+    /// `UNIT_TRIGGER()` for a `.path` or `.timer`: whether a `Unit=` already
+    /// named a unit to trigger, so a second one is ignored.
     trigger_set: bool,
+    /// The environment the unit loads in, for the local time zone that
+    /// `config_parse_timer()` renders an `OnCalendar=` spec against.
+    getenv: Getenv<'a>,
+    /// The local time zone, computed once from [`Loader::getenv`] when the
+    /// first `OnCalendar=` needs it (`tzset()` reads `/etc/localtime`).
+    zone: Option<calendar::LocalZone>,
     /// `Service.type` is still `_SERVICE_TYPE_INVALID`, and so on: what
     /// the unit files have not set, where upstream keeps track of that.
     start_timeout_defined: bool,
@@ -1006,7 +1024,7 @@ fn str_value(s: &str) -> Value {
 
 impl<'a> Loader<'a> {
     /// A unit with nothing set yet.
-    fn new(name: &[u8], fragment: Option<PathBuf>, scope: Scope, facts: Facts, files: &'a UnitFiles) -> Loader<'a> {
+    fn new(name: &[u8], fragment: Option<PathBuf>, scope: Scope, facts: Facts, files: &'a UnitFiles, getenv: Getenv<'a>) -> Loader<'a> {
         Loader {
             unit: Unit {
                 name: name.to_vec(),
@@ -1022,6 +1040,8 @@ impl<'a> Loader<'a> {
                 commands: BTreeMap::new(),
                 environment_files: Vec::new(),
                 path_specs: Vec::new(),
+                timer_monotonic: Vec::new(),
+                timer_calendar: Vec::new(),
                 install: Install::default(),
                 diagnostics: Vec::new(),
                 dependency_warnings: Vec::new(),
@@ -1032,6 +1052,8 @@ impl<'a> Loader<'a> {
             file: PathBuf::new(),
             line: 0,
             trigger_set: false,
+            getenv,
+            zone: None,
             start_timeout_defined: false,
             job_running_timeout_set: false,
             ioprio: (2, 4),
@@ -1440,6 +1462,73 @@ impl Loader<'_> {
         // is what `systemctl show` prints.
         if let Some((_, name)) = self.unit.dependencies.iter().rev().find(|(k, _)| *k == "Triggers") {
             self.unit.values.insert("Unit", Value::Str(name.clone()));
+        }
+        Flow::Continue
+    }
+
+    /// The local time zone, computed once from the unit's environment
+    /// (`tzset()` reads `/etc/localtime` when `$TZ` is unset), cached for
+    /// the next `OnCalendar=`. It is only consulted for a spec that names
+    /// a zone implicitly (daylight saving on or off), which the generated
+    /// specs never do.
+    fn local_zone(&mut self) -> calendar::LocalZone {
+        if let Some(z) = &self.zone {
+            return z.clone();
+        }
+        let get = self.getenv;
+        let mut clock = localtime::Clock::new(get("TZ").as_deref(), get("TZDIR").as_deref());
+        let z = clock.local_zone();
+        self.zone = Some(z.clone());
+        z
+    }
+
+    /// `config_parse_timer()`: an `On…Sec=` monotonic value or an
+    /// `OnCalendar=` calendar spec, selected by the `TimerBase` the table
+    /// gives as `ltype`. An empty value clears the whole list
+    /// (`timer_free_values()`). A monotonic value is a `parse_sec()` µs
+    /// count under the `…USec` name `systemctl show` prints; a calendar
+    /// value is parsed and rendered now (`calendar_spec_to_string()`) so
+    /// the string can be shown without the manager. `LIST_PREPEND()` keeps
+    /// the list newest first, which the file order gives when reversed at
+    /// show time.
+    // port: src/core/load-fragment.c config_parse_timer tested=settings_differential
+    fn timer(&mut self, ltype: &str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            // timer_free_values(): the monotonic and calendar values share
+            // one list upstream.
+            self.unit.timer_monotonic.clear();
+            self.unit.timer_calendar.clear();
+            return Flow::Continue;
+        }
+        // unit_full_printf()
+        let k = match self.full(value) {
+            Ok(k) => k,
+            Err(e) => return self.unresolved(value, e),
+        };
+        if ltype == "TIMER_CALENDAR" {
+            let zone = self.local_zone();
+            let spec = match calendar::from_string(&k, &zone) {
+                Ok(c) => c,
+                Err(_) => {
+                    return self.warn(format!("Failed to parse calendar specification, ignoring: {}", String::from_utf8_lossy(&k)));
+                }
+            };
+            if calendar::calendar_spec_weekday_conflicts(&spec).is_some() {
+                // The value is still added; upstream only warns that the
+                // timer will never elapse.
+                self.log(Severity::Warning, "Weekday constraint does not match the fixed date, so this timer will never elapse.".to_owned());
+            }
+            self.unit.timer_calendar.push(calendar::calendar_spec_to_string(&spec, &zone));
+        } else {
+            let usec = match parse::parse_sec(&k) {
+                Ok(u) => u,
+                Err(_) => return self.warn(format!("Failed to parse timer value, ignoring: {}", String::from_utf8_lossy(&k))),
+            };
+            // A base the table does not name is impossible; skip it rather
+            // than panic.
+            if let Some(base) = timer_base_usec_name(ltype) {
+                self.unit.timer_monotonic.push((base, usec));
+            }
         }
         Flow::Continue
     }
@@ -2157,6 +2246,7 @@ impl Loader<'_> {
             }
             "config_parse_unit_mounts_for" => self.mounts_for(key, value),
             "config_parse_path_spec" => self.path_spec(key, value),
+            "config_parse_timer" => self.timer(item.ltype, value),
             "config_parse_trigger_unit" => self.trigger_unit(value),
             "config_parse_unit_condition_path" | "config_parse_unit_condition_string" => {
                 match condition_name(item.ltype) {
@@ -3294,6 +3384,35 @@ impl Loader<'_> {
         }
     }
 
+    /// `timer_add_trigger_dependencies()` and `timer_verify()`, run once a
+    /// `.timer`'s files have been read. A `.service` of the same name
+    /// becomes the triggered unit unless `Unit=` named one
+    /// (`UNIT_DEPENDENCY_IMPLICIT`, so not a file dependency, as the trigger
+    /// dep is added before the verify), and a timer with no value and
+    /// neither `OnClockChange=` nor `OnTimezoneChange=` is refused.
+    /// `timer_add_default_dependencies()` adds only `UNIT_DEPENDENCY_DEFAULT`
+    /// edges, and `timer_setup_persistent()` a `UNIT_DEPENDENCY_FILE` mount
+    /// the differential test treats as implied, so neither is reproduced.
+    // port: src/core/timer.c timer_add_trigger_dependencies tested=settings_differential
+    // port: src/core/timer.c timer_verify tested=settings_differential
+    fn timer_loaded(&mut self) {
+        // timer_add_trigger_dependencies(): unit_load_related_unit(".service").
+        if !self.trigger_set {
+            if let Ok(related) = name::change_suffix_bytes(&self.unit.name, b".service") {
+                self.unit.values.insert("Unit", Value::Str(related));
+            }
+        }
+        // timer_verify(): "Timer unit lacks value setting. Refusing."
+        if self.unit.timer_monotonic.is_empty()
+            && self.unit.timer_calendar.is_empty()
+            && !self.flag("OnClockChange")
+            && !self.flag("OnTimezoneChange")
+        {
+            self.unit.load_state = LoadState::BadSetting;
+            self.unit.load_error = ENOEXEC;
+        }
+    }
+
     fn flag(&self, prop: &str) -> bool {
         matches!(self.unit.values.get(prop), Some(Value::Bool(true)))
     }
@@ -3523,8 +3642,25 @@ fn sec_property(key: &'static str) -> &'static str {
         "IOPressureThresholdSec" => "IOPressureThresholdUSec",
         "CPUQuotaPeriodSec" => "CPUQuotaPeriodUSec",
         "TriggerLimitIntervalSec" => "TriggerLimitIntervalUSec",
+        "AccuracySec" => "AccuracyUSec",
+        "RandomizedDelaySec" => "RandomizedDelayUSec",
+        "RandomizedOffsetSec" => "RandomizedOffsetUSec",
         k => k,
     }
+}
+
+/// The `…USec` name `systemctl show` prints a monotonic timer value under
+/// (`timer_base_to_usec_string()` of the `timer_base_table`), `None` for a
+/// base that is not monotonic.
+fn timer_base_usec_name(ltype: &str) -> Option<&'static str> {
+    Some(match ltype {
+        "TIMER_ACTIVE" => "OnActiveUSec",
+        "TIMER_BOOT" => "OnBootUSec",
+        "TIMER_STARTUP" => "OnStartupUSec",
+        "TIMER_UNIT_ACTIVE" => "OnUnitActiveUSec",
+        "TIMER_UNIT_INACTIVE" => "OnUnitInactiveUSec",
+        _ => return None,
+    })
 }
 
 const EILSEQ: i32 = 84;
@@ -3684,7 +3820,7 @@ pub fn parse_conditions(scope: Scope, lines: &[Vec<u8>], getenv: Getenv) -> Resu
     const NAME: &[u8] = b"test.service";
     let facts = facts::unit(scope, &UnitInput::named(NAME), getenv).map_err(LoadError::Facts)?;
     let files = UnitFiles::load(&crate::LookupPaths { search_path: Vec::new(), root: None });
-    let mut l = Loader::new(NAME, None, scope, facts, &files);
+    let mut l = Loader::new(NAME, None, scope, facts, &files, getenv);
     l.file = PathBuf::from("(cmdline)");
     let blank = |c: &u8| crate::words::WHITESPACE.contains(c);
     for line in lines {
@@ -3742,7 +3878,7 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
     let input = UnitInput { fragment_path: fragment_bytes.as_deref(), ..UnitInput::named(name) };
     let facts = facts::unit(scope, &input, getenv).map_err(LoadError::Facts)?;
 
-    let mut l = Loader::new(name, found.fragment.clone(), scope, facts, files);
+    let mut l = Loader::new(name, found.fragment.clone(), scope, facts, files, getenv);
 
     if suffix == "scope" {
         // scope_load(): a scope is made at run time, never read from a file.
@@ -3764,6 +3900,22 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
         l.unit.values.insert("Result", str_value("success"));
         l.unit.values.insert("TriggerLimitIntervalUSec", Value::Usec(USEC_INFINITY));
         l.unit.values.insert("TriggerLimitBurst", Value::U32(u32::MAX));
+    }
+    if suffix == "timer" {
+        // timer_init(): the values `systemctl show` prints before (and
+        // when) the unit loads. The accuracy default is the manager's
+        // `defaults.timer_accuracy_usec`, 1 minute.
+        l.unit.values.insert("AccuracyUSec", Value::Usec(60 * USEC_PER_SEC));
+        l.unit.values.insert("RandomizedDelayUSec", Value::Usec(0));
+        l.unit.values.insert("RandomizedOffsetUSec", Value::Usec(0));
+        l.unit.values.insert("OnClockChange", Value::Bool(false));
+        l.unit.values.insert("OnTimezoneChange", Value::Bool(false));
+        l.unit.values.insert("FixedRandomDelay", Value::Bool(false));
+        l.unit.values.insert("Persistent", Value::Bool(false));
+        l.unit.values.insert("WakeSystem", Value::Bool(false));
+        l.unit.values.insert("RemainAfterElapse", Value::Bool(true));
+        l.unit.values.insert("DeferReactivation", Value::Bool(false));
+        l.unit.values.insert("Result", str_value("success"));
     }
     let perpetual = suffix == "slice" && l.perpetual_slice();
     match &found.fragment {
@@ -3816,6 +3968,9 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
     }
     if suffix == "path" {
         l.path_loaded();
+    }
+    if suffix == "timer" {
+        l.timer_loaded();
     }
     if suffix == "slice" && l.unit.load_state == LoadState::Loaded && !name::slice_name_is_valid_bytes(&l.unit.name) {
         // slice_load(): slice_add_parent_slice() cannot name the parent
@@ -4180,6 +4335,34 @@ impl Unit {
                 }
             }
         }
+        if self.name.ends_with(b".timer") {
+            // bus_timer_vtable. Unit= is empty (and so left out) until the
+            // unit loads. The timer values are printed newest first, split
+            // into the monotonic and calendar properties. `next_elapse` is
+            // a run-time field, 0 (shown as `0`, and `(null)` for a
+            // calendar time) before the timer is armed.
+            if let Some(text) = self.values.get("Unit").and_then(|v| format_value("Unit", v)) {
+                line("Unit", text);
+            }
+            for (base, usec) in self.timer_monotonic.iter().rev() {
+                line("TimersMonotonic", format!("{{ {base}={} ; next_elapse=0 }}", format_timespan(*usec)).into_bytes());
+            }
+            for spec in self.timer_calendar.iter().rev() {
+                let mut v = b"{ OnCalendar=".to_vec();
+                v.extend_from_slice(spec);
+                v.extend_from_slice(b" ; next_elapse=(null) }");
+                line("TimersCalendar", v);
+            }
+            for name in [
+                "OnClockChange", "OnTimezoneChange", "Result", "AccuracyUSec", "RandomizedDelayUSec",
+                "RandomizedOffsetUSec", "FixedRandomDelay", "Persistent", "WakeSystem", "RemainAfterElapse",
+                "DeferReactivation",
+            ] {
+                if let Some(text) = self.values.get(name).and_then(|v| format_value(name, v)) {
+                    line(name, text);
+                }
+            }
+        }
         if !service {
             return out;
         }
@@ -4306,6 +4489,15 @@ impl Unit {
         }
         if name.ends_with(b".path") {
             for n in ["Unit", "Paths", "MakeDirectory", "DirectoryMode", "Result", "TriggerLimitIntervalUSec", "TriggerLimitBurst"] {
+                names.push(n.to_owned());
+            }
+        }
+        if name.ends_with(b".timer") {
+            for n in [
+                "Unit", "TimersMonotonic", "TimersCalendar", "OnClockChange", "OnTimezoneChange", "Result",
+                "AccuracyUSec", "RandomizedDelayUSec", "RandomizedOffsetUSec", "FixedRandomDelay", "Persistent",
+                "WakeSystem", "RemainAfterElapse", "DeferReactivation",
+            ] {
                 names.push(n.to_owned());
             }
         }

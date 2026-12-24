@@ -1069,6 +1069,19 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
         "config_parse_unit_mounts_for" => several(rng, PATHS),
         // One path; path_simplify_and_warn() wants it absolute.
         "config_parse_path_spec" => pick(rng, PATHS).to_owned(),
+        // A timer value: a calendar spec for OnCalendar=, else a time span.
+        // The calendar set stays clear of weekday conflicts and time zones,
+        // and mixes valid specs with a few the parser rejects.
+        "config_parse_timer" if key == "OnCalendar" => pick(
+            rng,
+            &[
+                "daily", "weekly", "monthly", "hourly", "minutely", "quarterly", "semiannually", "yearly",
+                "*-*-* 04:00:00", "Mon..Fri 09:00", "*:0/15", "02:00", "*-*-01", "Sat *-*-1..7", "Mon,Wed 12-*-* 2,1:23",
+                "*-*-* 00:00:00 UTC", "1..5", "bogus", "*-*-32", "25:00", "",
+            ],
+        )
+        .to_owned(),
+        "config_parse_timer" => pick(rng, SECS).to_owned(),
         // The unit a .path triggers: mostly a concrete name, with a few that
         // name no valid type, or the unit itself (via %n).
         "config_parse_trigger_unit" => pick(
@@ -1377,6 +1390,8 @@ fn gen_file(rng: &mut Rng, name: &str, dropin: bool) -> String {
         &["Unit", "Slice", "Install"]
     } else if name.ends_with(".path") {
         &["Unit", "Path", "Install"]
+    } else if name.ends_with(".timer") {
+        &["Unit", "Timer", "Install"]
     } else {
         &["Unit", "Install"]
     };
@@ -1385,6 +1400,7 @@ fn gen_file(rng: &mut Rng, name: &str, dropin: bool) -> String {
             "Unit" => rng.below(6),
             "Service" | "Slice" => rng.below(if dropin { 5 } else { 10 }),
             "Path" => rng.below(if dropin { 4 } else { 7 }),
+            "Timer" => rng.below(if dropin { 5 } else { 9 }),
             _ => rng.below(3),
         };
         if n == 0 && rng.below(2) == 0 {
@@ -1595,6 +1611,43 @@ fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
     world.write("pcraft6.path", b"[Path]\nPathExists=rel/ative\n");
     world.write("pcraft7.path", b"[Unit]\nDescription=p\n");
     for n in ["pcraft1.path", "pcraft2.path", "pcraft3.path", "pcraft4.path", "pcraft5.path", "pcraft6.path", "pcraft7.path"] {
+        names.push(n.as_bytes().to_vec());
+    }
+    // Timer units, likewise last. Each gets random [Timer] assignments,
+    // sometimes a drop-in and a dependency directory, plus crafted ones
+    // that pin down the trigger, the On*Sec/OnCalendar corners and the
+    // verify rule.
+    for n in 0..6 {
+        let (file, name) = match n {
+            0 => (format!("tt{n}@.timer"), format!("tt{n}@inst.timer")),
+            _ => (format!("tt{n}.timer"), format!("tt{n}.timer")),
+        };
+        match rng.below(12) {
+            0 => world.write(&file, b""),
+            1 => {} // No unit file: not-found.
+            _ => world.write(&file, gen_file(rng, &file, false).as_bytes()),
+        }
+        for d in 0..rng.below(3).saturating_sub(rng.below(2)) {
+            let dir = if rng.below(4) == 0 { format!("{file}.d") } else { format!("{name}.d") };
+            world.write(&format!("{dir}/{}0-x.conf", 5 - d), gen_file(rng, &file, true).as_bytes());
+        }
+        for _ in 0..rng.below(3).saturating_sub(1) {
+            gen_dependency_entry(rng, world, &file, &name);
+        }
+        names.push(name.into_bytes());
+    }
+    // Crafted corners: the implicit trigger, an explicit one, the
+    // self-trigger, a second Unit= that is ignored, an empty assignment
+    // that clears the values, a monotonic and calendar mix, a timer kept
+    // alive only by OnClockChange=, and one with no value at all (refused).
+    world.write("tcraft1.timer", b"[Timer]\nOnActiveSec=1s\nOnBootSec=5min\nOnCalendar=daily\n");
+    world.write("tcraft2.timer", b"[Timer]\nUnit=a.service\nOnUnitActiveSec=2h\nAccuracySec=30s\nRandomizedDelaySec=2s\nRandomizedOffsetSec=3s\nPersistent=yes\nWakeSystem=yes\nRemainAfterElapse=no\nOnClockChange=yes\nOnTimezoneChange=yes\nFixedRandomDelay=yes\nDeferReactivation=yes\n");
+    world.write("tcraft3.timer", b"[Timer]\nOnActiveSec=1s\nUnit=tcraft3.timer\n");
+    world.write("tcraft4.timer", b"[Timer]\nOnCalendar=weekly\nUnit=x.service\nUnit=y.service\n");
+    world.write("tcraft5.timer", b"[Timer]\nOnActiveSec=1s\nOnActiveSec=\nOnCalendar=*-*-* 04:00:00\nOnUnitInactiveSec=3d\n");
+    world.write("tcraft6.timer", b"[Timer]\nOnClockChange=yes\n");
+    world.write("tcraft7.timer", b"[Unit]\nDescription=t\n");
+    for n in ["tcraft1.timer", "tcraft2.timer", "tcraft3.timer", "tcraft4.timer", "tcraft5.timer", "tcraft6.timer", "tcraft7.timer"] {
         names.push(n.as_bytes().to_vec());
     }
     names
