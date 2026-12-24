@@ -3,7 +3,7 @@
 # Checks the proofs in the `verus!` blocks of the sd-oxide crates.
 #
 # Needs the Verus release that matches the `vstd` version pinned in the
-# crates' Cargo.toml (0.2026.12.13.c2ee748), with the Rust toolchain it asks
+# crates' Cargo.toml (0.2026.12.20.7c69201), with the Rust toolchain it asks
 # for installed through rustup. `verus` is taken from $VERUS, or from $PATH.
 # Further arguments go to every verus run, e.g. `--time`.
 #
