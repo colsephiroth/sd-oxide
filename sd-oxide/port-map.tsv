@@ -2192,7 +2192,7 @@ src/basic/string-util.c	find_line_after_internal	12	not-started
 src/basic/string-util.c	find_line_internal	10	not-started
 src/basic/string-util.c	find_line_startswith_internal	14	not-started
 src/basic/string-util.c	find_previous_unichar	18	not-started
-src/basic/string-util.c	first_word	15	not-started
+src/basic/string-util.c	first_word	15	ported	sd_unit_file::install::first_word
 src/basic/string-util.c	free_and_strdup	14	not-started
 src/basic/string-util.c	free_and_strdup_warn	7	not-started
 src/basic/string-util.c	free_and_strndup	17	not-started
@@ -10865,13 +10865,13 @@ src/shared/install.c	pattern_match_multiple_instances	37	not-started
 src/shared/install.c	preset_action_past_tense_to_string	1	not-started
 src/shared/install.c	preset_prepare_one	45	not-started
 src/shared/install.c	presets_find_config	27	not-started
-src/shared/install.c	query_presets	34	not-started
-src/shared/install.c	read_presets	78	not-started
+src/shared/install.c	query_presets	34	partial	sd_unit_file::install::query_presets
+src/shared/install.c	read_presets	78	partial	sd_unit_file::install::parse_presets
 src/shared/install.c	remove_marked_symlinks	36	partial	sd_unit_file::install::InstallPaths::remove_marked
 src/shared/install.c	remove_marked_symlinks_fd	130	partial	sd_unit_file::install::InstallPaths::remove_marked_in
 src/shared/install.c	set_contains_symlink	12	tested	sd_unit_file::install::PathSet::contains_symlink	install_differential
 src/shared/install.c	skip_root	14	tested	sd_unit_file::install_rules::skip_root	install_differential
-src/shared/install.c	split_pattern_into_name_and_instances	21	not-started
+src/shared/install.c	split_pattern_into_name_and_instances	21	partial	sd_unit_file::install::split_pattern_into_name_and_instances
 src/shared/install.c	symlink_cache_build	19	not-started
 src/shared/install.c	symlink_cache_done	7	not-started
 src/shared/install.c	underneath_search_path	5	tested	sd_unit_file::install::link	install_differential
@@ -10896,7 +10896,7 @@ src/shared/install.c	unit_file_preset_mode_from_string	1	not-started
 src/shared/install.c	unit_file_preset_mode_to_string	1	not-started
 src/shared/install.c	unit_file_preset_rule_done	5	not-started
 src/shared/install.c	unit_file_presets_done	8	not-started
-src/shared/install.c	unit_file_query_preset	12	not-started
+src/shared/install.c	unit_file_query_preset	12	partial	sd_unit_file::install::query_preset_content
 src/shared/install.c	unit_file_reenable	27	partial	sd_unit_file::install::reenable
 src/shared/install.c	unit_file_revert	115	tested	sd_unit_file::install::revert	install_differential
 src/shared/install.c	unit_file_search	82	tested	sd_unit_file::install::Context::search	install_differential
