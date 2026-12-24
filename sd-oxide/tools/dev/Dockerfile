@@ -61,8 +61,8 @@ RUN useradd -u "$UID" -U -m -d /home/dev -s /bin/bash dev \
 
 # Verus, the release the `vstd` pin of the crates matches (tools/verus.sh),
 # with its Z3.
-ARG VERUS_VERSION=0.2026.12.13.c2ee748
-ARG VERUS_SHA256=89abcab3d7c28414c3f6b8a438e67a5d1f45d4432e67a6f565130be60d76e865
+ARG VERUS_VERSION=0.2026.12.20.7c69201
+ARG VERUS_SHA256=eadaef1792343e7bb8c220d63411d228d898085f5a66bca79e15754cf443b365
 # rustup, only to install the two toolchains below. It stays off PATH: the
 # system's cargo is Arch's.
 ARG RUSTUP_VERSION=1.29.4
