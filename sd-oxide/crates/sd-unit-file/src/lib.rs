@@ -16,6 +16,7 @@ pub mod dropin;
 pub mod env;
 pub mod env_file;
 pub mod escape;
+pub mod format_table;
 pub mod facts;
 pub mod install;
 pub mod install_rules;
