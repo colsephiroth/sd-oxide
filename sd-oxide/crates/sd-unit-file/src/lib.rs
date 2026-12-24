@@ -9,6 +9,7 @@ pub mod calendar;
 pub mod cgroup;
 pub mod command;
 pub mod condition;
+pub mod conf_files;
 pub mod context;
 pub mod cpu_set;
 mod dir_fd;

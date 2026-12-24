@@ -384,7 +384,7 @@ src/basic/conf-files.c	conf_files_list	3	not-started
 src/basic/conf-files.c	conf_files_list_at	3	not-started
 src/basic/conf-files.c	conf_files_list_dropins	19	not-started
 src/basic/conf-files.c	conf_files_list_full	3	not-started
-src/basic/conf-files.c	conf_files_list_impl	55	not-started
+src/basic/conf-files.c	conf_files_list_impl	55	partial	sd_unit_file::conf_files::conf_files_list
 src/basic/conf-files.c	conf_files_list_nulstr	8	not-started
 src/basic/conf-files.c	conf_files_list_nulstr_full	9	not-started
 src/basic/conf-files.c	conf_files_list_strv	21	partial	sd_unit_file::resolve::merge_dropins
@@ -393,9 +393,9 @@ src/basic/conf-files.c	conf_files_list_strv_full	21	not-started
 src/basic/conf-files.c	conf_files_list_with_replacement	36	not-started
 src/basic/conf-files.c	conf_files_log_level	3	not-started
 src/basic/conf-files.c	conf_files_need_stat	3	not-started
-src/basic/conf-files.c	copy_and_sort_files_from_hashmap	52	not-started
+src/basic/conf-files.c	copy_and_sort_files_from_hashmap	52	partial	sd_unit_file::conf_files::conf_files_list
 src/basic/conf-files.c	dump_files	22	not-started
-src/basic/conf-files.c	files_add	80	not-started
+src/basic/conf-files.c	files_add	80	partial	sd_unit_file::conf_files::conf_files_list
 src/basic/conf-files.c	insert_replacement	22	not-started
 src/basic/conf-files.c	prepare_dirs	42	not-started
 src/basic/conf-files.h	conf_file_freep	1	not-started
