@@ -2504,6 +2504,8 @@ pub proof fn lemma_digits_value_front(s: Seq<u8>, b: int, end: int)
         assert(digit_spec(s[b]) * (10 * pow10((end - 2 - b) as nat)) == (digit_spec(s[b]) * pow10(
             (end - 2 - b) as nat,
         )) * 10) by (nonlinear_arith);
+        assert(digits_value(s, b, end, 10) == digits_value(s, b, end - 1, 10) * 10 + digit_spec(s[end - 1]));
+        assert(digits_value(s, b + 1, end, 10) == digits_value(s, b + 1, end - 1, 10) * 10 + digit_spec(s[end - 1]));
     }
 }
 
