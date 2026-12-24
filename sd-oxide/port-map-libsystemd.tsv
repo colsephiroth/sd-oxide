@@ -2025,7 +2025,7 @@ src/basic/string-util.c	string_is_safe	29	partial	libsystemd::device::string_is_
 src/basic/string-util.c	string_replace_char	9	tested	libsystemd::device::replace_char	device_differential
 src/basic/string-util.c	string_truncate_lines	38	not-started
 src/basic/string-util.c	strip_tab_ansi	81	not-started
-src/basic/string-util.c	strlevenshtein	44	not-started
+src/basic/string-util.c	strlevenshtein	44	tested	sd_systemctl::cli::levenshtein::strlevenshtein	systemctl_parse_differential
 src/basic/string-util.c	strnspn	8	not-started
 src/basic/string-util.c	strrep	17	not-started
 src/basic/string-util.c	strreplace	33	not-started
@@ -2086,9 +2086,9 @@ src/basic/strv.c	strv_extend_with_size	9	not-started
 src/basic/strv.c	strv_extendf_with_size	11	not-started
 src/basic/strv.c	strv_filter_prefix	13	not-started
 src/basic/strv.c	strv_find_case	7	not-started
-src/basic/strv.c	strv_find_closest	7	not-started
-src/basic/strv.c	strv_find_closest_by_levenshtein	20	not-started
-src/basic/strv.c	strv_find_closest_prefix	16	not-started
+src/basic/strv.c	strv_find_closest	7	tested	sd_systemctl::cli::levenshtein::strv_find_closest	systemctl_parse_differential
+src/basic/strv.c	strv_find_closest_by_levenshtein	20	ported	sd_systemctl::cli::levenshtein::find_closest_by_levenshtein
+src/basic/strv.c	strv_find_closest_prefix	16	ported	sd_systemctl::cli::levenshtein::find_closest_prefix
 src/basic/strv.c	strv_find_first_field	8	not-started
 src/basic/strv.c	strv_find_prefix	7	not-started
 src/basic/strv.c	strv_find_startswith	10	not-started

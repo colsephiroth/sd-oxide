@@ -2219,7 +2219,7 @@ src/basic/string-util.c	string_is_safe	29	partial	libsystemd::device::string_is_
 src/basic/string-util.c	string_replace_char	9	tested	libsystemd::device::replace_char	device_differential
 src/basic/string-util.c	string_truncate_lines	38	not-started
 src/basic/string-util.c	strip_tab_ansi	81	not-started
-src/basic/string-util.c	strlevenshtein	44	not-started
+src/basic/string-util.c	strlevenshtein	44	tested	sd_systemctl::cli::levenshtein::strlevenshtein	systemctl_parse_differential
 src/basic/string-util.c	strnspn	8	not-started
 src/basic/string-util.c	strrep	17	not-started
 src/basic/string-util.c	strreplace	33	not-started
@@ -2280,9 +2280,9 @@ src/basic/strv.c	strv_extend_with_size	9	not-started
 src/basic/strv.c	strv_extendf_with_size	11	not-started
 src/basic/strv.c	strv_filter_prefix	13	not-started
 src/basic/strv.c	strv_find_case	7	not-started
-src/basic/strv.c	strv_find_closest	7	not-started
-src/basic/strv.c	strv_find_closest_by_levenshtein	20	not-started
-src/basic/strv.c	strv_find_closest_prefix	16	not-started
+src/basic/strv.c	strv_find_closest	7	tested	sd_systemctl::cli::levenshtein::strv_find_closest	systemctl_parse_differential
+src/basic/strv.c	strv_find_closest_by_levenshtein	20	ported	sd_systemctl::cli::levenshtein::find_closest_by_levenshtein
+src/basic/strv.c	strv_find_closest_prefix	16	ported	sd_systemctl::cli::levenshtein::find_closest_prefix
 src/basic/strv.c	strv_find_first_field	8	not-started
 src/basic/strv.c	strv_find_prefix	7	not-started
 src/basic/strv.c	strv_find_startswith	10	not-started
@@ -11609,11 +11609,11 @@ src/shared/options.c	option_arg_required	3	not-started
 src/shared/options.c	option_build_json	39	not-started
 src/shared/options.c	option_get_synopsis	35	not-started
 src/shared/options.c	option_is_metadata	7	not-started
-src/shared/options.c	option_parse	239	not-started
+src/shared/options.c	option_parse	239	partial	sd_systemctl::cli::options::OptionParser::advance
 src/shared/options.c	option_parser_consume_next_arg	6	not-started
 src/shared/options.c	option_parser_get_arg	6	not-started
-src/shared/options.c	option_parser_get_args	6	not-started
-src/shared/options.c	option_parser_get_n_args	6	not-started
+src/shared/options.c	option_parser_get_args	6	tested	sd_systemctl::cli::options::OptionParser::args	systemctl_parse_differential
+src/shared/options.c	option_parser_get_n_args	6	tested	sd_systemctl::cli::options::OptionParser::n_args	systemctl_parse_differential
 src/shared/options.c	option_parser_peek_next_arg	5	not-started
 src/shared/options.c	option_takes_arg	3	not-started
 src/shared/options.c	options_build_json	38	not-started
@@ -11621,7 +11621,7 @@ src/shared/options.c	options_find_namespace	20	not-started
 src/shared/options.c	options_find_namespace_in	17	not-started
 src/shared/options.c	options_get_help_table_group	64	not-started
 src/shared/options.c	partial_match_error	26	not-started
-src/shared/options.c	shift_arg	7	not-started
+src/shared/options.c	shift_arg	7	ported	sd_systemctl::cli::options::OptionParser::shift_arg
 src/shared/osc-context.c	osc_append_identity	40	not-started
 src/shared/osc-context.c	osc_context_close	13	not-started
 src/shared/osc-context.c	osc_context_default_id	15	not-started
@@ -13185,11 +13185,11 @@ src/shared/verbs.c	_command_print_help_full	42	not-started
 src/shared/verbs.c	_command_print_verb_help	65	not-started
 src/shared/verbs.c	_common_parse_argv	46	not-started
 src/shared/verbs.c	_common_parse_argv_passthrough	29	not-started
-src/shared/verbs.c	_dispatch_verb	50	not-started
+src/shared/verbs.c	_dispatch_verb	50	partial	sd_systemctl::cli::verbs::dispatch_verb
 src/shared/verbs.c	_introspect_cli	40	not-started
 src/shared/verbs.c	_verbs_find_command	21	not-started
 src/shared/verbs.c	_verbs_find_invoked_command	16	not-started
-src/shared/verbs.c	_verbs_find_verb	13	not-started
+src/shared/verbs.c	_verbs_find_verb	13	tested	sd_systemctl::cli::verbs::find_verb	systemctl_parse_differential
 src/shared/verbs.c	command_build_json	87	not-started
 src/shared/verbs.c	find_invoked_command_in_namespace	22	not-started
 src/shared/verbs.c	find_point_to_break	6	not-started

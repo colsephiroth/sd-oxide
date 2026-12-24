@@ -67,6 +67,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "sd-systemctl"
+version = "0.0.0"
+
+[[package]]
 name = "sd-unit"
 version = "0.0.0"
 dependencies = [
