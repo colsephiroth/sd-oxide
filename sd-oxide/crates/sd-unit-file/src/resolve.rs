@@ -82,7 +82,9 @@
 use crate::path;
 use sd_verified::bytes::{append, bytes_eq, contains, ends_with, find_first, find_last, tail_eq, to_vec, uniq};
 #[cfg(verus_keep_ghost)]
-use sd_verified::bytes::{index, lemma_views_push, no_dups, opt_int, rindex, views};
+use sd_verified::bytes::{
+    index, lemma_index, lemma_rindex, lemma_views_push, no_dups, opt_int, rindex, views,
+};
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
@@ -643,6 +645,152 @@ pub fn dropin_names(name: &[u8]) -> (r: Vec<Vec<u8>>)
     }
     assert(views(out@)[0] == out[0]@);
     out
+}
+
+// ---------------------------------------------------------------------------
+// The shape and the order of the drop-in name list (resolve.md).
+// ---------------------------------------------------------------------------
+
+/// For a name with no `@` (`at == false`), every name `expand_spec` returns
+/// is the type suffix kept behind a prefix of `prefix` cut back to a dash;
+/// the full name `prefix + suffix` comes first; and the names are strictly
+/// decreasing in length, so the most specific drop-in directory comes first
+/// and none repeats.
+pub proof fn lemma_expand_plain(prefix: Seq<u8>, suffix: Seq<u8>)
+    requires
+        prefix.len() >= 1,
+    ensures
+        ({
+            let s = expand_spec(prefix, false, Seq::<u8>::empty(), suffix);
+            &&& s.len() >= 1
+            &&& s[0] == prefix + suffix
+            &&& (forall|i: int|
+                0 <= i < s.len() ==> exists|k: int|
+                    0 < k <= prefix.len() && (#[trigger] s[i]) == prefix.subrange(0, k) + suffix)
+            &&& (forall|i: int, j: int| #![trigger s[i], s[j]]
+                0 <= i < j < s.len() ==> s[i].len() > s[j].len())
+        }),
+    decreases prefix.len(),
+{
+    let empty = Seq::<u8>::empty();
+    let s = expand_spec(prefix, false, empty, suffix);
+    let own = seq![build_spec(prefix, false, empty, suffix)];
+    assert(build_spec(prefix, false, empty, suffix) == prefix + suffix);
+    // `at == false` means `is_instance` is false: no template, and the
+    // shorter call keeps `at == false`.
+    match chop_spec(prefix) {
+        Some(l) => {
+            if 0 < l < prefix.len() {
+                let sub = prefix.subrange(0, l);
+                lemma_expand_plain(sub, suffix);
+                let rest = expand_spec(sub, false, empty, suffix);
+                assert(s == own + rest);
+                assert(s.len() == 1 + rest.len());
+                // Every element is a dash-cut prefix of `prefix`.
+                assert forall|i: int| 0 <= i < s.len() implies exists|k: int|
+                    0 < k <= prefix.len() && (#[trigger] s[i]) == prefix.subrange(0, k) + suffix by {
+                    if i == 0 {
+                        assert(prefix.subrange(0, prefix.len() as int) =~= prefix);
+                        assert(s[0] == prefix.subrange(0, prefix.len() as int) + suffix);
+                    } else {
+                        assert(s[i] == rest[i - 1]);
+                        let k = choose|k: int|
+                            0 < k <= sub.len() && rest[i - 1] == sub.subrange(0, k) + suffix;
+                        assert(0 < k <= sub.len() && rest[i - 1] == sub.subrange(0, k) + suffix);
+                        assert(sub.subrange(0, k) =~= prefix.subrange(0, k));
+                        assert(s[i] == prefix.subrange(0, k) + suffix);
+                    }
+                }
+                // Strictly decreasing lengths.
+                assert forall|i: int, j: int| 0 <= i < j < s.len() implies #[trigger] s[i].len()
+                    > #[trigger] s[j].len() by {
+                    // The length of any element: its prefix cut plus the suffix.
+                    assert(s[j] == rest[j - 1]);
+                    let kj = choose|k: int|
+                        0 < k <= sub.len() && rest[j - 1] == sub.subrange(0, k) + suffix;
+                    assert(0 < kj <= sub.len() && rest[j - 1] == sub.subrange(0, kj) + suffix);
+                    assert(s[j].len() == kj + suffix.len());
+                    if i == 0 {
+                        assert(s[0].len() == prefix.len() + suffix.len());
+                        assert(kj <= l < prefix.len());
+                    } else {
+                        assert(s[i] == rest[i - 1]);
+                        // The inner list is strictly decreasing (IH).
+                        assert(rest[i - 1].len() > rest[j - 1].len());
+                    }
+                }
+            } else {
+                assert(s == own);
+                assert(s.len() == 1);
+                assert(prefix.subrange(0, prefix.len() as int) =~= prefix);
+                assert(s[0] == prefix.subrange(0, prefix.len() as int) + suffix);
+            }
+        },
+        None => {
+            assert(s == own);
+            assert(s.len() == 1);
+            assert(prefix.subrange(0, prefix.len() as int) =~= prefix);
+            assert(s[0] == prefix.subrange(0, prefix.len() as int) + suffix);
+        },
+    }
+}
+
+/// `parse_spec` accepts a name only with the dot past the start and inside
+/// the name: the same well-formedness the executable `parse` guarantees.
+pub proof fn lemma_parse_wf(n: Seq<u8>)
+    ensures
+        parse_spec(n) matches Some(p) ==> p.wf(n),
+{
+    let dot = rindex(n, b'.');
+    lemma_rindex(n, b'.');
+    if parse_spec(n) is Some {
+        let at = index(n.subrange(0, dot), b'@');
+        lemma_index(n.subrange(0, dot), b'@');
+        if at >= 0 {
+            assert(n.subrange(0, dot)[at] == n[at]);
+        }
+    }
+}
+
+/// resolve.md, drop-in directory order. For a valid unit name with no `@`,
+/// such as `foo-bar-baz.service`, the names whose drop-in directories apply
+/// are the name itself first, then the names made by cutting the
+/// dash-separated prefix back one dash at a time and keeping the type
+/// (`foo-bar-.service`, then `foo-.service`): strictly decreasing in length,
+/// so the most specific comes first and none is repeated. Every name shares
+/// the type suffix and is a prefix of the unit's own prefix. The first entry
+/// is the unit's own name. (An instance name also brings in its template's
+/// directories; `expand_spec` and the differential test pin that order.)
+pub proof fn lemma_dropin_names_plain(name: Seq<u8>)
+    requires
+        parse_spec(name) matches Some(p) && p.at is None,
+    ensures
+        ({
+            let p = parse_spec(name).unwrap();
+            let prefix = name.subrange(0, p.dot as int);
+            let suffix = name.subrange(p.dot as int, name.len() as int);
+            let s = dropin_names_spec(name);
+            &&& s.len() >= 1
+            &&& s[0] == name
+            &&& (forall|i: int|
+                0 <= i < s.len() ==> exists|k: int|
+                    0 < k <= prefix.len() && (#[trigger] s[i]) == prefix.subrange(0, k) + suffix)
+            &&& (forall|i: int, j: int| #![trigger s[i], s[j]]
+                0 <= i < j < s.len() ==> s[i].len() > s[j].len())
+        }),
+{
+    let p = parse_spec(name).unwrap();
+    let prefix = name.subrange(0, p.dot as int);
+    let suffix = name.subrange(p.dot as int, name.len() as int);
+    // No `@`, so `dropin_names_spec` is the plain expansion.
+    assert(p.at is None);
+    assert(dropin_names_spec(name) == expand_spec(prefix, false, Seq::<u8>::empty(), suffix));
+    // `parse_spec` returns `Some` only when the dot is past the start.
+    lemma_parse_wf(name);
+    assert(0 < p.dot < name.len());
+    assert(prefix.len() == p.dot);
+    lemma_expand_plain(prefix, suffix);
+    assert(prefix + suffix =~= name);
 }
 
 } // verus!
