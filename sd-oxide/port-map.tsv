@@ -10864,9 +10864,9 @@ src/shared/install.c	path_shall_revert	12	tested	sd_unit_file::install::InstallP
 src/shared/install.c	pattern_match_multiple_instances	37	not-started
 src/shared/install.c	preset_action_past_tense_to_string	1	not-started
 src/shared/install.c	preset_prepare_one	45	not-started
-src/shared/install.c	presets_find_config	27	not-started
+src/shared/install.c	presets_find_config	27	partial	sd_unit_file::install::presets_find_config
 src/shared/install.c	query_presets	34	partial	sd_unit_file::install::query_presets
-src/shared/install.c	read_presets	78	partial	sd_unit_file::install::parse_presets
+src/shared/install.c	read_presets	78	partial	sd_unit_file::install::parse_presets,sd_unit_file::install::read_presets
 src/shared/install.c	remove_marked_symlinks	36	partial	sd_unit_file::install::InstallPaths::remove_marked
 src/shared/install.c	remove_marked_symlinks_fd	130	partial	sd_unit_file::install::InstallPaths::remove_marked_in
 src/shared/install.c	set_contains_symlink	12	tested	sd_unit_file::install::PathSet::contains_symlink	install_differential
@@ -10896,7 +10896,7 @@ src/shared/install.c	unit_file_preset_mode_from_string	1	not-started
 src/shared/install.c	unit_file_preset_mode_to_string	1	not-started
 src/shared/install.c	unit_file_preset_rule_done	5	not-started
 src/shared/install.c	unit_file_presets_done	8	not-started
-src/shared/install.c	unit_file_query_preset	12	partial	sd_unit_file::install::query_preset_content
+src/shared/install.c	unit_file_query_preset	12	ported	sd_unit_file::install::unit_file_query_preset
 src/shared/install.c	unit_file_reenable	27	partial	sd_unit_file::install::reenable
 src/shared/install.c	unit_file_revert	115	tested	sd_unit_file::install::revert	install_differential
 src/shared/install.c	unit_file_search	82	tested	sd_unit_file::install::Context::search	install_differential
