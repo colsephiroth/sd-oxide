@@ -1043,6 +1043,20 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
             &["foo", "foo/bar", "foo:link", "foo:link:ro", "foo::ro", "foo:link:rw", "/abs", "private", "private/x", "a/../b", "%p", "foo:/abs", "bar baz",
               "\"q q\"", "foo:private", "a\\:b", ":x", "%z", "foo/bar/baz", "z", "a-b", "a/b", "./x", "x:y:z:w"],
         ),
+        // BindPaths=/BindReadOnlyPaths=: "source[:dest[:options]]", with the
+        // "-" ignore prefix, rbind/norbind, a missing or relative path, a
+        // bad option, too many fields, specifiers, and an empty field.
+        "config_parse_bind_paths" => several(
+            rng,
+            &["/src:/dst", "/src:/dst:norbind", "/src:/dst:rbind", "/only", "-/opt:/mnt", "-/opt", "/a/../b:/c//d/", "%t/x:/run/y",
+              "/e:/f:", "/g:/h:bogus", "/i:/j:k:l", "/m::rbind", "rel:/n", "/o:rel", "-%t/p", "/q:/r:norbind", "/s", "\"/q q\":/t"],
+        ),
+        // TemporaryFileSystem=: "path[:options]", with options kept as given,
+        // a missing or relative path, specifiers, and a trailing colon.
+        "config_parse_temporary_filesystems" => several(
+            rng,
+            &["/run", "/run:size=10%", "/tmp:mode=0700,size=16M", "%t/x:ro", "/a/../b", "rel", "/c:", "/d:nr,size=1M", "/e:x:y", "%z/p"],
+        ),
         "config_parse_capability_set" => {
             let l = several(
                 rng,
@@ -1717,6 +1731,37 @@ fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
           OpenFile=/x::read-only\nSmackProcessLabel=-%n\nLUOSession=bad*name ok a:b\nTags=ok%n plain\n",
     );
     for n in ["scraft1.service", "scraft2.service", "scraft3.service"] {
+        names.push(n.as_bytes().to_vec());
+    }
+    // The [Service] BindPaths=/BindReadOnlyPaths=/TemporaryFileSystem= keys
+    // of U1.6 (#224). Crafted corners that chance does not reliably bring
+    // up: norbind vs the rbind default, the "-" ignore prefix, the default
+    // destination, the shared-list filtering by read_only, the shared empty
+    // reset that clears both keys at once, a dropped bad option and a
+    // dropped fourth field, the trailing-colon empty options, options that
+    // keep their own colons, and a relative path that is refused.
+    world.write(
+        "bcraft1.service",
+        b"[Service]\nExecStart=/bin/true\nBindPaths=/src:/dst:norbind\nBindReadOnlyPaths=/ro1 /ro2:/dest2\n\
+          BindPaths=-/opt /rec:/rec2:rbind\n",
+    );
+    world.write(
+        "bcraft2.service",
+        b"[Service]\nExecStart=/bin/true\nBindReadOnlyPaths=/a\nBindPaths=/b\nBindPaths=\n\
+          BindPaths=/c:/d:bogus\nBindReadOnlyPaths=/e:/f:/g:/h\nBindReadOnlyPaths=/i:/j\n",
+    );
+    world.write(
+        "bcraft3.service",
+        b"[Service]\nExecStart=/bin/true\nTemporaryFileSystem=/run:size=10% /tmp\n\
+          TemporaryFileSystem=/var:mode=0700,size=16M\nTemporaryFileSystem=/a:\nTemporaryFileSystem=rel\n\
+          TemporaryFileSystem=/b:x:y\n",
+    );
+    world.write(
+        "bcraft4.service",
+        b"[Service]\nExecStart=/bin/true\nTemporaryFileSystem=/early\nTemporaryFileSystem=\n\
+          TemporaryFileSystem=%t/run:size=1M\nBindPaths=%t/s:%t/d\nBindReadOnlyPaths=-%t/e\n",
+    );
+    for n in ["bcraft1.service", "bcraft2.service", "bcraft3.service", "bcraft4.service"] {
         names.push(n.as_bytes().to_vec());
     }
     names
