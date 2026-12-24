@@ -244,14 +244,14 @@ step_oracles() {
                 { detail="build-unit-oracle.sh failed"; return 1; }
         fi
     fi
-    if ours SD_ORACLE_LIBSYSTEMD && { ! [ -e "$off_dir/libsystemd.so.0" ] || ! has_shared "$off_dir"; }; then
-        echo "gate.sh: building libsystemd.so.0 and libsystemd-shared in $off_dir"
+    if ours SD_ORACLE_LIBSYSTEMD && { ! [ -e "$off_dir/libsystemd.so.0" ] || ! has_shared "$off_dir" || ! [ -e "$off_dir/journalctl" ]; }; then
+        echo "gate.sh: building libsystemd.so.0, libsystemd-shared and journalctl in $off_dir"
         setup_tree "$off_dir" -Dsd-oxide=false -Dtests=true || { detail="meson setup failed"; return 1; }
         target=$(libsystemd_target "$off_dir")
         [ -n "$target" ] || { detail="no libsystemd.so target in $off_dir"; return 1; }
         shared=$(libsystemd_shared_target "$off_dir")
         [ -n "$shared" ] || { detail="no libsystemd-shared target in $off_dir"; return 1; }
-        ninja -C "$off_dir" -j "$jobs" "$target" "$shared" || { detail="ninja failed"; return 1; }
+        ninja -C "$off_dir" -j "$jobs" "$target" "$shared" journalctl || { detail="ninja failed"; return 1; }
     fi
     check_oracles || return 1
     detail="$(echo "$built_oracles" | wc -w) of 6 from $build, $("$SD_ORACLE_ESCAPE" --version | head -n 1)"
