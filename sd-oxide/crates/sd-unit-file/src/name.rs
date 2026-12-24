@@ -961,6 +961,128 @@ pub proof fn lemma_build(prefix: Seq<u8>, instance: Option<Seq<u8>>, suffix: Seq
     }
 }
 
+/// Mangling a valid unit name returns it unchanged: the decision
+/// `unit_name_mangle_with_suffix()` reaches for a name that already parses
+/// is to keep it, refusing it only in strict mode when it does not end in
+/// the suffix. So for a valid name and a valid suffix (and, in strict mode,
+/// a matching suffix), `mangle_head_spec` is `Ok((name, false))` — the name
+/// with no change and nothing mangled.
+pub proof fn lemma_mangle_valid(name: Seq<u8>, glob: bool, strict: bool, suffix: Seq<u8>)
+    requires
+        crate::resolve::parse_spec(name) is Some,
+        suffix_valid_spec(suffix),
+        strict ==> ends_with_spec(name, suffix),
+    ensures
+        mangle_head_spec(name, glob, strict, suffix) == Some::<Result<(Seq<u8>, bool), NameError>>(
+            Ok((name, false)),
+        ),
+{
+    // `parse_spec` is `None` on the empty string, so `name` is not empty.
+    assert(name.len() > 0);
+}
+
+/// The hex digit of a nibble (a value below 16) is a lowercase hex byte.
+proof fn lemma_hexchar_lower(x: u8)
+    requires
+        x < 16,
+    ensures
+        lower_hex_spec(sd_verified::hex::hexchar_spec(x)),
+{
+}
+
+/// Every byte `hex_le_spec` writes is a lowercase hex digit, and it is
+/// `2 * k` bytes long.
+proof fn lemma_hex_le(h: u64, k: nat)
+    ensures
+        hex_le_spec(h, k).len() == 2 * k,
+        forall|j: int|
+            0 <= j < hex_le_spec(h, k).len() ==> lower_hex_spec(#[trigger] hex_le_spec(h, k)[j]),
+    decreases k,
+{
+    if k == 0 {
+    } else {
+        let b = (h & 0xff) as u8;
+        assert(b >> 4 < 16) by (bit_vector);
+        assert(b & 15 < 16) by (bit_vector);
+        lemma_hexchar_lower(b >> 4);
+        lemma_hexchar_lower(b & 15);
+        lemma_hex_le(h >> 8, (k - 1) as nat);
+        let head = seq![sd_verified::hex::hexchar_spec(b >> 4), sd_verified::hex::hexchar_spec(b & 15)];
+        let tail = hex_le_spec(h >> 8, (k - 1) as nat);
+        assert(hex_le_spec(h, k) == head + tail);
+        assert forall|j: int|
+            0 <= j < hex_le_spec(h, k).len() implies lower_hex_spec(#[trigger] (head + tail)[j]) by {
+            if j >= 2 {
+                assert((head + tail)[j] == tail[j - 2]);
+            }
+        }
+    }
+}
+
+/// A name that is too long comes back from hashing as a hashed name: the
+/// result of `unit_name_hash_long()` ends in `_`, sixteen lowercase hex
+/// digits and the type, which is exactly what `unit_name_is_hashed()`
+/// looks for. So `is_hashed_spec` accepts whatever `hash_long_spec`
+/// returns.
+pub proof fn lemma_hash_long_is_hashed(n: Seq<u8>, h: u64)
+    requires
+        hash_long_spec(n, h) is Ok,
+    ensures
+        is_hashed_spec(hash_long_spec(n, h)->Ok_0),
+{
+    let dot = sd_verified::bytes::rindex(n, b'.');
+    lemma_rindex(n, b'.');
+    // From the `Ok` branch of `hash_long_spec`.
+    assert(n.len() >= 256 && dot >= 0);
+    let typ = n.subrange(dot + 1, n.len() as int);
+    assert(crate::resolve::type_spec(typ) is Some);
+    lemma_type_len(typ);
+    lemma_type_no_dot(typ);
+    let tl = n.len() - dot - 1;      // the type length, 4..=9
+    let len = 255 - tl - 16 - 2;     // 228..=233
+    let under = seq![b'_'];
+    let hex = hex_le_spec(h, 8);
+    let tail = n.subrange(dot, n.len() as int);
+    lemma_hex_le(h, 8);
+    assert(hex.len() == 16);
+    let a = n.subrange(0, len);
+    assert(a.len() == len);
+    assert(tail.len() == tl + 1);
+    let v = a + under + hex + tail;
+    // `checked_spec` returned `Ok`, so `v` is the result and parses as plain.
+    assert(hash_long_spec(n, h)->Ok_0 == v);
+    assert(classify_spec(v) == Some(NameKind::Plain));
+    assert(v.len() == 255);
+
+    // The byte that `cg_unescape`'s `_` marker sits at.
+    assert(v[len] == b'_') by {
+        assert(v[len] == (under + hex + tail)[0]);
+    }
+    // The sixteen hex bytes come straight out of `hex_le_spec`.
+    assert forall|j: int| len + 1 <= j < len + 17 implies lower_hex_spec(#[trigger] v[j]) by {
+        assert(v[j] == (hex + tail)[j - len - 1]);
+        assert((hex + tail)[j - len - 1] == hex[j - len - 1]);
+    }
+    // The dot of the type is at `len + 17`, and nothing after it is a dot.
+    assert(v[len + 17] == tail[0]);
+    assert(tail[0] == n[dot]);
+    assert(n[dot] == b'.');
+    assert forall|j: int| len + 17 < j < v.len() implies #[trigger] v[j] != b'.' by {
+        assert(v[j] == tail[j - len - 17]);
+        assert(tail[j - len - 17] == typ[j - len - 18]);
+    }
+    // Hence the last dot of `v` is exactly at `len + 17`.
+    lemma_rindex(v, b'.');
+    assert(sd_verified::bytes::rindex(v, b'.') == len + 17) by {
+        let r = sd_verified::bytes::rindex(v, b'.');
+        assert(v[len + 17] == b'.');
+    }
+    // `parse_spec(v).dot` is that last dot, and the kind is plain.
+    let p = crate::resolve::parse_spec(v)->Some_0;
+    assert(p.dot == len + 17);
+    assert(p.at is None);
+}
+
 // ---------------------------------------------------------------------------
 // The code.
 // ---------------------------------------------------------------------------

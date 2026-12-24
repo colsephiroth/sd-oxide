@@ -12,7 +12,7 @@ The columns and the statuses are explained in [README.md](README.md).
 | "The name of the full unit is formed by inserting the instance name between `@` and the unit type suffix": the template of an instance name is a template, and with the instance put in it is the name again | systemd.unit(5), Description | `name::lemma_template_instance` | `name::template_bytes`, `name::replace_instance_bytes`, `name::instance_range` | proved | not recorded |
 | Without globs, every name mangling returns is a valid unit name | code only | `name::mangle_bytes` | `name::mangle_bytes` | proved | not recorded |
 | A name made from a path, and a shortened long name, is a valid plain name (a valid instance for the instance variant) | code only | `name::hash_long_bytes`, `name::from_path_bytes`, `name::from_path_instance_bytes`, `name::mangle_path` | `name::hash_long_bytes`, `name::from_path_bytes`, `name::from_path_instance_bytes`, `name::mangle_path` | proved | not recorded |
-| Mangling a valid name gives it back unchanged | code only | | `name::mangle_bytes` | wanted | - |
-| A shortened long name is recognised as hashed | code only | | `name::hash_long_with`, `name::is_hashed_bytes` | wanted | - |
+| Mangling a valid name gives it back unchanged | code only | `name::lemma_mangle_valid` | `name::mangle_bytes` | proved | not recorded |
+| A shortened long name is recognised as hashed | code only | `name::lemma_hash_long_is_hashed` | `name::hash_long_with`, `name::is_hashed_bytes` | proved | not recorded |
 | The parent of a slice's subslice is the slice | systemd.slice(5), Description | | `name::slice_build_subslice_bytes`, `name::slice_build_parent_bytes` | wanted | - |
 | Turning a path into a name and back gives the simplified path | systemd.unit(5), String Escaping | | `name::from_path_bytes`, `name::to_path_bytes` | wanted | - |
