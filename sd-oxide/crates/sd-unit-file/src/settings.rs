@@ -16,12 +16,12 @@
 //! `settings_table.rs`. [`covers`] says which of those functions are
 //! ported; an assignment of any other key is kept out of the result and
 //! out of the diagnostics. Ported are all of `[Unit]`, all of
-//! `[Install]`, all 10 keys of `[Path]`, all 17 keys of `[Timer]`, 257 of
+//! `[Install]`, all 10 keys of `[Path]`, all 17 keys of `[Timer]`, 261 of
 //! the 304 keys of `[Service]` and 61 of the 80 of `[Slice]`. Not ported, in the
 //! order of how often distributions use them: `SystemCallFilter=`,
 //! `RestrictAddressFamilies=`, `SystemCallArchitectures=`, `Slice=`,
 //! `DeviceAllow=`, `SystemCallErrorNumber=`, `IPAddressAllow=` and
-//! `IPAddressDeny=`, `BindPaths=` and `BindReadOnlyPaths=`, `SocketBind*=`,
+//! `IPAddressDeny=`, `SocketBind*=`,
 //! `LogFilterPatterns=`, `SetCredential=`, the images
 //! and their policies, and the rest of the
 //! cgroup device, I/O and BPF
@@ -156,6 +156,26 @@ pub struct OpenFileEntry {
     pub flags: u8,
 }
 
+/// One `BindPaths=`/`BindReadOnlyPaths=` entry (`BindMount` in
+/// `src/core/namespace.h`). The two keys share one list, told apart by
+/// `read_only`, so `systemctl show` renders `BindPaths` from the entries
+/// with `read_only` false and `BindReadOnlyPaths` from those with it true.
+/// An empty assignment of either key clears the whole list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BindMount {
+    /// The source, already specifier-expanded and simplified, without the
+    /// leading `-` that turns on `ignore_enoent`.
+    pub source: Vec<u8>,
+    /// The destination, defaulting to `source` when none is given.
+    pub destination: Vec<u8>,
+    pub read_only: bool,
+    /// `rbind` (the default) rather than `norbind`; `MS_REC` in the bus
+    /// property, which `systemctl show` renders as `:rbind`.
+    pub recursive: bool,
+    /// The `-` prefix on the source, rendered as a leading `-`.
+    pub ignore_enoent: bool,
+}
+
 /// One `Condition…=` or `Assert…=`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Condition {
@@ -243,6 +263,15 @@ pub struct Unit {
     /// `systemctl show` prints the label (with a leading `-` when ignored)
     /// only when it is not empty.
     pub smack_process_label: Option<(bool, Vec<u8>)>,
+    /// `BindPaths=` and `BindReadOnlyPaths=` of a service's `ExecContext`,
+    /// one shared list in the order the files give them (`bind_mount_add()`
+    /// appends). An empty assignment of either key clears it.
+    pub bind_mounts: Vec<BindMount>,
+    /// `TemporaryFileSystem=` of a service's `ExecContext`, as
+    /// (path, options) in the order the files give them
+    /// (`temporary_filesystem_add()` appends; options empty when none is
+    /// given). An empty assignment clears it.
+    pub temporary_filesystems: Vec<(Vec<u8>, Vec<u8>)>,
     pub conditions: Vec<Condition>,
     pub asserts: Vec<Condition>,
     /// `ExecStart=` and its relatives, under their key.
@@ -342,6 +371,7 @@ const PORTED: &[&str] = &[
     "config_parse_numa_mask",
     "config_parse_concurrency_max",
     "NULL",
+    "config_parse_bind_paths",
     "config_parse_bool",
     "config_parse_bus_name",
     "config_parse_capability_set",
@@ -437,6 +467,7 @@ const PORTED: &[&str] = &[
     "config_parse_signal",
     "config_parse_tags",
     "config_parse_tasks_max",
+    "config_parse_temporary_filesystems",
     "config_parse_timer",
     "config_parse_trigger_unit",
     "config_parse_tristate",
@@ -1244,6 +1275,8 @@ impl<'a> Loader<'a> {
                 log_extra_fields: Vec::new(),
                 open_files: Vec::new(),
                 smack_process_label: None,
+                bind_mounts: Vec::new(),
+                temporary_filesystems: Vec::new(),
                 install: Install::default(),
                 diagnostics: Vec::new(),
                 dependency_warnings: Vec::new(),
@@ -1905,6 +1938,142 @@ impl Loader<'_> {
             }
             None => self.parse_error(key, value),
         }
+    }
+
+    /// `config_parse_bind_paths()`: `BindPaths=` and `BindReadOnlyPaths=`,
+    /// which share one list told apart by `read_only`. Each tuple is
+    /// `source[:destination[:options]]`: the source's specifiers are
+    /// expanded, then a leading `-` on the result turns on `ignore_enoent`
+    /// and is dropped, and both paths are simplified and must be absolute;
+    /// `options` is `rbind` (the default) or `norbind`. A fourth field, or
+    /// an unknown option, drops the tuple. An empty assignment of either
+    /// key clears the whole list.
+    // port: src/core/load-fragment.c config_parse_bind_paths tested=settings_differential
+    fn bind_paths(&mut self, key: &str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.bind_mounts.clear();
+            return Flow::Continue;
+        }
+        let read_only = key.contains("ReadOnly");
+        let mut p = Some(value);
+        loop {
+            let tuple = match extract_first_word(&mut p, None, ExtractFlags::UNQUOTE | ExtractFlags::RETAIN_ESCAPE) {
+                Ok(Some(t)) => t,
+                Ok(None) => break,
+                // log_syntax_parse_error() is non-fatal: it keeps what was
+                // parsed and stops.
+                Err(_) => return self.parse_error(key, value),
+            };
+            let mut q = Some(tuple.as_slice());
+            let flags = ExtractFlags::CUNESCAPE | ExtractFlags::UNESCAPE_SEPARATORS | ExtractFlags::DONT_COALESCE_SEPARATORS;
+            let fields = match extract_many_words(&mut q, Some(b":"), flags, 4) {
+                Ok(f) if !f.is_empty() => f,
+                _ => {
+                    self.warn(format!("Failed to parse {key}=, ignoring: {}", String::from_utf8_lossy(&tuple)));
+                    continue;
+                }
+            };
+            if fields.len() >= 4 {
+                self.warn(format!("Too many parameters in {key}=, ignoring: {}", String::from_utf8_lossy(&tuple)));
+                continue;
+            }
+            let n_fields = fields.len();
+            let field = |n: usize| fields.get(n).map(Vec::as_slice).unwrap_or_default();
+            // Source: resolve specifiers, then a leading "-" is ignore_enoent.
+            let sresolved = match self.path(field(0)) {
+                Ok(r) => r,
+                Err(e) => {
+                    self.unresolved(field(0), e);
+                    continue;
+                }
+            };
+            let ignore_enoent = sresolved.first() == Some(&b'-');
+            let s = if ignore_enoent { sresolved.get(1..).unwrap_or_default() } else { sresolved.as_slice() };
+            let Some(source) = self.simplify_path(s, key, false, false) else {
+                continue;
+            };
+            // Destination: the second field, else the source.
+            let destination = if n_fields >= 2 {
+                let dresolved = match self.path(field(1)) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        self.unresolved(field(1), e);
+                        continue;
+                    }
+                };
+                match self.simplify_path(&dresolved, key, false, false) {
+                    Some(d) => d,
+                    None => continue,
+                }
+            } else {
+                source.clone()
+            };
+            // Options: the third field, rbind (default) or norbind.
+            let recursive = if n_fields >= 3 {
+                let options = field(2);
+                if options.is_empty() || options == b"rbind" {
+                    true
+                } else if options == b"norbind" {
+                    false
+                } else {
+                    self.warn(format!("Invalid option string, ignoring setting: {}", String::from_utf8_lossy(options)));
+                    continue;
+                }
+            } else {
+                true
+            };
+            self.unit.bind_mounts.push(BindMount { source, destination, read_only, recursive, ignore_enoent });
+        }
+        Flow::Continue
+    }
+
+    /// `config_parse_temporary_filesystems()`: `TemporaryFileSystem=`
+    /// entries `path[:options]`. The path (the word up to the first `:`) has
+    /// its specifiers expanded and is simplified and must be absolute; the
+    /// options (the rest of the word) are kept as given. An empty
+    /// assignment clears the list.
+    // port: src/core/load-fragment.c config_parse_temporary_filesystems tested=settings_differential
+    fn temporary_filesystems(&mut self, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.temporary_filesystems.clear();
+            return Flow::Continue;
+        }
+        let mut p = Some(value);
+        loop {
+            let word = match extract_first_word(&mut p, None, ExtractFlags::UNQUOTE) {
+                Ok(Some(w)) => w,
+                Ok(None) => break,
+                Err(_) => {
+                    self.warn(format!("Failed to extract first word, ignoring: {}", String::from_utf8_lossy(value)));
+                    break;
+                }
+            };
+            let mut w = Some(word.as_slice());
+            let path = match extract_first_word(&mut w, Some(b":"), ExtractFlags::DONT_COALESCE_SEPARATORS) {
+                Ok(Some(pp)) => pp,
+                Ok(None) => {
+                    self.warn(format!("Invalid syntax, ignoring: {}", String::from_utf8_lossy(&word)));
+                    continue;
+                }
+                Err(_) => {
+                    self.warn(format!("Failed to extract first word, ignoring: {}", String::from_utf8_lossy(&word)));
+                    continue;
+                }
+            };
+            let options = w.map(<[u8]>::to_vec).unwrap_or_default();
+            let resolved = match self.path(&path) {
+                Ok(r) => r,
+                Err(e) => {
+                    self.unresolved(&path, e);
+                    continue;
+                }
+            };
+            let Some(simplified) = self.simplify_path(&resolved, "TemporaryFileSystem", false, false) else {
+                continue;
+            };
+            self.unit.temporary_filesystems.push((simplified, options));
+        }
+        Flow::Continue
     }
 
     /// `config_parse_nsec()`: a nanosecond count (`TimerSlackNSec=`). A parse
@@ -2640,6 +2809,8 @@ impl Loader<'_> {
             "config_parse_tags" => self.tags(value),
             "config_parse_exec_smack_process_label" => self.smack_process_label(value),
             "config_parse_log_extra_fields" => self.log_extra_fields(value),
+            "config_parse_bind_paths" => self.bind_paths(key, value),
+            "config_parse_temporary_filesystems" => self.temporary_filesystems(value),
             "config_parse_luo_sessions" => self.luo_sessions(value),
             "config_parse_open_file" => self.open_file(key, value),
             "config_parse_nsec" => self.nsec(key, value),
@@ -4912,6 +5083,53 @@ impl Unit {
         for of in &self.open_files {
             line("OpenFile", open_file_to_string(of));
         }
+        // BindPaths= / BindReadOnlyPaths= ("a(ssbt)"): the shared list,
+        // filtered by read_only, each entry "[-]source[:dest][:rbind]"
+        // (systemctl-show.c: a leading "-" when ignore_enoent, ":dest" only
+        // when the destination is not empty, ":rbind" when recursive). All
+        // the matching entries are joined with a space into one property
+        // value, which is left out when there is none (an entry with an
+        // empty source is skipped).
+        for (prop, read_only) in [("BindPaths", false), ("BindReadOnlyPaths", true)] {
+            let mut joined: Vec<u8> = Vec::new();
+            for m in self.bind_mounts.iter().filter(|m| m.read_only == read_only && !m.source.is_empty()) {
+                if !joined.is_empty() {
+                    joined.push(b' ');
+                }
+                if m.ignore_enoent {
+                    joined.push(b'-');
+                }
+                joined.extend_from_slice(&m.source);
+                if !m.destination.is_empty() {
+                    joined.push(b':');
+                    joined.extend_from_slice(&m.destination);
+                }
+                if m.recursive {
+                    joined.extend_from_slice(b":rbind");
+                }
+            }
+            if !joined.is_empty() {
+                line(prop, joined);
+            }
+        }
+        // TemporaryFileSystem= ("a(ss)"): the entries "path[:options]"
+        // (systemctl-show.c: ":options" only when they are not empty) joined
+        // with a space into one property value, left out when there is none
+        // (an entry with an empty path is skipped).
+        let mut joined: Vec<u8> = Vec::new();
+        for (path, options) in self.temporary_filesystems.iter().filter(|(p, _)| !p.is_empty()) {
+            if !joined.is_empty() {
+                joined.push(b' ');
+            }
+            joined.extend_from_slice(path);
+            if !options.is_empty() {
+                joined.push(b':');
+                joined.extend_from_slice(options);
+            }
+        }
+        if !joined.is_empty() {
+            line("TemporaryFileSystem", joined);
+        }
         // TimerSlackNSec ("t"): the raw nanosecond count, shown only when
         // set (its unset value is the manager's own, via prctl).
         if let Some(text) = self.values.get("TimerSlackNSec").and_then(|v| format_value("TimerSlackNSec", v)) {
@@ -4982,6 +5200,7 @@ impl Unit {
                 "IOSchedulingPriority", "FailureActionExitStatus", "SuccessActionExitStatus", "TasksMax",
                 "SyslogLevel", "SyslogFacility", "CoredumpFilter",
                 "SmackProcessLabel", "LogExtraFields", "LUOSession", "OpenFile", "TimerSlackNSec",
+                "BindPaths", "BindReadOnlyPaths", "TemporaryFileSystem",
             ] {
                 names.push(n.to_owned());
             }

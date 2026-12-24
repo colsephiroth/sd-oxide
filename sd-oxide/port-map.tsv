@@ -4251,7 +4251,7 @@ src/core/load-dropin.c	unit_load_dropin	31	tested	sd_unit_file::settings::load	s
 src/core/load-fragment.c	builtin_unit_lookup	7	tested	sd_unit_file::settings::builtin_unit_lookup	settings_differential
 src/core/load-fragment.c	config_parse_address_families	23	not-started
 src/core/load-fragment.c	config_parse_bind_network_interface	33	not-started
-src/core/load-fragment.c	config_parse_bind_paths	97	not-started
+src/core/load-fragment.c	config_parse_bind_paths	97	tested	sd_unit_file::settings::Loader::bind_paths	settings_differential
 src/core/load-fragment.c	config_parse_bpf_delegate_attachments	1	not-started
 src/core/load-fragment.c	config_parse_bpf_delegate_commands	1	not-started
 src/core/load-fragment.c	config_parse_bpf_delegate_maps	1	not-started
@@ -4385,7 +4385,7 @@ src/core/load-fragment.c	config_parse_syscall_filter	78	not-started
 src/core/load-fragment.c	config_parse_syscall_log	59	not-started
 src/core/load-fragment.c	config_parse_tags	57	tested	sd_unit_file::settings::Loader::tags	settings_differential
 src/core/load-fragment.c	config_parse_tasks_max	40	tested	sd_unit_file::settings::Loader::tasks_max	settings_differential
-src/core/load-fragment.c	config_parse_temporary_filesystems	60	not-started
+src/core/load-fragment.c	config_parse_temporary_filesystems	60	tested	sd_unit_file::settings::Loader::temporary_filesystems	settings_differential
 src/core/load-fragment.c	config_parse_timeout_abort	25	not-started
 src/core/load-fragment.c	config_parse_timer	61	tested	sd_unit_file::settings::Loader::timer	settings_differential
 src/core/load-fragment.c	config_parse_trigger_unit	43	tested	sd_unit_file::settings::Loader::trigger_unit	settings_differential
