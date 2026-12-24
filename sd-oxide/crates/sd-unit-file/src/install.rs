@@ -52,6 +52,7 @@ use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt}
 use std::path::{Component, Path, PathBuf};
 
 const ENOENT: i32 = 2;
+const ENXIO: i32 = 6;
 const EIO: i32 = 5;
 const EACCES: i32 = 13;
 const EXDEV: i32 = 18;
@@ -1114,6 +1115,9 @@ pub struct Flags {
     pub force: bool,
     /// `UNIT_FILE_DRY_RUN`: say what would be removed, remove nothing.
     pub dry_run: bool,
+    /// `UNIT_FILE_VENDOR`: act on the vendor directories below `/usr`
+    /// rather than the administrator's below `/etc` or `/run`.
+    pub vendor: bool,
 }
 
 /// `install_changes_add()` for something done.
@@ -1374,6 +1378,10 @@ struct OpenDir {
     /// None for the one it was given.
     fd: Option<DirFd>,
     path: Vec<u8>,
+    /// The name of this directory when it is a `.wants`/`.requires`/
+    /// `.upholds` dependency directory, else `None`: `dependency_dir` in
+    /// `remove_marked_symlinks_fd`, read only for a `--vendor` removal.
+    dependency_dir: Option<Vec<u8>>,
     /// What is still to be looked at, in the order the file system gives, as
     /// upstream: with a symlink to a symlink, which of the two is met first
     /// decides whether the first still resolves, and so whether it goes.
@@ -1385,9 +1393,9 @@ struct OpenDir {
 }
 
 impl OpenDir {
-    fn list(fd: Option<DirFd>, given: &DirFd, path: Vec<u8>) -> OpenDir {
+    fn list(fd: Option<DirFd>, given: &DirFd, path: Vec<u8>, dependency_dir: Option<Vec<u8>>) -> OpenDir {
         let (entries, end) = fd.as_ref().unwrap_or(given).list();
-        OpenDir { fd, path, entries: entries.into_iter(), end, result: Ok(()) }
+        OpenDir { fd, path, dependency_dir, entries: entries.into_iter(), end, result: Ok(()) }
     }
 }
 
@@ -1399,16 +1407,108 @@ enum Stop {
     Directory(i32),
 }
 
+/// `VendorSymlinks`: when a preset or a disable acts on the vendor
+/// directories below `/usr` (`--vendor`), which of the symlinks there
+/// enabling the unit would make again, so that only those are removed.
+/// Compatibility symlinks the vendor installed without an `[Install]` rule
+/// (`default.target` and the like) are kept. Empty, and unused, for any
+/// other configuration directory.
+struct VendorSymlinks<'a> {
+    /// A separate load context, so that `Also=` units are not pulled into
+    /// the removal set.
+    loaded: Context<'a>,
+    /// The units in the removal set, by name, with their `[Install]` rules.
+    units: Vec<(Vec<u8>, InstallInfo)>,
+    /// The names a removed top-level symlink must have: the unit's own name
+    /// and its resolved aliases. Not collected while applying a preset.
+    own_names: PathSet,
+}
+
+impl<'a> VendorSymlinks<'a> {
+    fn new(paths: &'a InstallPaths, getenv: Getenv<'a>) -> VendorSymlinks<'a> {
+        VendorSymlinks { loaded: Context { paths, getenv, infos: Vec::new() }, units: Vec::new(), own_names: PathSet::default() }
+    }
+
+    /// `install_info_collect_vendor_symlinks()`: record what the removal set
+    /// unit `info` owns in the vendor directories. When `applying_preset`,
+    /// only the unit is recorded (its `units` entry), not its own names: a
+    /// preset leaves alias symlinks in place.
+    // port: src/shared/install.c install_info_collect_vendor_symlinks tested=install_differential
+    fn collect(&mut self, info: &InstallInfo, applying_preset: bool) -> Result<(), i32> {
+        // Without an [Install] section the unit's rules are loaded afresh in
+        // a context of their own; on failure the name keeps all its symlinks.
+        let loaded = if info.has_rules() {
+            info.clone()
+        } else {
+            let search = Search { load: true, follow_config_symlinks: true, dropin: false };
+            match self.loaded.discover(&info.name, search) {
+                Ok(idx) => self.loaded.infos.get(idx).cloned().unwrap_or_else(|| info.clone()),
+                Err(_) => info.clone(),
+            }
+        };
+        if !self.units.iter().any(|(n, _)| n == &info.name) {
+            self.units.push((info.name.clone(), loaded.clone()));
+        }
+        if applying_preset {
+            return Ok(());
+        }
+        if let Some(path) = &loaded.path {
+            if !self.loaded.paths.in_search_path(path)? {
+                self.own_names.mark(&loaded.name);
+            }
+        }
+        for alias in &loaded.aliases {
+            // A name whose specifiers will not resolve is not recorded, so
+            // its symlink stays.
+            if let Ok(dst) = self.loaded.name_printf(&loaded.name, loaded.default_instance.as_deref(), alias) {
+                self.own_names.mark(&dst);
+            }
+        }
+        Ok(())
+    }
+
+    /// `vendor_symlinks_find_unit()`: the removal-set unit a symlink named
+    /// `name` (template `template`, target `dest_name`) belongs to.
+    // port: src/shared/install.c vendor_symlinks_find_unit tested=install_differential
+    fn find_unit(&self, name: &[u8], template: Option<&[u8]>, dest_name: Option<&[u8]>) -> Option<&InstallInfo> {
+        let get = |key: &[u8]| self.units.iter().find(|(n, _)| n == key).map(|(_, i)| i);
+        get(name).or_else(|| template.and_then(get)).or_else(|| dest_name.and_then(get))
+    }
+}
+
 impl InstallPaths {
     /// The directory a change goes to: `/etc/systemd/system` and the like,
-    /// or with `runtime` its counterpart below `/run`.
-    // port: src/shared/install.c config_path_from_flags partial
+    /// or with `runtime` its counterpart below `/run`. Ignores `vendor`;
+    /// callers that honour `--vendor` go through [`config_path_from_flags`].
     fn config_path(&self, flags: Flags) -> &[u8] {
         if flags.runtime {
             &self.runtime_config
         } else {
             &self.persistent_config
         }
+    }
+
+    /// `config_path_from_flags()`: the directory a change goes to, honouring
+    /// `--vendor`. With it, the vendor directory below `/usr`, resolved
+    /// through the root directory as upstream resolves it so the paths it
+    /// reports match; without it, `/etc` or, with `runtime`, `/run`.
+    // port: src/shared/install.c config_path_from_flags tested=install_differential
+    fn config_path_from_flags(&self, flags: Flags) -> Result<Vec<u8>, i32> {
+        if flags.vendor {
+            if self.vendor_config.is_empty() {
+                return Err(EOPNOTSUPP);
+            }
+            return match self.root() {
+                Some(root) => chase(&self.vendor_config, Some(root), ChaseFlags { nofollow: false, nonexistent: true })
+                    .map_err(|e| errno(&e)),
+                None => Ok(self.vendor_config.clone()),
+            };
+        }
+        let p = self.config_path(flags);
+        if p.is_empty() {
+            return Err(ENXIO);
+        }
+        Ok(p.to_vec())
     }
 
     /// The path without the root directory in front, or as it is when it
@@ -1507,17 +1607,19 @@ impl InstallPaths {
     /// how many files may be open, as it is upstream (`EMFILE`), and not of
     /// the stack.
     // port: src/shared/install.c remove_marked_symlinks_fd partial
+    #[allow(clippy::too_many_arguments)]
     fn remove_marked_in(
         &self,
         marked: &mut PathSet,
         (fd, dir): (&DirFd, &[u8]),
         config_path: &[u8],
+        vendor: Option<&VendorSymlinks>,
         dry_run: bool,
         restart: &mut bool,
         changes: &mut Vec<Change>,
     ) -> Result<(), i32> {
         let mut above: Vec<OpenDir> = Vec::new();
-        let mut current = OpenDir::list(None, fd, dir.to_vec());
+        let mut current = OpenDir::list(None, fd, dir.to_vec(), None);
         loop {
             let at = current.fd.as_ref().unwrap_or(fd);
             let Some((entry, file_type)) = current.entries.next() else {
@@ -1539,16 +1641,49 @@ impl InstallPaths {
             if file_type.is_dir() {
                 match DirFd::open_nofollow(&by_fd) {
                     Ok(sub) => {
-                        let sub = OpenDir::list(Some(sub), fd, join(&current.path, &entry));
+                        let dep = install_rules::dependency_dir_suffix(&entry).map(|_| entry.clone());
+                        let sub = OpenDir::list(Some(sub), fd, join(&current.path, &entry), dep);
                         above.push(std::mem::replace(&mut current, sub));
                     }
                     // Gone, or something else by now.
                     Err(ENOENT | ENOTDIR | ELOOP) => {}
                     Err(e) => gather(&mut current.result, Err(e)),
                 }
+            } else if vendor.is_some()
+                && current.dependency_dir.is_none()
+                && path::equal(&current.path, config_path)
+                && file_type.is_symlink()
+                && install_rules::dependency_dir_suffix(&entry).is_some()
+            {
+                // A dependency directory below the vendor's that is a symlink:
+                // it is followed and gone into, so its enablement symlinks can
+                // be removed too.
+                let p = join(&current.path, &entry);
+                match chase(&p, self.root(), ChaseFlags { nofollow: false, nonexistent: false }) {
+                    Ok(resolved) => match DirFd::open(to_path(&resolved)) {
+                        Ok(sub) => {
+                            let sub = OpenDir::list(Some(sub), fd, resolved, Some(entry.clone()));
+                            above.push(std::mem::replace(&mut current, sub));
+                        }
+                        Err(ENOENT | ENOTDIR | ELOOP) => {}
+                        Err(e) => gather(&mut current.result, Err(e)),
+                    },
+                    Err(e) if matches!(errno(&e), ENOENT | ENOTDIR | ELOOP) => {}
+                    Err(e) => gather(&mut current.result, Err(errno(&e))),
+                }
             } else if file_type.is_symlink() && resolve::parse(&entry).is_some() {
                 let p = path::simplify(&join(&current.path, &entry));
-                if let Err(stop) = self.remove_marked_symlink(marked, (&by_fd, &p, &entry), config_path, dry_run, restart, changes) {
+                let dep_dir = current.dependency_dir.clone();
+                if let Err(stop) = self.remove_marked_symlink(
+                    marked,
+                    (&by_fd, &p, &entry),
+                    config_path,
+                    vendor,
+                    dep_dir.as_deref(),
+                    dry_run,
+                    restart,
+                    changes,
+                ) {
                     match stop {
                         Stop::Entry(e) => gather(&mut current.result, Err(e)),
                         // Nothing more of this directory is looked at.
@@ -1564,16 +1699,20 @@ impl InstallPaths {
 
     /// The symlink at `p`, called `entry` and named by the descriptor of its
     /// directory in `by_fd`, for `remove_marked_in()`.
+    #[allow(clippy::too_many_arguments)]
     fn remove_marked_symlink(
         &self,
         marked: &mut PathSet,
         (by_fd, p, entry): (&Path, &[u8], &[u8]),
         config_path: &[u8],
+        vendor: Option<&VendorSymlinks>,
+        dependency_dir: Option<&[u8]>,
         dry_run: bool,
         restart: &mut bool,
         changes: &mut Vec<Change>,
     ) -> Result<(), Stop> {
         let template = name::template_bytes(entry).ok();
+        let mut dest_name: Option<Vec<u8>> = None;
         let mut found = marked.contains_symlink(entry, template.as_deref(), None, None);
         if !found {
             // Only now is the symlink followed.
@@ -1583,12 +1722,34 @@ impl InstallPaths {
                 Err(e) => return Err(Stop::Entry(failure(changes, errno(&e), p, None))),
             };
             let (start, len) = path::extract_filename(&dest).map_err(Stop::Directory)?;
-            let dest_name = dest.get(start..start + len);
-            found = marked.contains_symlink(entry, template.as_deref(), Some(&dest), dest_name);
+            dest_name = dest.get(start..start + len).map(<[u8]>::to_vec);
+            found = marked.contains_symlink(entry, template.as_deref(), Some(&dest), dest_name.as_deref());
         }
         // Masks stay: removing one would unmask the unit or enable it.
         if !found || self.path_is_mask(p).map_err(Stop::Directory)? {
             return Ok(());
+        }
+        // In the vendor directories only the symlinks that enabling would make
+        // again are removed: the static dependencies the vendor installed, and
+        // the compatibility names enabling never creates, are kept.
+        if let Some(v) = vendor {
+            match dependency_dir {
+                Some(dir) => {
+                    if let Some(info) = v.find_unit(entry, template.as_deref(), dest_name.as_deref()) {
+                        if !dependency_name_matches(&info.name, entry) {
+                            return Ok(());
+                        }
+                        if !v.loaded.dependency_is_enablement(info, dir, entry) {
+                            return Ok(());
+                        }
+                    }
+                }
+                None => {
+                    if !v.own_names.contains_symlink(entry, template.as_deref(), None, None) {
+                        return Ok(());
+                    }
+                }
+            }
         }
         if !dry_run {
             match fs::remove_file(by_fd) {
@@ -1608,12 +1769,22 @@ impl InstallPaths {
         Ok(())
     }
 
-    /// `remove_marked_symlinks()` for the administrator's directories.
+    /// `remove_marked_symlinks()`: remove the marked symlinks of `config_path`.
+    /// `vendor` is consulted only when `config_path` is itself a vendor
+    /// directory, as upstream drops it otherwise.
     // port: src/shared/install.c remove_marked_symlinks partial
-    fn remove_marked(&self, marked: &mut PathSet, config_path: &[u8], dry_run: bool, changes: &mut Vec<Change>) -> Result<(), i32> {
+    fn remove_marked(
+        &self,
+        marked: &mut PathSet,
+        config_path: &[u8],
+        vendor: Option<&VendorSymlinks>,
+        dry_run: bool,
+        changes: &mut Vec<Change>,
+    ) -> Result<(), i32> {
         if marked.0.is_empty() {
             return Ok(());
         }
+        let vendor = if self.is_vendor(config_path) { vendor } else { None };
         let fd = match DirFd::open(to_path(config_path)) {
             Ok(fd) => fd,
             Err(ENOENT) => return Ok(()),
@@ -1622,7 +1793,7 @@ impl InstallPaths {
         let mut ret = Ok(());
         loop {
             let mut restart = false;
-            let r = self.remove_marked_in(marked, (&fd, config_path), config_path, dry_run, &mut restart, changes);
+            let r = self.remove_marked_in(marked, (&fd, config_path), config_path, vendor, dry_run, &mut restart, changes);
             gather(&mut ret, r);
             if !restart {
                 return ret;
@@ -1699,7 +1870,7 @@ pub fn unmask(paths: &InstallPaths, flags: Flags, names: &[Vec<u8>], changes: &m
         change(changes, ChangeKind::Unlink, &path, None);
         marked.mark(paths.below_root(&path));
     }
-    let r = paths.remove_marked(&mut marked, config_path, flags.dry_run, changes);
+    let r = paths.remove_marked(&mut marked, config_path, None, flags.dry_run, changes);
     gather(&mut ret, r);
     ret
 }
@@ -1809,15 +1980,26 @@ fn dependency_symlinks_list(path: &[u8], root: Option<&[u8]>) -> Result<Vec<Vec<
 impl<'a> Context<'a> {
     /// `install_context_mark_for_removal()`: go through the units asked
     /// about and those their `Also=` names, and mark the names whose
-    /// symlinks are to go.
+    /// symlinks are to go. When `config_path` is a vendor directory, each
+    /// unit found is also recorded in `vendor`, so the removal keeps the
+    /// symlinks enabling would not make.
     // port: src/shared/install.c install_context_mark_for_removal partial
-    fn mark_for_removal(&mut self, marked: &mut PathSet, changes: &mut Vec<Change>) -> Result<(), i32> {
+    fn mark_for_removal(
+        &mut self,
+        marked: &mut PathSet,
+        mut vendor: Option<&mut VendorSymlinks>,
+        config_path: &[u8],
+        applying_preset: bool,
+        changes: &mut Vec<Change>,
+    ) -> Result<(), i32> {
+        let collect = self.paths.is_vendor(config_path);
         let flags = Search { load: true, follow_config_symlinks: true, dropin: false };
         while let Some(i) = self.infos.iter().position(|info| !info.processed) {
             if let Some(info) = self.infos.get_mut(i) {
                 info.processed = true;
             }
             let r = self.traverse(i, flags);
+            let found = r.is_ok();
             let Some(info) = self.infos.get(i) else {
                 return Err(EINVAL);
             };
@@ -1842,6 +2024,13 @@ impl<'a> Context<'a> {
                     Some(InstallMode::Regular) => {}
                     _ => continue,
                 },
+            }
+            // Only a unit that was found (`Ok`, regular) is recorded; one
+            // that is missing is not, so its leftover symlinks are removed.
+            if found && collect {
+                if let Some(v) = vendor.as_deref_mut() {
+                    v.collect(info, applying_preset)?;
+                }
             }
             marked.mark(&info.name);
         }
@@ -1934,7 +2123,7 @@ pub fn disable(
     getenv: Getenv,
     changes: &mut Vec<Change>,
 ) -> Result<bool, i32> {
-    let config_path = paths.config_path(flags);
+    let config_path = paths.config_path_from_flags(flags)?;
     let mut ctx = Context { paths, getenv, infos: Vec::new() };
     let search = Search { load: true, follow_config_symlinks: true, dropin: false };
     let mut has_install_info = false;
@@ -1955,9 +2144,10 @@ pub fn disable(
         }
     }
     let mut marked = PathSet::default();
-    ctx.mark_for_removal(&mut marked, changes)?;
-    paths.remove_marked(&mut marked, config_path, flags.dry_run, changes)?;
-    ctx.mask_dependencies(config_path, flags.dry_run, changes)?;
+    let mut vendor = VendorSymlinks::new(paths, getenv);
+    ctx.mark_for_removal(&mut marked, Some(&mut vendor), &config_path, false, changes)?;
+    paths.remove_marked(&mut marked, &config_path, Some(&vendor), flags.dry_run, changes)?;
+    ctx.mask_dependencies(&config_path, flags.dry_run, changes)?;
     Ok(changes.iter().any(|c| c.kind.is_modification()) || has_install_info)
 }
 
@@ -2368,7 +2558,7 @@ fn do_enable(
     getenv: Getenv,
     changes: &mut Vec<Change>,
 ) -> Result<bool, i32> {
-    let config_path = paths.config_path(flags);
+    let config_path = paths.config_path_from_flags(flags)?;
     let mut ctx = Context { paths, getenv, infos: Vec::new() };
     let search = Search { load: true, follow_config_symlinks: true, dropin: false };
     for name in names_or_paths {
@@ -2376,8 +2566,8 @@ fn do_enable(
     }
     // The number of symlinks that were to be made, not of those made:
     // whether the units had anything to install at all.
-    let n = ctx.apply(config_path, flags.force, Search { load: true, follow_config_symlinks: false, dropin: false }, false, changes)?;
-    ctx.unmask_dependencies(config_path, changes)?;
+    let n = ctx.apply(&config_path, flags.force, Search { load: true, follow_config_symlinks: false, dropin: false }, false, changes)?;
+    ctx.unmask_dependencies(&config_path, changes)?;
     Ok(n > 0)
 }
 
@@ -2634,7 +2824,7 @@ pub fn revert(paths: &InstallPaths, names: &[Vec<u8>], changes: &mut Vec<Change>
         marked.mark(paths.below_root(item));
     }
     for config_path in [&paths.runtime_config, &paths.persistent_config] {
-        let q = paths.remove_marked(&mut marked, config_path, false, changes);
+        let q = paths.remove_marked(&mut marked, config_path, None, false, changes);
         if r.is_ok() {
             r = q;
         }
@@ -3175,11 +3365,11 @@ fn preset_prepare_one(
 /// changes. Unlike `disable()`, a preset's "disable" removes the
 /// configuration symlinks but does not mask the vendor's symlinks below
 /// `/usr` (`UNIT_FILE_APPLYING_PRESET`): `mask_dependencies()` is not called.
-/// For the ordinary configuration directory the vendor collection upstream
-/// does under that flag has no effect — `remove_marked()` here never touches
-/// the vendor directories, and upstream drops its vendor argument unless the
-/// configuration directory is itself a vendor path — so omitting the mask
-/// step is the whole difference. The enable side runs with the preset flag,
+/// For the ordinary configuration directory the vendor collection has no
+/// effect, since `remove_marked()` drops its vendor argument unless the
+/// configuration directory is itself a vendor path. With `--vendor` that
+/// directory is the vendor's, so the collection decides which of its
+/// symlinks the preset removes. The enable side runs with the preset flag,
 /// so a symlink the vendor already provides is not written again.
 // port: src/shared/install.c execute_preset tested=install_differential
 fn execute_preset(
@@ -3194,8 +3384,12 @@ fn execute_preset(
     let mut r: Result<i32, i32> = Ok(0);
     if mode != UnitFilePresetMode::EnableOnly {
         let mut marked = PathSet::default();
-        minus.mark_for_removal(&mut marked, changes)?;
-        if let Err(e) = paths.remove_marked(&mut marked, config_path, flags.dry_run, changes) {
+        // A preset disables with the applying-preset flag, so it keeps the
+        // alias symlinks the vendor provides even when removing from the
+        // vendor directories (`--vendor`).
+        let mut vendor = VendorSymlinks::new(paths, minus.getenv);
+        minus.mark_for_removal(&mut marked, Some(&mut vendor), config_path, true, changes)?;
+        if let Err(e) = paths.remove_marked(&mut marked, config_path, Some(&vendor), flags.dry_run, changes) {
             r = Err(e);
         }
     }
@@ -3228,7 +3422,7 @@ pub fn preset(
     getenv: Getenv,
     changes: &mut Vec<Change>,
 ) -> Result<(), i32> {
-    let config_path = paths.config_path(flags);
+    let config_path = paths.config_path_from_flags(flags)?;
     let rules = read_presets(paths.scope, paths.root())?;
     let mut plus = Context { paths, getenv, infos: Vec::new() };
     let mut minus = Context { paths, getenv, infos: Vec::new() };
@@ -3239,7 +3433,7 @@ pub fn preset(
             Err(e) => return Err(e),
         }
     }
-    execute_preset(paths, flags, &mut plus, &mut minus, config_path, mode, changes).map(|_| ())
+    execute_preset(paths, flags, &mut plus, &mut minus, &config_path, mode, changes).map(|_| ())
 }
 
 /// `unit_file_preset_all()`: apply the preset policy to every unit file in
@@ -3256,7 +3450,7 @@ pub fn preset_all(
     getenv: Getenv,
     changes: &mut Vec<Change>,
 ) -> Result<(), i32> {
-    let config_path = paths.config_path(flags);
+    let config_path = paths.config_path_from_flags(flags)?;
     let rules = read_presets(paths.scope, paths.root())?;
     let mut plus = Context { paths, getenv, infos: Vec::new() };
     let mut minus = Context { paths, getenv, infos: Vec::new() };
@@ -3287,7 +3481,7 @@ pub fn preset_all(
             }
         }
     }
-    execute_preset(paths, flags, &mut plus, &mut minus, config_path, mode, changes).map(|_| ())
+    execute_preset(paths, flags, &mut plus, &mut minus, &config_path, mode, changes).map(|_| ())
 }
 
 #[cfg(test)]
@@ -3385,14 +3579,14 @@ mod tests {
         fs::rename(to_path(&wants), to_path(&join(&etc, b"moved"))).unwrap();
         std::os::unix::fs::symlink(s.0.join("outside"), to_path(&wants)).unwrap();
         let (mut restart, mut changes) = (false, Vec::new());
-        let r = paths.remove_marked_in(&mut marked, (&fd, &wants), &etc, false, &mut restart, &mut changes);
+        let r = paths.remove_marked_in(&mut marked, (&fd, &wants), &etc, None, false, &mut restart, &mut changes);
         assert_eq!((r, changes.len()), (Ok(()), 1));
         let is_there = |path: &[u8]| fs::symlink_metadata(to_path(path)).is_ok();
         assert!(is_there(&s.at("outside/a.service")));
         assert!(!is_there(&join(&etc, b"moved/a.service")));
         // And from the start a symlink there is not gone through.
         let mut changes = Vec::new();
-        assert_eq!(paths.remove_marked(&mut marked, &etc, false, &mut changes), Ok(()));
+        assert_eq!(paths.remove_marked(&mut marked, &etc, None, false, &mut changes), Ok(()));
         assert!(changes.is_empty() && is_there(&s.at("outside/a.service")));
     }
 
@@ -3422,7 +3616,7 @@ mod tests {
         let run = move || {
             let (mut marked, mut changes) = (PathSet::default(), Vec::new());
             marked.mark(b"a.service");
-            (paths.remove_marked(&mut marked, &etc, false, &mut changes), changes.len())
+            (paths.remove_marked(&mut marked, &etc, None, false, &mut changes), changes.len())
         };
         let (result, changes) = std::thread::Builder::new().stack_size(256 << 10).spawn(run).unwrap().join().unwrap();
         // Which of the two is up to the limit this runs with.

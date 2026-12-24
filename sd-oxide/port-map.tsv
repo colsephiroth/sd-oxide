@@ -10797,7 +10797,7 @@ src/shared/install.c	chroot_unit_symlinks_equivalent	35	tested	sd_unit_file::ins
 src/shared/install.c	config_parse_alias	24	tested	sd_unit_file::install::Context::load	install_differential
 src/shared/install.c	config_parse_also	39	tested	sd_unit_file::install::Context::load	install_differential
 src/shared/install.c	config_parse_default_instance	35	tested	sd_unit_file::install::Context::load	install_differential
-src/shared/install.c	config_path_from_flags	26	partial	sd_unit_file::install::InstallPaths::config_path
+src/shared/install.c	config_path_from_flags	26	tested	sd_unit_file::install::InstallPaths::config_path_from_flags	install_differential
 src/shared/install.c	create_symlink	55	tested	sd_unit_file::install::InstallPaths::create_symlink	install_differential
 src/shared/install.c	dependency_dir_is_named	24	tested	sd_unit_file::install::Context::dependency_dir_is_named	install_differential
 src/shared/install.c	dependency_dir_suffix	4	tested	sd_unit_file::install_rules::dependency_dir_suffix	install_differential
@@ -10832,7 +10832,7 @@ src/shared/install.c	install_info_add	54	tested	sd_unit_file::install::Context::
 src/shared/install.c	install_info_add_auto	15	tested	sd_unit_file::install::Context::discover_and_check	install_differential
 src/shared/install.c	install_info_apply	30	tested	sd_unit_file::install::Context::apply_info	install_differential
 src/shared/install.c	install_info_clear	14	not-started
-src/shared/install.c	install_info_collect_vendor_symlinks	51	not-started
+src/shared/install.c	install_info_collect_vendor_symlinks	51	tested	sd_unit_file::install::VendorSymlinks::collect	install_differential
 src/shared/install.c	install_info_discover	20	tested	sd_unit_file::install::Context::discover_recording	install_differential
 src/shared/install.c	install_info_discover_and_check	15	tested	sd_unit_file::install::Context::discover_and_check	install_differential
 src/shared/install.c	install_info_find	7	tested	sd_unit_file::install::Context::find	install_differential
@@ -10906,7 +10906,7 @@ src/shared/install.c	unit_file_state_to_string	1	tested	sd_unit_file::install_ru
 src/shared/install.c	unit_file_unmask	89	tested	sd_unit_file::install::unmask	install_differential
 src/shared/install.c	unit_file_verify_alias	76	tested	sd_unit_file::install::Context::verify_alias	install_differential
 src/shared/install.c	vendor_symlinks_done	6	not-started
-src/shared/install.c	vendor_symlinks_find_unit	15	not-started
+src/shared/install.c	vendor_symlinks_find_unit	15	tested	sd_unit_file::install::VendorSymlinks::find_unit	install_differential
 src/shared/install.h	INSTALL_CHANGE_TYPE_VALID	3	not-started
 src/shared/install.h	install_changes_have_modification	10	tested	sd_unit_file::install::ChangeKind::is_modification	install_differential
 src/shared/install.h	unit_file_exists	3	not-started

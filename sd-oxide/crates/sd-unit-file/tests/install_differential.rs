@@ -51,7 +51,7 @@
 mod common;
 
 use common::{report, Rng};
-use sd_unit_file::install::{self, unit_file_state, Change, Dependency, Flags, InstallPaths, UnitFilePresetMode};
+use sd_unit_file::install::{self, unit_file_state, Change, ChangeKind, Dependency, Flags, InstallPaths, UnitFilePresetMode};
 use sd_unit_file::lookup::LookupPaths;
 use sd_unit_file::resolve::Scope;
 use std::collections::BTreeMap;
@@ -306,6 +306,72 @@ impl World {
                 format!("error: {}", text.split(" (os error").next().unwrap_or_default())
             }
         }
+    }
+
+    /// What v263's `is-enabled --full` says of `name`: the state, and the
+    /// symlinks that disabling would remove, which the verb lists indented
+    /// below it (`show_installation_targets_client_side`). The indented
+    /// lines are compared as a set, since the order follows the file
+    /// system's listing of a directory.
+    fn upstream_full(&self, systemctl: &OsString, name: &str) -> (String, Vec<String>) {
+        let mut cmd = Command::new(systemctl);
+        cmd.env_clear();
+        if !self.root.as_os_str().is_empty() {
+            cmd.arg("--root").arg(&self.given);
+        }
+        if self.scope == Scope::Global {
+            cmd.arg("--global");
+        }
+        let out = cmd.arg("is-enabled").arg("--full").arg("--").arg(name).output().expect("systemctl does not run");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let mut lines = stdout.lines();
+        let state = match lines.next().map(str::trim) {
+            Some(s) if !s.is_empty() => s.to_owned(),
+            _ => {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                let prefix = format!("Failed to get unit file state for {name}: ");
+                match stderr.lines().find_map(|l| l.strip_prefix(prefix.as_str())) {
+                    Some(message) => format!("error: {message}"),
+                    None => format!("unexpected: {stderr:?}"),
+                }
+            }
+        };
+        let mut indented: Vec<String> =
+            lines.filter_map(|l| l.strip_prefix("  ")).map(|l| self.neutral(l)).collect();
+        indented.sort();
+        (state, indented)
+    }
+
+    /// What we say of `name` under `is-enabled --full`: the state as `ours`
+    /// finds it, and the symlinks a dry-run `disable` would remove, which
+    /// the verb lists. Mirrors `show_installation_targets_client_side`:
+    /// `UNLINK` prints the symlink's path, `MASK_DEPENDENCY` the vendor
+    /// symlink it shadows.
+    fn ours_full(&self, name: &str) -> (String, Vec<String>) {
+        let getenv = |_: &str| None;
+        let input = LookupPaths::input_with(self.scope, Some(&self.given), getenv).unwrap();
+        let paths = InstallPaths::new(&input).unwrap();
+        let state = self.ours(name);
+        let mut indented = Vec::new();
+        if state != "not-found" && !state.starts_with("error: ") && !state.starts_with("unexpected: ") {
+            let flags = Flags { runtime: false, force: false, dry_run: true, vendor: false };
+            let names = vec![name.as_bytes().to_vec()];
+            let mut changes: Vec<Change> = Vec::new();
+            if install::disable(&paths, flags, &names, &getenv, &mut changes).is_ok() {
+                for c in &changes {
+                    let shown = match c.kind {
+                        ChangeKind::Unlink => Some(&c.path),
+                        ChangeKind::MaskDependency => c.source.as_ref(),
+                        _ => None,
+                    };
+                    if let Some(p) = shown {
+                        indented.push(self.neutral(&String::from_utf8_lossy(p)));
+                    }
+                }
+            }
+        }
+        indented.sort();
+        (state, indented)
     }
 }
 
@@ -671,6 +737,68 @@ fn run(systemctl: &OsString, dir: &Path, seed: u64, worlds: usize, mutation: Opt
     total.into_inner().unwrap()
 }
 
+/// `is-enabled --full` of every name of a tree: the state and the indented
+/// symlink listing must both match. `answers` counts how often the listing
+/// was non-empty, so the test can assert it exercised the extra output.
+fn compare_full(systemctl: &OsString, world: &World) -> Tally {
+    let mut tally = Tally::default();
+    for name in NAMES {
+        let (their_state, their_links) = world.upstream_full(systemctl, name);
+        let (our_state, our_links) = world.ours_full(name);
+        tally.names += 1;
+        if !their_links.is_empty() {
+            *tally.answers.entry("with-symlinks".to_owned()).or_default() += 1;
+        }
+        if (their_state, their_links) != (our_state.clone(), our_links.clone()) {
+            let (their_state, their_links) = world.upstream_full(systemctl, name);
+            tally.failures.push(format!(
+                "{} {}{name}: upstream {their_state:?} {their_links:?}, ours {our_state:?} {our_links:?}",
+                world.given.display(),
+                if world.scope == Scope::Global { "--global " } else { "" }
+            ));
+        }
+    }
+    tally
+}
+
+fn run_full(systemctl: &OsString, dir: &Path, seed: u64, worlds: usize) -> Tally {
+    let work: Vec<usize> = (0..worlds).collect();
+    let total = std::sync::Mutex::new(Tally::default());
+    common::parallel(&work, |&w| {
+        let mut rng = Rng(seed ^ (w as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let scope = if w % 2 == 0 { Scope::System } else { Scope::Global };
+        let world = World::new(dir.join(format!("f{w}")), scope).named_otherwise(w);
+        gen_world(&mut rng, &world, true);
+        let tally = compare_full(systemctl, &world);
+        if tally.failures.is_empty() && std::env::var_os("SD_INSTALL_KEEP").is_none() {
+            let _ = std::fs::remove_dir_all(&world.root);
+        }
+        total.lock().unwrap().add(tally);
+        None
+    });
+    total.into_inner().unwrap()
+}
+
+/// `systemctl is-enabled --full` lists, below the state, the symlinks that
+/// disabling the unit would remove. We put the same state and the same
+/// listing (a dry-run `disable`) against v263's, as its client side does
+/// in `show_installation_targets_client_side`.
+#[test]
+fn matches_upstream_on_is_enabled_full() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    let cases: usize = std::env::var("SD_ORACLE_CASES").ok().and_then(|s| s.parse().ok()).unwrap_or(12000);
+    let seed: u64 = std::env::var("SD_ORACLE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0x1257_a11e);
+    let scratch = Scratch::new("full");
+    let total = run_full(&systemctl, &scratch.dir, seed, cases.div_ceil(NAMES.len()).max(1));
+    eprintln!("is-enabled --full: {:?}", total.answers);
+    if std::env::var_os("SD_ORACLE_CASES").is_none() {
+        assert!(total.answers.get("with-symlinks").copied().unwrap_or(0) > 0, "no name whose listing had symlinks");
+    }
+    report("cases", total.names, &total.failures, "systemd 263");
+}
+
 #[test]
 fn matches_upstream_on_generated_trees() {
     let Some(systemctl) = systemctl() else {
@@ -900,7 +1028,15 @@ struct Operation {
     verb: &'static str,
     runtime: bool,
     force: bool,
+    /// `--vendor`: only for `enable`, `disable`, `reenable`, `preset` and
+    /// `preset-all`, and never with `--runtime`.
+    vendor: bool,
     names: Vec<String>,
+}
+
+/// Whether `--vendor` may be given with this verb.
+fn vendor_capable(verb: &str) -> bool {
+    matches!(verb, "enable" | "disable" | "reenable" | "preset" | "preset-all")
 }
 
 const LINKABLE: &[&str] = &[
@@ -929,15 +1065,17 @@ fn gen_operation(rng: &mut Rng, world: &World) -> Operation {
         "revert", "revert", "revert", "preset", "preset", "preset", "preset-all",
     ]);
     if verb == "get-default" {
-        return Operation { verb, runtime: false, force: false, names: Vec::new() };
+        return Operation { verb, runtime: false, force: false, vendor: false, names: Vec::new() };
     }
     // `preset-all` takes no names; it enumerates the whole search path.
     if verb == "preset-all" {
-        return Operation { verb, runtime: rng.below(4) == 0, force: rng.below(3) == 0, names: Vec::new() };
+        let runtime = rng.below(4) == 0;
+        let vendor = !runtime && rng.below(3) == 0;
+        return Operation { verb, runtime, force: rng.below(3) == 0, vendor, names: Vec::new() };
     }
     if verb == "set-default" {
         let name = rng.pick(&["d.target", "multi-user.target", "multi-user.target", "multi-user.target", "u@.target", "u@i.target", "default.target", "a.service", "missing.target"]);
-        return Operation { verb, runtime: rng.below(4) == 0, force: false, names: vec![name.to_string()] };
+        return Operation { verb, runtime: rng.below(4) == 0, force: false, vendor: false, names: vec![name.to_string()] };
     }
     let mut names = Vec::new();
     let adding = verb == "add-wants" || verb == "add-requires";
@@ -984,7 +1122,9 @@ fn gen_operation(rng: &mut Rng, world: &World) -> Operation {
             rng.pick(NAMES).to_string()
         });
     }
-    Operation { verb, runtime: rng.below(4) == 0, force: rng.below(3) == 0, names }
+    let runtime = rng.below(4) == 0;
+    let vendor = vendor_capable(verb) && !runtime && rng.below(3) == 0;
+    Operation { verb, runtime, force: rng.below(3) == 0, vendor, names }
 }
 
 /// What both copies of a tree get besides the random part.
@@ -1046,6 +1186,9 @@ impl World {
         if op.runtime {
             cmd.arg("--runtime");
         }
+        if op.vendor {
+            cmd.arg("--vendor");
+        }
         if op.force {
             cmd.arg("--force");
         }
@@ -1089,6 +1232,7 @@ impl World {
             runtime: op.runtime && mutation != Some("flag-runtime"),
             force: op.force && mutation != Some("flag-force"),
             dry_run: mutation == Some("dry-run"),
+            vendor: op.vendor,
         };
         let names: Vec<Vec<u8>> = op.names.iter().map(|n| n.clone().into_bytes()).collect();
         let mut changes: Vec<Change> = Vec::new();
@@ -1106,7 +1250,7 @@ impl World {
             }
             // `systemctl set-default` always forces, and has no --runtime.
             "set-default" => {
-                let flags = Flags { runtime: false, force: mutation != Some("flag-force"), dry_run: false };
+                let flags = Flags { runtime: false, force: mutation != Some("flag-force"), dry_run: false, vendor: false };
                 install::set_default(&paths, flags, &names[0], &getenv, &mut changes)
             }
             "get-default" => Ok(()),
@@ -1207,7 +1351,8 @@ fn compare_changes(systemctl: &OsString, dir: &Path, seed: u64, w: usize, mutati
         let our_tree: Vec<String> = our_tree.iter().map(|l| ours.neutral(l)).collect();
         tally.operations += 1;
         tally.lines += their_lines.len();
-        *tally.outcomes.entry(format!("{} {}", op.verb, if their_ok { "ok" } else { "failed" })).or_default() += 1;
+        let vendor = if op.vendor { " --vendor" } else { "" };
+        *tally.outcomes.entry(format!("{}{vendor} {}", op.verb, if their_ok { "ok" } else { "failed" })).or_default() += 1;
         let what = if their_ok != our_ok {
             format!("upstream {}, ours {}", if their_ok { "succeeds" } else { "fails" }, if our_ok { "succeeds" } else { "fails" })
         } else if their_lines != our_lines {
@@ -1312,7 +1457,7 @@ fn directories_without_permission() {
                     }
                     world.assert_contained();
                     let name = if *verb == "unmask" { "m.service" } else { "a.service" };
-                    let op = Operation { verb, runtime: false, force: false, names: vec![name.to_owned()] };
+                    let op = Operation { verb, runtime: false, force: false, vendor: false, names: vec![name.to_owned()] };
                     let locked = world.root.join(dir.trim_start_matches('/'));
                     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(mode)).unwrap();
                     let state = if which == "u" { world.upstream(&systemctl, name) } else { world.ours(name) };
@@ -1354,7 +1499,7 @@ fn empty_directories_below_a_root_that_is_named_otherwise() {
             world.write("/usr/lib/systemd/system/a.service", "[Install]\nWantedBy=d.target\n");
             world.symlink("/etc/systemd/system/d.target.wants/a.service", "/usr/lib/systemd/system/a.service");
             world.assert_contained();
-            let op = Operation { verb: "disable", runtime: false, force: false, names: vec!["a.service".to_owned()] };
+            let op = Operation { verb: "disable", runtime: false, force: false, vendor: false, names: vec!["a.service".to_owned()] };
             let result = if which == "u" { world.upstream_change(&systemctl, &op) } else { world.our_change(&op, None) };
             assert!(result.1 && result.0.len() == 1, "{which} {result:?}");
             let mut tree = Vec::new();
@@ -1382,7 +1527,7 @@ fn masking_a_symlink_to_the_directory_above() {
                 let world = World::new(scratch.dir.join(format!("{which}{}{force}", target.replace('/', "-"))), Scope::System);
                 world.symlink("/etc/systemd/system/foo.service", target);
                 world.assert_contained();
-                let op = Operation { verb: "mask", runtime: false, force, names: vec!["foo.service".to_owned()] };
+                let op = Operation { verb: "mask", runtime: false, force, vendor: false, names: vec!["foo.service".to_owned()] };
                 let result = if which == "u" { world.upstream_change(&systemctl, &op) } else { world.our_change(&op, None) };
                 let mut tree = Vec::new();
                 snapshot(&world.root, "", &mut tree);
@@ -1417,7 +1562,7 @@ fn disabling_a_link_to_a_link_changes_nothing() {
         world.assert_contained();
         let (mut before, mut after) = (Vec::new(), Vec::new());
         snapshot(&world.root, "", &mut before);
-        let op = Operation { verb: "disable", runtime: false, force: false, names: vec!["l.service".to_owned()] };
+        let op = Operation { verb: "disable", runtime: false, force: false, vendor: false, names: vec!["l.service".to_owned()] };
         let result = if which == "u" { world.upstream_change(&systemctl, &op) } else { world.our_change(&op, None) };
         snapshot(&world.root, "", &mut after);
         assert_eq!(before, after, "{which}");
@@ -1503,7 +1648,7 @@ fn reverting_leaves_mounts_alone() {
         world.write(&format!("{etc}/d.target.d/40.conf"), "x");
         world.assert_contained();
         for names in [vec!["a.service"], vec!["b.service"], vec!["c.service"], vec!["a.service", "b.service", "d.target"]] {
-            let op = Operation { verb: "revert", runtime: false, force: false, names: names.iter().map(|n| n.to_string()).collect() };
+            let op = Operation { verb: "revert", runtime: false, force: false, vendor: false, names: names.iter().map(|n| n.to_string()).collect() };
             let result = if which == "u" { world.upstream_change(&systemctl, &op) } else { world.our_change(&op, None) };
             let mut tree = Vec::new();
             snapshot(&world.root, "", &mut tree);
@@ -1562,7 +1707,7 @@ fn child_makes_directories() {
         return;
     };
     for (n, (verb, runtime, names)) in MAKING_DIRECTORIES.iter().enumerate() {
-        let op = Operation { verb, runtime: *runtime, force: false, names: names.iter().map(|n| n.to_string()).collect() };
+        let op = Operation { verb, runtime: *runtime, force: false, vendor: false, names: names.iter().map(|n| n.to_string()).collect() };
         let world = |side: &str| {
             let root = Path::new(&dir).join(format!("{side}{n}"));
             World { given: root.clone(), root, scope: Scope::System, other_lines: Default::default() }
