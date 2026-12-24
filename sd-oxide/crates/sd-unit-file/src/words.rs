@@ -53,7 +53,7 @@ use std::fmt;
 use std::ops::BitOr;
 use sd_verified::utf8::{push_utf8, unichar_is_valid};
 #[cfg(verus_keep_ghost)]
-use sd_verified::utf8::{unichar_valid_spec, utf8_spec};
+use sd_verified::utf8::{lemma_utf8_len, unichar_valid_spec, utf8_spec};
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
@@ -642,6 +642,197 @@ pub proof fn lemma_cunescape_len(s: Seq<u8>, i: int)
         1 <= cunescape_spec(s, i)->0.len,
         i + cunescape_spec(s, i)->0.len <= s.len(),
 {
+}
+
+/// A hex digit is worth at most 15.
+proof fn lemma_hex_bound(c: u8)
+    ensures
+        hex_spec(c) matches Some(v) ==> v <= 15,
+{
+}
+
+/// Two hex digits are worth at most 255.
+proof fn lemma_hex2_bound(s: Seq<u8>, i: int)
+    ensures
+        hex2_spec(s, i) matches Some(v) ==> v <= 0xff,
+{
+    if hex2_spec(s, i) is Some {
+        lemma_hex_bound(at(s, i));
+        lemma_hex_bound(at(s, i + 1));
+        let a = hex_spec(at(s, i))->0;
+        let b = hex_spec(at(s, i + 1))->0;
+        assert((a << 4 | b) <= 0xff) by (bit_vector)
+            requires
+                a <= 15u32,
+                b <= 15u32,
+        ;
+    }
+}
+
+/// Four hex digits are worth at most 65535.
+proof fn lemma_hex4_bound(s: Seq<u8>, i: int)
+    ensures
+        hex4_spec(s, i) matches Some(v) ==> v <= 0xffff,
+{
+    if hex4_spec(s, i) is Some {
+        lemma_hex2_bound(s, i);
+        lemma_hex2_bound(s, i + 2);
+        let a = hex2_spec(s, i)->0;
+        let b = hex2_spec(s, i + 2)->0;
+        assert((a << 8 | b) <= 0xffff) by (bit_vector)
+            requires
+                a <= 0xffu32,
+                b <= 0xffu32,
+        ;
+    }
+}
+
+/// The bytes a valid escape stands for are never more than the bytes it was
+/// read from: a byte for `\xHH` and `\NNN`, a UTF-8 code point (one to four
+/// bytes) for `\uHHHH` (five bytes) and `\UHHHHHHHH` (nine bytes), and the
+/// single byte of a one-letter escape.
+pub proof fn lemma_cunescape_bytes_len(s: Seq<u8>, i: int)
+    requires
+        0 <= i,
+        cunescape_spec(s, i) is Some,
+    ensures
+        unescaped_bytes(cunescape_spec(s, i)->0).len() <= cunescape_spec(s, i)->0.len,
+{
+    let u = cunescape_spec(s, i)->0;
+    lemma_cunescape_len(s, i);
+    if !u.eight_bit {
+        let c = at(s, i);
+        lemma_utf8_len(u.value);
+        if simple_escape_spec(c) is Some {
+            // Every one-letter escape is a byte below 0x80, so one byte.
+            assert(u.value < 0x80);
+        } else if c == b'u' {
+            lemma_hex4_bound(s, i + 1);
+        }
+        // For `\U` the value is a valid code point (< 0x11_0000), so at most
+        // four bytes, which is below the nine bytes consumed.
+    }
+}
+
+/// How much longer a word can grow, counting the input still to read and the
+/// byte of a backslash that has been consumed but not yet resolved. Every
+/// transition keeps the word within this budget.
+proof fn lemma_word_len(
+    s: Seq<u8>,
+    seps: Seq<u8>,
+    o: Opts,
+    i: int,
+    quote: u8,
+    backslash: bool,
+    word: Seq<u8>,
+)
+    requires
+        0 <= i <= s.len(),
+    ensures
+        word_spec(s, seps, o, i, quote, backslash, word) matches Step::Done { word: Some(w), .. }
+            ==> w.len() <= word.len() + (s.len() - i) + (if backslash {
+            1int
+        } else {
+            0int
+        }),
+    decreases s.len() - i,
+{
+    let c = at(s, i);
+    if backslash {
+        if c != 0 {
+            if o.cunescape || o.unescape_separators || o.unescape_relax {
+                if o.cunescape && cunescape_spec(s, i) is Some {
+                    let u = cunescape_spec(s, i)->0;
+                    lemma_cunescape_len(s, i);
+                    lemma_cunescape_bytes_len(s, i);
+                    lemma_word_len(s, seps, o, i + u.len, quote, false, word + unescaped_bytes(u));
+                } else if o.unescape_separators && (is_sep_spec(seps, c) || c == b'\\') {
+                    lemma_word_len(s, seps, o, i + 1, quote, false, word.push(c));
+                } else if o.unescape_relax {
+                    lemma_word_len(s, seps, o, i + 1, quote, false, word.push(b'\\').push(c));
+                }
+            } else {
+                lemma_word_len(s, seps, o, i + 1, quote, false, word.push(c));
+            }
+        }
+    } else if quote != 0 {
+        if c != 0 {
+            if c == quote {
+                lemma_word_len(s, seps, o, i + 1, 0, false, if o.unquote {
+                    word
+                } else {
+                    word.push(c)
+                });
+            } else if c == b'\\' && !o.retain_escape {
+                lemma_word_len(s, seps, o, i + 1, quote, true, word);
+            } else {
+                lemma_word_len(s, seps, o, i + 1, quote, false, word.push(c));
+            }
+        }
+    } else {
+        if c != 0 {
+            if (c == b'\'' || c == b'"') && (o.keep_quote || o.unquote) {
+                lemma_word_len(s, seps, o, i + 1, c, false, if o.unquote {
+                    word
+                } else {
+                    word.push(c)
+                });
+            } else if c == b'\\' && !o.retain_escape {
+                lemma_word_len(s, seps, o, i + 1, 0, true, word);
+            } else if is_sep_spec(seps, c) {
+                if !o.dont_coalesce_separators && !o.retain_separators {
+                    lemma_after_word(s, seps, i, word);
+                }
+            } else {
+                lemma_word_len(s, seps, o, i + 1, 0, false, word.push(c));
+            }
+        }
+    }
+}
+
+/// Skipping coalesced separators does not change the word.
+proof fn lemma_after_word(s: Seq<u8>, seps: Seq<u8>, i: int, word: Seq<u8>)
+    requires
+        0 <= i <= s.len(),
+    ensures
+        after_spec(s, seps, i, word) matches Step::Done { word: Some(w), .. } ==> w == word,
+    decreases s.len() - i,
+{
+    let c = at(s, i);
+    if c != 0 && is_sep_spec(seps, c) {
+        lemma_after_word(s, seps, i + 1, word);
+    }
+}
+
+/// The first loop, with the same budget: the word of a read never exceeds
+/// what is left of the input from `i` on.
+proof fn lemma_skip_len(s: Seq<u8>, seps: Seq<u8>, o: Opts, i: int)
+    requires
+        0 <= i <= s.len(),
+    ensures
+        skip_spec(s, seps, o, i) matches Step::Done { word: Some(w), .. } ==> w.len() <= s.len() - i,
+    decreases s.len() - i,
+{
+    let c = at(s, i);
+    if c != 0 {
+        if is_sep_spec(seps, c) {
+            if !o.dont_coalesce_separators {
+                lemma_skip_len(s, seps, o, i + 1);
+            }
+        } else {
+            lemma_word_len(s, seps, o, i, 0, false, Seq::empty());
+        }
+    }
+}
+
+/// A word is never longer than the input it was cut from.
+pub proof fn lemma_word_len_input(s: Seq<u8>, seps: Seq<u8>, o: Opts)
+    ensures
+        extract_spec(s, seps, o) matches Step::Done { word: Some(w), .. } ==> w.len() <= s.len(),
+{
+    if !(o.keep_quote && o.unquote) {
+        lemma_skip_len(s, seps, o, 0);
+    }
 }
 
 /// What each flag rules out. For every input and every combination of
