@@ -19,13 +19,12 @@
 //!   (later) position holds it, and -1 means it is nowhere;
 //! - [`find_word`] returns the first entry of a table that is the word, and
 //!   `None` only when there is none;
+//! - [`range_eq`] is equality of two equal-length ranges of two slices;
 //! - [`contains`] says whether a list has a string, and [`uniq`] returns
 //!   exactly `uniq_spec()`, which has each distinct string once, in the
 //!   order of first occurrence (`lemma_uniq`), is never longer than the
 //!   list and leaves a list without duplicates as it is
 //!   (`lemma_uniq_len`).
-//!
-//! Not proved, only free of panics: what [`range_eq`] returns.
 //!
 //! To check: `tools/verus.sh`.
 //!
@@ -247,10 +246,12 @@ pub fn push_range(out: &mut Vec<u8>, p: &[u8], start: usize, end: usize)
 }
 
 /// Whether `a[i..i + len]` and `b[j..j + len]` are the same bytes.
-pub fn range_eq(a: &[u8], i: usize, b: &[u8], j: usize, len: usize) -> bool
+pub fn range_eq(a: &[u8], i: usize, b: &[u8], j: usize, len: usize) -> (r: bool)
     requires
         i + len <= a.len(),
         j + len <= b.len(),
+    ensures
+        r == (a@.subrange(i as int, i + len) == b@.subrange(j as int, j + len)),
 {
     let mut k = 0;
     while k < len
@@ -258,13 +259,21 @@ pub fn range_eq(a: &[u8], i: usize, b: &[u8], j: usize, len: usize) -> bool
             k <= len,
             i + len <= a.len(),
             j + len <= b.len(),
+            forall|m: int| 0 <= m < k ==> #[trigger] a[i + m] == b[j + m],
         decreases len - k,
     {
         if a[i + k] != b[j + k] {
+            assert(a@.subrange(i as int, i + len)[k as int] == a[i + k as int]);
+            assert(b@.subrange(j as int, j + len)[k as int] == b[j + k as int]);
             return false;
         }
         k += 1;
     }
+    assert forall|m: int| 0 <= m < len implies #[trigger] a@.subrange(i as int, i + len)[m]
+        == b@.subrange(j as int, j + len)[m] by {
+        assert(a[i + m] == b[j + m]);
+    }
+    assert(a@.subrange(i as int, i + len) =~= b@.subrange(j as int, j + len));
     true
 }
 

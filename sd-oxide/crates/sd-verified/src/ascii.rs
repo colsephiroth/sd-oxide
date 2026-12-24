@@ -14,7 +14,8 @@
 //!   (`lemma_lower`);
 //! - [`eq_nocase`] returns `eq_nocase_spec()`, [`starts_with`]
 //!   `has_prefix()`, [`skip_blanks`] `skip_blank()` and [`skip_spaces`]
-//!   `skip_space()`;
+//!   `skip_space()`; `eq_nocase_spec()` is an equivalence relation
+//!   (`lemma_eq_nocase_equivalence`);
 //! - [`strip`] returns exactly `strip_spec()`, which takes off whitespace
 //!   and nothing else, and leaves none at either end (`lemma_strip`);
 //!   stripping twice is stripping once (`lemma_strip_idempotent`).
@@ -363,6 +364,40 @@ pub proof fn lemma_lower(c: u8)
         !(b'A' <= lower_spec(c) <= b'Z'),
         lower_spec(lower_spec(c)) == lower_spec(c),
 {
+}
+
+/// A string whose bytes are each already in lower case, so `lower_spec()`
+/// leaves it unchanged. `eq_nocase_spec()` takes its right operand in this
+/// form.
+pub open spec fn lowered(s: Seq<u8>) -> bool {
+    forall|i: int| 0 <= i < s.len() ==> lower_spec(#[trigger] s[i]) == s[i]
+}
+
+/// Comparison without regard to case is an equivalence relation. Because
+/// `eq_nocase_spec()` lowers only its left operand, this is stated against a
+/// right operand already in lower case (`lowered`), which is how the function
+/// is always called: it is reflexive on, and symmetric between, lowered
+/// strings, and transitive (a lowered middle is not needed, since the left
+/// operand of `eq_nocase_spec()` is lowered into its right operand anyway).
+pub proof fn lemma_eq_nocase_equivalence(a: Seq<u8>, b: Seq<u8>, c: Seq<u8>)
+    ensures
+        // Reflexive on lowered strings.
+        lowered(a) ==> eq_nocase_spec(a, a),
+        // Symmetric between lowered strings.
+        lowered(a) && lowered(b) ==> (eq_nocase_spec(a, b) == eq_nocase_spec(b, a)),
+        // Transitive.
+        eq_nocase_spec(a, b) && eq_nocase_spec(b, c) ==> eq_nocase_spec(a, c),
+{
+    assert forall|x: u8| lower_spec(lower_spec(x)) == lower_spec(x) by {
+        lemma_lower(x);
+    }
+    if eq_nocase_spec(a, b) && eq_nocase_spec(b, c) {
+        assert forall|i: int| 0 <= i < a.len() implies lower_spec(a[i]) == c[i] by {
+            // b[i] == lower_spec(a[i]), so lower_spec(b[i]) == lower_spec(a[i]),
+            // and lower_spec(b[i]) == c[i].
+            lemma_lower(a[i]);
+        }
+    }
 }
 
 } // verus!
