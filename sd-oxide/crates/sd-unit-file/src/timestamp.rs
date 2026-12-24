@@ -56,7 +56,17 @@ use crate::parse::{
     parse_sec, EINVAL, USEC_INFINITY, USEC_PER_DAY, USEC_PER_HOUR, USEC_PER_MINUTE, USEC_PER_MONTH, USEC_PER_MSEC,
     USEC_PER_SEC, USEC_PER_WEEK, USEC_PER_YEAR,
 };
+#[cfg(verus_keep_ghost)]
+use crate::parse::{
+    big_term, format_timespan_spec, frac_field, ipart, lemma_digits_spec_len_bound,
+    lemma_format_timespan_round_trip, lemma_pow10_step, lemma_render_len_concat,
+    lemma_render_len_mono, lemma_render_span_len, lemma_render_terms_push, lemma_span_value,
+    pow10, render_terms, span_terms, sub_term, term_render, time_spec, trender, tvalue, zeros,
+    FmtTerm,
+};
 use sd_verified::bytes::*;
+#[cfg(verus_keep_ghost)]
+use sd_verified::num::{digit_char_spec, digits_spec, lemma_digits_round_trip};
 use sd_verified::civil::*;
 use sd_verified::tz::CTime;
 use vstd::prelude::*;
@@ -108,16 +118,95 @@ fn c_isspace(c: u8) -> bool {
     c == b' ' || (9 <= c && c <= 13)
 }
 
+/// `v` in base ten, zero-padded on the left to at least `width` digits: the
+/// bytes [`push_u64`] appends. With `width == 0` this is [`crate::parse::ipart`]
+/// `(v)`; with `v < 10^width` it is [`crate::parse::frac_field`]`(v, width)`.
+pub open spec fn padded_u64(v: nat, width: nat) -> Seq<u8> {
+    let d = digits_spec(v as int, 10);
+    if width > d.len() {
+        zeros((width - d.len()) as nat) + d
+    } else {
+        d
+    }
+}
+
+/// With width zero, [`push_u64`] appends the plain decimal [`ipart`].
+pub proof fn lemma_padded_ipart(v: nat)
+    ensures
+        padded_u64(v, 0) == ipart(v),
+{
+}
+
+/// For `v` below `10^w`, [`push_u64`] of width `w` appends [`frac_field`].
+pub proof fn lemma_padded_frac(v: nat, w: nat)
+    requires
+        w >= 1,
+        v < pow10(w),
+    ensures
+        padded_u64(v, w) == frac_field(v, w),
+{
+    let d = digits_spec(v as int, 10);
+    lemma_digits_spec_len_bound(v, w);
+    if w > d.len() {
+    } else {
+        assert(d.len() == w);
+        assert(zeros((w - d.len()) as nat) =~= Seq::<u8>::empty());
+        assert(frac_field(v, w) =~= d);
+    }
+}
+
+/// The number of base-ten digits in a power of ten: `uwid(10^k) == k`.
+pub open spec fn uwid(uv: int) -> nat
+    decreases uv,
+{
+    if uv <= 1 {
+        0
+    } else {
+        (uwid(uv / 10) + 1) as nat
+    }
+}
+
+/// A power of ten has exactly its exponent many digits beyond the units place.
+pub proof fn lemma_uwid_pow10(k: nat)
+    ensures
+        uwid(pow10(k)) == k,
+    decreases k,
+{
+    lemma_pow10_step(k);
+    if k == 0 {
+    } else {
+        lemma_pow10_step((k - 1) as nat);
+        assert(pow10(k) == 10 * pow10((k - 1) as nat));
+        assert(pow10(k) > 1);
+        assert(pow10(k) / 10 == pow10((k - 1) as nat));
+        lemma_uwid_pow10((k - 1) as nat);
+    }
+}
+
 /// `printf("%0*llu", width, v)`
 fn push_u64(out: &mut Vec<u8>, v: u64, width: usize)
     requires
         width <= 32,
+    ensures
+        final(out)@ == old(out)@ + padded_u64(v as nat, width as nat),
 {
+    let ghost base = out@;
+    let ghost dv = digits_spec(v as int, 10);
+    proof {
+        lemma_digits_round_trip(v as int, 10);
+        assert((v as nat) < pow10(20)) by (compute);
+        lemma_digits_spec_len_bound(v as nat, 20);
+    }
     let mut digits: [u8; 20] = [0;20];
     let mut n: usize = 0;
     let mut mag = v;
     let ghost mut bound: int = u64::MAX as int;
+    // `acc` is the most-significant-first run of the `n` digits pulled off so
+    // far: `acc[k] == digits[n - 1 - k]`, the order the second loop emits them.
+    let ghost mut acc: Seq<u8> = Seq::<u8>::empty();
     loop
+        invariant_except_break
+            mag == 0 ==> n == 0,
         invariant
             n <= 20,
             mag <= bound,
@@ -142,37 +231,133 @@ fn push_u64(out: &mut Vec<u8>, v: u64, width: usize)
             n == 18 ==> bound == 18,
             n == 19 ==> bound == 1,
             n == 20 ==> bound == 0,
+            dv == digits_spec(v as int, 10),
+            dv.len() <= 20,
+            acc.len() == n,
+            n <= dv.len(),
+            forall|k: int| 0 <= k < n ==> acc[k] == #[trigger] digits@[n - 1 - k],
+            dv == (if mag == 0 && n > 0 {
+                acc
+            } else {
+                digits_spec(mag as int, 10) + acc
+            }),
+        ensures
+            n >= 1,
+            acc.len() == n,
+            acc =~= dv,
+            forall|k: int| 0 <= k < n ==> acc[k] == #[trigger] digits@[n - 1 - k],
         decreases 21 - n,
     {
         if n >= 20 {
+            // Unreachable: a 21st digit would make `dv` longer than 20.
+            proof {
+                assert(digits_spec(mag as int, 10).len() >= 1) by {
+                    lemma_digits_round_trip(mag as int, 10);
+                }
+                assert(false);
+            }
             break;
         }
+        let ghost mag0 = mag as int;
+        let ghost n_head = n as int;
+        let ghost d_head = digits@;
+        let ghost acc_head = acc;
         digits[n] = b'0' + (mag % 10) as u8;
+        let ghost c = digits@[n as int];
         n += 1;
         mag /= 10;
         proof {
             bound = bound / 10;
+            assert(0 <= mag0 % 10 < 10);
+            assert(c == digit_char_spec(mag0 % 10));
+            // `digits` changed only at `n_head`.
+            assert(digits@[n_head] == c);
+            assert(forall|j: int| 0 <= j < n_head ==> digits@[j] == #[trigger] d_head[j]);
+            // `acc` grows by the new, most-significant digit.
+            acc = seq![c] + acc;
+            // Index relation carries over: the new head is `digits[n-1]`, the
+            // rest is the old relation, over indices `digits` did not touch.
+            assert forall|k: int| 0 <= k < n implies acc[k] == #[trigger] digits@[n - 1 - k] by {
+                if k == 0 {
+                    assert(digits@[n - 1 - k] == digits@[n_head]);
+                } else {
+                    assert(acc[k] == acc_head[k - 1]);
+                    assert(acc_head[k - 1] == d_head[n_head - 1 - (k - 1)]);
+                    assert(digits@[n - 1 - k] == d_head[n_head - k]);
+                }
+            }
+            // The decimal of `mag0` is that of `mag0 / 10` with `c` appended.
+            if mag0 >= 10 {
+                assert(digits_spec(mag0, 10) == digits_spec(mag0 / 10, 10).push(
+                    digit_char_spec(mag0 % 10),
+                ));
+                assert(digits_spec(mag0 / 10, 10).push(c) + acc_head =~= digits_spec(
+                    mag as int,
+                    10,
+                ) + acc);
+            } else {
+                assert(digits_spec(mag0, 10) == seq![digit_char_spec(mag0)]);
+                assert(mag as int == 0);
+            }
         }
         if mag == 0 {
             break;
         }
     }
+    // Only the `mag == 0` break is reachable, with `n > 0`: `acc == dv`.
+    proof {
+        assert(acc =~= dv);
+    }
+    let ghost dlen = n;
     let mut len = n;
     while len < width
         invariant
             width <= 32,
+            dlen == n,
+            dlen <= len,
+            len == dlen || (dlen <= width && len <= width),
+            out@ == base + zeros((len - n) as nat),
         decreases width - len,
     {
+        proof {
+            assert(zeros((len + 1 - n) as nat) =~= zeros((len - n) as nat) + seq![b'0']);
+        }
         out.push(b'0');
         len += 1;
     }
+    // `len == max(dlen, width)`: the pad count is `width - dlen` or zero.
+    proof {
+        if width > dlen {
+            assert(len == width);
+        } else {
+            assert(len == dlen);
+        }
+    }
+    let ghost pre = out@;
     while n > 0
         invariant
-            n <= 20,
+            n <= dlen,
+            dlen <= 20,
+            dlen == dv.len(),
+            acc.len() == dlen,
+            acc =~= dv,
+            forall|k: int| 0 <= k < dlen ==> acc[k] == #[trigger] digits@[dlen - 1 - k],
+            out@ == pre + acc.subrange(0, dlen - n),
         decreases n,
     {
+        proof {
+            assert(acc[dlen - n] == digits@[dlen - 1 - (dlen - n)]);
+            assert(dlen - 1 - (dlen - n) == n - 1);
+            assert(acc.subrange(0, dlen - (n - 1)) =~= acc.subrange(0, dlen - n).push(
+                acc[dlen - n],
+            ));
+        }
         n -= 1;
         out.push(digits[n]);
+    }
+    proof {
+        assert(acc.subrange(0, dlen - 0) =~= acc);
+        assert(out@ =~= base + padded_u64(v as nat, width as nat));
     }
 }
 
@@ -194,6 +379,22 @@ fn span_units() -> (r: ([u64; 9], [u8; 17], [usize; 10]))
     ensures
         forall|i: int| 0 <= i < 9 ==> #[trigger] r.0[i] >= 1,
         forall|i: int| 0 <= i < 9 ==> r.2[i] <= #[trigger] r.2[i + 1] <= 17,
+        r.0@ == seq![
+            USEC_PER_YEAR,
+            USEC_PER_MONTH,
+            USEC_PER_WEEK,
+            USEC_PER_DAY,
+            USEC_PER_HOUR,
+            USEC_PER_MINUTE,
+            USEC_PER_SEC,
+            USEC_PER_MSEC,
+            1u64,
+        ],
+        r.1@ == seq![
+            b'y', b'm', b'o', b'n', b't', b'h', b'w', b'd', b'h', b'm', b'i', b'n', b's', b'm',
+            b's', b'u', b's',
+        ],
+        r.2@ == seq![0usize, 1, 6, 7, 8, 9, 12, 13, 15, 17],
 {
     (
         [
@@ -222,12 +423,325 @@ fn span_units() -> (r: ([u64; 9], [u8; 17], [usize; 10]))
     )
 }
 
+// ---------------------------------------------------------------------------
+// The executable link for `format_timespan(_, 0)`.
+//
+// `span_state` folds the loop of `format_timespan_buf` at accuracy 0: given the
+// three arrays `u`, `s`, `st` of `span_units()` and the finite value `t0`, it
+// returns, for each loop index `i`, the value `t` holds at the head of
+// iteration `i` and the term list emitted before it. `lemma_span_state_terms`
+// proves the fold's final list is exactly `span_terms`, so the executable's
+// output is `render_terms(span_terms(t))`, the `format_timespan_spec`.
+// ---------------------------------------------------------------------------
+/// The `(t, emitted terms)` pair at the head of loop iteration `i`.
+pub open spec fn span_state(t0: nat, u: Seq<u64>, s: Seq<u8>, st: Seq<usize>, i: int) -> (nat,
+    Seq<FmtTerm>)
+    decreases i,
+{
+    if i <= 0 {
+        (t0, Seq::<FmtTerm>::empty())
+    } else {
+        let (tr, em) = span_state(t0, u, s, st, i - 1);
+        let unit = u[i - 1] as nat;
+        let suf = s.subrange(st[i - 1] as int, st[i] as int);
+        if tr == 0 || tr < unit {
+            (tr, em)
+        } else {
+            let a = tr / unit;
+            let b = tr % unit;
+            let dot = tr < USEC_PER_MINUTE as nat && b > 0;
+            let term = FmtTerm {
+                a,
+                frac: if dot {
+                    frac_field(b, uwid(unit as int))
+                } else {
+                    Seq::<u8>::empty()
+                },
+                mult: unit as int,
+                suf,
+            };
+            (if dot { 0nat } else { b }, em.push(term))
+        }
+    }
+}
+
+/// Once `t` reaches zero the fold stops changing: the executable breaks.
+pub proof fn lemma_span_state_stuck(t0: nat, u: Seq<u64>, s: Seq<u8>, st: Seq<usize>, i: int, j: int)
+    requires
+        0 <= i <= j,
+        span_state(t0, u, s, st, i).0 == 0,
+    ensures
+        span_state(t0, u, s, st, j) == span_state(t0, u, s, st, i),
+    decreases j - i,
+{
+    if j > i {
+        lemma_span_state_stuck(t0, u, s, st, i, j - 1);
+    }
+}
+
+/// The emitted list only grows, so its rendering only gets longer.
+pub proof fn lemma_span_state_render_mono(
+    t0: nat,
+    u: Seq<u64>,
+    s: Seq<u8>,
+    st: Seq<usize>,
+    i: int,
+    j: int,
+)
+    requires
+        0 <= i <= j,
+    ensures
+        render_terms(span_state(t0, u, s, st, i).1).len() <= render_terms(
+            span_state(t0, u, s, st, j).1,
+        ).len(),
+    decreases j - i,
+{
+    if j > i {
+        lemma_span_state_render_mono(t0, u, s, st, i, j - 1);
+        let (tr, em) = span_state(t0, u, s, st, j - 1);
+        let unit = u[j - 1] as nat;
+        let suf = s.subrange(st[j - 1] as int, st[j] as int);
+        if tr == 0 || tr < unit {
+            assert(span_state(t0, u, s, st, j).1 == em);
+        } else {
+            let a = tr / unit;
+            let b = tr % unit;
+            let dot = tr < USEC_PER_MINUTE as nat && b > 0;
+            let term = FmtTerm {
+                a,
+                frac: if dot {
+                    frac_field(b, uwid(unit as int))
+                } else {
+                    Seq::<u8>::empty()
+                },
+                mult: unit as int,
+                suf,
+            };
+            assert(span_state(t0, u, s, st, j).1 == em.push(term));
+            lemma_render_terms_push(em, term);
+        }
+    }
+}
+
+/// A whole-unit step (year through minute): because the unit is at least a
+/// minute, the dot path never fires, so the step appends `big_term`.
+pub proof fn lemma_big_step(t0: nat, u: Seq<u64>, s: Seq<u8>, st: Seq<usize>, k: int, unit: u64, suf: Seq<u8>)
+    requires
+        1 <= k,
+        k - 1 < u.len(),
+        k < st.len(),
+        0 <= st[k - 1] <= st[k] <= s.len(),
+        u[k - 1] == unit,
+        s.subrange(st[k - 1] as int, st[k] as int) == suf,
+        unit as nat >= USEC_PER_MINUTE as nat,
+    ensures
+        span_state(t0, u, s, st, k) == (
+            span_state(t0, u, s, st, k - 1).0 % (unit as nat),
+            span_state(t0, u, s, st, k - 1).1 + big_term(
+                span_state(t0, u, s, st, k - 1).0 / (unit as nat),
+                unit as int,
+                suf,
+            ),
+        ),
+{
+    assert(USEC_PER_MINUTE > 0) by (compute);
+    let (tr, em) = span_state(t0, u, s, st, k - 1);
+    let unitn = unit as nat;
+    assert(unitn > 0);
+    if tr == 0 || tr < unitn {
+        assert(tr < unitn);
+        vstd::arithmetic::div_mod::lemma_small_mod(tr, unitn);
+        assert(tr / unitn == 0) by (nonlinear_arith)
+            requires
+                tr < unitn,
+                unitn > 0,
+        ;
+        assert(big_term(tr / unitn, unit as int, suf) =~= Seq::<FmtTerm>::empty());
+        assert(em + big_term(tr / unitn, unit as int, suf) =~= em);
+    } else {
+        let a = tr / unitn;
+        let b = tr % unitn;
+        assert(tr >= unitn);
+        assert(!(tr < USEC_PER_MINUTE as nat));
+        let term = FmtTerm { a, frac: Seq::<u8>::empty(), mult: unit as int, suf };
+        vstd::arithmetic::div_mod::lemma_div_is_ordered(unitn as int, tr as int, unitn as int);
+        assert((unitn as int) / (unitn as int) == 1) by (nonlinear_arith)
+            requires
+                unitn > 0,
+        ;
+        assert(a >= 1);
+        assert(big_term(a, unit as int, suf) == seq![term]);
+        assert(em.push(term) =~= em + seq![term]);
+    }
+}
+
+/// The three sub-minute units (second, millisecond, microsecond) together
+/// append exactly `sub_term(sub)`, where `sub` is the value left after the
+/// minute step. The dot path makes the fraction fields the spec's `frac_field`.
+pub proof fn lemma_sub_steps(t0: nat, u: Seq<u64>, s: Seq<u8>, st: Seq<usize>)
+    requires
+        u == seq![
+            USEC_PER_YEAR,
+            USEC_PER_MONTH,
+            USEC_PER_WEEK,
+            USEC_PER_DAY,
+            USEC_PER_HOUR,
+            USEC_PER_MINUTE,
+            USEC_PER_SEC,
+            USEC_PER_MSEC,
+            1u64,
+        ],
+        s == seq![
+            b'y', b'm', b'o', b'n', b't', b'h', b'w', b'd', b'h', b'm', b'i', b'n', b's', b'm',
+            b's', b'u', b's',
+        ],
+        st == seq![0usize, 1, 6, 7, 8, 9, 12, 13, 15, 17],
+        span_state(t0, u, s, st, 6).0 < USEC_PER_MINUTE as nat,
+    ensures
+        span_state(t0, u, s, st, 9).1 == span_state(t0, u, s, st, 6).1 + sub_term(
+            span_state(t0, u, s, st, 6).0,
+        ),
+{
+    assert(USEC_PER_SEC == pow10(6)) by (compute);
+    assert(USEC_PER_MSEC == pow10(3)) by (compute);
+    lemma_uwid_pow10(6);
+    lemma_uwid_pow10(3);
+    assert(uwid(USEC_PER_SEC as int) == 6);
+    assert(uwid(USEC_PER_MSEC as int) == 3);
+    assert(s.subrange(st[6] as int, st[7] as int) =~= seq![b's']);
+    assert(s.subrange(st[7] as int, st[8] as int) =~= seq![b'm', b's']);
+    assert(s.subrange(st[8] as int, st[9] as int) =~= seq![b'u', b's']);
+    let em6 = span_state(t0, u, s, st, 6).1;
+    let sub = span_state(t0, u, s, st, 6).0;
+    if sub >= USEC_PER_SEC as nat {
+        let a = sub / USEC_PER_SEC as nat;
+        let b = sub % USEC_PER_SEC as nat;
+        let frac = if b > 0 { frac_field(b, 6) } else { Seq::<u8>::empty() };
+        let term = FmtTerm { a, frac, mult: USEC_PER_SEC as int, suf: seq![b's'] };
+        assert(span_state(t0, u, s, st, 7) == (if b > 0 { 0nat } else { b }, em6.push(term)));
+        assert(sub_term(sub) == seq![term]);
+        assert(span_state(t0, u, s, st, 7).0 == 0);
+        lemma_span_state_stuck(t0, u, s, st, 7, 9);
+        assert(em6.push(term) =~= em6 + sub_term(sub));
+    } else if sub >= USEC_PER_MSEC as nat {
+        let a = sub / USEC_PER_MSEC as nat;
+        let b = sub % USEC_PER_MSEC as nat;
+        let frac = if b > 0 { frac_field(b, 3) } else { Seq::<u8>::empty() };
+        let term = FmtTerm { a, frac, mult: USEC_PER_MSEC as int, suf: seq![b'm', b's'] };
+        assert(span_state(t0, u, s, st, 7).0 == sub && span_state(t0, u, s, st, 7).1 == em6);
+        assert(span_state(t0, u, s, st, 8) == (if b > 0 { 0nat } else { b }, em6.push(term)));
+        assert(sub_term(sub) == seq![term]);
+        assert(span_state(t0, u, s, st, 8).0 == 0);
+        lemma_span_state_stuck(t0, u, s, st, 8, 9);
+        assert(em6.push(term) =~= em6 + sub_term(sub));
+    } else if sub >= 1 {
+        let term = FmtTerm { a: sub, frac: Seq::<u8>::empty(), mult: 1int, suf: seq![b'u', b's'] };
+        assert(span_state(t0, u, s, st, 7).0 == sub && span_state(t0, u, s, st, 7).1 == em6);
+        assert(span_state(t0, u, s, st, 8).0 == sub && span_state(t0, u, s, st, 8).1 == em6);
+        assert(sub % 1 == 0);
+        assert(span_state(t0, u, s, st, 9) == (0nat, em6.push(term)));
+        assert(sub_term(sub) == seq![term]);
+        assert(em6.push(term) =~= em6 + sub_term(sub));
+    } else {
+        assert(sub == 0);
+        lemma_span_state_stuck(t0, u, s, st, 6, 9);
+        assert(sub_term(sub) =~= Seq::<FmtTerm>::empty());
+        assert(em6 + sub_term(sub) =~= em6);
+    }
+}
+
+/// The fold over all nine units yields exactly `span_terms(t0)`: the six
+/// whole-unit steps build the place-value terms, the three sub-minute steps
+/// build `sub_term`.
+pub proof fn lemma_span_state_terms(t0: nat, u: Seq<u64>, s: Seq<u8>, st: Seq<usize>)
+    requires
+        u == seq![
+            USEC_PER_YEAR,
+            USEC_PER_MONTH,
+            USEC_PER_WEEK,
+            USEC_PER_DAY,
+            USEC_PER_HOUR,
+            USEC_PER_MINUTE,
+            USEC_PER_SEC,
+            USEC_PER_MSEC,
+            1u64,
+        ],
+        s == seq![
+            b'y', b'm', b'o', b'n', b't', b'h', b'w', b'd', b'h', b'm', b'i', b'n', b's', b'm',
+            b's', b'u', b's',
+        ],
+        st == seq![0usize, 1, 6, 7, 8, 9, 12, 13, 15, 17],
+        1 <= t0,
+    ensures
+        span_state(t0, u, s, st, 9).1 == span_terms(t0),
+{
+    assert(USEC_PER_YEAR as nat >= USEC_PER_MINUTE as nat) by (compute);
+    assert(USEC_PER_MONTH as nat >= USEC_PER_MINUTE as nat) by (compute);
+    assert(USEC_PER_WEEK as nat >= USEC_PER_MINUTE as nat) by (compute);
+    assert(USEC_PER_DAY as nat >= USEC_PER_MINUTE as nat) by (compute);
+    assert(USEC_PER_HOUR as nat >= USEC_PER_MINUTE as nat) by (compute);
+    assert(USEC_PER_MINUTE as nat >= USEC_PER_MINUTE as nat);
+    // Whole-unit suffix slices.
+    assert(s.subrange(st[0] as int, st[1] as int) =~= seq![b'y']);
+    assert(s.subrange(st[1] as int, st[2] as int) =~= seq![b'm', b'o', b'n', b't', b'h']);
+    assert(s.subrange(st[2] as int, st[3] as int) =~= seq![b'w']);
+    assert(s.subrange(st[3] as int, st[4] as int) =~= seq![b'd']);
+    assert(s.subrange(st[4] as int, st[5] as int) =~= seq![b'h']);
+    assert(s.subrange(st[5] as int, st[6] as int) =~= seq![b'm', b'i', b'n']);
+    lemma_big_step(t0, u, s, st, 1, USEC_PER_YEAR, seq![b'y']);
+    lemma_big_step(t0, u, s, st, 2, USEC_PER_MONTH, seq![b'm', b'o', b'n', b't', b'h']);
+    lemma_big_step(t0, u, s, st, 3, USEC_PER_WEEK, seq![b'w']);
+    lemma_big_step(t0, u, s, st, 4, USEC_PER_DAY, seq![b'd']);
+    lemma_big_step(t0, u, s, st, 5, USEC_PER_HOUR, seq![b'h']);
+    lemma_big_step(t0, u, s, st, 6, USEC_PER_MINUTE, seq![b'm', b'i', b'n']);
+    // Name the place-value decomposition, matching `span_terms`.
+    let y = t0 / USEC_PER_YEAR as nat;
+    let r1 = t0 % USEC_PER_YEAR as nat;
+    let mo = r1 / USEC_PER_MONTH as nat;
+    let r2 = r1 % USEC_PER_MONTH as nat;
+    let w = r2 / USEC_PER_WEEK as nat;
+    let r3 = r2 % USEC_PER_WEEK as nat;
+    let d = r3 / USEC_PER_DAY as nat;
+    let r4 = r3 % USEC_PER_DAY as nat;
+    let h = r4 / USEC_PER_HOUR as nat;
+    let r5 = r4 % USEC_PER_HOUR as nat;
+    let mi = r5 / USEC_PER_MINUTE as nat;
+    let sub = r5 % USEC_PER_MINUTE as nat;
+    let by_ = big_term(y, USEC_PER_YEAR as int, seq![b'y']);
+    let bmo = big_term(mo, USEC_PER_MONTH as int, seq![b'm', b'o', b'n', b't', b'h']);
+    let bw = big_term(w, USEC_PER_WEEK as int, seq![b'w']);
+    let bd = big_term(d, USEC_PER_DAY as int, seq![b'd']);
+    let bh = big_term(h, USEC_PER_HOUR as int, seq![b'h']);
+    let bmi = big_term(mi, USEC_PER_MINUTE as int, seq![b'm', b'i', b'n']);
+    assert(span_state(t0, u, s, st, 1).1 =~= by_);
+    assert(span_state(t0, u, s, st, 1).0 == r1);
+    assert(span_state(t0, u, s, st, 2).1 == by_ + bmo);
+    assert(span_state(t0, u, s, st, 2).0 == r2);
+    assert(span_state(t0, u, s, st, 3).1 == by_ + bmo + bw);
+    assert(span_state(t0, u, s, st, 3).0 == r3);
+    assert(span_state(t0, u, s, st, 4).1 == by_ + bmo + bw + bd);
+    assert(span_state(t0, u, s, st, 4).0 == r4);
+    assert(span_state(t0, u, s, st, 5).1 == by_ + bmo + bw + bd + bh);
+    assert(span_state(t0, u, s, st, 5).0 == r5);
+    assert(span_state(t0, u, s, st, 6).1 == by_ + bmo + bw + bd + bh + bmi);
+    assert(span_state(t0, u, s, st, 6).0 == sub);
+    vstd::arithmetic::div_mod::lemma_mod_bound(r4 as int, USEC_PER_MINUTE as int);
+    assert(sub < USEC_PER_MINUTE as nat);
+    lemma_sub_steps(t0, u, s, st);
+    assert(span_state(t0, u, s, st, 9).1 == (by_ + bmo + bw + bd + bh + bmi) + sub_term(sub));
+    assert(span_terms(t0) == by_ + bmo + bw + bd + bh + bmi + sub_term(sub));
+}
+
 /// `format_timespan()` into a buffer of `l` bytes: the text without its
 /// NUL.
 // port: src/basic/time-util.c format_timespan tested=time_differential
+#[verifier::rlimit(800)]
 pub fn format_timespan_buf(t: u64, accuracy: u64, l: usize) -> (out: Vec<u8>)
     requires
         l > 0,
+    ensures
+        accuracy == 0 && 1 <= t < USEC_INFINITY && l == FORMAT_TIMESPAN_MAX ==> out@
+            == format_timespan_spec(t as nat),
 {
     let mut out: Vec<u8> = Vec::new();
     let mut t = t;
@@ -256,35 +770,139 @@ pub fn format_timespan_buf(t: u64, accuracy: u64, l: usize) -> (out: Vec<u8>)
     let (units, suffixes, starts) = span_units();
     let mut something = false;
     let mut i = 0;
+    let ghost big_t = t as nat;
+    let ghost uarr = units@;
+    let ghost sarr = suffixes@;
+    let ghost starr = starts@;
+    let ghost lorig = l;
+    proof {
+        assert(1 <= big_t < u64::MAX as nat);
+        // The units below a minute are exactly second, millisecond, microsecond.
+        assert forall|k: int|
+            0 <= k < 9 && uarr[k] < USEC_PER_MINUTE implies (uarr[k] == USEC_PER_SEC || uarr[k]
+            == USEC_PER_MSEC || uarr[k] == 1) by {}
+    }
     // The result of this function can be parsed with parse_sec
     while i < 9
         invariant
             l > 0,
+            0 <= i <= 9,
             forall|k: int| 0 <= k < 9 ==> #[trigger] units[k] >= 1,
             forall|k: int| 0 <= k < 9 ==> starts[k] <= #[trigger] starts[k + 1] <= 17,
+            units@ == uarr,
+            suffixes@ == sarr,
+            starts@ == starr,
+            1 <= big_t < u64::MAX as nat,
+            uarr == seq![
+                USEC_PER_YEAR,
+                USEC_PER_MONTH,
+                USEC_PER_WEEK,
+                USEC_PER_DAY,
+                USEC_PER_HOUR,
+                USEC_PER_MINUTE,
+                USEC_PER_SEC,
+                USEC_PER_MSEC,
+                1u64,
+            ],
+            sarr == seq![
+                b'y', b'm', b'o', b'n', b't', b'h', b'w', b'd', b'h', b'm', b'i', b'n', b's',
+                b'm', b's', b'u', b's',
+            ],
+            starr == seq![0usize, 1, 6, 7, 8, 9, 12, 13, 15, 17],
+            (accuracy == 0 && lorig == FORMAT_TIMESPAN_MAX) ==> {
+                &&& t == span_state(big_t, uarr, sarr, starr, i as int).0
+                &&& out@ == render_terms(span_state(big_t, uarr, sarr, starr, i as int).1)
+                &&& something == (span_state(big_t, uarr, sarr, starr, i as int).1.len() > 0)
+                &&& l + out@.len() == FORMAT_TIMESPAN_MAX
+            },
+        ensures
+            (accuracy == 0 && lorig == FORMAT_TIMESPAN_MAX) ==> out@ == render_terms(
+                span_state(big_t, uarr, sarr, starr, 9).1,
+            ),
         decreases 9 - i,
     {
         let unit = units[i];
         assert(units[i as int] >= 1);
         assert(starts[i as int] <= starts[i as int + 1] <= 17);
+        let ghost guard = accuracy == 0 && lorig == FORMAT_TIMESPAN_MAX;
+        let ghost tr = t as nat;
+        let ghost em = span_state(big_t, uarr, sarr, starr, i as int).1;
+        // Under the guard, the emitted list renders to at most 42 bytes.
+        proof {
+            if guard {
+                lemma_span_state_terms(big_t, uarr, sarr, starr);
+                lemma_render_span_len(big_t);
+                lemma_span_state_render_mono(big_t, uarr, sarr, starr, i as int, 9);
+                assert(out@.len() <= 42);
+            }
+        }
         if t == 0 {
+            proof {
+                if guard {
+                    lemma_span_state_stuck(big_t, uarr, sarr, starr, i as int, 9);
+                }
+            }
             break;
         }
         if t < accuracy && something {
             break;
         }
         if t < unit {
+            proof {
+                if guard {
+                    assert(tr < unit as nat);
+                    assert(span_state(big_t, uarr, sarr, starr, (i + 1) as int) == (tr, em));
+                }
+            }
             i += 1;
             continue;
         }
         if l <= 1 {
+            proof {
+                if guard {
+                    assert(false);
+                }
+            }
             break;
         }
         let a = t / unit;
         let mut b = t % unit;
+        let ghost unitn = unit as nat;
+        let ghost dotg = tr < USEC_PER_MINUTE as nat && tr % unitn > 0;
+        let ghost suf = sarr.subrange(starr[i as int] as int, starr[i as int + 1] as int);
+        let ghost term_spec = FmtTerm {
+            a: tr / unitn,
+            frac: if dotg {
+                frac_field(tr % unitn, uwid(unitn as int))
+            } else {
+                Seq::<u8>::empty()
+            },
+            mult: unitn as int,
+            suf,
+        };
+        proof {
+            if guard {
+                assert(tr >= unitn && tr != 0);
+                assert(span_state(big_t, uarr, sarr, starr, (i + 1) as int) == (if dotg {
+                    0nat
+                } else {
+                    tr % unitn
+                }, em.push(term_spec)));
+            }
+        }
         let mut piece: Vec<u8> = Vec::new();
         if out.len() > 0 {
             piece.push(b' ');
+        }
+        let ghost lead = if em.len() > 0 {
+            seq![b' ']
+        } else {
+            Seq::<u8>::empty()
+        };
+        proof {
+            if guard {
+                assert(piece@ =~= lead);
+            }
         }
         let mut done = false;
         // Let's see if we should shows this in dot notation
@@ -298,17 +916,25 @@ pub fn format_timespan_buf(t: u64, accuracy: u64, l: usize) -> (out: Vec<u8>)
                 invariant
                     0 <= j,
                     j + cc <= unit,
+                    uwid(unit as int) == j + uwid(cc as int),
                 decreases cc,
             {
                 j += 1;
                 cc /= 10;
             }
+            proof {
+                assert(cc <= 1);
+                assert(uwid(cc as int) == 0);
+                assert(j == uwid(unit as int));
+            }
+            let ghost jw = j;
             let mut cc = accuracy;
             let ghost j0 = j;
             while cc > 1
                 invariant
                     j >= j0 - (accuracy - cc),
                     0 <= j0 <= u64::MAX,
+                    accuracy == 0 ==> (cc == 0 && j == jw && b == tr % unitn),
                 decreases cc,
             {
                 b /= 10;
@@ -316,9 +942,37 @@ pub fn format_timespan_buf(t: u64, accuracy: u64, l: usize) -> (out: Vec<u8>)
                 cc /= 10;
             }
             if j > 0 {
+                proof {
+                    if guard {
+                        // In the dot path the unit is a second or a millisecond.
+                        assert(unit < USEC_PER_MINUTE);
+                        assert(unit == USEC_PER_SEC || unit == USEC_PER_MSEC);
+                        assert(USEC_PER_SEC == pow10(6)) by (compute);
+                        assert(USEC_PER_MSEC == pow10(3)) by (compute);
+                        if unit == USEC_PER_SEC {
+                            lemma_uwid_pow10(6);
+                        } else {
+                            lemma_uwid_pow10(3);
+                        }
+                        assert(unit as int == pow10(uwid(unit as int)));
+                        assert((b as nat) < pow10(uwid(unit as int)));
+                        assert(j == uwid(unit as int) && j <= 32);
+                    }
+                }
                 push_u64(&mut piece, a, 0);
                 piece.push(b'.');
                 push_u64(&mut piece, b, if j <= 32 { j as usize } else { 32 });
+                proof {
+                    if guard {
+                        lemma_padded_ipart(a as nat);
+                        lemma_padded_frac(b as nat, uwid(unit as int));
+                        assert(a as nat == term_spec.a);
+                        assert(b as nat == tr % unitn);
+                        assert(term_spec.frac == frac_field(b as nat, uwid(unit as int)));
+                        assert(term_spec.frac.len() > 0);
+                        assert(piece@ =~= lead + ipart(a as nat) + seq![b'.'] + term_spec.frac);
+                    }
+                }
                 t = 0;
                 done = true;
             }
@@ -326,27 +980,109 @@ pub fn format_timespan_buf(t: u64, accuracy: u64, l: usize) -> (out: Vec<u8>)
         // No? Then let's show it normally
         if !done {
             push_u64(&mut piece, a, 0);
+            proof {
+                if guard {
+                    lemma_padded_ipart(a as nat);
+                    assert(!dotg);
+                    assert(a as nat == term_spec.a);
+                    assert(term_spec.frac =~= Seq::<u8>::empty());
+                    assert(piece@ =~= lead + ipart(a as nat));
+                }
+            }
             t = b;
         }
         append(&mut piece, slice_subrange(suffixes.as_slice(), starts[i], starts[i + 1]));
+        proof {
+            if guard {
+                assert(suffixes@.subrange(starts[i as int] as int, starts[i as int + 1] as int)
+                    =~= suf);
+                assert(a as nat == term_spec.a);
+                if done {
+                    assert(term_spec.frac.len() > 0);
+                    assert(trender(term_spec) =~= ipart(a as nat) + seq![b'.'] + term_spec.frac
+                        + suf);
+                } else {
+                    assert(term_spec.frac.len() == 0);
+                    assert(trender(term_spec) =~= ipart(a as nat) + suf);
+                }
+                assert(piece@ =~= lead + trender(term_spec));
+            }
+        }
         // snprintf() writes what fits and returns the length of all of it.
         let n = if piece.len() < l - 1 {
             piece.len()
         } else {
             l - 1
         };
+        proof {
+            if guard {
+                lemma_render_terms_push(em, term_spec);
+                lemma_span_state_terms(big_t, uarr, sarr, starr);
+                lemma_render_span_len(big_t);
+                lemma_span_state_render_mono(big_t, uarr, sarr, starr, (i + 1) as int, 9);
+                assert(render_terms(em.push(term_spec)).len() <= 42);
+                assert(out@.len() + piece@.len() <= 42);
+                assert(n == piece@.len());
+            }
+        }
         append(&mut out, slice_subrange(piece.as_slice(), 0, n));
+        proof {
+            if guard {
+                assert(piece@.subrange(0, n as int) =~= piece@);
+                lemma_render_terms_push(em, term_spec);
+                assert(out@ =~= render_terms(em.push(term_spec)));
+            }
+        }
         l -= n;
         something = true;
         i += 1;
+    }
+    proof {
+        if accuracy == 0 && lorig == FORMAT_TIMESPAN_MAX {
+            lemma_span_state_terms(big_t, uarr, sarr, starr);
+            assert(format_timespan_spec(big_t) == render_terms(span_terms(big_t)));
+        }
     }
     out
 }
 
 /// `format_timespan()` into `FORMAT_TIMESPAN_MAX` bytes, as the
 /// `FORMAT_TIMESPAN()` macro calls it.
-pub fn format_timespan(t: u64, accuracy: u64) -> Vec<u8> {
-    format_timespan_buf(t, accuracy, FORMAT_TIMESPAN_MAX)
+///
+/// At accuracy 0 the output is exactly [`format_timespan_spec`], and over the
+/// range `1 <= t < (u64::MAX / USEC_PER_YEAR) * USEC_PER_YEAR` it reads back as
+/// the same number of microseconds: `time_spec(out, unit) == Ok(t)`, so
+/// `parse_sec`/`parse_time` (whose `number_view` is `time_spec`) return `Ok(t)`.
+/// At the `584542y` boundary and above the year count overflows the parser and
+/// the round trip fails (see [`crate::parse::span_round_trip_max`]).
+pub fn format_timespan(t: u64, accuracy: u64) -> (out: Vec<u8>)
+    ensures
+        accuracy == 0 && 1 <= t < USEC_INFINITY ==> out@ == format_timespan_spec(t as nat),
+        accuracy == 0 && 1 <= t && (t as int) / (USEC_PER_YEAR as int) < (u64::MAX as int) / (
+        USEC_PER_YEAR as int) ==> (forall|unit: int| unit > 0 ==> #[trigger] time_spec(
+            out@,
+            unit,
+        ) == Ok::<int, i32>(t as int)),
+{
+    let out = format_timespan_buf(t, accuracy, FORMAT_TIMESPAN_MAX);
+    proof {
+        if accuracy == 0 && 1 <= t && (t as int) / (USEC_PER_YEAR as int) < (u64::MAX as int) / (
+        USEC_PER_YEAR as int) {
+            // Below the parser threshold, t is below infinity, so the output is
+            // the spec rendering; the model round trip then reads it back.
+            assert((u64::MAX as int) / (USEC_PER_YEAR as int) * (USEC_PER_YEAR as int)
+                < u64::MAX as int) by (compute);
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(t as int, USEC_PER_YEAR as int);
+            vstd::arithmetic::div_mod::lemma_mod_bound(t as int, USEC_PER_YEAR as int);
+            assert(t < USEC_INFINITY);
+            assert(out@ == format_timespan_spec(t as nat));
+            assert forall|unit: int| unit > 0 implies #[trigger] time_spec(out@, unit)
+                == Ok::<int, i32>(t as int) by {
+                lemma_format_timespan_round_trip(t as nat, unit);
+            }
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------

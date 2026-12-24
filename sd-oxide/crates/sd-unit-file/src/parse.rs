@@ -2431,6 +2431,38 @@ pub proof fn lemma_pow10_step(n: nat)
     }
 }
 
+/// `pow10` is strictly increasing, hence injective.
+pub proof fn lemma_pow10_strict(a: nat, b: nat)
+    requires
+        a < b,
+    ensures
+        pow10(a) < pow10(b),
+    decreases b,
+{
+    lemma_pow10_pos(a);
+    if a + 1 == b {
+        assert(pow10(b) == 10 * pow10((b - 1) as nat));
+    } else {
+        lemma_pow10_strict(a, (b - 1) as nat);
+        assert(pow10(b) == 10 * pow10((b - 1) as nat));
+        lemma_pow10_pos((b - 1) as nat);
+    }
+}
+
+/// `pow10` takes each exponent to a distinct value.
+pub proof fn lemma_pow10_inj(a: nat, b: nat)
+    requires
+        pow10(a) == pow10(b),
+    ensures
+        a == b,
+{
+    if a < b {
+        lemma_pow10_strict(a, b);
+    } else if b < a {
+        lemma_pow10_strict(b, a);
+    }
+}
+
 proof fn lemma_pow10_pos(n: nat)
     ensures
         pow10(n) >= 1,
@@ -2472,6 +2504,8 @@ pub proof fn lemma_digits_value_front(s: Seq<u8>, b: int, end: int)
         assert(digit_spec(s[b]) * (10 * pow10((end - 2 - b) as nat)) == (digit_spec(s[b]) * pow10(
             (end - 2 - b) as nat,
         )) * 10) by (nonlinear_arith);
+        assert(digits_value(s, b, end, 10) == digits_value(s, b, end - 1, 10) * 10 + digit_spec(s[end - 1]));
+        assert(digits_value(s, b + 1, end, 10) == digits_value(s, b + 1, end - 1, 10) * 10 + digit_spec(s[end - 1]));
     }
 }
 
@@ -3744,6 +3778,152 @@ pub open spec fn format_timespan_spec(t: nat) -> Seq<u8> {
     }
 }
 
+/// A whole-unit term renders to at most `k` digits plus the suffix.
+pub proof fn lemma_render_big_len(a: nat, mult: int, suf: Seq<u8>, k: nat)
+    requires
+        k >= 1,
+        a < pow10(k),
+    ensures
+        render_terms(big_term(a, mult, suf)).len() <= k + suf.len(),
+{
+    if a >= 1 {
+        let t = FmtTerm { a, frac: Seq::<u8>::empty(), mult, suf };
+        assert(big_term(a, mult, suf) == seq![t]);
+        assert(render_terms(seq![t]) == trender(t));
+        assert(trender(t) == ipart(a) + suf);
+        lemma_digits_spec_len_bound(a, k);
+    }
+}
+
+/// The sub-minute remainder renders to at most ten bytes.
+pub proof fn lemma_render_sub_len(sub: nat)
+    requires
+        sub < USEC_PER_MINUTE as nat,
+    ensures
+        render_terms(sub_term(sub)).len() <= 10,
+{
+    assert(pow10(6) == 1000000) by (compute);
+    assert(pow10(3) == 1000) by (compute);
+    assert(pow10(2) == 100) by (compute);
+    if sub >= USEC_PER_SEC as nat {
+        let a = sub / USEC_PER_SEC as nat;
+        let f = sub % USEC_PER_SEC as nat;
+        lemma_count_small(sub, USEC_PER_SEC as nat, 60);
+        assert(a < pow10(2));
+        lemma_digits_spec_len_bound(a, 2);
+        let frac = if f > 0 { frac_field(f, 6) } else { Seq::<u8>::empty() };
+        let t = sub_term(sub)[0];
+        assert(sub_term(sub) == seq![t]);
+        assert(render_terms(seq![t]) == trender(t));
+        assert(t.a == a && t.frac == frac && t.suf == seq![b's']);
+        if f > 0 {
+            assert(f < pow10(6)) by (compute);
+            lemma_frac_field(f, 6);
+            assert(frac.len() == 6);
+        }
+    } else if sub >= USEC_PER_MSEC as nat {
+        let a = sub / USEC_PER_MSEC as nat;
+        let f = sub % USEC_PER_MSEC as nat;
+        lemma_count_small(sub, USEC_PER_MSEC as nat, 1000);
+        assert(a < pow10(3));
+        lemma_digits_spec_len_bound(a, 3);
+        let frac = if f > 0 { frac_field(f, 3) } else { Seq::<u8>::empty() };
+        let t = sub_term(sub)[0];
+        assert(sub_term(sub) == seq![t]);
+        assert(render_terms(seq![t]) == trender(t));
+        assert(t.a == a && t.frac == frac && t.suf == seq![b'm', b's']);
+        if f > 0 {
+            assert(f < pow10(3)) by (compute);
+            lemma_frac_field(f, 3);
+            assert(frac.len() == 3);
+        }
+    } else if sub >= 1 {
+        let t = sub_term(sub)[0];
+        assert(sub < pow10(3));
+        lemma_digits_spec_len_bound(sub, 3);
+        assert(sub_term(sub) == seq![t]);
+        assert(render_terms(seq![t]) == trender(t));
+        assert(t.a == sub && t.frac == Seq::<u8>::empty() && t.suf == seq![b'u', b's']);
+    }
+}
+
+/// `format_timespan()` at accuracy 0 renders to well under the 64-byte buffer:
+/// the decomposition is at most 42 bytes for any finite `t`.
+pub proof fn lemma_render_span_len(t: nat)
+    requires
+        t < u64::MAX as nat,
+    ensures
+        render_terms(span_terms(t)).len() <= 42,
+{
+    let y = t / USEC_PER_YEAR as nat;
+    let r1 = t % USEC_PER_YEAR as nat;
+    let mo = r1 / USEC_PER_MONTH as nat;
+    let r2 = r1 % USEC_PER_MONTH as nat;
+    let w = r2 / USEC_PER_WEEK as nat;
+    let r3 = r2 % USEC_PER_WEEK as nat;
+    let d = r3 / USEC_PER_DAY as nat;
+    let r4 = r3 % USEC_PER_DAY as nat;
+    let h = r4 / USEC_PER_HOUR as nat;
+    let r5 = r4 % USEC_PER_HOUR as nat;
+    let mi = r5 / USEC_PER_MINUTE as nat;
+    let sub = r5 % USEC_PER_MINUTE as nat;
+    vstd::arithmetic::div_mod::lemma_mod_bound(t as int, USEC_PER_YEAR as int);
+    vstd::arithmetic::div_mod::lemma_mod_bound(r1 as int, USEC_PER_MONTH as int);
+    vstd::arithmetic::div_mod::lemma_mod_bound(r2 as int, USEC_PER_WEEK as int);
+    vstd::arithmetic::div_mod::lemma_mod_bound(r3 as int, USEC_PER_DAY as int);
+    vstd::arithmetic::div_mod::lemma_mod_bound(r4 as int, USEC_PER_HOUR as int);
+    vstd::arithmetic::div_mod::lemma_mod_bound(r5 as int, USEC_PER_MINUTE as int);
+    // Count bounds, as digit caps.
+    assert(y < pow10(6)) by {
+        vstd::arithmetic::div_mod::lemma_div_is_ordered(
+            t as int,
+            u64::MAX as int,
+            USEC_PER_YEAR as int,
+        );
+        assert((u64::MAX as int) / (USEC_PER_YEAR as int) < 1000000) by (compute);
+        assert(pow10(6) == 1000000) by (compute);
+    }
+    assert(USEC_PER_YEAR as nat <= 13 * (USEC_PER_MONTH as nat)) by (compute);
+    assert(USEC_PER_MONTH as nat <= 5 * (USEC_PER_WEEK as nat)) by (compute);
+    assert(USEC_PER_WEEK as nat <= 7 * (USEC_PER_DAY as nat)) by (compute);
+    assert(USEC_PER_DAY as nat <= 24 * (USEC_PER_HOUR as nat)) by (compute);
+    assert(USEC_PER_HOUR as nat <= 60 * (USEC_PER_MINUTE as nat)) by (compute);
+    lemma_count_small(r1, USEC_PER_MONTH as nat, 13);
+    lemma_count_small(r2, USEC_PER_WEEK as nat, 5);
+    lemma_count_small(r3, USEC_PER_DAY as nat, 7);
+    lemma_count_small(r4, USEC_PER_HOUR as nat, 24);
+    lemma_count_small(r5, USEC_PER_MINUTE as nat, 60);
+    assert(pow10(6) == 1000000 && pow10(2) == 100 && pow10(1) == 10) by (compute);
+    assert(y < pow10(6));
+    assert(mo < pow10(2));
+    assert(w < pow10(1));
+    assert(d < pow10(1));
+    assert(h < pow10(2));
+    assert(mi < pow10(2));
+    let by_ = big_term(y, USEC_PER_YEAR as int, seq![b'y']);
+    let bmo = big_term(mo, USEC_PER_MONTH as int, seq![b'm', b'o', b'n', b't', b'h']);
+    let bw = big_term(w, USEC_PER_WEEK as int, seq![b'w']);
+    let bd = big_term(d, USEC_PER_DAY as int, seq![b'd']);
+    let bh = big_term(h, USEC_PER_HOUR as int, seq![b'h']);
+    let bmi = big_term(mi, USEC_PER_MINUTE as int, seq![b'm', b'i', b'n']);
+    let st = sub_term(sub);
+    lemma_render_big_len(y, USEC_PER_YEAR as int, seq![b'y'], 6);
+    lemma_render_big_len(mo, USEC_PER_MONTH as int, seq![b'm', b'o', b'n', b't', b'h'], 2);
+    lemma_render_big_len(w, USEC_PER_WEEK as int, seq![b'w'], 1);
+    lemma_render_big_len(d, USEC_PER_DAY as int, seq![b'd'], 1);
+    lemma_render_big_len(h, USEC_PER_HOUR as int, seq![b'h'], 2);
+    lemma_render_big_len(mi, USEC_PER_MINUTE as int, seq![b'm', b'i', b'n'], 2);
+    lemma_render_sub_len(sub);
+    // span_terms(t) == by_ + bmo + bw + bd + bh + bmi + st; fold the concat bound.
+    assert(span_terms(t) == by_ + bmo + bw + bd + bh + bmi + st);
+    lemma_render_len_concat(by_ + bmo + bw + bd + bh + bmi, st);
+    lemma_render_len_concat(by_ + bmo + bw + bd + bh, bmi);
+    lemma_render_len_concat(by_ + bmo + bw + bd, bh);
+    lemma_render_len_concat(by_ + bmo + bw, bd);
+    lemma_render_len_concat(by_ + bmo, bw);
+    lemma_render_len_concat(by_, bmo);
+}
+
 /// The documented round trip, in the range where it holds: what
 /// `format_timespan()` prints at accuracy 0 for `0 < t < u64::MAX/USEC_PER_YEAR
 /// × USEC_PER_YEAR`, `parse_sec`/`parse_time` read back as exactly `t`
@@ -3774,6 +3954,99 @@ pub proof fn lemma_format_timespan_round_trip(t: nat, unit: int)
     }
     lemma_time_spec_terms(render_terms(span_terms(t)), span_terms(t), unit);
     assert(format_timespan_spec(t) == render_terms(span_terms(t)));
+}
+
+// ===========================================================================
+// The executable link: `timestamp::format_timespan(t, 0)` emits exactly
+// `format_timespan_spec(t)`. These are the pure-sequence facts that proof
+// uses; the loop invariant lives in `timestamp::format_timespan_buf`.
+// ===========================================================================
+
+/// Appending one term to a rendered list adds a space and the term's bytes
+/// (no space before the first term).
+pub proof fn lemma_render_terms_push(ts: Seq<FmtTerm>, x: FmtTerm)
+    ensures
+        render_terms(ts.push(x)) == (if ts.len() == 0 {
+            trender(x)
+        } else {
+            render_terms(ts) + seq![b' '] + trender(x)
+        }),
+    decreases ts.len(),
+{
+    let p = ts.push(x);
+    if ts.len() == 0 {
+        assert(p =~= seq![x]);
+        assert(render_terms(p) == trender(x));
+    } else if ts.len() == 1 {
+        assert(p.subrange(1, p.len() as int) =~= seq![x]);
+        assert(render_terms(p.subrange(1, p.len() as int)) == trender(x));
+        assert(p[0] == ts[0]);
+        assert(render_terms(ts) == trender(ts[0]));
+        assert(render_terms(p) =~= render_terms(ts) + seq![b' '] + trender(x));
+    } else {
+        let tail = ts.subrange(1, ts.len() as int);
+        assert(p[0] == ts[0]);
+        assert(p.subrange(1, p.len() as int) =~= tail.push(x));
+        lemma_render_terms_push(tail, x);
+        assert(render_terms(ts) == trender(ts[0]) + seq![b' '] + render_terms(tail));
+        assert(render_terms(p) =~= render_terms(ts) + seq![b' '] + trender(x));
+    }
+}
+
+/// Rendering a concatenation costs at most the two parts and one joining space.
+pub proof fn lemma_render_len_concat(a: Seq<FmtTerm>, b: Seq<FmtTerm>)
+    ensures
+        render_terms(a + b).len() <= render_terms(a).len() + render_terms(b).len() + 1,
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        assert(a + b =~= b);
+    } else {
+        let at = a.subrange(1, a.len() as int);
+        assert((a + b)[0] == a[0]);
+        assert((a + b).subrange(1, (a + b).len() as int) =~= at + b);
+        if (a + b).len() == 1 {
+            assert(a.len() == 1 && b.len() == 0);
+            assert(a + b =~= a);
+        } else {
+            lemma_render_len_concat(at, b);
+            if a.len() == 1 {
+                assert(at + b =~= b);
+                assert(render_terms(a) == trender(a[0]));
+                assert(render_terms(a + b) == trender(a[0]) + seq![b' '] + render_terms(b));
+            } else {
+                assert(render_terms(a) == trender(a[0]) + seq![b' '] + render_terms(at));
+                assert(render_terms(a + b) == trender(a[0]) + seq![b' '] + render_terms(at + b));
+            }
+        }
+    }
+}
+
+/// Rendering more terms only makes the string longer.
+pub proof fn lemma_render_len_mono(a: Seq<FmtTerm>, b: Seq<FmtTerm>)
+    ensures
+        render_terms(a).len() <= render_terms(a + b).len(),
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        assert(a + b =~= b);
+    } else if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        let at = a.subrange(1, a.len() as int);
+        assert((a + b)[0] == a[0]);
+        assert((a + b).subrange(1, (a + b).len() as int) =~= at + b);
+        assert(a.len() >= 1);
+        if a.len() == 1 {
+            assert(render_terms(a) == trender(a[0]));
+            assert((a + b).len() >= 2);
+            assert(render_terms(a + b) == trender(a[0]) + seq![b' '] + render_terms(at + b));
+        } else {
+            assert(render_terms(a) == trender(a[0]) + seq![b' '] + render_terms(at));
+            assert(render_terms(a + b) == trender(a[0]) + seq![b' '] + render_terms(at + b));
+            lemma_render_len_mono(at, b);
+        }
+    }
 }
 
 } // verus!
