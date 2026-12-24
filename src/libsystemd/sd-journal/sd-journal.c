@@ -3872,11 +3872,13 @@ _public_ int sd_journal_get_catalog(sd_journal *j, char **ret) {
         return 0;
 }
 
+#ifndef SD_OXIDE /* sd-oxide: replaced by crates/libsystemd/src/sd_journal_catalog.rs */
 _public_ int sd_journal_get_catalog_for_message_id(sd_id128_t id, char **ret) {
         assert_return(ret, -EINVAL);
 
         return catalog_get(CATALOG_DATABASE, id, ret);
 }
+#endif /* SD_OXIDE */
 
 _public_ int sd_journal_set_data_threshold(sd_journal *j, size_t sz) {
         assert_return(j, -EINVAL);

@@ -39,7 +39,8 @@
 //! [`env`] and [`env_unset`], the C library's `getenv()` and
 //! `unsetenv()`: the library never uses `std::env`, whose lock a forked
 //! child of a process with threads may wait on forever (docs/libsystemd.md,
-//! "After `fork()`").
+//! "After `fork()`"). [`locale_messages`], the C library's
+//! `setlocale(LC_MESSAGES, NULL)`, copies its static result the same way.
 #![allow(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -86,6 +87,7 @@ unsafe extern "C" {
     fn strerror_r(errnum: c_int, buf: *mut c_char, buflen: usize) -> *mut c_char;
     fn secure_getenv(name: *const c_char) -> *const c_char;
     fn getenv(name: *const c_char) -> *const c_char;
+    fn setlocale(category: c_int, locale: *const c_char) -> *const c_char;
     fn unsetenv(name: *const c_char) -> c_int;
     safe fn __errno_location() -> *mut c_int;
     static mut program_invocation_short_name: *const c_char;
@@ -362,6 +364,31 @@ pub fn env(name: &CStr) -> (r: Option<Vec<u8>>)
     }
     // SAFETY: as in secure_env(): the result points to the
     // NUL-terminated value in the environment and is copied at once.
+    Some(unsafe { CStr::from_ptr(p) }.to_bytes().to_vec())
+}
+
+/// `setlocale(LC_MESSAGES, NULL)`, copied: the name of the locale the
+/// program's messages use now, or `None` when the call returns NULL. A
+/// NULL locale argument queries the current value without changing it.
+///
+/// Used by the message-catalog lookup to pick a translation, matching
+/// `find_id()` in `src/libsystemd/sd-journal/catalog.c`. Like [`env`],
+/// this copies the static string the C library returns and takes no lock
+/// of Rust's standard library.
+#[verifier::external_body]
+pub fn locale_messages() -> (r: Option<Vec<u8>>)
+    ensures
+        r matches Some(v) ==> forall|i: int| 0 <= i < v@.len() ==> v@[i] != 0,
+{
+    // glibc's LC_MESSAGES; verified against <locale.h>.
+    const LC_MESSAGES: c_int = 5;
+    // SAFETY: a NULL locale makes setlocale() query, not set; the pointer
+    // it returns is a NUL-terminated static string owned by the C library,
+    // copied at once and never freed.
+    let p = unsafe { setlocale(LC_MESSAGES, core::ptr::null()) };
+    if p.is_null() {
+        return None;
+    }
     Some(unsafe { CStr::from_ptr(p) }.to_bytes().to_vec())
 }
 

@@ -40,6 +40,7 @@
 
 pub mod bus_message;
 pub mod cabi;
+pub mod catalog;
 pub mod daemon;
 pub mod device;
 pub mod journal_send;
@@ -49,6 +50,7 @@ pub mod sd_bus;
 pub mod sd_daemon;
 pub mod sd_device;
 pub mod sd_id128;
+pub mod sd_journal_catalog;
 pub mod sd_journal_send;
 pub mod sd_login;
 pub mod sd_path;

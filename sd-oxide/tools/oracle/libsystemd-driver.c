@@ -61,6 +61,8 @@
 #include <mqueue.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <sched.h>
+#include <sys/mount.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -174,6 +176,87 @@ static sd_id128_t id_arg(int i) {
         memcpy(id.bytes, s, 16);
         free(s);
         return id;
+}
+
+/* Put the compiled catalog database (the bytes of word(1), as "x<hex>")
+ * where sd_journal_get_catalog_for_message_id() reads it, CATALOG_DATABASE
+ * = /var/lib/systemd/catalog/database, without touching the real file
+ * system: a private mount namespace with a fresh tmpfs over /var. Run once,
+ * before the "catalog" commands. Works unprivileged (see enter_mount_ns). */
+static void write_proc(const char *path, const char *s) {
+        int fd = open(path, O_WRONLY);
+        if (fd < 0)
+                die(path);
+        if (write(fd, s, strlen(s)) < 0)
+                die(path);
+        close(fd);
+}
+
+/* Enter a mount namespace. A plain one needs CAP_SYS_ADMIN; where there is
+ * none (the gate runs unprivileged), take a user namespace first, which
+ * grants CAP_SYS_ADMIN over the new mount namespace without any real
+ * privilege. */
+static void enter_mount_ns(void) {
+        if (unshare(CLONE_NEWNS) == 0)
+                return;
+        if (errno != EPERM)
+                die("unshare(CLONE_NEWNS)");
+
+        uid_t uid = getuid();
+        gid_t gid = getgid();
+        if (unshare(CLONE_NEWUSER | CLONE_NEWNS) < 0)
+                die("unshare(CLONE_NEWUSER|CLONE_NEWNS)");
+        char buf[64];
+        write_proc("/proc/self/setgroups", "deny");
+        snprintf(buf, sizeof buf, "0 %u 1", (unsigned) uid);
+        write_proc("/proc/self/uid_map", buf);
+        snprintf(buf, sizeof buf, "0 %u 1", (unsigned) gid);
+        write_proc("/proc/self/gid_map", buf);
+}
+
+static void cmd_catalog_db(void) {
+        size_t n;
+        char *db = str(1, &n);
+        if (!db)
+                die("catalog_db needs the database bytes");
+
+        enter_mount_ns();
+        if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) < 0)
+                die("mount / private");
+        if (mount("tmpfs", "/var", "tmpfs", 0, NULL) < 0)
+                die("mount tmpfs on /var");
+        for (const char *d = "/var/lib"; d;
+             d = strcmp(d, "/var/lib") == 0 ? "/var/lib/systemd"
+               : strcmp(d, "/var/lib/systemd") == 0 ? "/var/lib/systemd/catalog"
+               : NULL)
+                if (mkdir(d, 0755) < 0 && errno != EEXIST)
+                        die("mkdir catalog path");
+
+        int fd = open("/var/lib/systemd/catalog/database", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd < 0)
+                die("open database");
+        for (size_t off = 0; off < n;) {
+                ssize_t w = write(fd, db + off, n - off);
+                if (w < 0)
+                        die("write database");
+                off += (size_t) w;
+        }
+        close(fd);
+        free(db);
+}
+
+/* The result of a catalog lookup: the return value, then the entry text in
+ * hex on success or "-". */
+static void cmd_catalog(void) {
+        char *p = NULL;
+        int r = sd_journal_get_catalog_for_message_id(id_arg(1), num(2) ? &p : NULL);
+        printf("  %d ", r);
+        if (r == 0 && p)
+                hex(p, strlen(p));
+        else
+                printf("-");
+        printf("\n");
+        free(p);
 }
 
 /* Our own pid, our parent's or a literal one. */
@@ -1098,6 +1181,10 @@ static void run(void) {
                 cmd_barrier_peer();
         else if (IS("drain"))
                 cmd_drain();
+        else if (IS("catalog_db"))
+                cmd_catalog_db();
+        else if (IS("sd_journal_get_catalog_for_message_id"))
+                cmd_catalog();
 
         else if (IS("sd_id128_to_string")) {
                 char buf[SD_ID128_STRING_MAX + 1];
