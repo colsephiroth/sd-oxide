@@ -21,6 +21,7 @@
 #include "string-util.h"
 #include "strv.h"
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/parse_util.rs */
 int parse_boolean(const char *v) {
         if (!v)
                 return -EINVAL;
@@ -45,6 +46,7 @@ int parse_boolean(const char *v) {
 
         return -EINVAL;
 }
+#endif /* SD_OXIDE */
 
 int parse_tristate_full(const char *v, const char *third, int *ret) {
         int r;
@@ -88,6 +90,7 @@ int parse_pid(const char *s, pid_t *ret) {
         return 0;
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/parse_util.rs */
 int parse_mode(const char *s, mode_t *ret) {
         unsigned m;
         int r;
@@ -109,6 +112,7 @@ int parse_mode(const char *s, mode_t *ret) {
                 *ret = m;
         return 0;
 }
+#endif /* SD_OXIDE */
 
 int parse_ifindex(const char *s) {
         int ifi, r;
@@ -155,6 +159,7 @@ int parse_mtu(int family, const char *s, uint32_t *ret) {
         return 0;
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/parse_util.rs */
 int parse_size(const char *t, uint64_t base, uint64_t *size) {
 
         /* Soo, sometimes we want to parse IEC binary suffixes, and
@@ -282,6 +287,7 @@ int parse_size(const char *t, uint64_t base, uint64_t *size) {
 
         return 0;
 }
+#endif /* SD_OXIDE */
 
 int parse_sector_size(const char *t, uint64_t *ret) {
         int r;
@@ -303,6 +309,7 @@ int parse_sector_size(const char *t, uint64_t *ret) {
         return 0;
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/parse_util.rs */
 int parse_range(const char *t, unsigned *lower, unsigned *upper) {
         _cleanup_free_ char *word = NULL;
         unsigned l, u;
@@ -339,6 +346,7 @@ int parse_range(const char *t, unsigned *lower, unsigned *upper) {
         *upper = u;
         return 0;
 }
+#endif /* SD_OXIDE */
 
 int parse_errno(const char *t) {
         int r, e;
@@ -427,6 +435,7 @@ static const char *mangle_base(const char *s, unsigned *base) {
         return s;
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/parse_util.rs */
 int safe_atou_full(const char *s, unsigned base, unsigned *ret_u) {
         char *x = NULL;
         unsigned long l;
@@ -478,6 +487,7 @@ int safe_atou_full(const char *s, unsigned base, unsigned *ret_u) {
 
         return 0;
 }
+#endif /* SD_OXIDE */
 
 int safe_atou_bounded(const char *s, unsigned min, unsigned max, unsigned *ret) {
         unsigned v;
@@ -496,6 +506,7 @@ int safe_atou_bounded(const char *s, unsigned min, unsigned max, unsigned *ret) 
         return 0;
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/parse_util.rs */
 int safe_atoi(const char *s, int *ret_i) {
         unsigned base = 0;
         char *x = NULL;
@@ -520,7 +531,9 @@ int safe_atoi(const char *s, int *ret_i) {
 
         return 0;
 }
+#endif /* SD_OXIDE */
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/parse_util.rs */
 int safe_atollu_full(const char *s, unsigned base, unsigned long long *ret_llu) {
         char *x = NULL;
         unsigned long long l;
@@ -559,6 +572,7 @@ int safe_atollu_full(const char *s, unsigned base, unsigned long long *ret_llu) 
 
         return 0;
 }
+#endif /* SD_OXIDE */
 
 int safe_atolli(const char *s, long long *ret_lli) {
         unsigned base = 0;

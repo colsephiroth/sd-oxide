@@ -35,6 +35,7 @@
 //!   [`Block`] and [`MallocStr`] (`free()`);
 //! - [`str_bytes`] (`strlen()` and the view of a C string as a slice);
 //! - [`out_put`], [`out_put_null`] (one pointer written through an
+//!   out-parameter), [`val_put`] (one plain value written through an
 //!   out-parameter), [`malloc_str_into_raw`];
 //! - [`cursor_load`], [`cursor_bytes`], [`cursor_move`] (a `const char **`
 //!   read once, and set to NULL or to a position inside the string it
@@ -48,10 +49,11 @@
 //!   block written, the last one NUL and none before it); bytes that
 //!   contain a NUL give `EINVAL`, never a truncated string; a failed
 //!   `malloc()` gives `ENOMEM`;
-//! - [`ret_str`], [`ret_code`]: a failure returns the
+//! - [`ret_str`], [`ret_code`], [`ret_val`]: a failure returns the
 //!   negative of its errno value, which is below zero, and leaves the
 //!   out-parameter as it was; only a success writes it, with exactly the
-//!   result's bytes, and returns the non-negative code asked for;
+//!   result's bytes (or the value), and returns the non-negative code asked
+//!   for;
 //! - [`ret_ptr`]: NULL on failure, the string otherwise.
 //!
 //! Not proved by Verus, true by construction: every path frees what it
@@ -79,7 +81,7 @@
 // Verus proves the indexing in bounds.
 #![allow(clippy::indexing_slicing, clippy::question_mark, clippy::len_zero)]
 
-use core::ffi::{c_char, c_int, c_void, CStr};
+use core::ffi::{c_char, c_int, c_uint, c_void, CStr};
 use core::marker::PhantomData;
 use core::ptr::NonNull;
 use vstd::prelude::*;
@@ -469,6 +471,59 @@ pub fn ret_ptr(bytes: &[u8]) -> (r: Option<MallocStr>)
     dup(bytes).ok()
 }
 
+// ---------------------------------------------------------------------------
+// Trusted primitives: a plain value out, for `T *ret` out-parameters.
+// ---------------------------------------------------------------------------
+
+/// A `T *ret` out-parameter, not NULL (`T` a plain value: an integer, a
+/// `mode_t`, ...). What this call has written through it is its ghost view:
+/// nothing, or one value.
+#[verifier::external_body]
+#[verifier::reject_recursive_types(T)]
+pub struct OutVal<'a, T> {
+    slot: NonNull<T>,
+    life: PhantomData<&'a mut T>,
+}
+
+impl<'a, T> OutVal<'a, T> {
+    pub uninterp spec fn view(&self) -> Option<T>;
+}
+
+/// `*ret = v`.
+#[verifier::external_body]
+pub fn val_put<T>(o: &mut OutVal<'_, T>, v: T)
+    ensures
+        final(o)@ == Some(v),
+{
+    // SAFETY: `slot` comes from an OutVal that was not NULL, which only C
+    // (bound by the prototype: writable storage for one T) and `&mut T`
+    // references can make; this OutVal borrows it exclusively for the call.
+    // The write does not drop the old value, which C may have left
+    // uninitialized.
+    unsafe { o.slot.as_ptr().write(v) };
+}
+
+/// The end of a function that returns `code` and a value through `ret`, or a
+/// negative errno value and nothing.
+pub fn ret_val<T>(code: i32, r: Result<T, i32>, out: &mut OutVal<'_, T>) -> (c: i32)
+    requires
+        code >= 0,
+        r matches Err(e) ==> is_errno(e),
+    ensures
+        match r {
+            Ok(v) => c == code && final(out)@ == Some(v),
+            Err(e) => c == -e && c < 0 && final(out)@ == old(out)@,
+        },
+{
+    match r {
+        Ok(v) => {
+            val_put(out, v);
+            code
+        },
+        Err(e) => neg(e),
+    }
+}
+
 } // verus!
 
 /// Gives the string up: the caller, in the end C, owns it and frees it with
@@ -597,6 +652,43 @@ impl<'a> OptOut<'a> {
     }
 }
 
+/// A `T *ret` out-parameter that upstream asserts not to be NULL (`T` a
+/// plain value: an integer, a `mode_t`, ...).
+#[repr(transparent)]
+pub struct OutV<'a, T> {
+    slot: Option<NonNull<T>>,
+    life: PhantomData<&'a mut T>,
+}
+
+/// A `T *ret` out-parameter that may be NULL.
+#[repr(transparent)]
+pub struct OptOutV<'a, T> {
+    slot: Option<NonNull<T>>,
+    life: PhantomData<&'a mut T>,
+}
+
+impl<'a, T> OutV<'a, T> {
+    /// For Rust callers (the tests): an out-parameter over `v`.
+    pub fn from_mut(v: &'a mut T) -> OutV<'a, T> {
+        OutV { slot: Some(NonNull::from(v)), life: PhantomData }
+    }
+
+    pub fn null() -> OutV<'a, T> {
+        OutV { slot: None, life: PhantomData }
+    }
+}
+
+impl<'a, T> OptOutV<'a, T> {
+    /// For Rust callers (the tests): an out-parameter over `v`, or NULL.
+    pub fn from_mut(v: Option<&'a mut T>) -> OptOutV<'a, T> {
+        OptOutV { slot: v.map(NonNull::from), life: PhantomData }
+    }
+
+    pub fn null() -> OptOutV<'a, T> {
+        OptOutV { slot: None, life: PhantomData }
+    }
+}
+
 impl<'a> CursorArg<'a> {
     /// A cursor over the pointer in `slot`.
     pub fn from_slot<'i>(slot: &'a mut CursorSlot<'i>) -> CursorArg<'a> {
@@ -650,6 +742,20 @@ impl<'a> Arg<'a> for bool {
     }
 }
 
+impl<'a> Arg<'a> for c_uint {
+    type Safe = c_uint;
+    fn take(self) -> c_uint {
+        self
+    }
+}
+
+impl<'a> Arg<'a> for u64 {
+    type Safe = u64;
+    fn take(self) -> u64 {
+        self
+    }
+}
+
 impl<'a> Arg<'a> for Str<'a> {
     type Safe = &'a [u8];
     fn take(self) -> &'a [u8] {
@@ -686,6 +792,24 @@ impl<'a> Arg<'a> for OptOut<'a> {
     }
 }
 
+impl<'a, T> Arg<'a> for OutV<'a, T> {
+    type Safe = OutVal<'a, T>;
+    fn take(self) -> OutVal<'a, T> {
+        match self.slot {
+            Some(slot) => OutVal { slot, life: PhantomData },
+            // assert(ret) upstream.
+            None => std::process::abort(),
+        }
+    }
+}
+
+impl<'a, T> Arg<'a> for OptOutV<'a, T> {
+    type Safe = Option<OutVal<'a, T>>;
+    fn take(self) -> Option<OutVal<'a, T>> {
+        self.slot.map(|slot| OutVal { slot, life: PhantomData })
+    }
+}
+
 impl<'a> Arg<'a> for CursorArg<'a> {
     type Safe = Cursor<'a>;
     fn take(self) -> Cursor<'a> {
@@ -699,6 +823,19 @@ pub fn ret_opt_str(code: c_int, r: Result<Vec<u8>, i32>, out: Option<OutStr<'_>>
     match out {
         Some(mut o) => ret_str(code, r, &mut o),
         None => ret_code(code, &r),
+    }
+}
+
+/// [`ret_val`] for a `ret` that may be NULL (`if (ret) *ret = ...` upstream):
+/// `code` or the negative errno value, writing the value only when `ret` is
+/// there.
+pub fn ret_opt_val<T>(code: c_int, r: Result<T, i32>, out: Option<OutVal<'_, T>>) -> c_int {
+    match out {
+        Some(mut o) => ret_val(code, r, &mut o),
+        None => match r {
+            Ok(_) => code,
+            Err(e) => -e,
+        },
     }
 }
 

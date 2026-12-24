@@ -136,6 +136,7 @@ int parse_permille(const char *p) {
         return v;
 }
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/percent_util.rs */
 int parse_permyriad_unbounded(const char *p) {
         const char *pm;
 
@@ -149,7 +150,9 @@ int parse_permyriad_unbounded(const char *p) {
 
         return parse_parts_value_with_hundredths_place(p, "%");
 }
+#endif /* SD_OXIDE */
 
+#ifndef SD_OXIDE /* sd-oxide: from sd-oxide/crates/sd-oxide-ffi/src/percent_util.rs */
 int parse_permyriad(const char *p) {
         int v;
 
@@ -159,3 +162,4 @@ int parse_permyriad(const char *p) {
 
         return v;
 }
+#endif /* SD_OXIDE */
