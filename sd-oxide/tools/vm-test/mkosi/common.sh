@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Sourced by the scripts that run in the pod. See README.md.
-REPO=${REPO:-https://github.com/colsephiroth/systemd}
+REPO=${REPO:-https://github.com/colsephiroth/sd-oxide}
 MKOSI_COMMIT=0f3a363175a58ea4c41de59fbfda30458922e080   # MinimumVersion= of mkosi/mkosi.conf at v263
 WORK=${WORK:-/work}
 # The pod sees every CPU of the node; ninja, cargo and nproc count the ones

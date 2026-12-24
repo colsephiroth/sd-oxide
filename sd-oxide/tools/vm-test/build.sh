@@ -4,7 +4,7 @@
 set -ex
 cd /work
 pacman -Syu --noconfirm --needed base-devel git meson ninja gperf python-jinja rust qemu-system-x86 cpio linux libcap util-linux acl kmod libxcrypt openssl pam audit libseccomp python-pyelftools >/work/pacman.log 2>&1
-[ -d systemd ] || git clone --depth 1 --branch claude/unit-file-syntax-layer https://github.com/colsephiroth/systemd systemd
+[ -d systemd ] || git clone --depth 1 --branch claude/unit-file-syntax-layer https://github.com/colsephiroth/sd-oxide systemd
 git -C systemd log --oneline -1
 for v in on off; do
     opt=false; [ $v = on ] && opt=true

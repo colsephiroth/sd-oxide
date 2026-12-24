@@ -95,7 +95,7 @@ again in other words.
 - When you find one, stop before you push, and tell the person you work for.
 - With their yes, record it in the private place Cole gave them, if there is
   one, or else send Cole a private vulnerability report on
-  `colsephiroth/systemd`, never on `systemd/systemd`. If GitHub refuses the
+  `colsephiroth/sd-oxide`, never on `systemd/systemd`. If GitHub refuses the
   report, they tell Cole outside GitHub; open no issue about it.
 - Leave out code or a test that would show it, and say so in the private
   report, not in the pull request.
@@ -110,7 +110,7 @@ there is no long-running work branch.
 
 - One short-lived branch per area (`libsystemd/sd-bus-message`,
   `docs/merge-workflow`), branched from `sd-oxide`, with its own pull request
-  into `sd-oxide` on `colsephiroth/systemd`. Open it as a draft, and keep it
+  into `sd-oxide` on `colsephiroth/sd-oxide`. Open it as a draft, and keep it
   small enough to review.
 - The gate, run on the pull request's head commit before it is merged:
   `tools/verus.sh` with no errors, `cargo clippy --all-targets` clean,
@@ -136,16 +136,19 @@ there is no long-running work branch.
   for people and sessions alike. Keep it and this file in agreement.
 - The remaining work and who has each piece is in the GitHub project
   <https://github.com/users/colsephiroth/projects/2> and in the issues of
-  `colsephiroth/systemd`, one for each task; `sd-oxide/CONTRIBUTING.md`,
+  `colsephiroth/sd-oxide`, one for each task; `sd-oxide/CONTRIBUTING.md`,
   "Tasks", says how they are used. Before starting a task, check that its
   issue has no assignee, assign it, set it to In progress (label `status:In progress`, in
   place of the `status:` label it has), and name the issue in the
-  pull request (`Task: #NUMBER`). Do not keep a list of tasks in a file.
+  pull request: `Closes #NUMBER` if it finishes the issue, `Task: #NUMBER` and
+  no closing word if part of it is left. Where a task has sub-issues, claim one
+  of them and not the task. Do not keep a list of tasks in a file.
 - When its pull request leaves draft, set the task to Waiting for review; a
   reviewer who starts sets it to In review.
-- When the work merges, update the issue, since the merge does not close
-  it: close it (the project then sets it to Done), or narrow it to what is
-  left and correct its size. Open issues for follow-up tasks the work
+- `Closes #NUMBER` closes the issue at the merge, and the project sets it to
+  Done. After any other merge, narrow the issue to what is left and correct
+  its size. Close a task that has sub-issues by hand, once all of them are
+  closed and nothing else is left in it. Open issues for follow-up tasks the work
   uncovered; the project adds them as Ready, so set one that waits for
   another task to Blocked.
 
