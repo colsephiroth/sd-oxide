@@ -448,6 +448,7 @@ pub open spec fn simplify_spec(path: Seq<u8>) -> Seq<u8> {
 /// path also loses leading `..` components.
 // port: src/basic/path-util.h path_simplify tested=escape_differential
 // port: src/basic/path-util.c path_simplify_full partial
+#[verifier::rlimit(20)]
 pub fn simplify(path: &[u8]) -> (out: Vec<u8>)
     ensures
         out.len() <= path.len(),

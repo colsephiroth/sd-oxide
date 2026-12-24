@@ -828,6 +828,7 @@ pub proof fn lemma_grammar_complete(n: Seq<u8>)
 /// Taking apart a name that `unit_name_build()` made gives back the parts
 /// it was made of: the prefix, the instance if there was one, and the
 /// suffix at its end.
+#[verifier::rlimit(20)]
 pub proof fn lemma_build_parts(prefix: Seq<u8>, instance: Option<Seq<u8>>, suffix: Seq<u8>)
     requires
         build_spec(prefix, instance, suffix) is Ok,
