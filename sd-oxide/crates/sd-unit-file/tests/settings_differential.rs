@@ -408,9 +408,6 @@ fn implied(kind: &str, name: &str, triggers: &[&str]) -> bool {
 /// and the properties that are then left out of the comparison for the
 /// unit.
 const INTERFERENCE: &[(&str, &[&str])] = &[
-    // exec_context_has_credentials() makes Type= default to exec.
-    ("SetCredential", &["Type"]),
-    ("SetCredentialEncrypted", &["Type"]),
     // exec_context_has_vpicked_extensions() decides what is refreshed by
     // default.
     ("ExtensionImages", &["RefreshOnReload"]),
@@ -513,6 +510,10 @@ fn mutate(unit: &mut Unit, what: &str) {
             for c in &mut unit.conditions {
                 c.negate = false;
             }
+        }
+        // A byte of the accumulated standard input dropped.
+        "stdin" => {
+            unit.stdin_data.pop();
         }
         // A warning less.
         "diagnostic" => {
@@ -1220,6 +1221,31 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
             pick(rng, &["org.example.Name", "a.b", "nodot", ":1.5", "org.%p.X", "a..b", "1a.b", "org.example.a-b", "", "a.b.", "%z.x", "org.x._y"]).to_owned()
         }
         "config_parse_exec_input" => pick(rng, STDIO_IN).to_owned(),
+        // SetCredential=/SetCredentialEncrypted=: "id:value". For the plain
+        // key the value is C-unescaped (NUL accepted); for the encrypted key
+        // it is Base64. Mixes valid ids and payloads with invalid ids
+        // (slash, dot, empty), a missing colon, and bad escapes/Base64.
+        "config_parse_set_credential" if key == "SetCredentialEncrypted" => pick(
+            rng,
+            &["foo:aGVsbG8=", "my.cred:YWJj", "n%p:YWI=", "e:AAAA", "f:YQ==", "a/b:aGVsbG8=", ".:YWI=", ":YWJj", "noeq", "bad:!!!", "x:YQ=", ""],
+        )
+        .to_owned(),
+        "config_parse_set_credential" => pick(
+            rng,
+            &["foo:bar", "my.cred:se\\x20cret", "n%p:%%done", "nul:a\\000b", "t:line\\n", "a/b:x", ".:y", ":val", "noeq", "bad:tr\\q", "e:end\\", ""],
+        )
+        .to_owned(),
+        // StandardInputText=: C-unescaped then specifier-expanded, with a
+        // trailing newline. Mixes plain text, escapes and specifiers with a
+        // bad escape that is dropped.
+        "config_parse_exec_input_text" => {
+            pick(rng, &["hello", "a\\tb", "%p-%n", "line\\none", "with\\x41", "bad\\q", "quote\\\"", "%%pct", "space it", ""]).to_owned()
+        }
+        // StandardInputData=: Base64, appended. Mixes valid tokens (various
+        // padding) with invalid Base64 that is dropped.
+        "config_parse_exec_input_data" => {
+            pick(rng, &["aGVsbG8=", "YWJj", "YWI=", "YQ==", "AAAA", "QQpCQwo=", "!!!", "YQ=", "====", ""]).to_owned()
+        }
         "config_parse_exec_output" => pick(rng, STDIO_OUT).to_owned(),
         "config_parse_emergency_action" => enumeration(
             rng,
@@ -1764,6 +1790,36 @@ fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
     for n in ["bcraft1.service", "bcraft2.service", "bcraft3.service", "bcraft4.service"] {
         names.push(n.as_bytes().to_vec());
     }
+    // The [Service] inline credentials and standard input of U1.12 (#230).
+    // Crafted corners that chance does not reliably bring up: StandardInputText=
+    // and StandardInputData= accumulating in order (and the StandardInput=data
+    // default they trigger), an explicit StandardInput= that keeps the override
+    // from firing, the empty reset of the accumulated data, SetCredential=
+    // deduplicating an id (last wins) and making Type= default to exec, an
+    // invalid id and the empty reset that drop it, SetCredentialEncrypted=
+    // Base64, a NUL escape accepted in the plain value with a specifier id, and
+    // credentials alone (no ExecStart=) that are refused but still exec.
+    world.write(
+        "ccraft1.service",
+        b"[Service]\nExecStart=/bin/true\nStandardInputText=first\nStandardInputData=YWJj\nStandardInputText=third\n",
+    );
+    world.write("ccraft2.service", b"[Service]\nExecStart=/bin/true\nStandardInput=tty\nStandardInputText=x\n");
+    world.write(
+        "ccraft3.service",
+        b"[Service]\nExecStart=/bin/true\nStandardInputText=early\nStandardInputData=\nStandardInputText=late\n\
+          StandardInputText=bad\\q\n",
+    );
+    world.write(
+        "ccraft4.service",
+        b"[Service]\nExecStart=/bin/true\nSetCredential=foo:bar\nSetCredential=foo:baz\n\
+          SetCredentialEncrypted=enc:aGVsbG8=\nSetCredential=a/b:bad\n",
+    );
+    world.write("ccraft5.service", b"[Service]\nExecStart=/bin/true\nSetCredential=foo:bar\nSetCredential=\n");
+    world.write("ccraft6.service", b"[Service]\nExecStart=/bin/true\nSetCredential=c_%p:has\\000nul\n");
+    world.write("ccraft7.service", b"[Service]\nSetCredential=only:data\n");
+    for n in ["ccraft1.service", "ccraft2.service", "ccraft3.service", "ccraft4.service", "ccraft5.service", "ccraft6.service", "ccraft7.service"] {
+        names.push(n.as_bytes().to_vec());
+    }
     names
 }
 
@@ -1843,7 +1899,8 @@ fn matches_upstream_on_generated_units() {
     report("cases", total.units, &total.failures, "systemd 263");
 }
 
-const MUTATIONS: &[&str] = &["usec", "bool", "dep", "exec", "condition", "diagnostic", "dependency-dir", "builtin", "state", "environment"];
+const MUTATIONS: &[&str] =
+    &["usec", "bool", "dep", "exec", "condition", "diagnostic", "dependency-dir", "builtin", "state", "environment", "stdin"];
 
 #[test]
 fn planted_bugs_are_noticed() {
