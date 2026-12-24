@@ -4249,7 +4249,7 @@ src/core/load-dropin.c	process_deps	65	tested	sd_unit_file::settings::Loader::pr
 src/core/load-dropin.c	unit_find_dropin_paths	9	tested	sd_unit_file::lookup::UnitFiles::dropin_paths	settings_differential
 src/core/load-dropin.c	unit_load_dropin	31	tested	sd_unit_file::settings::load	settings_differential
 src/core/load-fragment.c	builtin_unit_lookup	7	tested	sd_unit_file::settings::builtin_unit_lookup	settings_differential
-src/core/load-fragment.c	config_parse_address_families	23	not-started
+src/core/load-fragment.c	config_parse_address_families	23	tested	sd_unit_file::settings::Loader::address_families	settings_differential
 src/core/load-fragment.c	config_parse_bind_network_interface	33	not-started
 src/core/load-fragment.c	config_parse_bind_paths	97	tested	sd_unit_file::settings::Loader::bind_paths	settings_differential
 src/core/load-fragment.c	config_parse_bpf_delegate_attachments	1	not-started
@@ -11677,7 +11677,7 @@ src/shared/parse-argument.c	parse_path_argument	16	not-started
 src/shared/parse-argument.c	parse_signal_argument	27	not-started
 src/shared/parse-argument.c	parse_tristate_argument_with_auto	9	not-started
 src/shared/parse-helpers.c	config_parse_path_or_ignore	31	not-started
-src/shared/parse-helpers.c	parse_address_families_full	60	not-started
+src/shared/parse-helpers.c	parse_address_families_full	60	tested	sd_unit_file::settings::Loader::address_families	settings_differential
 src/shared/parse-helpers.c	parse_af_token	15	not-started
 src/shared/parse-helpers.c	parse_ip_ports_token	22	not-started
 src/shared/parse-helpers.c	parse_ip_protocol_token	15	not-started

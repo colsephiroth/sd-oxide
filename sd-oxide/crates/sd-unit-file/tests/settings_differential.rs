@@ -1032,6 +1032,28 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
                 .collect::<Vec<_>>()
                 .join(" ")
         }
+        // RestrictAddressFamilies=: a list of address-family names, allow or
+        // (with a leading `~`) deny, "none" and an empty reset, names with and
+        // without the AF_ prefix and in mixed case, aliases that fold onto a
+        // canonical name, duplicates, unknown families (skipped with a
+        // warning) and comma separators.
+        "config_parse_address_families" => match rng.below(10) {
+            0 => pick(rng, &["none", "", "~", "AF_INET", "~AF_INET", "none ", "NONE"]).to_owned(),
+            _ => {
+                let n = 1 + rng.below(4);
+                (0..n)
+                    .map(|_| {
+                        pick(
+                            rng,
+                            &["AF_INET", "AF_INET6", "AF_UNIX", "AF_NETLINK", "AF_PACKET", "inet", "unix", "AF_local",
+                              "local", "AF_FILE", "AF_ROUTE", "netlink", "decnet", "bluetooth", "AF_VSOCK", "AF_BOGUS",
+                              "bogus", "", "AF_INET,AF_UNIX", "~AF_INET", "AF_", "AF_INET6", "AF_UNIX"],
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(if rng.below(2) == 0 { " " } else { "," })
+            }
+        },
         // Slice=: a slice name (specifier-expanded, must load as a slice),
         // non-slice names and ill-formed ones that are refused and leave the
         // default, the root slice, and nested slices.
