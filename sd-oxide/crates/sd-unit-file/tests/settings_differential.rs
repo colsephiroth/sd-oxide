@@ -673,8 +673,12 @@ fn compare(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>], mutati
             let (t, o) = (pick(&theirs), pick(&our_lines));
             // Without a setting, these are what the manager itself runs with.
             // That holds only as long as the unit's files did not set them.
+            // TimerSlackNSec reads back the manager's own timer slack (via
+            // prctl) when the file does not set it, so an unset one cannot be
+            // compared, like Nice and the others here.
             if o.is_empty()
-                && ((matches!(prop.as_str(), "Nice" | "OOMScoreAdjust" | "TasksMax" | "CoredumpFilter") && !ours.values.contains_key(prop.as_str()))
+                && ((matches!(prop.as_str(), "Nice" | "OOMScoreAdjust" | "TasksMax" | "CoredumpFilter" | "TimerSlackNSec")
+                    && !ours.values.contains_key(prop.as_str()))
                     || matches!(prop.as_str(), "IOSchedulingClass" | "IOSchedulingPriority")
                     || prop.starts_with("Limit"))
             {
@@ -1082,6 +1086,45 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
         )
         .to_owned(),
         "config_parse_timer" => pick(rng, SECS).to_owned(),
+        // Tags= of [Unit]: words that are valid object tags (bare or an
+        // assignment), with a few the validator rejects.
+        "config_parse_tags" => several(
+            rng,
+            &["prod", "role=db", "tier=1", "a.b", "env=prod", "team-x", "bad-", "=v", ".hidden", "ok%n"],
+        ),
+        // SmackProcessLabel=: a free string, sometimes with the "-" ignore
+        // prefix; the specifiers all resolve.
+        "config_parse_exec_smack_process_label" => {
+            pick(rng, &["foo.bar", "-foo.bar", "label_1", "-ignored", "svc_%p", "%n", "system_r"]).to_owned()
+        }
+        // LogExtraFields=: whole assignments of space-separated FIELD=value
+        // words, valid journal fields mixed with ones that are dropped (no
+        // "=", lowercase, leading "_" or digit).
+        "config_parse_log_extra_fields" => pick(
+            rng,
+            &["FOO=bar", "A1=x", "MY_FIELD=value", "FOO=bar BAZ=qux", "P=1 Q=2 R=3", "NOEQ", "lower=x", "_PRIV=y", "9X=z", "OK=1 bad=2"],
+        )
+        .to_owned(),
+        // LUOSession=: fd-name-safe words, sometimes a duplicate or an
+        // invalid one that is dropped.
+        "config_parse_luo_sessions" => pick(
+            rng,
+            &["alpha", "alpha beta", "zeta alpha mid", "dup dup", "bad*name", "a:b", "one two three"],
+        )
+        .to_owned(),
+        // OpenFile=: an absolute path, optionally with an fd name and flags,
+        // with a few that open_file_parse() rejects.
+        "config_parse_open_file" => pick(
+            rng,
+            &[
+                "/etc/hosts", "/etc/hosts:myname", "/run/x:sk:append", "/a/b:name:read-only,graceful", "/c/d::truncate",
+                "rel/path", "/a:b:truncate,append", "/a:b:c:d", "/a:b:bogusflag", "/p:q:read-only",
+            ],
+        )
+        .to_owned(),
+        // TimerSlackNSec=: a nanosecond span (config_parse_nsec), with
+        // garbage and infinity among them.
+        "config_parse_nsec" => pick(rng, &["0", "1", "5", "100ms", "1s", "50us", "2min", "1000000", "garbage", "infinity"]).to_owned(),
         // The unit a .path triggers: mostly a concrete name, with a few that
         // name no valid type, or the unit itself (via %n).
         "config_parse_trigger_unit" => pick(
@@ -1648,6 +1691,32 @@ fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
     world.write("tcraft6.timer", b"[Timer]\nOnClockChange=yes\n");
     world.write("tcraft7.timer", b"[Unit]\nDescription=t\n");
     for n in ["tcraft1.timer", "tcraft2.timer", "tcraft3.timer", "tcraft4.timer", "tcraft5.timer", "tcraft6.timer", "tcraft7.timer"] {
+        names.push(n.as_bytes().to_vec());
+    }
+    // The single [Service]/[Unit] keys of U1.13 (#231). Crafted corners that
+    // chance does not reliably bring up: the empty reset, dedup and sort, the
+    // "-" ignore prefix, the fd-name default and flag combinations of
+    // OpenFile=, dropped fields, and TimerSlackNSec=infinity (which reads the
+    // manager's own slack back).
+    world.write(
+        "scraft1.service",
+        b"[Unit]\nTags=prod role=db tier=1\nTags=role=web extra\n[Service]\nExecStart=/bin/true\n\
+          SmackProcessLabel=-foo.bar\nTimerSlackNSec=100ms\nLUOSession=zeta alpha alpha beta\n\
+          LogExtraFields=FOO=bar BAZ=qux\nLogExtraFields=NOEQ lower=x _P=y 9=z OK=1\n\
+          OpenFile=/etc/hosts:hosts:read-only\nOpenFile=/run/sock:sk:append,graceful\nOpenFile=/plain/path\n",
+    );
+    world.write(
+        "scraft2.service",
+        b"[Unit]\nTags=\n[Service]\nExecStart=/bin/true\nTags=ignored\nSmackProcessLabel=plain\n\
+          SmackProcessLabel=\nTimerSlackNSec=5\nTimerSlackNSec=infinity\nLUOSession=one\nLUOSession=\n\
+          OpenFile=/a:a:truncate,append\nOpenFile=/b:b:c:d\nOpenFile=rel\nOpenFile=/good\n",
+    );
+    world.write(
+        "scraft3.service",
+        b"[Service]\nExecStart=/bin/true\nTimerSlackNSec=garbage\nLogExtraFields=\nLogExtraFields=A=1\n\
+          OpenFile=/x::read-only\nSmackProcessLabel=-%n\nLUOSession=bad*name ok a:b\nTags=ok%n plain\n",
+    );
+    for n in ["scraft1.service", "scraft2.service", "scraft3.service"] {
         names.push(n.as_bytes().to_vec());
     }
     names

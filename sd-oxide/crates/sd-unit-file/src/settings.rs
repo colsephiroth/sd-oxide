@@ -15,14 +15,14 @@
 //! Which function reads which key is upstream's table, converted to
 //! `settings_table.rs`. [`covers`] says which of those functions are
 //! ported; an assignment of any other key is kept out of the result and
-//! out of the diagnostics. Ported are all of `[Unit]` but `Tags=`, all of
-//! `[Install]`, all 10 keys of `[Path]`, all 17 keys of `[Timer]`, 253 of
+//! out of the diagnostics. Ported are all of `[Unit]`, all of
+//! `[Install]`, all 10 keys of `[Path]`, all 17 keys of `[Timer]`, 257 of
 //! the 304 keys of `[Service]` and 61 of the 80 of `[Slice]`. Not ported, in the
 //! order of how often distributions use them: `SystemCallFilter=`,
 //! `RestrictAddressFamilies=`, `SystemCallArchitectures=`, `Slice=`,
 //! `DeviceAllow=`, `SystemCallErrorNumber=`, `IPAddressAllow=` and
 //! `IPAddressDeny=`, `BindPaths=` and `BindReadOnlyPaths=`, `SocketBind*=`,
-//! `TimerSlackNSec=`, `SetCredential=`, the images
+//! `LogFilterPatterns=`, `SetCredential=`, the images
 //! and their policies, and the rest of the
 //! cgroup device, I/O and BPF
 //! settings. The sections of the other unit types are not read at all.
@@ -66,7 +66,7 @@ use crate::command::{self, ExecEnd};
 use crate::context::{self, ExecQuota, OomRules, Refused};
 use crate::localtime;
 use crate::cpu_set::{self, CpuSet, ParsedCpuSet, Problem};
-use crate::dropin::cescape_char;
+use crate::dropin::{cescape_char, xescape};
 use crate::env::{self, ARG_MAX};
 use crate::facts::{self, FactsError, Getenv, UnitInput};
 use crate::lexer::{lex, Sections};
@@ -79,7 +79,7 @@ use crate::resolve::{self, Scope};
 use crate::settings_table::{Item, ITEMS};
 use crate::specifier::{self, Facts, PrintfError, Table};
 use crate::unit::sections_for_unit_type;
-use crate::words::{extract_first_word, ExtractError, ExtractFlags};
+use crate::words::{extract_first_word, extract_many_words, ExtractError, ExtractFlags};
 use sd_verified::hex::hexmem;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -143,6 +143,17 @@ pub struct ExecCommand {
     pub no_setuid: bool,
     /// `|`
     pub via_shell: bool,
+}
+
+/// One `OpenFile=` entry (`OpenFile` in `src/shared/open-file.h`): the
+/// absolute path, the file-descriptor name (empty when it is the path's
+/// own file name, as `open_file_to_string()` leaves it out then), and the
+/// `OPENFILE_*` flags as a bit set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenFileEntry {
+    pub path: Vec<u8>,
+    pub fdname: Vec<u8>,
+    pub flags: u8,
 }
 
 /// One `Condition…=` or `Assert…=`.
@@ -219,6 +230,19 @@ pub struct Unit {
     /// them, each already rendered by `calendar_spec_to_string()`. Printed
     /// newest first, like the monotonic ones.
     pub timer_calendar: Vec<Vec<u8>>,
+    /// `LogExtraFields=` of a service's `ExecContext`, each a validated
+    /// `FIELD=value` string in the order the files give them
+    /// (`GREEDY_REALLOC` appends). `systemctl show` joins them with a space.
+    pub log_extra_fields: Vec<Vec<u8>>,
+    /// `OpenFile=` of a service, in the order the files give them
+    /// (`LIST_APPEND`). `systemctl show` renders each with
+    /// `open_file_to_string()`.
+    pub open_files: Vec<OpenFileEntry>,
+    /// `SmackProcessLabel=` of a service's `ExecContext`: the `-` ignore
+    /// flag and the label. `None` until set; an empty assignment clears it.
+    /// `systemctl show` prints the label (with a leading `-` when ignored)
+    /// only when it is not empty.
+    pub smack_process_label: Option<(bool, Vec<u8>)>,
     pub conditions: Vec<Condition>,
     pub asserts: Vec<Condition>,
     /// `ExecStart=` and its relatives, under their key.
@@ -335,6 +359,7 @@ const PORTED: &[&str] = &[
     "config_parse_environ",
     "config_parse_exec",
     "config_parse_exec_coredump_filter",
+    "config_parse_exec_smack_process_label",
     "config_parse_exec_cpu_sched_policy",
     "config_parse_exec_cpu_sched_prio",
     "config_parse_exec_directories",
@@ -359,9 +384,11 @@ const PORTED: &[&str] = &[
     "config_parse_job_timeout_sec",
     "config_parse_kill_mode",
     "config_parse_load_credential",
+    "config_parse_log_extra_fields",
     "config_parse_log_facility",
     "config_parse_log_level",
     "config_parse_log_namespace",
+    "config_parse_luo_sessions",
     "config_parse_managed_oom_mem_pressure_duration_sec",
     "config_parse_managed_oom_mem_pressure_limit",
     "config_parse_managed_oom_mode",
@@ -372,9 +399,11 @@ const PORTED: &[&str] = &[
     "config_parse_namespace_flags",
     "config_parse_namespace_path_strv",
     "config_parse_notify_access",
+    "config_parse_nsec",
     "config_parse_numa_policy",
     "config_parse_obsolete_unit_deps",
     "config_parse_oom_policy",
+    "config_parse_open_file",
     "config_parse_pass_environ",
     "config_parse_path_spec",
     "config_parse_personality",
@@ -406,6 +435,7 @@ const PORTED: &[&str] = &[
     "config_parse_service_type",
     "config_parse_set_status",
     "config_parse_signal",
+    "config_parse_tags",
     "config_parse_tasks_max",
     "config_parse_timer",
     "config_parse_trigger_unit",
@@ -777,6 +807,175 @@ fn fdname_is_valid(s: &[u8]) -> bool {
     s.len() <= specifier::FDNAME_MAX && s.iter().all(|&c| (32..127).contains(&c) && c != b':')
 }
 
+/// `OBJECT_TAGS_MAX` in `src/shared/object-tags.h`.
+const OBJECT_TAGS_MAX: usize = 1024;
+
+/// `LOG_EXTRA_FIELDS_MAX` in `src/core/unit.h`
+/// (`ENTRY_FIELD_COUNT_MAX - 10`).
+const LOG_EXTRA_FIELDS_MAX: usize = 1014;
+
+/// `object_tag_is_valid()`: a name of 1..256 bytes over `[A-Za-z0-9.=-]`
+/// that does not begin with `-`, `.` or `=`, and whose last character before
+/// a first `=` (or the last character, with no `=`) is not `-` or `.`.
+// port: src/shared/object-tags.c object_tag_is_valid tested=settings_differential
+fn object_tag_is_valid(s: &[u8]) -> bool {
+    let dash_or_dot = |c: Option<&u8>| matches!(c, Some(b'-' | b'.'));
+    if s.is_empty() || s.len() >= 256 {
+        return false;
+    }
+    if dash_or_dot(s.first()) || s.first() == Some(&b'=') {
+        return false;
+    }
+    let before = match s.iter().position(|&c| c == b'=') {
+        Some(eq) => s.get(eq.wrapping_sub(1)),
+        None => s.last(),
+    };
+    if dash_or_dot(before) {
+        return false;
+    }
+    s.iter().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.' | b'='))
+}
+
+/// `object_tag_key()`: everything up to and including a first `=`, or the
+/// whole tag when it has none, so a bare tag and an assignment of the same
+/// name are kept apart.
+// port: src/shared/object-tags.c object_tag_key tested=settings_differential
+fn object_tag_key(tag: &[u8]) -> Vec<u8> {
+    tag.split_inclusive(|&c| c == b'=').next().unwrap_or_default().to_vec()
+}
+
+/// `journal_field_valid()` with `allow_protected=false`: a field name of
+/// 1..=64 bytes over `[A-Z0-9_]` that starts with neither `_` nor a digit.
+// port: src/libsystemd/sd-journal/journal-file.c journal_field_valid tested=settings_differential
+fn journal_field_valid(p: &[u8]) -> bool {
+    if p.is_empty() || p.len() > 64 {
+        return false;
+    }
+    match p.first() {
+        Some(&c) if c == b'_' || c.is_ascii_digit() => return false,
+        _ => {}
+    }
+    p.iter().all(|&c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
+}
+
+/// `luo_session_name_is_valid()`: a valid fd name that is also "safe" with
+/// no whitespace — so no backslash, quote (`"` `'`), glob character
+/// (`*` `?` `[`) or whitespace on top of `fdname_is_valid()`.
+// port: src/shared/luo-util.c luo_session_name_is_valid tested=settings_differential
+fn luo_session_name_is_valid(name: &[u8]) -> bool {
+    // string_is_safe(STRING_DISALLOW_WHITESPACE): non-empty, and none of the
+    // baseline-disallowed characters. fdname_is_valid() already keeps it to
+    // printable ASCII without ':', so only these extra bytes matter.
+    !name.is_empty()
+        && fdname_is_valid(name)
+        && !name.iter().any(|&c| matches!(c, b' ' | b'\t' | b'\n' | b'\r' | b'\\' | b'"' | b'\'' | b'*' | b'?' | b'['))
+}
+
+/// `open_file_parse()`: an `OpenFile=` value, `None` when it will not do.
+/// The value is up to three colon-separated words — path, fd name, and
+/// comma-separated flags — the path absolute and valid, the fd name valid or
+/// defaulted to the path's file name (left empty when it equals it), and the
+/// flags at most one of read-only/append/truncate.
+// port: src/shared/open-file.c open_file_parse tested=settings_differential
+// port: src/shared/open-file.c open_file_validate tested=settings_differential
+fn open_file_parse(v: &[u8]) -> Option<OpenFileEntry> {
+    let mut cursor = Some(v);
+    let words = extract_many_words(&mut cursor, Some(b":"), ExtractFlags::DONT_COALESCE_SEPARATORS | ExtractFlags::CUNESCAPE, 3).ok()?;
+    // r == 0: no word at all.
+    let path = words.first()?.clone();
+    // More than three colon-separated words.
+    if cursor.is_some_and(|rest| !rest.is_empty()) {
+        return None;
+    }
+    let mut fdname = words.get(1).cloned().unwrap_or_default();
+    let options = words.get(2).cloned().unwrap_or_default();
+    let mut flags: u8 = 0;
+    let mut p = Some(options.as_slice());
+    loop {
+        match extract_first_word(&mut p, Some(b","), ExtractFlags::NONE) {
+            Ok(Some(word)) => {
+                let flag = open_file_flag_from_string(&word)?;
+                // A flag given twice.
+                if flags & flag != 0 {
+                    return None;
+                }
+                flags |= flag;
+            }
+            Ok(None) => break,
+            Err(_) => return None,
+        }
+    }
+    if fdname.is_empty() {
+        let (start, len) = path::extract_filename(&path).ok()?;
+        fdname = path.get(start..start + len)?.to_vec();
+    }
+    // open_file_validate().
+    if !path::is_valid(&path) || path.first() != Some(&b'/') {
+        return None;
+    }
+    if !fdname_is_valid(&fdname) {
+        return None;
+    }
+    // At most one of read-only/append/truncate.
+    if (flags & OPENFILE_READ_ONLY != 0) as u8 + (flags & OPENFILE_APPEND != 0) as u8 + (flags & OPENFILE_TRUNCATE != 0) as u8 > 1 {
+        return None;
+    }
+    Some(OpenFileEntry { path, fdname, flags })
+}
+
+const OPENFILE_READ_ONLY: u8 = 1 << 0;
+const OPENFILE_APPEND: u8 = 1 << 1;
+const OPENFILE_TRUNCATE: u8 = 1 << 2;
+const OPENFILE_GRACEFUL: u8 = 1 << 3;
+
+/// `open_file_flags_from_string()`.
+fn open_file_flag_from_string(s: &[u8]) -> Option<u8> {
+    Some(match s {
+        b"read-only" => OPENFILE_READ_ONLY,
+        b"append" => OPENFILE_APPEND,
+        b"truncate" => OPENFILE_TRUNCATE,
+        b"graceful" => OPENFILE_GRACEFUL,
+        _ => return None,
+    })
+}
+
+/// `open_file_to_string()`: how `systemctl show` renders an `OpenFile=`
+/// entry — the path (with `:` escaped), then `:fdname` when the fd name is
+/// not the path's own file name, then the flags newest-bit-first, joined with
+/// `,` after a `:` (or `::` when there is no explicit fd name).
+// port: src/shared/open-file.c open_file_to_string tested=settings_differential
+fn open_file_to_string(of: &OpenFileEntry) -> Vec<u8> {
+    let mut s = xescape(&of.path, b":");
+    // path_extract_filename() cannot fail here: the path validated.
+    let has_fdname = match path::extract_filename(&of.path) {
+        Ok((start, len)) => of.path.get(start..start + len) != Some(of.fdname.as_slice()),
+        Err(_) => true,
+    };
+    if has_fdname {
+        s.push(b':');
+        s.extend_from_slice(&of.fdname);
+    }
+    let mut options: Vec<u8> = Vec::new();
+    for (flag, name) in [
+        (OPENFILE_READ_ONLY, &b"read-only"[..]),
+        (OPENFILE_APPEND, b"append"),
+        (OPENFILE_TRUNCATE, b"truncate"),
+        (OPENFILE_GRACEFUL, b"graceful"),
+    ] {
+        if of.flags & flag != 0 {
+            if !options.is_empty() {
+                options.push(b',');
+            }
+            options.extend_from_slice(name);
+        }
+    }
+    if !options.is_empty() {
+        s.extend_from_slice(if has_fdname { b":" } else { b"::" });
+        s.extend_from_slice(&options);
+    }
+    s
+}
+
 /// `service_name_is_valid()` in `src/libsystemd/sd-bus/bus-internal.c`.
 // port: src/libsystemd/sd-bus/bus-internal.c service_name_is_valid tested=settings_differential
 fn bus_service_name_is_valid(p: &[u8]) -> bool {
@@ -1042,6 +1241,9 @@ impl<'a> Loader<'a> {
                 path_specs: Vec::new(),
                 timer_monotonic: Vec::new(),
                 timer_calendar: Vec::new(),
+                log_extra_fields: Vec::new(),
+                open_files: Vec::new(),
+                smack_process_label: None,
                 install: Install::default(),
                 diagnostics: Vec::new(),
                 dependency_warnings: Vec::new(),
@@ -1531,6 +1733,195 @@ impl Loader<'_> {
             }
         }
         Flow::Continue
+    }
+
+    /// `config_parse_tags()`: the `Tags=` of `[Unit]`. Each word is
+    /// specifier-expanded and, if a valid object tag, added to the unit's
+    /// tags; `object_tags_edit()` then deduplicates by key (everything up to
+    /// and including a first `=`, so a bare tag and an assignment of the same
+    /// name coexist), with the later value winning, and sorts the result. An
+    /// empty value clears the list. More than `OBJECT_TAGS_MAX` tags warns
+    /// and leaves the list as it was.
+    // port: src/core/load-fragment.c config_parse_tags tested=settings_differential
+    // port: src/shared/object-tags.c object_tags_edit tested=settings_differential
+    fn tags(&mut self, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.values.remove("Tags");
+            return Flow::Continue;
+        }
+        // The current tags, keyed as object_tag_key() does; a BTreeMap keeps
+        // them in the same order strv_sort() gives (the key is a prefix of
+        // the tag, so key order and tag order agree).
+        let mut by_key: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
+        if let Some(Value::Strv(l)) = self.unit.values.get("Tags") {
+            for tag in l {
+                by_key.insert(object_tag_key(tag), tag.clone());
+            }
+        }
+        let mut cursor = Some(value);
+        loop {
+            match extract_first_word(&mut cursor, None, ExtractFlags::NONE) {
+                Ok(Some(word)) => {
+                    // unit_full_printf()
+                    let tag = match self.full(&word) {
+                        Ok(t) => t,
+                        Err(e) => {
+                            self.unresolved(&word, e);
+                            continue;
+                        }
+                    };
+                    if !object_tag_is_valid(&tag) {
+                        self.warn(format!("Unit tag is invalid, ignoring: {}", String::from_utf8_lossy(&tag)));
+                        continue;
+                    }
+                    by_key.insert(object_tag_key(&tag), tag);
+                }
+                Ok(None) => break,
+                Err(_) => return self.warn(format!("Invalid syntax, ignoring: {}", String::from_utf8_lossy(value))),
+            }
+        }
+        if by_key.len() > OBJECT_TAGS_MAX {
+            // object_tags_edit() returns -E2BIG, and config_parse_tags()
+            // then keeps the tags it had.
+            return self.warn("Too many unit tags specified, ignoring.".to_owned());
+        }
+        self.set("Tags", Value::Strv(by_key.into_values().collect()))
+    }
+
+    /// `config_parse_exec_smack_process_label()`: a leading `-` marks the
+    /// label as ignorable; the rest is specifier-expanded and stored. An
+    /// empty value clears it. A specifier failure is fatal unless the label
+    /// is ignorable.
+    // port: src/core/load-fragment.c config_parse_exec_smack_process_label tested=settings_differential
+    fn smack_process_label(&mut self, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.smack_process_label = None;
+            return Flow::Continue;
+        }
+        let (ignore, rvalue) = match value.split_first() {
+            Some((b'-', rest)) => (true, rest),
+            _ => (false, value),
+        };
+        match self.full(rvalue) {
+            Ok(k) => {
+                self.unit.smack_process_label = Some((ignore, k));
+                Flow::Continue
+            }
+            Err(e) if ignore => self.unresolved(rvalue, e),
+            Err(_) => self.fatal(format!("Failed to resolve unit specifiers in '{}'", String::from_utf8_lossy(rvalue))),
+        }
+    }
+
+    /// `config_parse_log_extra_fields()`: each word (unescaped and unquoted)
+    /// is specifier-expanded and kept when it has a `=` and a valid journal
+    /// field name; an empty value clears the list.
+    // port: src/core/load-fragment.c config_parse_log_extra_fields tested=settings_differential
+    fn log_extra_fields(&mut self, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.log_extra_fields.clear();
+            return Flow::Continue;
+        }
+        let mut cursor = Some(value);
+        loop {
+            match extract_first_word(&mut cursor, None, ExtractFlags::CUNESCAPE | ExtractFlags::UNQUOTE) {
+                Ok(Some(word)) => {
+                    // unit_full_printf()
+                    let k = match self.full(&word) {
+                        Ok(k) => k,
+                        Err(e) => {
+                            self.unresolved(&word, e);
+                            continue;
+                        }
+                    };
+                    let Some(eq) = k.iter().position(|&c| c == b'=') else {
+                        self.warn(format!("Log field lacks '=' character, ignoring: {}", String::from_utf8_lossy(&k)));
+                        continue;
+                    };
+                    if !journal_field_valid(k.get(..eq).unwrap_or_default()) {
+                        self.warn(format!("Log field name is invalid, ignoring: {}", String::from_utf8_lossy(&k)));
+                        continue;
+                    }
+                    if self.unit.log_extra_fields.len() >= LOG_EXTRA_FIELDS_MAX {
+                        return self.warn("Too many extra log fields, ignoring some.".to_owned());
+                    }
+                    self.unit.log_extra_fields.push(k);
+                }
+                Ok(None) => break,
+                Err(_) => return self.warn(format!("Invalid syntax, ignoring: {}", String::from_utf8_lossy(value))),
+            }
+        }
+        Flow::Continue
+    }
+
+    /// `config_parse_luo_sessions()`: the `LUOSession=` list, each a valid
+    /// LUO session name (an fd name with no whitespace or other unsafe
+    /// character), deduplicated in file order and then sorted. An empty value
+    /// clears the list.
+    // port: src/core/load-fragment.c config_parse_luo_sessions tested=settings_differential
+    fn luo_sessions(&mut self, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.values.remove("LUOSession");
+            return Flow::Continue;
+        }
+        let mut sessions: Vec<Vec<u8>> = match self.unit.values.get("LUOSession") {
+            Some(Value::Strv(l)) => l.clone(),
+            _ => Vec::new(),
+        };
+        let mut cursor = Some(value);
+        loop {
+            match extract_first_word(&mut cursor, None, ExtractFlags::NONE) {
+                Ok(Some(word)) => {
+                    if !luo_session_name_is_valid(&word) {
+                        self.warn(format!("LUO session name contains invalid characters, ignoring: {}", String::from_utf8_lossy(&word)));
+                        continue;
+                    }
+                    if sessions.contains(&word) {
+                        self.warn(format!("Duplicate LUO session name, ignoring: {}", String::from_utf8_lossy(&word)));
+                        continue;
+                    }
+                    sessions.push(word);
+                }
+                Ok(None) => break,
+                Err(_) => return self.parse_error("LUOSession", value),
+            }
+        }
+        sessions.sort();
+        self.set("LUOSession", Value::Strv(sessions))
+    }
+
+    /// `config_parse_open_file()`: one `OpenFile=` entry parsed by
+    /// `open_file_parse()`, appended to the list. An empty value clears the
+    /// list; a malformed entry warns and is dropped.
+    // port: src/core/load-fragment.c config_parse_open_file tested=settings_differential
+    fn open_file(&mut self, key: &str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.open_files.clear();
+            return Flow::Continue;
+        }
+        match open_file_parse(value) {
+            Some(of) => {
+                self.unit.open_files.push(of);
+                Flow::Continue
+            }
+            None => self.parse_error(key, value),
+        }
+    }
+
+    /// `config_parse_nsec()`: a nanosecond count (`TimerSlackNSec=`). A parse
+    /// failure warns and leaves the value as it was. `TimerSlackNSec`'s own
+    /// getter (`exec_context_get_timer_slack_nsec()`) reads the manager's
+    /// `prctl(PR_GET_TIMERSLACK)` when the stored value is `NSEC_INFINITY`,
+    /// so an `infinity` here is kept as "unset" rather than shown.
+    // port: src/shared/conf-parser.c config_parse_nsec tested=settings_differential
+    fn nsec(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        match parse::parse_nsec(value) {
+            Ok(parse::NSEC_INFINITY) => {
+                self.unit.values.remove(key);
+                Flow::Continue
+            }
+            Ok(n) => self.set(key, Value::U64(n)),
+            Err(_) => self.parse_error(key, value),
+        }
     }
 
     /// `config_parse_unit_condition_path()` and
@@ -2246,6 +2637,12 @@ impl Loader<'_> {
             }
             "config_parse_unit_mounts_for" => self.mounts_for(key, value),
             "config_parse_path_spec" => self.path_spec(key, value),
+            "config_parse_tags" => self.tags(value),
+            "config_parse_exec_smack_process_label" => self.smack_process_label(value),
+            "config_parse_log_extra_fields" => self.log_extra_fields(value),
+            "config_parse_luo_sessions" => self.luo_sessions(value),
+            "config_parse_open_file" => self.open_file(key, value),
+            "config_parse_nsec" => self.nsec(key, value),
             "config_parse_timer" => self.timer(item.ltype, value),
             "config_parse_trigger_unit" => self.trigger_unit(value),
             "config_parse_unit_condition_path" | "config_parse_unit_condition_string" => {
@@ -3299,6 +3696,22 @@ impl Loader<'_> {
             self.unit.load_error = errno;
             return;
         }
+        // service_add_extras(): each LUOSession= is handed to the service
+        // through the fd store, so the store must be large enough to hold
+        // them all (`n_fd_store_max += strv_length(s->luo_sessions)`), which
+        // the shown FileDescriptorStoreMax and the notify check below both
+        // see.
+        let luo = match self.unit.values.get("LUOSession") {
+            Some(Value::Strv(l)) => l.len() as u32,
+            _ => 0,
+        };
+        if luo > 0 {
+            let base = match self.unit.values.get("FileDescriptorStoreMax") {
+                Some(Value::U32(n)) => *n,
+                _ => 0,
+            };
+            self.unit.values.insert("FileDescriptorStoreMax", Value::U32(base.saturating_add(luo)));
+        }
         let watchdog = !matches!(self.unit.values.get("WatchdogUSec"), None | Some(Value::Usec(0)));
         let fd_store = !matches!(self.unit.values.get("FileDescriptorStoreMax"), None | Some(Value::U32(0)));
         if !self.unit.values.contains_key("NotifyAccess") || self.get_str("NotifyAccess") == b"none" {
@@ -4275,6 +4688,10 @@ impl Unit {
                 _ => self.name.clone(),
             },
         );
+        // Tags= of [Unit], shown for every unit type (bus_unit_vtable).
+        if let Some(text) = self.values.get("Tags").and_then(|v| format_value("Tags", v)) {
+            line("Tags", text);
+        }
 
         let service = self.name.ends_with(b".service");
         let mut defaults = unit_defaults();
@@ -4459,6 +4876,47 @@ impl Unit {
             v.extend_from_slice(format!(" (ignore_errors={})", if *optional { "yes" } else { "no" }).as_bytes());
             line("EnvironmentFiles", v);
         }
+        // SmackProcessLabel= ("(bs)"): the label, with a leading "-" when
+        // ignorable, and only when it is not empty (systemctl-show.c).
+        if let Some((ignore, label)) = &self.smack_process_label {
+            if !label.is_empty() {
+                let mut v = Vec::new();
+                if *ignore {
+                    v.push(b'-');
+                }
+                v.extend_from_slice(label);
+                line("SmackProcessLabel", v);
+            }
+        }
+        // LogExtraFields= ("aay"): the valid fields joined with a space
+        // (systemctl re-checks each has a "=", a valid field name and is
+        // UTF-8; the stored ones already pass, so this is just the join).
+        let fields: Vec<&Vec<u8>> = self
+            .log_extra_fields
+            .iter()
+            .filter(|f| {
+                !f.contains(&0)
+                    && f.iter().position(|&c| c == b'=').is_some_and(|eq| journal_field_valid(f.get(..eq).unwrap_or_default()))
+                    && std::str::from_utf8(f).is_ok()
+            })
+            .collect();
+        if !fields.is_empty() {
+            line("LogExtraFields", fields.iter().map(|f| f.as_slice()).collect::<Vec<_>>().join(&b' '));
+        }
+        // LUOSession= ("as") is shown by the generic strv printer, like the
+        // other string lists.
+        if let Some(text) = self.values.get("LUOSession").and_then(|v| format_value("LUOSession", v)) {
+            line("LUOSession", text);
+        }
+        // OpenFile= ("a(sst)"): one line per entry, in file order.
+        for of in &self.open_files {
+            line("OpenFile", open_file_to_string(of));
+        }
+        // TimerSlackNSec ("t"): the raw nanosecond count, shown only when
+        // set (its unset value is the manager's own, via prctl).
+        if let Some(text) = self.values.get("TimerSlackNSec").and_then(|v| format_value("TimerSlackNSec", v)) {
+            line("TimerSlackNSec", text);
+        }
         out
     }
 
@@ -4481,7 +4939,7 @@ impl Unit {
     /// The names [`Unit::show`] may print for a unit called `name`. A
     /// comparison with `systemctl show` is about these lines.
     pub fn shown_properties(name: &[u8]) -> Vec<String> {
-        let mut names: Vec<String> = vec!["LoadState".to_owned(), "Description".to_owned(), "IgnoreOnIsolate".to_owned()];
+        let mut names: Vec<String> = vec!["LoadState".to_owned(), "Description".to_owned(), "IgnoreOnIsolate".to_owned(), "Tags".to_owned()];
         names.extend(unit_defaults().iter().map(|(n, _)| (*n).to_owned()));
         if name.ends_with(b".slice") {
             names.extend(slice_defaults().iter().map(|(n, _)| (*n).to_owned()));
@@ -4523,6 +4981,7 @@ impl Unit {
                 "ProtectControlGroups", "ProtectControlGroupsEx", "Nice", "OOMScoreAdjust", "IOSchedulingClass",
                 "IOSchedulingPriority", "FailureActionExitStatus", "SuccessActionExitStatus", "TasksMax",
                 "SyslogLevel", "SyslogFacility", "CoredumpFilter",
+                "SmackProcessLabel", "LogExtraFields", "LUOSession", "OpenFile", "TimerSlackNSec",
             ] {
                 names.push(n.to_owned());
             }
