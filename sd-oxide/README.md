@@ -51,8 +51,9 @@ entry that has one.
 1. Pick an [issue](https://github.com/colsephiroth/systemd/issues) that has
    nobody assigned and does not depend on an unfinished one.
 2. Assign yourself, or comment on the issue that you want it.
-3. Open a draft pull request into `sd-oxide`, with `Task: #NUMBER` (the
-   issue's number) in its description.
+3. Open a draft pull request into `sd-oxide`, with `Closes #NUMBER` (the
+   issue's number) in its description, or `Task: #NUMBER` if it leaves part of
+   the issue.
 
 [`CONTRIBUTING.md`](/sd-oxide/CONTRIBUTING.md) has more on tasks, the standard for
 every change and the checks it has to pass, which `tools/gate.sh` runs in one
