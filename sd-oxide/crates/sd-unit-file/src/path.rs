@@ -52,6 +52,24 @@ pub open spec fn is_absolute_spec(p: Seq<u8>) -> bool {
     p.len() > 0 && p[0] == b'/'
 }
 
+/// Whether `skip_slash_or_dot` steps over position `i`: a `/`, or a `.`
+/// directly in front of a `/`.
+pub open spec fn skip_sd_step(p: Seq<u8>, i: int) -> bool {
+    0 <= i < p.len() && (p[i] == b'/' || (p[i] == b'.' && p.len() - i > 1 && p[i + 1] == b'/'))
+}
+
+/// `skip_slash_or_dot()` as a spec function: the first byte at or after
+/// `from` that is not part of a run of `/` and `./`.
+pub open spec fn skip_sd_spec(p: Seq<u8>, from: int) -> int
+    decreases p.len() - from,
+{
+    if skip_sd_step(p, from) {
+        skip_sd_spec(p, from + 1)
+    } else {
+        from
+    }
+}
+
 /// `skip_slash_or_dot()`: index of the first byte at or after `from` that is
 /// not part of a run of `/` and `./`.
 // port: src/basic/path-util.c skip_slash_or_dot tested=escape_differential
@@ -62,6 +80,7 @@ fn skip_slash_or_dot(p: &[u8], from: usize) -> (i: usize)
         i < p.len() ==> p[i as int] != b'/',
         from < p.len() && p[from as int] == b'/' ==> i > from,
         no_dot_dot_from(p@, from as int, i as int),
+        i == skip_sd_spec(p@, from as int),
 {
     let mut i = from;
     while i < p.len() && (p[i] == b'/' || (p[i] == b'.' && p.len() - i > 1 && p[i + 1] == b'/'))
@@ -69,10 +88,13 @@ fn skip_slash_or_dot(p: &[u8], from: usize) -> (i: usize)
             from <= i,
             from <= p.len() ==> i <= p.len(),
             no_dot_dot_from(p@, from as int, i as int),
+            skip_sd_spec(p@, from as int) == skip_sd_spec(p@, i as int),
         decreases p.len() - i,
     {
+        assert(skip_sd_step(p@, i as int));
         i += 1;
     }
+    assert(!skip_sd_step(p@, i as int));
     i
 }
 
@@ -83,10 +105,125 @@ pub enum Component {
     Invalid,
 }
 
+/// [`Component`] with the positions as mathematical integers, so a
+/// specification can pin down the exact result of [`find_first_component`].
+pub enum CompSpec {
+    End { next: int },
+    Found { start: int, len: int, next: int },
+    Invalid,
+}
+
+/// [`Component`] as a [`CompSpec`].
+pub open spec fn comp_view(c: Component) -> CompSpec {
+    match c {
+        Component::End { next } => CompSpec::End { next: next as int },
+        Component::Found { start, len, next } => CompSpec::Found {
+            start: start as int,
+            len: len as int,
+            next: next as int,
+        },
+        Component::Invalid => CompSpec::Invalid,
+    }
+}
+
+/// The end of the component that starts at `from`: the first `/` at or after
+/// it, or the end of the path.
+pub open spec fn seg_end_spec(p: Seq<u8>, from: int) -> int
+    decreases p.len() - from,
+{
+    if 0 <= from < p.len() && p[from] != b'/' {
+        seg_end_spec(p, from + 1)
+    } else {
+        from
+    }
+}
+
+/// `skip_sd_spec` lands inside the path (or at its end) and on a byte that
+/// is not a `/`.
+pub proof fn lemma_skip_sd(p: Seq<u8>, from: int)
+    requires
+        0 <= from <= p.len(),
+    ensures
+        from <= skip_sd_spec(p, from) <= p.len(),
+        skip_sd_spec(p, from) < p.len() ==> p[skip_sd_spec(p, from)] != b'/',
+    decreases p.len() - from,
+{
+    if skip_sd_step(p, from) {
+        lemma_skip_sd(p, from + 1);
+    }
+}
+
+/// `seg_end_spec` lands inside the path (or at its end); from a non-`/` byte
+/// it moves strictly forward.
+pub proof fn lemma_seg_end(p: Seq<u8>, from: int)
+    requires
+        0 <= from <= p.len(),
+    ensures
+        from <= seg_end_spec(p, from) <= p.len(),
+        0 <= from < p.len() && p[from] != b'/' ==> seg_end_spec(p, from) > from,
+    decreases p.len() - from,
+{
+    if 0 <= from < p.len() && p[from] != b'/' {
+        lemma_seg_end(p, from + 1);
+    }
+}
+
+/// A component that is found moves the cursor strictly forward, staying in
+/// the path: the recursion of [`simplify_spec`] shrinks.
+pub proof fn lemma_ffc_advance(p: Seq<u8>, from: int, accept_dot_dot: bool)
+    requires
+        0 <= from <= p.len(),
+    ensures
+        ffc_spec(p, from, accept_dot_dot) matches CompSpec::Found { start, len, next } ==> {
+            &&& from <= start
+            &&& 1 <= len
+            &&& start + len <= next <= p.len()
+        },
+        ffc_spec(p, from, accept_dot_dot) matches CompSpec::Found { next, .. } ==> from < next <= p.len(),
+        ffc_spec(p, from, accept_dot_dot) matches CompSpec::End { next } ==> from <= next <= p.len(),
+{
+    let first = skip_sd_spec(p, from);
+    lemma_skip_sd(p, from);
+    if first < p.len() && !(p.len() - first == 1 && p[first] == b'.') {
+        lemma_seg_end(p, first);
+        let end = seg_end_spec(p, first);
+        lemma_skip_sd(p, end);
+    }
+}
+
+/// `path_find_first_component()` as a specification: exactly what the
+/// function returns, as a [`CompSpec`].
+pub open spec fn ffc_spec(p: Seq<u8>, from: int, accept_dot_dot: bool) -> CompSpec {
+    let n = p.len() as int;
+    let first = skip_sd_spec(p, from);
+    if first >= n {
+        CompSpec::End { next: first }
+    } else if n - first == 1 && p[first] == b'.' {
+        CompSpec::End { next: n }
+    } else {
+        let end = seg_end_spec(p, first);
+        let len = end - first;
+        if len > NAME_MAX {
+            CompSpec::Invalid
+        } else if !accept_dot_dot && len == 2 && p[first] == b'.' && p[first + 1] == b'.' {
+            CompSpec::Invalid
+        } else {
+            let next0 = skip_sd_spec(p, end);
+            let next = if n - next0 == 1 && p[next0] == b'.' {
+                n
+            } else {
+                next0
+            };
+            CompSpec::Found { start: first, len, next }
+        }
+    }
+}
+
 /// `path_find_first_component()`.
 // port: src/basic/path-util.c path_find_first_component tested=escape_differential
 pub fn find_first_component(p: &[u8], from: usize, accept_dot_dot: bool) -> (r: Component)
     ensures
+        comp_view(r) == ffc_spec(p@, from as int, accept_dot_dot),
         match r {
             Component::End { next } => from <= next && (from <= p.len() ==> next == p.len()) && (!accept_dot_dot
                 ==> no_dot_dot_from(p@, from as int, next as int)),
@@ -116,10 +253,12 @@ pub fn find_first_component(p: &[u8], from: usize, accept_dot_dot: bool) -> (r: 
             first <= end <= n,
             n == p.len(),
             forall|i: int| first <= i < end ==> p[i] != b'/',
+            seg_end_spec(p@, first as int) == seg_end_spec(p@, end as int),
         decreases n - end,
     {
         end += 1;
     }
+    assert(end == seg_end_spec(p@, first as int));
     let len = end - first;
     if len > NAME_MAX {
         return Component::Invalid;
@@ -143,17 +282,182 @@ pub fn find_first_component(p: &[u8], from: usize, accept_dot_dot: bool) -> (r: 
     Component::Found { start: first, len, next }
 }
 
+/// The bytes `path_simplify()` appends after the optional leading `/`, from
+/// `pos` on: it drops `.` and empty components, joins the rest with single
+/// `/`, drops leading `..` of an absolute path while `beginning`, and — like
+/// upstream, on a component over `NAME_MAX` bytes — copies the unparsed
+/// remainder verbatim. `wrote` is whether a component was written already
+/// (whether a `/` must come first). The recursion shrinks by
+/// [`lemma_ffc_advance`].
+pub open spec fn simp_suffix(path: Seq<u8>, pos: int, absolute: bool, beginning: bool, wrote: bool) -> Seq<u8>
+    decreases path.len() - pos,
+    when 0 <= pos <= path.len()
+    via simp_suffix_decreases
+{
+    match ffc_spec(path, pos, true) {
+        CompSpec::End { .. } => Seq::empty(),
+        CompSpec::Invalid => (if wrote {
+            seq![b'/']
+        } else {
+            Seq::empty()
+        }) + path.subrange(pos, path.len() as int),
+        CompSpec::Found { start, len, next } => {
+            if absolute && beginning && len == 2 && path[start] == b'.' && path[start + 1] == b'.' {
+                simp_suffix(path, next, absolute, beginning, wrote)
+            } else {
+                (if wrote {
+                    seq![b'/']
+                } else {
+                    Seq::empty()
+                }) + path.subrange(start, start + len) + simp_suffix(path, next, absolute, false, true)
+            }
+        },
+    }
+}
+
+#[verifier::decreases_by]
+proof fn simp_suffix_decreases(path: Seq<u8>, pos: int, absolute: bool, beginning: bool, wrote: bool) {
+    lemma_ffc_advance(path, pos, true);
+}
+
+/// No byte of `s` is NUL.
+pub open spec fn no_zero(s: Seq<u8>) -> bool {
+    forall|i: int| 0 <= i < s.len() ==> s[i] != 0
+}
+
+/// Joining two NUL-free sequences keeps them NUL-free.
+pub proof fn lemma_concat_no_zero(a: Seq<u8>, b: Seq<u8>)
+    requires
+        no_zero(a),
+        no_zero(b),
+    ensures
+        no_zero(a + b),
+{
+    assert forall|i: int| 0 <= i < (a + b).len() implies (a + b)[i] != 0 by {
+        if i < a.len() {
+            assert((a + b)[i] == a[i]);
+        } else {
+            assert((a + b)[i] == b[i - a.len()]);
+        }
+    }
+}
+
+/// A subrange of a NUL-free sequence is NUL-free.
+pub proof fn lemma_subrange_no_zero(s: Seq<u8>, from: int, to: int)
+    requires
+        no_zero(s),
+        0 <= from <= to <= s.len(),
+    ensures
+        no_zero(s.subrange(from, to)),
+{
+    assert forall|i: int| 0 <= i < s.subrange(from, to).len() implies s.subrange(from, to)[i] != 0 by {
+        assert(s.subrange(from, to)[i] == s[from + i]);
+    }
+}
+
+/// [`simp_suffix`] only copies bytes of `path` (and adds `/`), so it stays
+/// NUL-free.
+pub proof fn lemma_simp_suffix_no_zero(path: Seq<u8>, pos: int, absolute: bool, beginning: bool, wrote: bool)
+    requires
+        no_zero(path),
+        0 <= pos <= path.len(),
+    ensures
+        no_zero(simp_suffix(path, pos, absolute, beginning, wrote)),
+    decreases path.len() - pos,
+{
+    lemma_ffc_advance(path, pos, true);
+    match ffc_spec(path, pos, true) {
+        CompSpec::End { .. } => {
+            assert(simp_suffix(path, pos, absolute, beginning, wrote) =~= Seq::<u8>::empty());
+        },
+        CompSpec::Invalid => {
+            lemma_subrange_no_zero(path, pos, path.len() as int);
+            assert(no_zero(seq![b'/']));
+            lemma_concat_no_zero(seq![b'/'], path.subrange(pos, path.len() as int));
+        },
+        CompSpec::Found { start, len, next } => {
+            if absolute && beginning && len == 2 && path[start] == b'.' && path[start + 1] == b'.' {
+                lemma_simp_suffix_no_zero(path, next, absolute, beginning, wrote);
+            } else {
+                lemma_simp_suffix_no_zero(path, next, absolute, false, true);
+                lemma_subrange_no_zero(path, start, start + len);
+                assert(no_zero(seq![b'/']));
+                let head = (if wrote {
+                    seq![b'/']
+                } else {
+                    Seq::<u8>::empty()
+                }) + path.subrange(start, start + len);
+                lemma_concat_no_zero(seq![b'/'], path.subrange(start, start + len));
+                lemma_concat_no_zero(head, simp_suffix(path, next, absolute, false, true));
+            }
+        },
+    }
+}
+
+/// `path_simplify()` of a NUL-free path is NUL-free.
+pub proof fn lemma_simplify_no_zero(path: Seq<u8>)
+    requires
+        no_zero(path),
+    ensures
+        no_zero(simplify_spec(path)),
+{
+    if path.len() != 0 {
+        let absolute = path[0] == b'/';
+        let start_pos = if absolute {
+            1int
+        } else {
+            0int
+        };
+        let base = if absolute {
+            seq![b'/']
+        } else {
+            Seq::<u8>::empty()
+        };
+        lemma_simp_suffix_no_zero(path, start_pos, absolute, true, false);
+        assert(no_zero(base));
+        lemma_concat_no_zero(base, simp_suffix(path, start_pos, absolute, true, false));
+        assert(no_zero(seq![b'.']));
+    }
+}
+
+/// `path_simplify()` as a specification: the optional leading `/`, then
+/// [`simp_suffix`], then `.` for a path that would otherwise be empty.
+pub open spec fn simplify_spec(path: Seq<u8>) -> Seq<u8> {
+    if path.len() == 0 {
+        Seq::empty()
+    } else {
+        let absolute = path[0] == b'/';
+        let out = (if absolute {
+            seq![b'/']
+        } else {
+            Seq::empty()
+        }) + simp_suffix(path, if absolute {
+            1int
+        } else {
+            0int
+        }, absolute, true, false);
+        if out.len() == 0 {
+            seq![b'.']
+        } else {
+            out
+        }
+    }
+}
+
 /// `path_simplify()`: drop redundant slashes and `.` components. An absolute
 /// path also loses leading `..` components.
 // port: src/basic/path-util.h path_simplify tested=escape_differential
 // port: src/basic/path-util.c path_simplify_full partial
+#[verifier::rlimit(20)]
 pub fn simplify(path: &[u8]) -> (out: Vec<u8>)
     ensures
         out.len() <= path.len(),
         is_absolute_spec(out@) == is_absolute_spec(path@),
+        out@ == simplify_spec(path@),
 {
     let mut out = Vec::new();
     if path.is_empty() {
+        assert(out@ =~= simplify_spec(path@));
         return out;
     }
 
@@ -164,6 +468,13 @@ pub fn simplify(path: &[u8]) -> (out: Vec<u8>)
     let base = out.len();
     let mut beginning = true;
     let mut pos = base;
+    let ghost base_bytes = if absolute {
+        seq![b'/']
+    } else {
+        Seq::<u8>::empty()
+    };
+    assert(out@ =~= base_bytes);
+    let ghost goal = base_bytes + simp_suffix(path@, base as int, absolute, true, false);
 
     loop
         invariant
@@ -177,37 +488,92 @@ pub fn simplify(path: &[u8]) -> (out: Vec<u8>)
             absolute ==> out[0] == b'/',
             !absolute && out.len() > 0 ==> out[0] != b'/',
             !absolute && out.len() == 0 ==> pos == 0,
+            base_bytes == if absolute { seq![b'/'] } else { Seq::<u8>::empty() },
+            goal == base_bytes + simp_suffix(path@, base as int, absolute, true, false),
+            out@ + simp_suffix(path@, pos as int, absolute, beginning, out.len() > base) == goal,
         decreases path.len() - pos,
     {
+        let ghost owrote = out.len() > base;
+        let ghost obits = out@;
+        let ghost opos = pos;
         match find_first_component(path, pos, true) {
-            Component::End { .. } => break,
+            Component::End { .. } => {
+                assert(ffc_spec(path@, opos as int, true) is End);
+                assert(simp_suffix(path@, opos as int, absolute, beginning, owrote) =~= Seq::<u8>::empty());
+                assert(out@ =~= goal);
+                assert(goal =~= (if absolute {
+                    seq![b'/']
+                } else {
+                    Seq::<u8>::empty()
+                }) + simp_suffix(path@, if absolute {
+                    1int
+                } else {
+                    0int
+                }, absolute, true, false));
+                if out.is_empty() {
+                    out.push(b'.');
+                }
+                assert(out@ =~= simplify_spec(path@));
+                return out;
+            },
             Component::Found { start, len, next } => {
+                assert(ffc_spec(path@, opos as int, true) == CompSpec::Found {
+                    start: start as int,
+                    len: len as int,
+                    next: next as int,
+                });
                 pos = next;
                 let dot_dot = len == 2 && path[start] == b'.' && path[start + 1] == b'.';
                 if absolute && beginning && dot_dot {
+                    assert(simp_suffix(path@, opos as int, absolute, beginning, owrote) == simp_suffix(
+                        path@,
+                        next as int,
+                        absolute,
+                        beginning,
+                        owrote,
+                    ));
                     continue;
                 }
                 beginning = false;
+                let ghost appended = (if owrote {
+                    seq![b'/']
+                } else {
+                    Seq::<u8>::empty()
+                }) + path@.subrange(start as int, start + len);
                 if out.len() > base {
                     out.push(b'/');
                 }
                 push_range(&mut out, path, start, start + len);
+                proof {
+                    assert(out@ =~= obits + appended);
+                    assert(simp_suffix(path@, opos as int, absolute, beginning, owrote) =~= appended
+                        + simp_suffix(path@, next as int, absolute, false, true));
+                    assert(out.len() > base);
+                }
             },
             Component::Invalid => {
                 // Upstream refuses to simplify the rest and copies it as is.
+                assert(ffc_spec(path@, opos as int, true) is Invalid);
+                let ghost appended = (if owrote {
+                    seq![b'/']
+                } else {
+                    Seq::<u8>::empty()
+                }) + path@.subrange(opos as int, path.len() as int);
                 if out.len() > base {
                     out.push(b'/');
                 }
                 push_range(&mut out, path, pos, path.len());
+                proof {
+                    assert(out@ =~= obits + appended);
+                    assert(simp_suffix(path@, opos as int, absolute, beginning, owrote) =~= appended);
+                    assert(out@ =~= goal);
+                    assert(out.len() > 0);
+                    assert(out@ =~= simplify_spec(path@));
+                }
                 return out;
             },
         }
     }
-
-    if out.is_empty() {
-        out.push(b'.');
-    }
-    out
 }
 
 /// `a` and `b` with a slash between them unless one is there already. An

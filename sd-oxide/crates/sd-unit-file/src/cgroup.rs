@@ -66,7 +66,9 @@ use crate::command::filename_is_valid;
 use crate::command::filename_is_valid_spec;
 use crate::context::listed_flags;
 #[cfg(verus_keep_ghost)]
-use crate::context::{has_bit, list_words};
+use crate::context::{has_bit, list_opts_spec, list_words};
+#[cfg(verus_keep_ghost)]
+use crate::words::{is_sep_spec, lemma_split_join, plain_byte, sp_join};
 use crate::name::{self, NameKind};
 use crate::parse::{self, EINVAL, ENXIO};
 use crate::path::{self, Component};
@@ -224,38 +226,113 @@ pub fn capsule_name_is_valid(name: &[u8]) -> bool
     parse::valid_user_group_name(prefixed.as_slice(), false, false)
 }
 
+/// The spec-level bytes of the name of controller `c`, in the order of
+/// `CGroupController`. A proof knows the length of a byte string and not its
+/// bytes, so each name is written out here and the exec table below is built
+/// byte by byte to match.
+pub open spec fn cn_spec(c: int) -> Seq<u8> {
+    if c == 0 {
+        seq![b'c', b'p', b'u']
+    } else if c == 1 {
+        seq![b'c', b'p', b'u', b'a', b'c', b'c', b't']
+    } else if c == 2 {
+        seq![b'c', b'p', b'u', b's', b'e', b't']
+    } else if c == 3 {
+        seq![b'i', b'o']
+    } else if c == 4 {
+        seq![b'b', b'l', b'k', b'i', b'o']
+    } else if c == 5 {
+        seq![b'm', b'e', b'm', b'o', b'r', b'y']
+    } else if c == 6 {
+        seq![b'd', b'e', b'v', b'i', b'c', b'e', b's']
+    } else if c == 7 {
+        seq![b'p', b'i', b'd', b's']
+    } else if c == 8 {
+        seq![b'b', b'p', b'f', b'-', b'f', b'i', b'r', b'e', b'w', b'a', b'l', b'l']
+    } else if c == 9 {
+        seq![b'b', b'p', b'f', b'-', b'd', b'e', b'v', b'i', b'c', b'e', b's']
+    } else if c == 10 {
+        seq![b'b', b'p', b'f', b'-', b'f', b'o', b'r', b'e', b'i', b'g', b'n']
+    } else if c == 11 {
+        seq![b'b', b'p', b'f', b'-', b's', b'o', b'c', b'k', b'e', b't', b'-', b'b', b'i', b'n', b'd']
+    } else if c == 12 {
+        seq![
+            b'b', b'p', b'f', b'-', b'r', b'e', b's', b't', b'r', b'i', b'c', b't', b'-', b'n', b'e',
+            b't', b'w', b'o', b'r', b'k', b'-', b'i', b'n', b't', b'e', b'r', b'f', b'a', b'c', b'e', b's'
+        ]
+    } else {
+        seq![
+            b'b', b'p', b'f', b'-', b'b', b'i', b'n', b'd', b'-', b'n', b'e', b't', b'w', b'o', b'r',
+            b'k', b'-', b'i', b'n', b't', b'e', b'r', b'f', b'a', b'c', b'e'
+        ]
+    }
+}
+
+/// A byte of a controller name: a lowercase letter or `-`.
+pub open spec fn cn_byte_ok(b: u8) -> bool {
+    (b'a' <= b && b <= b'z') || b == b'-'
+}
+
 /// The names of the controllers, in the order of `CGroupController`. A
-/// proof knows the length of a byte string and not its bytes, so the name
-/// that one is about is written out.
+/// proof knows the length of a byte string and not its bytes, so each name
+/// is built byte by byte and shown to equal [`cn_spec`].
 fn controllers() -> (r: [&'static [u8]; 14])
     ensures
+        forall|c: int| 0 <= c < 14 ==> (#[trigger] r@[c])@ == cn_spec(c),
         forall|c: int| 0 <= c < 14 ==> (#[trigger] r@[c]).len() > 0,
         r@[MEMORY as int]@ == memory_name(),
 {
-    let memory: &'static [u8] = &[b'm', b'e', b'm', b'o', b'r', b'y'];
-    assert(memory@ =~= memory_name());
-    [
-        b"cpu",
-        b"cpuacct",
-        b"cpuset",
-        b"io",
-        b"blkio",
-        memory,
-        b"devices",
-        b"pids",
-        b"bpf-firewall",
-        b"bpf-devices",
-        b"bpf-foreign",
-        b"bpf-socket-bind",
-        b"bpf-restrict-network-interfaces",
-        b"bpf-bind-network-interface",
-    ]
+    let n0: &'static [u8] = &[b'c', b'p', b'u'];
+    let n1: &'static [u8] = &[b'c', b'p', b'u', b'a', b'c', b'c', b't'];
+    let n2: &'static [u8] = &[b'c', b'p', b'u', b's', b'e', b't'];
+    let n3: &'static [u8] = &[b'i', b'o'];
+    let n4: &'static [u8] = &[b'b', b'l', b'k', b'i', b'o'];
+    let n5: &'static [u8] = &[b'm', b'e', b'm', b'o', b'r', b'y'];
+    let n6: &'static [u8] = &[b'd', b'e', b'v', b'i', b'c', b'e', b's'];
+    let n7: &'static [u8] = &[b'p', b'i', b'd', b's'];
+    let n8: &'static [u8] = &[b'b', b'p', b'f', b'-', b'f', b'i', b'r', b'e', b'w', b'a', b'l', b'l'];
+    let n9: &'static [u8] = &[b'b', b'p', b'f', b'-', b'd', b'e', b'v', b'i', b'c', b'e', b's'];
+    let n10: &'static [u8] = &[b'b', b'p', b'f', b'-', b'f', b'o', b'r', b'e', b'i', b'g', b'n'];
+    let n11: &'static [u8] = &[b'b', b'p', b'f', b'-', b's', b'o', b'c', b'k', b'e', b't', b'-', b'b', b'i', b'n', b'd'];
+    let n12: &'static [u8] = &[
+        b'b', b'p', b'f', b'-', b'r', b'e', b's', b't', b'r', b'i', b'c', b't', b'-', b'n', b'e',
+        b't', b'w', b'o', b'r', b'k', b'-', b'i', b'n', b't', b'e', b'r', b'f', b'a', b'c', b'e', b's',
+    ];
+    let n13: &'static [u8] = &[
+        b'b', b'p', b'f', b'-', b'b', b'i', b'n', b'd', b'-', b'n', b'e', b't', b'w', b'o', b'r',
+        b'k', b'-', b'i', b'n', b't', b'e', b'r', b'f', b'a', b'c', b'e',
+    ];
+    proof {
+        assert(n0@ =~= cn_spec(0));
+        assert(n1@ =~= cn_spec(1));
+        assert(n2@ =~= cn_spec(2));
+        assert(n3@ =~= cn_spec(3));
+        assert(n4@ =~= cn_spec(4));
+        assert(n5@ =~= cn_spec(5));
+        assert(n5@ =~= memory_name());
+        assert(n6@ =~= cn_spec(6));
+        assert(n7@ =~= cn_spec(7));
+        assert(n8@ =~= cn_spec(8));
+        assert(n9@ =~= cn_spec(9));
+        assert(n10@ =~= cn_spec(10));
+        assert(n11@ =~= cn_spec(11));
+        assert(n12@ =~= cn_spec(12));
+        assert(n13@ =~= cn_spec(13));
+    }
+    let r = [n0, n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13];
+    proof {
+        assert forall|c: int| 0 <= c < 14 implies (#[trigger] r@[c])@ == cn_spec(c) by {
+            assert(cn_spec(c).len() > 0);
+        }
+    }
+    r
 }
 
 /// The name of controller `c`, empty where there is none.
 fn controller_name(c: usize) -> (r: Vec<u8>)
     ensures
         c < CONTROLLER_MAX ==> r.len() > 0,
+        c < CONTROLLER_MAX ==> r@ == cn_spec(c as int),
 {
     if c < CONTROLLER_MAX {
         to_vec(controllers()[c])
@@ -437,12 +514,318 @@ pub fn managed_oom_preference_from_string(s: &[u8]) -> (r: Option<usize>)
     None
 }
 
+// ---------------------------------------------------------------------------
+// The `mask_to_string` / `mask_from_string` round trip.
+// ---------------------------------------------------------------------------
+/// Bit `i` of a 14-bit controller mask.
+pub open spec fn has_bit32(m: u32, i: int) -> bool {
+    (m >> (i as u32)) & 1 == 1
+}
+
+/// The length of the name of controller `c`.
+spec fn cn_len(c: int) -> int {
+    if c == 0 { 3 } else if c == 1 { 7 } else if c == 2 { 6 } else if c == 3 { 2 } else if c == 4 {
+        5
+    } else if c == 5 { 6 } else if c == 6 { 7 } else if c == 7 { 4 } else if c == 8 { 12 } else if c
+        == 9 { 11 } else if c == 10 { 11 } else if c == 11 { 15 } else if c == 12 { 31 } else { 26 }
+}
+
+/// The first byte of the name of controller `c`.
+spec fn cn_b0(c: int) -> u8 {
+    if c == 0 { b'c' } else if c == 1 { b'c' } else if c == 2 { b'c' } else if c == 3 { b'i' } else if c
+        == 4 { b'b' } else if c == 5 { b'm' } else if c == 6 { b'd' } else if c == 7 { b'p' } else {
+        b'b'
+    }
+}
+
+/// Byte 4 of the name of controller `c` (only meaningful where the name is
+/// at least five bytes long).
+spec fn cn_b4(c: int) -> u8 {
+    if c == 1 { b'c' } else if c == 2 { b'e' } else if c == 4 { b'o' } else if c == 5 { b'r' } else if c
+        == 6 { b'c' } else if c == 8 { b'f' } else if c == 9 { b'd' } else if c == 10 { b'f' } else if c
+        == 11 { b's' } else if c == 12 { b'r' } else if c == 13 { b'b' } else { b'a' }
+}
+
+/// The length, first byte and byte 4 of each name, and that every byte is a
+/// lowercase letter or `-`.
+proof fn lemma_cn(c: int)
+    requires
+        0 <= c < 14,
+    ensures
+        cn_spec(c).len() == cn_len(c),
+        cn_len(c) > 0,
+        cn_spec(c)[0] == cn_b0(c),
+        cn_len(c) >= 5 ==> cn_spec(c)[4] == cn_b4(c),
+        forall|t: int| 0 <= t < cn_spec(c).len() ==> cn_byte_ok(#[trigger] cn_spec(c)[t]),
+{
+    if c == 0 {
+    } else if c == 1 {
+    } else if c == 2 {
+    } else if c == 3 {
+    } else if c == 4 {
+    } else if c == 5 {
+    } else if c == 6 {
+    } else if c == 7 {
+    } else if c == 8 {
+    } else if c == 9 {
+    } else if c == 10 {
+    } else if c == 11 {
+    } else if c == 12 {
+    } else {
+    }
+}
+
+/// The 14 controller names are pairwise distinct: the length, first byte and
+/// byte 4 together tell them apart.
+proof fn lemma_cn_distinct(i: int, j: int)
+    requires
+        0 <= i < 14,
+        0 <= j < 14,
+        i != j,
+    ensures
+        cn_spec(i) != cn_spec(j),
+{
+    lemma_cn(i);
+    lemma_cn(j);
+    // The fingerprint (length, byte 0, byte 4) is injective over 0..14.
+    assert(cn_len(i) != cn_len(j) || cn_b0(i) != cn_b0(j) || (cn_len(i) >= 5 && cn_b4(i) != cn_b4(j)));
+    if cn_spec(i) == cn_spec(j) {
+        assert(cn_spec(i).len() == cn_spec(j).len());
+        assert(cn_spec(i)[0] == cn_spec(j)[0]);
+        if cn_len(i) >= 5 {
+            assert(cn_spec(i)[4] == cn_spec(j)[4]);
+        }
+        assert(false);
+    }
+}
+
+/// A lowercase letter or `-` is a plain byte for the word list's separators
+/// and flags: not NUL, not a separator, and neither a backslash nor a quote
+/// the flags give meaning.
+proof fn lemma_byte_ok_plain(b: u8)
+    requires
+        cn_byte_ok(b),
+    ensures
+        plain_byte(seq![b' ', b'\t', b'\n', b'\r'], list_opts_spec(false), b),
+{
+}
+
+/// `s` with `w` pushed holds `x` exactly when `s` did or `x` is `w`.
+proof fn lemma_contains_push(s: Seq<Seq<u8>>, w: Seq<u8>, x: Seq<u8>)
+    ensures
+        s.push(w).contains(x) == (s.contains(x) || w == x),
+{
+    let t = s.push(w);
+    if s.contains(x) {
+        let i = choose|i: int| 0 <= i < s.len() && s[i] == x;
+        assert(t[i] == x);
+    }
+    if w == x {
+        assert(t[s.len() as int] == x);
+    }
+    if t.contains(x) {
+        let i = choose|i: int| 0 <= i < t.len() && t[i] == x;
+        if i < s.len() {
+            assert(s[i] == x);
+        }
+    }
+}
+
+/// The names of the controllers whose bit is set in `mask`, among the first
+/// `c`, in increasing order.
+pub open spec fn sel(mask: u32, c: int) -> Seq<Seq<u8>>
+    decreases c,
+{
+    if c <= 0 {
+        Seq::empty()
+    } else if has_bit32(mask, c - 1) {
+        sel(mask, c - 1).push(cn_spec(c - 1))
+    } else {
+        sel(mask, c - 1)
+    }
+}
+
+/// Pushing a word onto a `sep`-joined list appends `sep` and the word, or is
+/// the word alone when the list was empty.
+proof fn lemma_sp_join_push(ws: Seq<Seq<u8>>, w: Seq<u8>, sep: u8)
+    ensures
+        sp_join(ws.push(w), sep) == if ws.len() == 0 {
+            w
+        } else {
+            sp_join(ws, sep) + seq![sep] + w
+        },
+    decreases ws.len(),
+{
+    let p = ws.push(w);
+    if ws.len() == 0 {
+        assert(p =~= seq![w]);
+        assert(sp_join(p, sep) == w);
+    } else if ws.len() == 1 {
+        assert(p.len() == 2);
+        assert(p[0] == ws[0]);
+        assert(p.subrange(1, p.len() as int) =~= seq![w]);
+        assert(sp_join(p.subrange(1, p.len() as int), sep) == w);
+        assert(sp_join(ws, sep) == ws[0]);
+        assert(sp_join(p, sep) =~= ws[0] + seq![sep] + w);
+    } else {
+        let tail = ws.subrange(1, ws.len() as int);
+        lemma_sp_join_push(tail, w, sep);
+        assert(p.len() >= 3);
+        assert(p[0] == ws[0]);
+        assert(p.subrange(1, p.len() as int) =~= tail.push(w));
+        assert(sp_join(p, sep) == p[0] + seq![sep] + sp_join(tail.push(w), sep));
+        assert(sp_join(ws, sep) == ws[0] + seq![sep] + sp_join(tail, sep));
+        assert(sp_join(p, sep) =~= sp_join(ws, sep) + seq![sep] + w);
+    }
+}
+
+/// `sel(mask, c)` has the name of controller `i` exactly when `i` is one of
+/// the first `c` and its bit is set. The names being distinct is what makes
+/// the "only when" direction hold.
+proof fn lemma_sel_contains(mask: u32, c: int, i: int)
+    requires
+        0 <= c <= 14,
+        0 <= i < 14,
+    ensures
+        sel(mask, c).contains(cn_spec(i)) == (i < c && has_bit32(mask, i)),
+    decreases c,
+{
+    if c <= 0 {
+    } else {
+        lemma_sel_contains(mask, c - 1, i);
+        if has_bit32(mask, c - 1) {
+            assert(sel(mask, c) =~= sel(mask, c - 1).push(cn_spec(c - 1)));
+            lemma_contains_push(sel(mask, c - 1), cn_spec(c - 1), cn_spec(i));
+            if i != c - 1 {
+                lemma_cn_distinct(i, c - 1);
+            }
+        }
+    }
+}
+
+/// Every name in `sel(mask, c)` is non-empty and made of plain bytes, so the
+/// word list splits it back ([`lemma_split_join`]).
+proof fn lemma_sel_plain(mask: u32, c: int)
+    requires
+        0 <= c <= 14,
+    ensures
+        forall|k: int| 0 <= k < sel(mask, c).len() ==> (#[trigger] sel(mask, c)[k]).len() > 0,
+        forall|k: int, t: int|
+            0 <= k < sel(mask, c).len() && 0 <= t < sel(mask, c)[k].len()
+                ==> plain_byte(seq![b' ', b'\t', b'\n', b'\r'], list_opts_spec(false), #[trigger] sel(mask, c)[k][t]),
+    decreases c,
+{
+    if c <= 0 {
+    } else {
+        lemma_sel_plain(mask, c - 1);
+        if has_bit32(mask, c - 1) {
+            let prev = sel(mask, c - 1);
+            assert(sel(mask, c) =~= prev.push(cn_spec(c - 1)));
+            lemma_cn(c - 1);
+            assert forall|k: int, t: int|
+                0 <= k < sel(mask, c).len() && 0 <= t < sel(mask, c)[k].len() implies
+                plain_byte(seq![b' ', b'\t', b'\n', b'\r'], list_opts_spec(false), #[trigger] sel(mask, c)[k][t]) by {
+                if k < prev.len() {
+                    assert(sel(mask, c)[k] == prev[k]);
+                } else {
+                    assert(sel(mask, c)[k] == cn_spec(c - 1));
+                    assert(cn_byte_ok(cn_spec(c - 1)[t]));
+                    lemma_byte_ok_plain(cn_spec(c - 1)[t]);
+                }
+            }
+            assert forall|k: int| 0 <= k < sel(mask, c).len() implies (#[trigger] sel(mask, c)[k]).len() > 0 by {
+                if k < prev.len() {
+                    assert(sel(mask, c)[k] == prev[k]);
+                } else {
+                    assert(sel(mask, c)[k] == cn_spec(c - 1));
+                }
+            }
+        }
+    }
+}
+
+/// `has_bit` on the 64-bit flag word and [`has_bit32`] on its cast to 32
+/// bits agree on every bit below 32.
+proof fn lemma_hb32(m: u32, i: int)
+    requires
+        0 <= i < 32,
+    ensures
+        has_bit(m as u64, i) == has_bit32(m, i),
+{
+    let k: u64 = i as u64;
+    assert((i as u32) == (k as u32));
+    assert(((m as u64) >> k) & 1 == 1 <==> (m >> (k as u32)) & 1 == 1) by (bit_vector)
+        requires
+            k < 32,
+    ;
+}
+
+/// Two 14-bit words that agree on bits 0..14 are equal.
+proof fn lemma_eq14(a: u64, b: u64)
+    requires
+        a < (1u64 << 14),
+        b < (1u64 << 14),
+        forall|i: int| 0 <= i < 14 ==> #[trigger] has_bit(a, i) == has_bit(b, i),
+    ensures
+        a == b,
+{
+    assert(has_bit(a, 0) == has_bit(b, 0));
+    assert(has_bit(a, 1) == has_bit(b, 1));
+    assert(has_bit(a, 2) == has_bit(b, 2));
+    assert(has_bit(a, 3) == has_bit(b, 3));
+    assert(has_bit(a, 4) == has_bit(b, 4));
+    assert(has_bit(a, 5) == has_bit(b, 5));
+    assert(has_bit(a, 6) == has_bit(b, 6));
+    assert(has_bit(a, 7) == has_bit(b, 7));
+    assert(has_bit(a, 8) == has_bit(b, 8));
+    assert(has_bit(a, 9) == has_bit(b, 9));
+    assert(has_bit(a, 10) == has_bit(b, 10));
+    assert(has_bit(a, 11) == has_bit(b, 11));
+    assert(has_bit(a, 12) == has_bit(b, 12));
+    assert(has_bit(a, 13) == has_bit(b, 13));
+    assert(a == b) by (bit_vector)
+        requires
+            a < (1u64 << 14),
+            b < (1u64 << 14),
+            (a >> 0u64) & 1 == 1 <==> (b >> 0u64) & 1 == 1,
+            (a >> 1u64) & 1 == 1 <==> (b >> 1u64) & 1 == 1,
+            (a >> 2u64) & 1 == 1 <==> (b >> 2u64) & 1 == 1,
+            (a >> 3u64) & 1 == 1 <==> (b >> 3u64) & 1 == 1,
+            (a >> 4u64) & 1 == 1 <==> (b >> 4u64) & 1 == 1,
+            (a >> 5u64) & 1 == 1 <==> (b >> 5u64) & 1 == 1,
+            (a >> 6u64) & 1 == 1 <==> (b >> 6u64) & 1 == 1,
+            (a >> 7u64) & 1 == 1 <==> (b >> 7u64) & 1 == 1,
+            (a >> 8u64) & 1 == 1 <==> (b >> 8u64) & 1 == 1,
+            (a >> 9u64) & 1 == 1 <==> (b >> 9u64) & 1 == 1,
+            (a >> 10u64) & 1 == 1 <==> (b >> 10u64) & 1 == 1,
+            (a >> 11u64) & 1 == 1 <==> (b >> 11u64) & 1 == 1,
+            (a >> 12u64) & 1 == 1 <==> (b >> 12u64) & 1 == 1,
+            (a >> 13u64) & 1 == 1 <==> (b >> 13u64) & 1 == 1,
+    ;
+}
+
+/// Testing bit `c` with a mask of one bit is testing bit `c`.
+proof fn lemma_mask_bit(mask: u32, c: u32)
+    requires
+        c < 32,
+    ensures
+        (mask & (1u32 << c) != 0) == ((mask >> c) & 1 == 1),
+{
+    assert((mask & (1u32 << c) != 0) == ((mask >> c) & 1 == 1)) by (bit_vector)
+        requires
+            c < 32,
+    ;
+}
+
 /// `cg_mask_to_string()`: the names of the controllers in `mask`, with a
 /// space between them. `None` is upstream's `NULL`, for an empty mask.
 /// Bits above the controllers are ignored; a mask of such bits alone, on
 /// which upstream's `assert()` fails, gives `None` too.
 // port: src/basic/cgroup-util.c cg_mask_to_string tested=cgroup_differential
-pub fn mask_to_string(mask: u32) -> Option<Vec<u8>>
+pub fn mask_to_string(mask: u32) -> (r: Option<Vec<u8>>)
+    ensures
+        mask & MASK_ALL != 0 ==> r is Some,
+        r matches Some(s) ==> s@ == sp_join(sel(mask, 14), b' '),
 {
     if mask & MASK_ALL == 0 {
         return None;
@@ -450,21 +833,50 @@ pub fn mask_to_string(mask: u32) -> Option<Vec<u8>>
     let mut s: Vec<u8> = Vec::new();
     let mut space = false;
     let mut c: usize = 0;
+    assert(sel(mask, 0) =~= Seq::<Seq<u8>>::empty());
+    assert(s@ =~= sp_join(sel(mask, 0), b' '));
     while c < CONTROLLER_MAX
         invariant
             c <= CONTROLLER_MAX,
+            s@ == sp_join(sel(mask, c as int), b' '),
+            space == (sel(mask, c as int).len() > 0),
         decreases CONTROLLER_MAX - c,
     {
+        let ghost prev = sel(mask, c as int);
+        proof {
+            lemma_mask_bit(mask, c as u32);
+            assert((c as int) as u32 == c as u32);
+            assert(sel(mask, c + 1) == if has_bit32(mask, c as int) {
+                prev.push(cn_spec(c as int))
+            } else {
+                prev
+            });
+        }
         if mask & (1u32 << (c as u32)) != 0 {
+            let ghost before = s@;
             if space {
                 s.push(b' ');
             }
             let k = controller_name(c);
             append(&mut s, k.as_slice());
+            proof {
+                lemma_sp_join_push(prev, cn_spec(c as int), b' ');
+                if space {
+                    assert(s@ =~= (before + seq![b' ']) + k@);
+                    assert(s@ =~= sp_join(prev, b' ') + seq![b' '] + cn_spec(c as int));
+                } else {
+                    assert(prev.len() == 0);
+                    assert(before =~= sp_join(prev, b' '));
+                    assert(s@ =~= before + k@);
+                    assert(s@ =~= cn_spec(c as int));
+                }
+                assert(s@ =~= sp_join(prev.push(cn_spec(c as int)), b' '));
+            }
             space = true;
         }
         c += 1;
     }
+    assert(c == CONTROLLER_MAX);
     Some(s)
 }
 
@@ -478,6 +890,8 @@ pub fn mask_from_string(s: &[u8]) -> (r: Result<u32, i32>)
         list_words(s@, false) matches Ok(words) ==> r matches Ok(m) && (m & MASK_MEMORY != 0 <==> words.contains(
             memory_name(),
         )),
+        list_words(s@, false) matches Ok(words) ==> r matches Ok(m) && (forall|i: int|
+            0 <= i < CONTROLLER_MAX ==> #[trigger] has_bit(m as u64, i) == words.contains(cn_spec(i))),
 {
     let names = controllers();
     let f = listed_flags(s, &names, false);
@@ -492,7 +906,96 @@ pub fn mask_from_string(s: &[u8]) -> (r: Result<u32, i32>)
     assert(list_words(s@, false) matches Ok(words) ==> has_bit(bits, MEMORY as int) == words.contains(
         names@[MEMORY as int]@,
     ));
+    // The cast to u32 keeps all 14 bits (the table has 14 names, so
+    // `bits < 2^14`); `names[i]` is `cn_spec(i)`.
+    assert((bits as u32) as u64 == bits) by {
+        assert(bits < 0x4000u64);
+    }
+    assert forall|i: int| 0 <= i < CONTROLLER_MAX && list_words(s@, false) is Ok implies
+        #[trigger] has_bit((bits as u32) as u64, i) == list_words(s@, false)->Ok_0.contains(cn_spec(i)) by {
+        assert(names@[i]@ == cn_spec(i));
+    }
     Ok(bits as u32)
+}
+
+/// The heart of the round trip. For a mask whose set bits are all
+/// controller bits, a word count `m` that has, below bit 14, exactly the
+/// bits of the names in `sel(mask, 14)` (the names [`mask_to_string`] joins)
+/// is `mask` itself. [`mask_to_string`] writes `sp_join(sel(mask, 14), ' ')`
+/// and [`mask_from_string`] reads bit `i` as `words.contains(cn_spec(i))`,
+/// so this closes `cg_mask_from_string(cg_mask_to_string(mask)) == mask`.
+pub proof fn lemma_mask_roundtrip(mask: u32, m: u32)
+    requires
+        mask & MASK_ALL == mask,
+        m <= MASK_ALL,
+        forall|i: int|
+            0 <= i < CONTROLLER_MAX ==> #[trigger] has_bit(m as u64, i) == sel(mask, 14).contains(
+                cn_spec(i),
+            ),
+    ensures
+        m == mask,
+{
+    assert(mask <= MASK_ALL) by {
+        assert((mask & MASK_ALL) <= MASK_ALL) by (bit_vector);
+    }
+    assert(1u64 << 14u64 == 0x4000) by (bit_vector);
+    assert((m as u64) < (1u64 << 14));
+    assert((mask as u64) < (1u64 << 14));
+    assert forall|i: int| 0 <= i < 14 implies #[trigger] has_bit(m as u64, i) == has_bit(
+        mask as u64,
+        i,
+    ) by {
+        lemma_sel_contains(mask, 14, i);
+        lemma_hb32(mask, i);
+    }
+    lemma_eq14(m as u64, mask as u64);
+}
+
+/// That the join a mask produces splits back into the controller names.
+proof fn lemma_mask_words(mask: u32, s: Seq<u8>)
+    requires
+        s == sp_join(sel(mask, 14), b' '),
+    ensures
+        list_words(s, false) == Ok::<Seq<Seq<u8>>, crate::words::ExtractError>(sel(mask, 14)),
+{
+    lemma_sel_plain(mask, 14);
+    assert(is_sep_spec(seq![b' ', b'\t', b'\n', b'\r'], b' '));
+    lemma_split_join(seq![b' ', b'\t', b'\n', b'\r'], list_opts_spec(false), sel(mask, 14), b' ');
+}
+
+/// Reading a controller mask back from its string gives the mask again, for
+/// any mask whose set bits are all controller bits:
+/// `cg_mask_from_string(cg_mask_to_string(mask)) == mask`. See
+/// [`lemma_mask_roundtrip`].
+pub fn mask_roundtrip(mask: u32) -> (r: Result<u32, i32>)
+    requires
+        mask != 0,
+        mask & MASK_ALL == mask,
+    ensures
+        r == Ok::<u32, i32>(mask),
+{
+    assert(mask & MASK_ALL != 0);
+    let o = mask_to_string(mask);
+    let v = match o {
+        Some(v) => v,
+        None => {
+            proof {
+                assert(false);
+            }
+            Vec::new()
+        },
+    };
+    assert(v@ == sp_join(sel(mask, 14), b' '));
+    proof {
+        lemma_mask_words(mask, v@);
+    }
+    let res = mask_from_string(v.as_slice());
+    proof {
+        assert(res is Ok);
+        let m = res->Ok_0;
+        lemma_mask_roundtrip(mask, m);
+    }
+    res
 }
 
 // ---------------------------------------------------------------------------

@@ -111,7 +111,7 @@ when it no longer matches the tables.
 | [bytes](bytes.md) | 8 | 0 | 1 | 0 | 0 |
 | [cabi](cabi.md) | 5 | 0 | 1 | 0 | 7 |
 | [calendar](calendar.md) | 4 | 0 | 4 | 1 | 0 |
-| [cgroup](cgroup.md) | 6 | 0 | 5 | 0 | 0 |
+| [cgroup](cgroup.md) | 7 | 0 | 4 | 0 | 0 |
 | [civil](civil.md) | 4 | 0 | 3 | 0 | 0 |
 | [cmem](cmem.md) | 3 | 0 | 1 | 0 | 7 |
 | [command](command.md) | 1 | 0 | 3 | 0 | 0 |
@@ -123,7 +123,7 @@ when it no longer matches the tables.
 | [dropin](dropin.md) | 5 | 0 | 2 | 0 | 0 |
 | [env](env.md) | 8 | 0 | 0 | 0 | 0 |
 | [env_file](env_file.md) | 0 | 0 | 2 | 0 | 0 |
-| [escape](escape.md) | 7 | 0 | 1 | 2 | 0 |
+| [escape](escape.md) | 8 | 0 | 0 | 2 | 0 |
 | [extract_word](extract_word.md) | 1 | 0 | 1 | 0 | 0 |
 | [fnmatch](fnmatch.md) | 0 | 0 | 2 | 0 | 0 |
 | [hex](hex.md) | 2 | 0 | 0 | 0 | 0 |
@@ -151,5 +151,5 @@ when it no longer matches the tables.
 | [utf8](utf8.md) | 3 | 0 | 1 | 0 | 0 |
 | [vercmp](vercmp.md) | 1 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 4 | 0 | 5 | 1 | 0 |
-| all | 241 | 0 | 92 | 26 | 18 |
+| all | 243 | 0 | 90 | 26 | 18 |
 <!-- end of index -->

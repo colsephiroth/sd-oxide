@@ -633,6 +633,128 @@ pub proof fn lemma_plain_word(s: Seq<u8>, seps: Seq<u8>, o: Opts, j: int)
     assert(Seq::<u8>::empty() + s.subrange(0, j) =~= s.subrange(0, j));
 }
 
+/// A list of words joined with one separator byte `sep` between them.
+/// Empty for an empty list.
+pub open spec fn sp_join(ws: Seq<Seq<u8>>, sep: u8) -> Seq<u8>
+    decreases ws.len(),
+{
+    if ws.len() == 0 {
+        Seq::empty()
+    } else if ws.len() == 1 {
+        ws[0]
+    } else {
+        ws[0] + seq![sep] + sp_join(ws.subrange(1, ws.len() as int), sep)
+    }
+}
+
+/// Splitting a `sep`-joined list of non-empty words, each of whose bytes is
+/// plain (not NUL, not a separator, and not a quote or backslash the flags
+/// give meaning), gives the list back. `sep` is a separator; separators are
+/// coalesced and not retained, and `KEEP_QUOTE` and `UNQUOTE` are not both
+/// set. This is the inverse of [`sp_join`] under [`split_spec`].
+pub proof fn lemma_split_join(seps: Seq<u8>, o: Opts, ws: Seq<Seq<u8>>, sep: u8)
+    requires
+        is_sep_spec(seps, sep),
+        !(sep == b'\\' && !o.retain_escape),
+        !((sep == b'\'' || sep == b'"') && (o.keep_quote || o.unquote)),
+        !(o.keep_quote && o.unquote),
+        !o.dont_coalesce_separators,
+        !o.retain_separators,
+        forall|k: int| 0 <= k < ws.len() ==> (#[trigger] ws[k]).len() > 0,
+        forall|k: int, t: int|
+            0 <= k < ws.len() && 0 <= t < ws[k].len() ==> plain_byte(seps, o, #[trigger] ws[k][t]),
+    ensures
+        split_spec(sp_join(ws, sep), seps, o) == Ok(ws),
+    decreases ws.len(),
+{
+    let s = sp_join(ws, sep);
+    if ws.len() == 0 {
+        assert(s =~= Seq::<u8>::empty());
+        assert(at(s, 0) == 0);
+        assert(ws =~= Seq::<Seq<u8>>::empty());
+        assert(extract_spec(s, seps, o) == Step::Done { word: None::<Seq<u8>>, next: None::<int> });
+        assert(split_spec(s, seps, o) == Ok::<Seq<Seq<u8>>, ExtractError>(Seq::empty()));
+    } else {
+        let w0 = ws[0];
+        // Every byte of w0 is plain, so the word scan copies it whole.
+        assert forall|t: int| 0 <= t < w0.len() implies plain_byte(seps, o, #[trigger] s[t]) by {
+            lemma_sp_join_head(ws, sep, t);
+            assert(plain_byte(seps, o, ws[0][t]));
+        }
+        assert(at(s, 0) != 0) by {
+            assert(s[0] == w0[0]) by { lemma_sp_join_head(ws, sep, 0); }
+            assert(plain_byte(seps, o, w0[0]));
+        }
+        assert(!is_sep_spec(seps, s[0])) by {
+            assert(s[0] == w0[0]) by { lemma_sp_join_head(ws, sep, 0); }
+            assert(plain_byte(seps, o, w0[0]));
+        }
+        if ws.len() == 1 {
+            assert(s =~= w0);
+            lemma_plain_run(s, seps, o, 0, s.len() as int, Seq::empty());
+            assert(Seq::<u8>::empty() + s.subrange(0, s.len() as int) =~= s);
+            assert(at(s, s.len() as int) == 0);
+            // extract_spec(s) = word_spec(s,.,0,false,empty) = Done{Some(s),None}
+            assert(split_spec(s, seps, o) =~= Ok(seq![w0]));
+            assert(seq![w0] =~= ws);
+        } else {
+            let rest = sp_join(ws.subrange(1, ws.len() as int), sep);
+            let j = w0.len() as int;
+            // The structure of s: w0, then sep, then rest.
+            assert(s =~= (w0 + seq![sep]) + rest);
+            assert((w0 + seq![sep]).len() == j + 1);
+            assert(s[j] == sep) by {
+                assert(s.subrange(0, j + 1) =~= w0 + seq![sep]);
+            }
+            assert(s.skip(j + 1) =~= rest) by {
+                assert(s =~= (w0 + seq![sep]) + rest);
+            }
+            // rest is non-empty and its first byte is plain.
+            assert(ws.subrange(1, ws.len() as int).len() >= 1);
+            assert(rest.len() > 0) by { lemma_sp_join_head(ws.subrange(1, ws.len() as int), sep, 0); }
+            assert(at(s, j + 1) != 0 && !is_sep_spec(seps, s[j + 1])) by {
+                lemma_sp_join_head(ws.subrange(1, ws.len() as int), sep, 0);
+                assert(rest[0] == ws.subrange(1, ws.len() as int)[0][0]);
+                assert(ws.subrange(1, ws.len() as int)[0] == ws[1]);
+                assert(plain_byte(seps, o, ws[1][0]));
+                assert(s[j + 1] == rest[0]);
+            }
+            // The first word is w0, cursor left at j+1.
+            lemma_plain_word(s, seps, o, j);
+            assert(s.subrange(0, j) =~= w0);
+            // after_spec skips the single separator at j and stops at j+1.
+            assert(after_spec(s, seps, j, w0) == after_spec(s, seps, j + 1, w0));
+            assert(after_spec(s, seps, j + 1, w0) == Step::Done { word: Some(w0), next: Some(j + 1) });
+            assert(extract_spec(s, seps, o) == Step::Done { word: Some(w0), next: Some(j + 1) });
+            // Recurse on the rest.
+            lemma_split_join(seps, o, ws.subrange(1, ws.len() as int), sep);
+            assert(split_spec(rest, seps, o) == Ok(ws.subrange(1, ws.len() as int)));
+            assert(0 < j + 1 <= s.len());
+            assert(split_spec(s, seps, o) == prepend(seq![w0], split_spec(s.skip(j + 1), seps, o)));
+            assert(seq![w0] + ws.subrange(1, ws.len() as int) =~= ws);
+        }
+    }
+}
+
+/// The first byte of [`sp_join`] is the first byte of the first word, and
+/// the head word is a prefix of the join.
+proof fn lemma_sp_join_head(ws: Seq<Seq<u8>>, sep: u8, t: int)
+    requires
+        ws.len() > 0,
+        0 <= t < ws[0].len(),
+    ensures
+        sp_join(ws, sep).len() >= ws[0].len(),
+        sp_join(ws, sep)[t] == ws[0][t],
+{
+    if ws.len() == 1 {
+        assert(sp_join(ws, sep) =~= ws[0]);
+    } else {
+        let rest = sp_join(ws.subrange(1, ws.len() as int), sep);
+        assert(sp_join(ws, sep) =~= (ws[0] + seq![sep]) + rest);
+        assert(((ws[0] + seq![sep]) + rest)[t] == ws[0][t]);
+    }
+}
+
 /// An escape sequence lies inside the input: none of its bytes is NUL.
 pub proof fn lemma_cunescape_len(s: Seq<u8>, i: int)
     requires
