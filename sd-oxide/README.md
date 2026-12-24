@@ -48,7 +48,7 @@ entry that has one.
 
 ## Contributing
 
-1. Pick an [issue](https://github.com/colsephiroth/systemd/issues) that has
+1. Pick an [issue](https://github.com/colsephiroth/sd-oxide/issues) that has
    nobody assigned and does not depend on an unfinished one.
 2. Assign yourself, or comment on the issue that you want it.
 3. Open a draft pull request into `sd-oxide`, with `Closes #NUMBER` (the
