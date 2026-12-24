@@ -2324,6 +2324,221 @@ pub fn valid_user_group_name(u: &[u8], allow_numeric: bool, relax: bool) -> bool
 
 } // verus!
 
+// ---------------------------------------------------------------------------
+// `parse_nsec()`: a nanosecond time span (`TimerSlackNSec=`). This sits
+// outside the `verus!` block above and is plain, unverified Rust: its only
+// caller is the (unverified) settings layer, and a proof would duplicate
+// `parse_time()`'s for no verified caller. It is a direct transcription of
+// `parse_nsec()` and `extract_nsec_multiplier()` in
+// `src/basic/time-util.c`.
+// ---------------------------------------------------------------------------
+
+const NSEC_PER_SEC: u64 = 1_000_000_000;
+const NSEC_PER_MSEC: u64 = 1_000_000;
+const NSEC_PER_USEC: u64 = 1_000;
+const NSEC_PER_MINUTE: u64 = 60 * NSEC_PER_SEC;
+const NSEC_PER_HOUR: u64 = 60 * NSEC_PER_MINUTE;
+const NSEC_PER_DAY: u64 = 24 * NSEC_PER_HOUR;
+const NSEC_PER_WEEK: u64 = 7 * NSEC_PER_DAY;
+const NSEC_PER_MONTH: u64 = 2_629_800 * NSEC_PER_SEC;
+const NSEC_PER_YEAR: u64 = 31_557_600 * NSEC_PER_SEC;
+/// `NSEC_INFINITY`.
+pub const NSEC_INFINITY: u64 = u64::MAX;
+
+/// `WHITESPACE` of `src/fundamental/string-util.h`.
+fn is_nsec_whitespace(c: u8) -> bool {
+    matches!(c, b' ' | b'\t' | b'\n' | b'\r')
+}
+
+/// The whitespace `strtoll()` (via `isspace()`) skips, a superset of
+/// [`is_nsec_whitespace`] by the vertical tab and form feed.
+fn is_strtoll_space(c: u8) -> bool {
+    matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
+}
+
+/// `extract_nsec_multiplier()`: the unit suffix at the start of `p` and the
+/// nanoseconds it multiplies by, with the length of the suffix. The empty
+/// suffix (a bare number) is nanoseconds, and matches anything, so the loop
+/// always returns inside it.
+fn extract_nsec_multiplier(p: &[u8]) -> (u64, usize) {
+    // The table order is load-bearing: a longer suffix must come before a
+    // prefix of it (e.g. "ms" before "m"), as upstream's table has it.
+    const TABLE: &[(&[u8], u64)] = &[
+        (b"seconds", NSEC_PER_SEC),
+        (b"second", NSEC_PER_SEC),
+        (b"sec", NSEC_PER_SEC),
+        (b"s", NSEC_PER_SEC),
+        (b"minutes", NSEC_PER_MINUTE),
+        (b"minute", NSEC_PER_MINUTE),
+        (b"min", NSEC_PER_MINUTE),
+        (b"months", NSEC_PER_MONTH),
+        (b"month", NSEC_PER_MONTH),
+        (b"M", NSEC_PER_MONTH),
+        (b"msec", NSEC_PER_MSEC),
+        (b"ms", NSEC_PER_MSEC),
+        (b"m", NSEC_PER_MINUTE),
+        (b"hours", NSEC_PER_HOUR),
+        (b"hour", NSEC_PER_HOUR),
+        (b"hr", NSEC_PER_HOUR),
+        (b"h", NSEC_PER_HOUR),
+        (b"days", NSEC_PER_DAY),
+        (b"day", NSEC_PER_DAY),
+        (b"d", NSEC_PER_DAY),
+        (b"weeks", NSEC_PER_WEEK),
+        (b"week", NSEC_PER_WEEK),
+        (b"w", NSEC_PER_WEEK),
+        (b"years", NSEC_PER_YEAR),
+        (b"year", NSEC_PER_YEAR),
+        (b"y", NSEC_PER_YEAR),
+        (b"usec", NSEC_PER_USEC),
+        (b"us", NSEC_PER_USEC),
+        (b"\xce\xbcs", NSEC_PER_USEC), // "μs", U+03BC GREEK SMALL LETTER MU
+        (b"\xc2\xb5s", NSEC_PER_USEC), // "µs", U+00B5 MICRO SIGN
+        (b"nsec", 1),
+        (b"ns", 1),
+        (b"", 1), // default is nsec
+    ];
+    for (suffix, nsec) in TABLE {
+        if p.starts_with(suffix) {
+            return (*nsec, suffix.len());
+        }
+    }
+    (1, 0)
+}
+
+/// `strtoll()` over `t[from..]`, base 10: the value and the index one past
+/// the digits. With no digits the "endptr" is `from` (as C leaves it), and a
+/// leading `-` or `+` and any surrounding `isspace()` are consumed as C's
+/// does. `Err(ERANGE)` on overflow.
+fn strtoll_from(t: &[u8], from: usize) -> (Result<i64, i32>, usize) {
+    let mut i = from;
+    while i < t.len() && is_strtoll_space(t[i]) {
+        i += 1;
+    }
+    let neg = match t.get(i) {
+        Some(b'-') => {
+            i += 1;
+            true
+        }
+        Some(b'+') => {
+            i += 1;
+            false
+        }
+        _ => false,
+    };
+    let digits_start = i;
+    let mut val: i64 = 0;
+    let mut overflow = false;
+    while i < t.len() && t[i].is_ascii_digit() {
+        let d = i64::from(t[i] - b'0');
+        match val.checked_mul(10).and_then(|v| v.checked_add(d)) {
+            Some(v) => val = v,
+            None => overflow = true,
+        }
+        i += 1;
+    }
+    if i == digits_start {
+        // No conversion: C stores the original nptr in endptr.
+        return (Ok(0), from);
+    }
+    if overflow {
+        return (Err(ERANGE), i);
+    }
+    (Ok(if neg { -val } else { val }), i)
+}
+
+/// `parse_nsec()`: a nanosecond count from a time span such as `5min 20s`,
+/// `1`, `100ms` or `infinity`. `Err` carries the C `errno` (`EINVAL` or
+/// `ERANGE`).
+// port: src/basic/time-util.c extract_nsec_multiplier tested=settings_differential
+// port: src/basic/time-util.c parse_nsec tested=settings_differential
+pub fn parse_nsec(t: &[u8]) -> Result<u64, i32> {
+    let mut p = 0usize;
+    while p < t.len() && is_nsec_whitespace(t[p]) {
+        p += 1;
+    }
+    if let Some(rest) = t.get(p..).and_then(|s| s.strip_prefix(b"infinity")) {
+        let trailing = rest.iter().all(|&c| is_nsec_whitespace(c));
+        return if trailing { Ok(NSEC_INFINITY) } else { Err(EINVAL) };
+    }
+    let mut nsec: u64 = 0;
+    let mut something = false;
+    loop {
+        while p < t.len() && is_nsec_whitespace(t[p]) {
+            p += 1;
+        }
+        if p == t.len() {
+            if !something {
+                return Err(EINVAL);
+            }
+            break;
+        }
+        if t[p] == b'-' {
+            // Don't allow "-0".
+            return Err(ERANGE);
+        }
+        let (lr, e) = strtoll_from(t, p);
+        let l = lr?;
+        if l < 0 {
+            return Err(ERANGE);
+        }
+        let l = l as u64;
+        let has_dot = t.get(e) == Some(&b'.');
+        let frac_start = e + 1;
+        if has_dot {
+            p = e + 1;
+            while p < t.len() && t[p].is_ascii_digit() {
+                p += 1;
+            }
+        } else if e == p {
+            return Err(EINVAL);
+        } else {
+            p = e;
+        }
+        // extract_nsec_multiplier(skip_leading_chars(p, WHITESPACE), …): the
+        // suffix is read past any whitespace, but the "s == p" guard below
+        // compares with p before the skip.
+        let mut skip = p;
+        while skip < t.len() && is_nsec_whitespace(t[skip]) {
+            skip += 1;
+        }
+        let (multiplier, consumed) = extract_nsec_multiplier(t.get(skip..).unwrap_or_default());
+        let s = skip + consumed;
+        // Don't allow '12.34.56', but accept '12.34 .56' or '12.34s.56'.
+        if s == p && s < t.len() {
+            return Err(EINVAL);
+        }
+        p = s;
+        if l >= NSEC_INFINITY / multiplier {
+            return Err(ERANGE);
+        }
+        let k = l * multiplier;
+        if k >= NSEC_INFINITY - nsec {
+            return Err(ERANGE);
+        }
+        nsec += k;
+        something = true;
+        if has_dot {
+            let mut m = multiplier / 10;
+            let mut b = frac_start;
+            while t.get(b).is_some_and(u8::is_ascii_digit) {
+                let k = u64::from(t[b] - b'0') * m;
+                if k >= NSEC_INFINITY - nsec {
+                    return Err(ERANGE);
+                }
+                nsec += k;
+                b += 1;
+                m /= 10;
+            }
+            // Don't allow "0.-0", "3.+1", "3. 1", "3.sec" or "3.hoge".
+            if b == frac_start {
+                return Err(EINVAL);
+            }
+        }
+    }
+    Ok(nsec)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2339,6 +2554,28 @@ mod tests {
         for s in ["", "2", "yess", " yes", "garbage"] {
             assert_eq!(parse_boolean(s.as_bytes()), None, "{s}");
         }
+    }
+
+    /// From `test_config_parse_nsec()` in `src/test/test-conf-parser.c` and
+    /// `test_parse_nsec()` in `src/test/test-time-util.c`.
+    #[test]
+    fn nanosecond_spans() {
+        assert_eq!(parse_nsec(b"1"), Ok(1));
+        assert_eq!(parse_nsec(b"1s"), Ok(NSEC_PER_SEC));
+        assert_eq!(parse_nsec(b"100ms"), Ok(100 * NSEC_PER_MSEC));
+        assert_eq!(parse_nsec(b"5min 20s"), Ok(5 * 60 * NSEC_PER_SEC + 20 * NSEC_PER_SEC));
+        assert_eq!(parse_nsec(b"500us"), Ok(500 * NSEC_PER_USEC));
+        assert_eq!(parse_nsec(b"infinity"), Ok(NSEC_INFINITY));
+        assert_eq!(parse_nsec(b" infinity "), Ok(NSEC_INFINITY));
+        assert_eq!(parse_nsec(b"9223372036854775806"), Ok(9223372036854775806));
+        assert_eq!(parse_nsec(b"12.34 .56"), Ok(12));
+        assert_eq!(parse_nsec(b"1.5s"), Ok(NSEC_PER_SEC + 500 * NSEC_PER_MSEC));
+        // Failures leave config_parse_nsec's value untouched (upstream's 0).
+        for s in [&b"-1"[..], b"10foo", b"garbage", b"", b"12.34.56", b"infinity .7", b"3.hoge"] {
+            assert!(parse_nsec(s).is_err(), "{}", String::from_utf8_lossy(s));
+        }
+        // Overflow.
+        assert_eq!(parse_nsec(b"18446744073709551616"), Err(ERANGE));
     }
 
     /// From `test_parse_sec()` and `test_parse_time()` in upstream's

@@ -2469,7 +2469,7 @@ src/basic/time-util.c	dual_timestamp_from_realtime	10	not-started
 src/basic/time-util.c	dual_timestamp_now	6	not-started
 src/basic/time-util.c	etc_localtime	6	not-started
 src/basic/time-util.c	extract_multiplier	47	tested	sd_unit_file::parse::multiplier	settings_differential
-src/basic/time-util.c	extract_nsec_multiplier	50	not-started
+src/basic/time-util.c	extract_nsec_multiplier	50	tested	sd_unit_file::parse::parse_nsec	settings_differential
 src/basic/time-util.c	format_timespan	79	tested	sd_unit_file::timestamp::format_timespan_buf	time_differential
 src/basic/time-util.c	format_timestamp_relative_full	74	partial	sd_unit_file::timestamp::format_timestamp_relative
 src/basic/time-util.c	format_timestamp_style	76	tested	sd_unit_file::timestamp::format_timestamp_style	time_differential
@@ -2491,7 +2491,7 @@ src/basic/time-util.c	now	8	not-started
 src/basic/time-util.c	now_nsec	8	not-started
 src/basic/time-util.c	parse_calendar_date_full	33	not-started
 src/basic/time-util.c	parse_gmtoff	63	tested	sd_unit_file::timestamp::parse_gmtoff	time_differential
-src/basic/time-util.c	parse_nsec	68	not-started
+src/basic/time-util.c	parse_nsec	68	tested	sd_unit_file::parse::parse_nsec	settings_differential
 src/basic/time-util.c	parse_sec	3	tested	sd_unit_file::parse::parse_sec	settings_differential
 src/basic/time-util.c	parse_sec_def_infinity	10	tested	sd_unit_file::parse::parse_sec_def_infinity	settings_differential
 src/basic/time-util.c	parse_sec_fix_0	11	tested	sd_unit_file::parse::parse_sec_fix_0	settings_differential
@@ -4301,7 +4301,7 @@ src/core/load-fragment.c	config_parse_exec_root_hash	45	not-started
 src/core/load-fragment.c	config_parse_exec_root_hash_sig	47	not-started
 src/core/load-fragment.c	config_parse_exec_secure_bits	1	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_exec_selinux_context	40	not-started
-src/core/load-fragment.c	config_parse_exec_smack_process_label	40	not-started
+src/core/load-fragment.c	config_parse_exec_smack_process_label	40	tested	sd_unit_file::settings::Loader::smack_process_label	settings_differential
 src/core/load-fragment.c	config_parse_exec_utmp_mode	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
 src/core/load-fragment.c	config_parse_exit_status	27	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_extension_images	118	not-started
@@ -4319,10 +4319,10 @@ src/core/load-fragment.c	config_parse_job_running_timeout_sec	24	tested	sd_unit_
 src/core/load-fragment.c	config_parse_job_timeout_sec	25	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_kill_mode	32	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_load_credential	60	partial	sd_unit_file::settings::Loader::credential
-src/core/load-fragment.c	config_parse_log_extra_fields	57	not-started
+src/core/load-fragment.c	config_parse_log_extra_fields	57	tested	sd_unit_file::settings::Loader::log_extra_fields	settings_differential
 src/core/load-fragment.c	config_parse_log_filter_patterns	40	not-started
 src/core/load-fragment.c	config_parse_log_namespace	33	tested	sd_unit_file::settings::Loader::log_namespace	settings_differential
-src/core/load-fragment.c	config_parse_luo_sessions	44	not-started
+src/core/load-fragment.c	config_parse_luo_sessions	44	tested	sd_unit_file::settings::Loader::luo_sessions	settings_differential
 src/core/load-fragment.c	config_parse_managed_oom_mem_pressure_duration_sec	30	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_managed_oom_mem_pressure_limit	28	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_managed_oom_mode	29	tested	sd_unit_file::settings::Loader::apply	settings_differential
@@ -4338,7 +4338,7 @@ src/core/load-fragment.c	config_parse_numa_mask	30	tested	sd_unit_file::settings
 src/core/load-fragment.c	config_parse_numa_policy	1	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_obsolete_unit_deps	15	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_oom_policy	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
-src/core/load-fragment.c	config_parse_open_file	27	not-started
+src/core/load-fragment.c	config_parse_open_file	27	tested	sd_unit_file::settings::Loader::open_file	settings_differential
 src/core/load-fragment.c	config_parse_output_restricted	38	not-started
 src/core/load-fragment.c	config_parse_pass_environ	56	tested	sd_unit_file::env::names_parse	settings_differential
 src/core/load-fragment.c	config_parse_path_spec	46	tested	sd_unit_file::settings::Loader::path_spec	settings_differential
@@ -4383,7 +4383,7 @@ src/core/load-fragment.c	config_parse_syscall_archs	41	not-started
 src/core/load-fragment.c	config_parse_syscall_errno	30	not-started
 src/core/load-fragment.c	config_parse_syscall_filter	78	not-started
 src/core/load-fragment.c	config_parse_syscall_log	59	not-started
-src/core/load-fragment.c	config_parse_tags	57	not-started
+src/core/load-fragment.c	config_parse_tags	57	tested	sd_unit_file::settings::Loader::tags	settings_differential
 src/core/load-fragment.c	config_parse_tasks_max	40	tested	sd_unit_file::settings::Loader::tasks_max	settings_differential
 src/core/load-fragment.c	config_parse_temporary_filesystems	60	not-started
 src/core/load-fragment.c	config_parse_timeout_abort	25	not-started
@@ -7543,7 +7543,7 @@ src/libsystemd/sd-journal/journal-file.c	hash_table_is_valid	15	not-started
 src/libsystemd/sd-journal/journal-file.c	inc_seqnum	5	not-started
 src/libsystemd/sd-journal/journal-file.c	journal_default_metrics	66	not-started
 src/libsystemd/sd-journal/journal-file.c	journal_field_and_data_valid	9	not-started
-src/libsystemd/sd-journal/journal-file.c	journal_field_valid	19	not-started
+src/libsystemd/sd-journal/journal-file.c	journal_field_valid	19	tested	sd_unit_file::settings::journal_field_valid	settings_differential
 src/libsystemd/sd-journal/journal-file.c	journal_file_allocate	36	not-started
 src/libsystemd/sd-journal/journal-file.c	journal_file_append_data	59	not-started
 src/libsystemd/sd-journal/journal-file.c	journal_file_append_entry	97	not-started
@@ -9369,7 +9369,7 @@ src/shared/conf-parser.c	config_parse_many_files	94	not-started
 src/shared/conf-parser.c	config_parse_many_full	50	not-started
 src/shared/conf-parser.c	config_parse_mode	1	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/shared/conf-parser.c	config_parse_mtu	26	not-started
-src/shared/conf-parser.c	config_parse_nsec	1	not-started
+src/shared/conf-parser.c	config_parse_nsec	1	tested	sd_unit_file::settings::Loader::nsec	settings_differential
 src/shared/conf-parser.c	config_parse_path	31	tested	sd_unit_file::settings::Loader::path_setting	settings_differential
 src/shared/conf-parser.c	config_parse_percent	1	not-started
 src/shared/conf-parser.c	config_parse_permille	22	not-started
@@ -11225,7 +11225,7 @@ src/shared/luo-util.c	luo_retrieve_session	14	not-started
 src/shared/luo-util.c	luo_serialization_add_shutdown_timestamps	24	not-started
 src/shared/luo-util.c	luo_session_finish	7	not-started
 src/shared/luo-util.c	luo_session_get_name	13	not-started
-src/shared/luo-util.c	luo_session_name_is_valid	3	not-started
+src/shared/luo-util.c	luo_session_name_is_valid	3	tested	sd_unit_file::settings::luo_session_name_is_valid	settings_differential
 src/shared/luo-util.c	luo_session_preserve_fd	10	not-started
 src/shared/luo-util.c	luo_session_retrieve_fd	17	not-started
 src/shared/machine-bind-user.c	check_etc_group_collisions	27	not-started
@@ -11584,11 +11584,11 @@ src/shared/object-tags.c	apply_conf_file	49	not-started
 src/shared/object-tags.c	json_dispatch_object_tags	20	not-started
 src/shared/object-tags.c	machine_tags_apply_config	22	not-started
 src/shared/object-tags.c	machine_tags_config_files	15	not-started
-src/shared/object-tags.c	object_tag_is_valid	17	tested	sd_unit_file::condition::object_tag_is_valid	condition_differential
-src/shared/object-tags.c	object_tag_key	10	not-started
+src/shared/object-tags.c	object_tag_is_valid	17	tested	sd_unit_file::condition::object_tag_is_valid,sd_unit_file::settings::object_tag_is_valid	condition_differential,settings_differential
+src/shared/object-tags.c	object_tag_key	10	tested	sd_unit_file::settings::object_tag_key	settings_differential
 src/shared/object-tags.c	object_tag_list_is_valid	30	not-started
 src/shared/object-tags.c	object_tag_split	23	not-started
-src/shared/object-tags.c	object_tags_edit	17	not-started
+src/shared/object-tags.c	object_tags_edit	17	tested	sd_unit_file::settings::Loader::tags	settings_differential
 src/shared/object-tags.c	object_tags_from_string	11	not-started
 src/shared/object-tags.c	object_tags_from_strv	42	not-started
 src/shared/object-tags.c	tags_add	20	not-started
@@ -11599,9 +11599,9 @@ src/shared/object-tags.h	machine_tags_from_string	3	not-started
 src/shared/open-file.c	open_file_flags_from_string	1	not-started
 src/shared/open-file.c	open_file_flags_to_string	1	not-started
 src/shared/open-file.c	open_file_free	7	not-started
-src/shared/open-file.c	open_file_parse	43	not-started
-src/shared/open-file.c	open_file_to_string	25	not-started
-src/shared/open-file.c	open_file_validate	14	not-started
+src/shared/open-file.c	open_file_parse	43	tested	sd_unit_file::settings::open_file_parse	settings_differential
+src/shared/open-file.c	open_file_to_string	25	tested	sd_unit_file::settings::open_file_to_string	settings_differential
+src/shared/open-file.c	open_file_validate	14	tested	sd_unit_file::settings::open_file_parse	settings_differential
 src/shared/open-file.h	open_file_free_many	3	not-started
 src/shared/open-file.h	open_file_freep	1	not-started
 src/shared/options.c	option_arg_optional	3	not-started
