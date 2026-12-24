@@ -221,6 +221,126 @@ proof fn lemma_nothing_found(dirs: Seq<(DirFindings, Place)>)
     }
 }
 
+/// Some directory of the search path holds a symlink for the unit in the
+/// persistent configuration directory.
+pub open spec fn has_persistent(dirs: Seq<(DirFindings, Place)>) -> bool {
+    exists|i: int| 0 <= i < dirs.len() && (#[trigger] dirs[i]).0.found && dirs[i].1.persistent_config
+}
+
+/// Some directory holds a symlink for the unit in a runtime directory (one
+/// that is not persistent configuration).
+pub open spec fn has_runtime(dirs: Seq<(DirFindings, Place)>) -> bool {
+    exists|i: int|
+        0 <= i < dirs.len() && (#[trigger] dirs[i]).0.found && !dirs[i].1.persistent_config && dirs[i].1.runtime
+}
+
+/// One step sets `enabled` exactly when it was set before or this directory
+/// is a persistent-configuration directory that holds a symlink.
+proof fn lemma_add_step(s: ScopeFindings, f: DirFindings, p: Place)
+    ensures
+        add_spec(s, f, p).enabled == (s.enabled || (f.found && p.persistent_config)),
+{
+}
+
+/// The `enabled` flag is set exactly by a persistent-configuration symlink,
+/// whatever else the search path holds and in whatever order.
+proof fn lemma_enabled_iff_persistent(dirs: Seq<(DirFindings, Place)>)
+    ensures
+        fold_spec(dirs).enabled == has_persistent(dirs),
+    decreases dirs.len(),
+{
+    if dirs.len() > 0 {
+        let rest = dirs.drop_last();
+        let last = dirs.last();
+        lemma_enabled_iff_persistent(rest);
+        lemma_add_step(fold_spec(rest), last.0, last.1);
+        assert forall|i: int| 0 <= i < rest.len() implies rest[i] == dirs[i] by {}
+        assert(has_persistent(dirs) == (has_persistent(rest) || (last.0.found && last.1.persistent_config))) by {
+            if has_persistent(dirs) {
+                let i = choose|i: int|
+                    0 <= i < dirs.len() && (#[trigger] dirs[i]).0.found && dirs[i].1.persistent_config;
+                if i < rest.len() {
+                    assert(rest[i].0.found && rest[i].1.persistent_config);
+                }
+            }
+            if has_persistent(rest) {
+                let i = choose|i: int|
+                    0 <= i < rest.len() && (#[trigger] rest[i]).0.found && rest[i].1.persistent_config;
+                assert(dirs[i].0.found && dirs[i].1.persistent_config);
+            }
+            if last.0.found && last.1.persistent_config {
+                assert(dirs[dirs.len() - 1].0.found && dirs[dirs.len() - 1].1.persistent_config);
+            }
+        }
+    }
+}
+
+/// Without a persistent symlink, the `enabled_in_runtime` flag is set
+/// exactly by a runtime symlink, whatever else is there and in what order.
+proof fn lemma_runtime_iff(dirs: Seq<(DirFindings, Place)>)
+    requires
+        !has_persistent(dirs),
+    ensures
+        fold_spec(dirs).enabled_in_runtime == has_runtime(dirs),
+        !fold_spec(dirs).enabled,
+    decreases dirs.len(),
+{
+    lemma_enabled_iff_persistent(dirs);
+    if dirs.len() > 0 {
+        let rest = dirs.drop_last();
+        let last = dirs.last();
+        assert forall|i: int| 0 <= i < rest.len() implies rest[i] == dirs[i] by {}
+        assert(!has_persistent(rest)) by {
+            if has_persistent(rest) {
+                let i = choose|i: int|
+                    0 <= i < rest.len() && (#[trigger] rest[i]).0.found && rest[i].1.persistent_config;
+                assert(dirs[i].0.found && dirs[i].1.persistent_config);
+            }
+        }
+        lemma_runtime_iff(rest);
+        lemma_enabled_iff_persistent(rest);
+        assert(!(last.0.found && last.1.persistent_config)) by {
+            if last.0.found && last.1.persistent_config {
+                assert(dirs[dirs.len() - 1].0.found && dirs[dirs.len() - 1].1.persistent_config);
+            }
+        }
+        assert(has_runtime(dirs) == (has_runtime(rest) || (last.0.found && !last.1.persistent_config
+            && last.1.runtime))) by {
+            if has_runtime(dirs) {
+                let i = choose|i: int|
+                    0 <= i < dirs.len() && (#[trigger] dirs[i]).0.found && !dirs[i].1.persistent_config
+                        && dirs[i].1.runtime;
+                if i < rest.len() {
+                    assert(rest[i].0.found && !rest[i].1.persistent_config && rest[i].1.runtime);
+                }
+            }
+            if has_runtime(rest) {
+                let i = choose|i: int|
+                    0 <= i < rest.len() && (#[trigger] rest[i]).0.found && !rest[i].1.persistent_config
+                        && rest[i].1.runtime;
+                assert(dirs[i].0.found && !dirs[i].1.persistent_config && dirs[i].1.runtime);
+            }
+        }
+    }
+}
+
+/// A persistent symlink outweighs a runtime one, and a runtime one the
+/// vendor's: whatever else the search path holds, and in whatever order the
+/// directories are visited, the state a persistent symlink gives is
+/// `Enabled`, and, failing that, a runtime symlink gives `EnabledRuntime`.
+pub proof fn lemma_scope_precedence(dirs: Seq<(DirFindings, Place)>, instance: bool)
+    ensures
+        has_persistent(dirs) ==> state_spec(fold_spec(dirs), instance) == Some(UnitFileState::Enabled),
+        !has_persistent(dirs) && has_runtime(dirs) ==> state_spec(fold_spec(dirs), instance) == Some(
+            UnitFileState::EnabledRuntime,
+        ),
+{
+    lemma_enabled_iff_persistent(dirs);
+    if !has_persistent(dirs) {
+        lemma_runtime_iff(dirs);
+    }
+}
+
 impl ScopeFindings {
     pub fn new() -> (r: ScopeFindings)
         ensures

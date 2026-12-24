@@ -302,6 +302,10 @@ pub fn combine(l: &[Tested]) -> (r: i32)
         r > 0 ==> plain_all_true(l@, l.len() as int),
         r > 0 ==> has_trigger(l@, l.len() as int) ==> trigger_held(l@, l.len() as int),
         l.len() == 0 ==> r > 0,
+        plain_all_true(l@, l.len() as int) && (has_trigger(l@, l.len() as int) ==> trigger_held(
+            l@,
+            l.len() as int,
+        )) ==> r > 0,
 {
     let mut non_trigger_error: i32 = 0;
     let mut trigger_error: i32 = 0;
@@ -315,8 +319,10 @@ pub fn combine(l: &[Tested]) -> (r: i32)
             trigger_error <= 0,
             i == 0 ==> non_trigger_error == 0 && !any_trigger,
             non_trigger_error == 0 ==> plain_all_true(l@, i as int),
+            plain_all_true(l@, i as int) ==> non_trigger_error == 0,
             any_trigger == has_trigger(l@, i as int),
             trigger_success ==> trigger_held(l@, i as int),
+            trigger_held(l@, i as int) ==> trigger_success,
         decreases l.len() - i,
     {
         let c = l[i];
@@ -340,6 +346,9 @@ pub fn combine(l: &[Tested]) -> (r: i32)
                 }
             }
         } else if !c.trigger && r == 0 {
+            proof {
+                assert(!l@[i as int].trigger && l@[i as int].result == 0);
+            }
             return 0;
         } else if c.trigger && r > 0 {
             trigger_success = true;

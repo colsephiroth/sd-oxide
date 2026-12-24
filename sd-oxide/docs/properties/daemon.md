@@ -18,5 +18,5 @@ socket addresses. The system calls around it are in
 | `$NOTIFY_SOCKET` starting with `/` is that path with its NUL, starting with `@` the abstract name after it without one; a string that starts with neither is not an `AF_UNIX` address, and one that does not fit `sun_path` is an error | sd_notify(3), Notes | `daemon::unix_address`, `daemon::notify_address` | `daemon::unix_address`, `daemon::notify_address` | proved | not recorded |
 | The control buffer of a notification has exactly the size of its messages: `CMSG_SPACE` of the descriptors, if any, plus that of the credentials, if any | code only | `daemon::control` | `daemon::control` | proved | not recorded |
 | A pid from the environment is used only if it is positive and fits `pid_t` | code only | `daemon::pid_of` | `daemon::pid_of` | proved | not recorded |
-| The bytes of the control buffer are the `cmsghdr` layout of the kernel | code only | | `daemon::control` | wanted | - |
+| The bytes of the control buffer are the `cmsghdr` layout of the kernel | code only | `daemon::control` | `daemon::control` | proved | not recorded |
 | `sd_is_socket_sockaddr()` and `sd_is_socket_inet()` say 1 exactly for the same address family, address and, where given, port | sd_is_fifo(3), Description | | `daemon::sockaddr_match`, `daemon::inet_match` | wanted | - |

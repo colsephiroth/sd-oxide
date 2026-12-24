@@ -32,7 +32,10 @@
 //!   NUL is refused;
 //! - [`control`]: the control buffer has the size `CMSG_SPACE()` gives for
 //!   the descriptors plus that for the credentials, and none when there
-//!   are neither;
+//!   are neither; its bytes are the kernel's `cmsghdr` layout
+//!   (`control_bytes()`): an `SCM_RIGHTS` header, the descriptors and
+//!   their padding, then an `SCM_CREDENTIALS` header and `struct ucred`,
+//!   each field little-endian;
 //! - [`pid_of`]: a pid is 1 to `INT_MAX`.
 //!
 //! "The number in" a variable means the result of [`env_u64`] or
@@ -552,11 +555,13 @@ fn vsock_cid(s: &[u8]) -> (r: Result<u32, i32>)
 fn push_u32(out: &mut Vec<u8>, v: u32)
     ensures
         final(out)@.len() == old(out)@.len() + 4,
+        final(out)@ == old(out)@ + u32_le(v),
 {
     out.push(v as u8);
     out.push((v >> 8) as u8);
     out.push((v >> 16) as u8);
     out.push((v >> 24) as u8);
+    assert(out@ == old(out)@ + u32_le(v));
 }
 
 /// `socket_address_parse_vsock()`: `vsock:CID:PORT` and its variants with
@@ -670,17 +675,83 @@ pub open spec fn control_len(n_fds: int, ucred: bool) -> int {
     (if n_fds > 0 { cmsg_space(4 * n_fds) } else { 0 }) + (if ucred { cmsg_space(12) } else { 0 })
 }
 
+/// A `u32` as the machine's four little-endian bytes, as `push_u32` writes
+/// it.
+pub open spec fn u32_le(v: u32) -> Seq<u8> {
+    seq![v as u8, (v >> 8) as u8, (v >> 16) as u8, (v >> 24) as u8]
+}
+
+/// A run of `n` zero bytes, as `push_zeros` writes it.
+pub open spec fn zeros(n: int) -> Seq<u8>
+    decreases n,
+{
+    if n <= 0 {
+        Seq::empty()
+    } else {
+        zeros(n - 1).push(0u8)
+    }
+}
+
+/// The 16 bytes of a `struct cmsghdr` with `SOL_SOCKET` and type `ty` for a
+/// payload of `payload` bytes: the 8-byte `cmsg_len` (which counts the
+/// header), the 4-byte `cmsg_level` (1, `SOL_SOCKET`) and the 4-byte
+/// `cmsg_type`, all little-endian.
+pub open spec fn cmsg_header_bytes(payload: int, ty: u32) -> Seq<u8> {
+    u32_le((16 + payload) as u32) + u32_le(0) + u32_le(1) + u32_le(ty)
+}
+
+/// The descriptor payload of an `SCM_RIGHTS` message: each descriptor as a
+/// little-endian `u32`, in order.
+pub open spec fn fds_payload(fds: Seq<i32>) -> Seq<u8>
+    decreases fds.len(),
+{
+    if fds.len() == 0 {
+        Seq::empty()
+    } else {
+        fds_payload(fds.drop_last()) + u32_le(fds.last() as u32)
+    }
+}
+
+/// The `SCM_CREDENTIALS` part of the control buffer: the header, the
+/// `struct ucred` and its padding, or nothing when no credentials are sent.
+pub open spec fn control_bytes_creds(ucred: Option<Ucred>) -> Seq<u8> {
+    match ucred {
+        Some(c) => cmsg_header_bytes(12, 2) + u32_le(c.pid as u32) + u32_le(c.uid) + u32_le(c.gid) + zeros(4),
+        None => Seq::empty(),
+    }
+}
+
+/// The exact bytes of the control buffer: an `SCM_RIGHTS` message with the
+/// descriptors if there are any, each cmsg padded to an 8-byte boundary,
+/// then an `SCM_CREDENTIALS` message if `ucred` is given. This is the
+/// kernel's `cmsghdr` layout.
+pub open spec fn control_bytes(fds: Seq<i32>, ucred: Option<Ucred>) -> Seq<u8> {
+    let n = 4 * fds.len() as int;
+    let rights = if fds.len() > 0 {
+        cmsg_header_bytes(n, 1) + fds_payload(fds) + zeros(cmsg_align(n) - n)
+    } else {
+        Seq::empty()
+    };
+    rights + control_bytes_creds(ucred)
+}
+
 fn push_zeros(out: &mut Vec<u8>, n: usize)
     ensures
         final(out)@.len() == old(out)@.len() + n,
+        final(out)@ == old(out)@ + zeros(n as int),
 {
     let mut i: usize = 0;
     while i < n
         invariant
             i <= n,
             out@.len() == old(out)@.len() + i,
+            out@ == old(out)@ + zeros(i as int),
         decreases n - i,
     {
+        proof {
+            assert(zeros((i + 1) as int) == zeros(i as int).push(0u8));
+            assert((old(out)@ + zeros(i as int)).push(0u8) =~= old(out)@ + zeros(i as int).push(0u8));
+        }
         out.push(0);
         i += 1;
     }
@@ -693,12 +764,17 @@ fn push_cmsg_header(out: &mut Vec<u8>, payload: usize, ty: u32)
         payload <= 4 * SCM_MAX_FD,
     ensures
         final(out)@.len() == old(out)@.len() + 16,
+        final(out)@ == old(out)@ + cmsg_header_bytes(payload as int, ty),
 {
     let len = (16 + payload) as u32;
     push_u32(out, len);
     push_u32(out, 0);
     push_u32(out, 1);
     push_u32(out, ty);
+    assert(out@ == old(out)@ + cmsg_header_bytes(payload as int, ty)) by {
+        assert(cmsg_header_bytes(payload as int, ty) == u32_le(len) + u32_le(0) + u32_le(1) + u32_le(ty));
+        assert(out@ =~= old(out)@ + u32_le(len) + u32_le(0) + u32_le(1) + u32_le(ty));
+    }
 }
 
 /// Credentials to send: `struct ucred`.
@@ -715,34 +791,70 @@ pub fn control(fds: &[i32], ucred: Option<Ucred>) -> (r: Vec<u8>)
         fds.len() <= SCM_MAX_FD,
     ensures
         r@.len() == control_len(fds.len() as int, ucred.is_some()),
+        r@ == control_bytes(fds@, ucred),
 {
     let mut out: Vec<u8> = Vec::new();
+    let ghost rights: Seq<u8> = if fds.len() > 0 {
+        cmsg_header_bytes(4 * fds.len(), 1) + fds_payload(fds@) + zeros(
+            cmsg_align(4 * fds.len() as int) - 4 * fds.len() as int,
+        )
+    } else {
+        Seq::empty()
+    };
     if fds.len() > 0 {
         push_cmsg_header(&mut out, 4 * fds.len(), 1);
+        assert(fds@.take(0int) =~= Seq::<i32>::empty());
         let mut i: usize = 0;
         while i < fds.len()
             invariant
                 i <= fds.len() <= SCM_MAX_FD,
                 out@.len() == 16 + 4 * i,
+                out@ == cmsg_header_bytes(4 * fds.len(), 1) + fds_payload(fds@.take(i as int)),
             decreases fds.len() - i,
         {
+            let ghost before = out@;
             push_u32(&mut out, fds[i] as u32);
+            proof {
+                assert(fds@.take((i + 1) as int).drop_last() =~= fds@.take(i as int));
+                assert(fds@.take((i + 1) as int).last() == fds@[i as int]);
+                assert(fds_payload(fds@.take((i + 1) as int)) == fds_payload(fds@.take(i as int)) + u32_le(
+                    fds@[i as int] as u32,
+                ));
+                assert(out@ =~= cmsg_header_bytes(4 * fds.len(), 1) + fds_payload(fds@.take((i + 1) as int)));
+            }
             i += 1;
         }
+        assert(fds@.take(fds.len() as int) =~= fds@);
         let pad = (8 - (4 * fds.len()) % 8) % 8;
+        assert(pad as int == cmsg_align(4 * fds.len() as int) - 4 * fds.len() as int) by (nonlinear_arith)
+            requires
+                pad == (8 - (4 * fds.len()) % 8) % 8,
+                fds.len() <= SCM_MAX_FD,
+        ;
         push_zeros(&mut out, pad);
         assert(out@.len() == cmsg_space(4 * fds.len()));
+        assert(out@ =~= rights);
+    } else {
+        assert(out@ =~= rights);
     }
     match ucred {
         Some(c) => {
+            let ghost before = out@;
             push_cmsg_header(&mut out, 12, 2);
             push_u32(&mut out, c.pid as u32);
             push_u32(&mut out, c.uid);
             push_u32(&mut out, c.gid);
             push_zeros(&mut out, 4);
+            assert(out@ =~= before + cmsg_header_bytes(12, 2) + u32_le(c.pid as u32) + u32_le(c.uid) + u32_le(
+                c.gid,
+            ) + zeros(4));
+            assert(out@ =~= rights + control_bytes_creds(ucred));
         },
-        None => {},
+        None => {
+            assert(out@ =~= rights + control_bytes_creds(ucred));
+        },
     }
+    assert(out@ =~= control_bytes(fds@, ucred));
     out
 }
 
