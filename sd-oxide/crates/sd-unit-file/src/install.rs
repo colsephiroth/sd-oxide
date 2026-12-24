@@ -40,7 +40,9 @@ use crate::path;
 use crate::resolve::{self, PathError, PathInput, Scope};
 use crate::rm_rf::remove_tree;
 use crate::specifier::{self, PrintfError, Table};
-use crate::words::{extract_first_word, ExtractFlags};
+use crate::words::{extract_first_word, ExtractFlags, WHITESPACE};
+use sd_verified::ascii::strip;
+use sd_verified::fnmatch::fnmatch;
 use std::ffi::OsString;
 use std::fs;
 use std::hash::{BuildHasher, Hasher, RandomState};
@@ -2565,6 +2567,161 @@ pub fn revert(paths: &InstallPaths, names: &[Vec<u8>], changes: &mut Vec<Change>
     r
 }
 
+// ---------------------------------------------------------------------------
+// Preset rules.
+//
+// A port of the in-memory core of systemd v263's unit-file preset logic in
+// `src/shared/install.c`: the rule type (`struct UnitFilePresetRule`), the
+// per-line parsing of a `.preset` file's contents into a rule list (the body
+// of `read_presets()`), and the single-unit policy query (`query_presets()`).
+//
+// Deferred, the remaining U6 preset work:
+//   * `presets_find_config()` and the `fopen()` loop of `read_presets()`:
+//     finding the `.preset` files on disk. That needs `conf_files_list`,
+//     which is not ported. We parse only the bytes we are handed.
+//   * `pattern_match_multiple_instances()`: instance-substitution matching
+//     (`enable getty@.service tty1 tty2`). The instances are parsed and
+//     stored on the rule, but a query matches on the pattern alone with
+//     `fnmatch`.
+//   * The `preset`/`preset-all` verbs and the `list-unit-files` preset
+//     column (`crates/sd-unit/src/main.rs`).
+// ---------------------------------------------------------------------------
+
+/// `PresetAction` (`src/shared/install.h`), without the internal
+/// `PRESET_UNKNOWN` state: a query that matches no rule returns `Enable`,
+/// the documented default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresetAction {
+    /// `PRESET_ENABLE`.
+    Enable,
+    /// `PRESET_DISABLE`.
+    Disable,
+    /// `PRESET_IGNORE`.
+    Ignore,
+}
+
+/// One rule of a `.preset` file: `struct UnitFilePresetRule`. `pattern` is an
+/// `fnmatch` glob; `instances` holds the extra tokens of an `enable` line of
+/// a template (`enable getty@.service tty1 tty2`), kept for the deferred
+/// instance-substitution matching.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresetRule {
+    pub pattern: Vec<u8>,
+    pub action: PresetAction,
+    pub instances: Vec<Vec<u8>>,
+}
+
+/// `first_word()`: if `s` starts with `word` followed by its end or by
+/// whitespace, the stripped remainder after `word`; else `None`. A word
+/// stuck to the next character (`enabled` for `enable`) does not match.
+// port: src/basic/string-util.c first_word
+fn first_word<'a>(s: &'a [u8], word: &[u8]) -> Option<&'a [u8]> {
+    let p = s.strip_prefix(word)?;
+    match p.first() {
+        // Followed by the end of the line: an empty parameter.
+        None => Some(p),
+        // Followed by whitespace: skip it and return the rest.
+        Some(c) if WHITESPACE.contains(c) => {
+            let start = p.iter().position(|c| !WHITESPACE.contains(c)).unwrap_or(p.len());
+            p.get(start..)
+        }
+        // Stuck to another character: not this word.
+        Some(_) => None,
+    }
+}
+
+/// `split_pattern_into_name_and_instances()`: the first whitespace-delimited
+/// token of an `enable` parameter is the pattern; any remaining tokens are
+/// instance names. When instances are present the pattern must be a valid
+/// template, else upstream returns `-EINVAL` and the line is dropped (here:
+/// `None`).
+///
+/// Partial: the first token is taken by plain whitespace splitting rather
+/// than `extract_first_word(..., EXTRACT_RETAIN_ESCAPE)`, so a backslash
+/// escape in the token is not unescaped. Preset patterns do not use escapes.
+// port: src/shared/install.c split_pattern_into_name_and_instances partial
+fn split_pattern_into_name_and_instances(parameter: &[u8]) -> Option<(Vec<u8>, Vec<Vec<u8>>)> {
+    let mut tokens = parameter.split(|c| WHITESPACE.contains(c)).filter(|t| !t.is_empty());
+    let unit_name = tokens.next().unwrap_or_default();
+    let instances: Vec<Vec<u8>> = tokens.map(<[u8]>::to_vec).collect();
+    if !instances.is_empty() && !name::is_valid_bytes(unit_name, name::NameFlags::TEMPLATE) {
+        return None;
+    }
+    Some((unit_name.to_vec(), instances))
+}
+
+/// Parse the contents of a `.preset` file into rules, in file order. The
+/// body of `read_presets()`: split into lines, strip each line, skip empty
+/// and comment lines (first byte `#` or `;`), and match the keyword
+/// `enable`/`disable`/`ignore` followed by whitespace. An unparseable or
+/// unknown-keyword non-empty line is skipped (upstream logs and ignores it).
+///
+/// Partial: this is the per-line parsing alone. Finding the files on disk
+/// (`presets_find_config()` and the `fopen()` loop) is deferred, as is the
+/// `LONG_LINE_MAX` limit of `read_stripped_line()`.
+// port: src/shared/install.c read_presets partial
+pub fn parse_presets(content: &[u8]) -> Vec<PresetRule> {
+    let mut rules = Vec::new();
+    for raw in content.split(|&b| b == b'\n') {
+        let (a, b) = strip(raw);
+        let line = raw.get(a..b).unwrap_or_default();
+        if line.is_empty() {
+            continue;
+        }
+        if matches!(line.first(), Some(b'#' | b';')) {
+            continue;
+        }
+        if let Some(parameter) = first_word(line, b"enable") {
+            // An unparseable `enable` line (upstream -EINVAL) is dropped.
+            if let Some((pattern, instances)) = split_pattern_into_name_and_instances(parameter) {
+                rules.push(PresetRule { pattern, action: PresetAction::Enable, instances });
+            }
+        } else if let Some(parameter) = first_word(line, b"disable") {
+            rules.push(PresetRule { pattern: parameter.to_vec(), action: PresetAction::Disable, instances: Vec::new() });
+        } else if let Some(parameter) = first_word(line, b"ignore") {
+            rules.push(PresetRule { pattern: parameter.to_vec(), action: PresetAction::Ignore, instances: Vec::new() });
+        }
+        // Else: an unknown keyword; the line is skipped.
+    }
+    rules
+}
+
+/// `query_presets()`: the action for `name` given `rules`, matched in order,
+/// first match wins; no match yields `Enable`, the documented default. The
+/// name must be a valid unit name of any kind, else `Err(EINVAL)`.
+///
+/// Partial: a rule matches by `fnmatch` on its pattern only.
+/// `pattern_match_multiple_instances()` (instance substitution from the
+/// rule's stored `instances`) is deferred, so an `enable foo@.service a b`
+/// rule matches `name` by its glob, not by instance membership. `fnmatch`
+/// here is `FNM_NOESCAPE`-approximate: `sd_verified::fnmatch` treats a
+/// backslash as an escape, which upstream's `FNM_NOESCAPE` does not; preset
+/// patterns do not use backslashes.
+// port: src/shared/install.c query_presets partial
+pub fn query_presets(rules: &[PresetRule], name: &[u8]) -> Result<PresetAction, i32> {
+    if !name::is_valid_bytes(name, name::NameFlags::ANY) {
+        return Err(EINVAL);
+    }
+    for rule in rules {
+        if fnmatch(&rule.pattern, name, false) {
+            return Ok(rule.action);
+        }
+    }
+    Ok(PresetAction::Enable)
+}
+
+/// Parse `content` as a `.preset` file and query the policy for `name`: the
+/// in-memory equivalent of `unit_file_query_preset()`, which caches
+/// `read_presets()` and then calls `query_presets()`.
+///
+/// Partial: `content` is the file bytes rather than what
+/// `presets_find_config()` would gather off disk (deferred), and matching is
+/// as in `query_presets`.
+// port: src/shared/install.c unit_file_query_preset partial
+pub fn query_preset_content(content: &[u8], name: &[u8]) -> Result<PresetAction, i32> {
+    query_presets(&parse_presets(content), name)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 mod tests {
@@ -2735,5 +2892,121 @@ mod tests {
             assert!(name.ends_with(b"x0000000000000001"));
         }
         assert_ne!(random_u64(), random_u64());
+    }
+
+    // ----- preset rules ------------------------------------------------
+
+    fn rule(pattern: &[u8], action: PresetAction, instances: &[&[u8]]) -> PresetRule {
+        PresetRule {
+            pattern: pattern.to_vec(),
+            action,
+            instances: instances.iter().map(|i| i.to_vec()).collect(),
+        }
+    }
+
+    #[test]
+    fn preset_parse_each_keyword() {
+        let rules = parse_presets(b"enable foo.service\ndisable bar.service\nignore baz.service\n");
+        assert_eq!(
+            rules,
+            vec![
+                rule(b"foo.service", PresetAction::Enable, &[]),
+                rule(b"bar.service", PresetAction::Disable, &[]),
+                rule(b"baz.service", PresetAction::Ignore, &[]),
+            ]
+        );
+    }
+
+    #[test]
+    fn preset_skips_comments_and_blanks() {
+        // Comment chars are `#` and `;`; blank and whitespace-only lines go
+        // too. Leading/trailing whitespace on a rule line is stripped.
+        let content = b"# a comment\n; another\n\n   \n  enable foo.service  \n\t#indented comment\ndisable *\n";
+        let rules = parse_presets(content);
+        assert_eq!(
+            rules,
+            vec![
+                rule(b"foo.service", PresetAction::Enable, &[]),
+                rule(b"*", PresetAction::Disable, &[]),
+            ]
+        );
+    }
+
+    #[test]
+    fn preset_no_trailing_newline() {
+        // A final line without a newline is still parsed.
+        let rules = parse_presets(b"enable foo.service\ndisable bar.service");
+        assert_eq!(rules.len(), 2);
+        assert_eq!(rules[1], rule(b"bar.service", PresetAction::Disable, &[]));
+    }
+
+    #[test]
+    fn preset_enable_stores_instances() {
+        // `enable` on a template stores the remaining tokens as instances;
+        // extra whitespace between them is collapsed.
+        let rules = parse_presets(b"enable getty@.service  tty1   tty2\n");
+        assert_eq!(
+            rules,
+            vec![rule(b"getty@.service", PresetAction::Enable, &[b"tty1", b"tty2"])]
+        );
+    }
+
+    #[test]
+    fn preset_enable_instances_require_template() {
+        // Instances given but the pattern is not a valid template: upstream
+        // -EINVAL, the line is dropped. A following valid line survives.
+        let rules = parse_presets(b"enable foo.service tty1\nenable keep.service\n");
+        assert_eq!(rules, vec![rule(b"keep.service", PresetAction::Enable, &[])]);
+    }
+
+    #[test]
+    fn preset_disable_ignore_keep_whole_parameter() {
+        // For disable/ignore the whole parameter is the pattern, spaces and
+        // all; no instances are split off.
+        let rules = parse_presets(b"disable foo@.service a b\n");
+        assert_eq!(rules, vec![rule(b"foo@.service a b", PresetAction::Disable, &[])]);
+    }
+
+    #[test]
+    fn preset_unknown_keyword_skipped() {
+        // An unknown keyword, and a word merely sharing a prefix with one,
+        // are both skipped.
+        let rules = parse_presets(b"enabled foo.service\nmask foo.service\nenable ok.service\n");
+        assert_eq!(rules, vec![rule(b"ok.service", PresetAction::Enable, &[])]);
+    }
+
+    #[test]
+    fn preset_query_first_match_wins() {
+        let rules = parse_presets(b"disable foo.service\nenable *\n");
+        assert_eq!(query_presets(&rules, b"foo.service"), Ok(PresetAction::Disable));
+        // A later `enable *` catches everything else.
+        assert_eq!(query_presets(&rules, b"bar.service"), Ok(PresetAction::Enable));
+    }
+
+    #[test]
+    fn preset_query_glob_and_actions() {
+        let rules = parse_presets(b"ignore systemd-*.service\ndisable *.service\n");
+        assert_eq!(query_presets(&rules, b"systemd-logind.service"), Ok(PresetAction::Ignore));
+        assert_eq!(query_presets(&rules, b"other.service"), Ok(PresetAction::Disable));
+    }
+
+    #[test]
+    fn preset_query_default_enable_when_no_match() {
+        let rules = parse_presets(b"disable foo.service\n");
+        // No rule matches: the documented default is enable.
+        assert_eq!(query_presets(&rules, b"bar.service"), Ok(PresetAction::Enable));
+        // No rules at all: still enable.
+        assert_eq!(query_presets(&[], b"bar.service"), Ok(PresetAction::Enable));
+    }
+
+    #[test]
+    fn preset_query_rejects_invalid_name() {
+        let rules = parse_presets(b"enable *\n");
+        // Not a valid unit name (no unit-type suffix).
+        assert_eq!(query_presets(&rules, b"not-a-unit"), Err(EINVAL));
+        assert_eq!(query_presets(&rules, b""), Err(EINVAL));
+        // The in-memory one-shot path agrees.
+        assert_eq!(query_preset_content(b"enable *\n", b"not-a-unit"), Err(EINVAL));
+        assert_eq!(query_preset_content(b"disable foo.service\n", b"foo.service"), Ok(PresetAction::Disable));
     }
 }

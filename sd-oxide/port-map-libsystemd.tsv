@@ -1998,7 +1998,7 @@ src/basic/string-util.c	find_line_after_internal	12	not-started
 src/basic/string-util.c	find_line_internal	10	not-started
 src/basic/string-util.c	find_line_startswith_internal	14	not-started
 src/basic/string-util.c	find_previous_unichar	18	not-started
-src/basic/string-util.c	first_word	15	not-started
+src/basic/string-util.c	first_word	15	ported	sd_unit_file::install::first_word
 src/basic/string-util.c	free_and_strdup	14	not-started
 src/basic/string-util.c	free_and_strdup_warn	7	not-started
 src/basic/string-util.c	free_and_strndup	17	not-started
