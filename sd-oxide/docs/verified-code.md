@@ -110,7 +110,7 @@ result except how it compares.
 specifications and proofs.
 
 To check the proofs, get the Verus release that matches the pinned `vstd`
-version (0.2026.12.13.c2ee748; it bundles Z3 and names the Rust toolchain
+version (0.2026.12.20.7c69201; it bundles Z3 and names the Rust toolchain
 to install with rustup), then:
 
     VERUS=/path/to/verus tools/verus.sh
