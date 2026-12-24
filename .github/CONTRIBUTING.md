@@ -7,7 +7,7 @@ the form the coding agents read; `README.md` and the files it links explain the 
 
 Work is claimed and tracked in the
 [GitHub project](https://github.com/users/colsephiroth/projects/2) and its
-[issues](https://github.com/colsephiroth/systemd/issues), one for each
+[issues](https://github.com/colsephiroth/sd-oxide/issues), one for each
 task. Names such as U1 or L3 in commits and pull requests are the start of an
 issue's title.
 
@@ -56,9 +56,9 @@ To claim issue 84, for example:
 or, in a session where only `gh api` works (a 404 from the second line means
 that the issue had no such label):
 
-    gh api repos/colsephiroth/systemd/issues/84/assignees -f 'assignees[]=YOUR_LOGIN'
-    gh api -X DELETE repos/colsephiroth/systemd/issues/84/labels/status:Ready
-    gh api repos/colsephiroth/systemd/issues/84/labels -f 'labels[]=status:In progress'
+    gh api repos/colsephiroth/sd-oxide/issues/84/assignees -f 'assignees[]=YOUR_LOGIN'
+    gh api -X DELETE repos/colsephiroth/sd-oxide/issues/84/labels/status:Ready
+    gh api repos/colsephiroth/sd-oxide/issues/84/labels -f 'labels[]=status:In progress'
 
 Most issues have no such labels, and the project then keeps its own values;
 removing a label changes nothing there. Use one label of each kind: with two,
@@ -142,9 +142,9 @@ tests, commit messages, branch names, pull requests, reviews, issues,
 
 1. **Report it to Cole privately.** If Cole gave you a private place for these
    bugs, add it there. Otherwise send a
-   [private report on `colsephiroth/systemd`](https://github.com/colsephiroth/systemd/security/advisories/new),
+   [private report on `colsephiroth/sd-oxide`](https://github.com/colsephiroth/sd-oxide/security/advisories/new),
    or run `gh api --method POST
-   repos/colsephiroth/systemd/security-advisories/reports -f summary=TEXT
+   repos/colsephiroth/sd-oxide/security-advisories/reports -f summary=TEXT
    -F description=@FILE`. Give the upstream file and function, the input, what
    happens and how you ran it. The security policy GitHub shows beside the form
    is upstream's: do not follow its links to systemd/systemd. If GitHub does

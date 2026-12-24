@@ -95,7 +95,7 @@ again in other words.
 - When you find one, stop before you push, and tell the person you work for.
 - With their yes, record it in the private place Cole gave them, if there is
   one, or else send Cole a private vulnerability report on
-  `colsephiroth/systemd`, never on `systemd/systemd`. If GitHub refuses the
+  `colsephiroth/sd-oxide`, never on `systemd/systemd`. If GitHub refuses the
   report, they tell Cole outside GitHub; open no issue about it.
 - Leave out code or a test that would show it, and say so in the private
   report, not in the pull request.
@@ -110,7 +110,7 @@ there is no long-running work branch.
 
 - One short-lived branch per area (`libsystemd/sd-bus-message`,
   `docs/merge-workflow`), branched from `sd-oxide`, with its own pull request
-  into `sd-oxide` on `colsephiroth/systemd`. Open it as a draft, and keep it
+  into `sd-oxide` on `colsephiroth/sd-oxide`. Open it as a draft, and keep it
   small enough to review.
 - The gate, run on the pull request's head commit before it is merged:
   `tools/verus.sh` with no errors, `cargo clippy --all-targets` clean,
@@ -136,7 +136,7 @@ there is no long-running work branch.
   for people and sessions alike. Keep it and this file in agreement.
 - The remaining work and who has each piece is in the GitHub project
   <https://github.com/users/colsephiroth/projects/2> and in the issues of
-  `colsephiroth/systemd`, one for each task; `sd-oxide/CONTRIBUTING.md`,
+  `colsephiroth/sd-oxide`, one for each task; `sd-oxide/CONTRIBUTING.md`,
   "Tasks", says how they are used. Before starting a task, check that its
   issue has no assignee, assign it, set it to In progress (label `status:In progress`, in
   place of the `status:` label it has), and name the issue in the
