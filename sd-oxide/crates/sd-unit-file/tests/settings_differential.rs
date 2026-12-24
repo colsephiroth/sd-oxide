@@ -1015,6 +1015,32 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
               "tasks", "notify_on_release", "release_agent", "task", "%n", "a b", "\u{e9}", "x\\y", "io.stat", "pids"],
         )
         .to_owned(),
+        // DisableControllers=: space-separated controller names accumulated
+        // into a mask, valid ones mixed with unknown names (skipped),
+        // duplicates and a controller-like word that is not one.
+        "config_parse_disable_controllers" => {
+            let n = 1 + rng.below(3);
+            (0..n)
+                .map(|_| {
+                    pick(
+                        rng,
+                        &["cpu", "io", "memory", "pids", "cpuset", "cpuacct", "blkio", "devices", "bpf-firewall", "bpf-devices",
+                          "bpf-foreign", "bpf-socket-bind", "bpf-restrict-network-interfaces", "bpf-bind-network-interface",
+                          "cpu memory", "cpu cpu", "bogus", "CPU", "net_cls", "", "cpu.max", "\"cpu\""],
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
+        // Slice=: a slice name (specifier-expanded, must load as a slice),
+        // non-slice names and ill-formed ones that are refused and leave the
+        // default, the root slice, and nested slices.
+        "config_parse_unit_slice" => pick(
+            rng,
+            &["foo.slice", "a.slice", "-.slice", "my-sub.slice", "parent-child.slice", "notaslice.service", "x.target", "a--b.slice",
+              "-b.slice", "b-.slice", "a.b.slice", "%n", "sys-%i.slice", "bad name.slice", "nosuffix", "", "foo.slice ", "deep-a-b.slice"],
+        )
+        .to_owned(),
         "config_parse_memory_limit" | "config_parse_tasks_max" => pick(
             rng,
             &["1G", "512M", "infinity", "0", "50%", "5.5%", "12.34%", "100%", "101%", "5\u{2030}", "5.5\u{2030}", "77\u{2031}", "1.5G", "4096", "1K 5", "x",
@@ -1818,6 +1844,45 @@ fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
     world.write("ccraft6.service", b"[Service]\nExecStart=/bin/true\nSetCredential=c_%p:has\\000nul\n");
     world.write("ccraft7.service", b"[Service]\nSetCredential=only:data\n");
     for n in ["ccraft1.service", "ccraft2.service", "ccraft3.service", "ccraft4.service", "ccraft5.service", "ccraft6.service", "ccraft7.service"] {
+        names.push(n.as_bytes().to_vec());
+    }
+    // The [Service] and [Slice] Slice=/DisableControllers= keys of U1.10
+    // (#228). Crafted corners that chance does not reliably bring up:
+    // an explicit slice that loads, a non-slice and an ill-formed value
+    // that are refused and leave the default, the last-valid-wins of
+    // repeated Slice=, the root slice, a slice unit whose Slice= is always
+    // refused while its parent comes from its name, nested-slice parents,
+    // DisableControllers= accumulating across lines, the empty reset, the
+    // dedup and control-group order of the rendered mask, unknown names
+    // skipped, and an all-unknown value ignored without a reset.
+    world.write(
+        "slcraft1.service",
+        b"[Service]\nExecStart=/bin/true\nSlice=workload.slice\nDisableControllers=cpu memory\nDisableControllers=pids\n",
+    );
+    world.write(
+        "slcraft2.service",
+        b"[Service]\nExecStart=/bin/true\nDisableControllers=pids memory cpu io\nDisableControllers=cpu bogus\n",
+    );
+    world.write(
+        "slcraft3.service",
+        b"[Service]\nExecStart=/bin/true\nSlice=notaslice.service\nDisableControllers=cpu memory\nDisableControllers=\n",
+    );
+    world.write(
+        "slcraft4.service",
+        b"[Service]\nExecStart=/bin/true\nSlice=first.slice\nSlice=bad name.slice\nSlice=second.slice\nDisableControllers=net_cls only-bogus\n",
+    );
+    world.write("slcraft5.service", b"[Service]\nExecStart=/bin/true\nSlice=-.slice\n");
+    world.write("slcraft6.service", b"[Service]\nExecStart=/bin/true\nSlice=a--b.slice\nDisableControllers=bpf-firewall devices cpuset\n");
+    world.write(
+        "slcraft7.slice",
+        b"[Slice]\nSlice=ignored.slice\nDisableControllers=io pids\nDisableControllers=io\n",
+    );
+    world.write("slcraft8-child.slice", b"[Slice]\nDisableControllers=memory\n");
+    world.write("top-mid-leaf.slice", b"[Slice]\n");
+    for n in [
+        "slcraft1.service", "slcraft2.service", "slcraft3.service", "slcraft4.service", "slcraft5.service",
+        "slcraft6.service", "slcraft7.slice", "slcraft8-child.slice", "top-mid-leaf.slice",
+    ] {
         names.push(n.as_bytes().to_vec());
     }
     names

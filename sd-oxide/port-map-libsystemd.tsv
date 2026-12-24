@@ -2480,7 +2480,7 @@ src/basic/unit-name.c	unit_name_path_unescape	27	swapped	sd_unit_file::escape::p
 src/basic/unit-name.c	unit_name_prefix_equal	16	swapped	sd_unit_file::name::prefix_equal_bytes
 src/basic/unit-name.c	unit_name_replace_instance_full	31	swapped	sd_unit_file::name::replace_instance_bytes	name_differential
 src/basic/unit-name.c	unit_name_template	18	swapped	sd_unit_file::name::template_bytes	name_differential
-src/basic/unit-name.c	unit_name_to_app_id	49	not-started
+src/basic/unit-name.c	unit_name_to_app_id	49	partial	sd_unit_file::settings::unit_name_to_app_id
 src/basic/unit-name.c	unit_name_to_instance	23	swapped	sd_unit_file::name::instance_range	name_differential
 src/basic/unit-name.c	unit_name_to_path	11	swapped	sd_unit_file::name::to_path_bytes
 src/basic/unit-name.c	unit_name_to_prefix	17	swapped	sd_unit_file::name::prefix_end
