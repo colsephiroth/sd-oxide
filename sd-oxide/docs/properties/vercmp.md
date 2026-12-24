@@ -11,5 +11,5 @@ upstream's `test-string-util.c` and against v263 through
 
 | Property | Source | Proved by | Covers | Status | Inspected |
 |---|---|---|---|---|---|
-| The result is -1, 0 or 1 | code only | `vercmp::strverscmp_improved` | `vercmp::strverscmp_improved` | proved | not recorded |
+| The result is -1, 0 or 1 | code only | `vercmp::strverscmp_improved` | `vercmp::strverscmp_improved` | proved | 2026-12-23 20:12Z 1b8cb8cf7289 |
 | A string compares equal to itself, and swapping the two strings swaps the sign | code only | | `vercmp::strverscmp_improved` | wanted | - |
