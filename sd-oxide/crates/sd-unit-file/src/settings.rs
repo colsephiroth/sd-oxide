@@ -406,6 +406,7 @@ fn find_item(section: &str, key: &str) -> Option<&'static Item> {
 
 /// The `config_parse_*()` functions that are ported. `NULL` is `[Install]`.
 const PORTED: &[&str] = &[
+    "config_parse_address_families",
     "config_parse_unit_cpu_set",
     "config_parse_exec_cpu_affinity",
     "config_parse_numa_mask",
@@ -784,6 +785,44 @@ const NAMESPACES: &[(&str, u64)] = &[
 ];
 /// `NAMESPACE_FLAGS_ALL`
 const NAMESPACE_FLAGS_ALL: u64 = 0x0200_0000 | 0x0800_0000 | 0x4000_0000 | 0x0002_0000 | 0x2000_0000 | CLONE_NEWUSER | 0x0400_0000 | 0x80;
+
+/// `af_names[]`/`af-from-name.inc`, built from `<sys/socket.h>` for the
+/// v263 oracle (glibc 2.39): every name `af_from_name()` accepts, paired
+/// with the canonical name `af_to_name()` returns for that family's id.
+/// `AF_LOCAL` and `AF_FILE` share `AF_UNIX`'s id, and `AF_ROUTE` shares
+/// `AF_NETLINK`'s, so they fold onto the canonical name. The lookup is
+/// case-insensitive (gperf) and also tries the name with an `AF_` prefix.
+const ADDRESS_FAMILIES: &[(&str, &str)] = &[
+    ("AF_ALG", "AF_ALG"), ("AF_APPLETALK", "AF_APPLETALK"), ("AF_ASH", "AF_ASH"),
+    ("AF_ATMPVC", "AF_ATMPVC"), ("AF_ATMSVC", "AF_ATMSVC"), ("AF_AX25", "AF_AX25"),
+    ("AF_BLUETOOTH", "AF_BLUETOOTH"), ("AF_BRIDGE", "AF_BRIDGE"), ("AF_CAIF", "AF_CAIF"),
+    ("AF_CAN", "AF_CAN"), ("AF_DECnet", "AF_DECnet"), ("AF_ECONET", "AF_ECONET"),
+    ("AF_FILE", "AF_UNIX"), ("AF_IB", "AF_IB"), ("AF_IEEE802154", "AF_IEEE802154"),
+    ("AF_INET", "AF_INET"), ("AF_INET6", "AF_INET6"), ("AF_IPX", "AF_IPX"),
+    ("AF_IRDA", "AF_IRDA"), ("AF_ISDN", "AF_ISDN"), ("AF_IUCV", "AF_IUCV"),
+    ("AF_KCM", "AF_KCM"), ("AF_KEY", "AF_KEY"), ("AF_LLC", "AF_LLC"),
+    ("AF_LOCAL", "AF_UNIX"), ("AF_MCTP", "AF_MCTP"), ("AF_MPLS", "AF_MPLS"),
+    ("AF_NETBEUI", "AF_NETBEUI"), ("AF_NETLINK", "AF_NETLINK"), ("AF_NETROM", "AF_NETROM"),
+    ("AF_NFC", "AF_NFC"), ("AF_PACKET", "AF_PACKET"), ("AF_PHONET", "AF_PHONET"),
+    ("AF_PPPOX", "AF_PPPOX"), ("AF_QIPCRTR", "AF_QIPCRTR"), ("AF_RDS", "AF_RDS"),
+    ("AF_ROSE", "AF_ROSE"), ("AF_ROUTE", "AF_NETLINK"), ("AF_RXRPC", "AF_RXRPC"),
+    ("AF_SECURITY", "AF_SECURITY"), ("AF_SMC", "AF_SMC"), ("AF_SNA", "AF_SNA"),
+    ("AF_TIPC", "AF_TIPC"), ("AF_UNIX", "AF_UNIX"), ("AF_VSOCK", "AF_VSOCK"),
+    ("AF_WANPIPE", "AF_WANPIPE"), ("AF_X25", "AF_X25"), ("AF_XDP", "AF_XDP"),
+];
+
+/// `af_from_name()`: the canonical `AF_*` name for `name`, or `None` for an
+/// unknown family. The comparison ignores case, and when the bare name is
+/// not found it is retried with an `AF_` prefix (so `inet` and `AF_INET`
+/// both resolve to `AF_INET`).
+fn af_from_name(name: &[u8]) -> Option<&'static str> {
+    let find = |s: &[u8]| ADDRESS_FAMILIES.iter().find(|(n, _)| n.as_bytes().eq_ignore_ascii_case(s)).map(|(_, c)| *c);
+    find(name).or_else(|| {
+        let mut prefixed = b"AF_".to_vec();
+        prefixed.extend_from_slice(name);
+        find(&prefixed)
+    })
+}
 
 /// `exit_status_mappings[]` of `src/shared/exit-status.c`.
 const EXIT_STATUSES: &[(&str, u8)] = &[
@@ -3362,6 +3401,7 @@ impl Loader<'_> {
             "config_parse_unit_slice" => self.unit_slice(value),
             "config_parse_capability_set" => self.capability_set(key, value),
             "config_parse_namespace_flags" => self.namespace_flags(key, value),
+            "config_parse_address_families" => self.address_families(value),
             "config_parse_set_status" => self.set_status(key, value),
             "config_parse_memory_limit" => self.memory_limit(key, value),
             "config_parse_tasks_max" => self.tasks_max(value),
@@ -3989,6 +4029,92 @@ impl Loader<'_> {
             return Flow::Continue;
         }
         self.set("Delegate", Value::Bool(true))
+    }
+
+    /// `config_parse_address_families()` and `parse_address_families_full()`:
+    /// `RestrictAddressFamilies=` is a list of address-family names, with an
+    /// optional leading `~` that makes it a deny list. `af_from_name()`
+    /// resolves each name (case-insensitively, with or without the `AF_`
+    /// prefix); an unknown one warns and is skipped. An empty assignment
+    /// resets the list (`allow_list` false); the word `none` resets it to an
+    /// empty allow list. An assignment of the other list type removes the
+    /// named families rather than adding them. A trailing extraction error
+    /// (unbalanced quoting) warns and leaves the previous list untouched,
+    /// since upstream only commits the new set once the whole line parsed.
+    ///
+    /// The state is kept in two values: `RestrictAddressFamilies`, the
+    /// sorted canonical family names (present, possibly empty, exactly when
+    /// upstream's set is allocated — i.e. non-NULL), and
+    /// `RestrictAddressFamiliesAllowList`, the `allow_list` flag.
+    /// `property_get_address_families()`/`exec_context_get_address_families()`
+    /// sort the names; `systemctl show` prints the line only when the flag
+    /// is set or the set is non-empty, with a `~` for a deny list.
+    // port: src/core/load-fragment.c config_parse_address_families tested=settings_differential
+    // port: src/shared/parse-helpers.c parse_address_families_full tested=settings_differential
+    fn address_families(&mut self, value: &[u8]) -> Flow {
+        const KEY: &str = "RestrictAddressFamilies";
+        const ALLOW: &str = "RestrictAddressFamiliesAllowList";
+        // isempty(rvalue): reset the list, allow_list false.
+        if value.is_empty() {
+            self.unit.values.remove(KEY);
+            self.unit.values.remove(ALLOW);
+            return Flow::Continue;
+        }
+        // streq(rvalue, "none"): empty allow list (set freed to NULL).
+        if value == b"none" {
+            self.unit.values.remove(KEY);
+            self.unit.values.insert(ALLOW, Value::Bool(true));
+            return Flow::Continue;
+        }
+        // A leading '~' selects the deny list.
+        let (invert, rest) = match value.split_first() {
+            Some((b'~', tail)) => (true, tail),
+            _ => (false, value),
+        };
+        // `*families` is allocated once the key is present (even if empty).
+        let allocated = self.unit.values.contains_key(KEY);
+        let (mut families, allow_list) = if allocated {
+            let set = match self.unit.values.get(KEY) {
+                Some(Value::Strv(l)) => l.clone(),
+                _ => Vec::new(),
+            };
+            (set, matches!(self.unit.values.get(ALLOW), Some(Value::Bool(true))))
+        } else {
+            // set_new(): a fresh list, allow_list = !invert.
+            (Vec::new(), !invert)
+        };
+        let mut p = Some(rest);
+        loop {
+            match extract_first_word(&mut p, Some(b" \t\n\r,"), ExtractFlags::UNQUOTE) {
+                Ok(Some(word)) => {
+                    let Some(canonical) = af_from_name(&word) else {
+                        self.warn(format!("Failed to parse address family, ignoring: {}", String::from_utf8_lossy(&word)));
+                        continue;
+                    };
+                    let name = canonical.as_bytes().to_vec();
+                    // invert != allow_list: add to the list, else remove.
+                    if invert != allow_list {
+                        if let Err(at) = families.binary_search(&name) {
+                            families.insert(at, name);
+                        }
+                    } else if let Ok(at) = families.binary_search(&name) {
+                        families.remove(at);
+                    }
+                }
+                Ok(None) => break,
+                // extract_first_word() < 0: upstream returns the error without
+                // committing, so warn and keep the previous list as-is.
+                Err(_) => {
+                    return self.warn(format!(
+                        "Failed to parse {KEY}={}, ignoring: Invalid argument",
+                        String::from_utf8_lossy(value)
+                    ));
+                }
+            }
+        }
+        // set_free_and_replace(): the set is now allocated (non-NULL).
+        self.unit.values.insert(KEY, Value::Strv(families));
+        self.set(ALLOW, Value::Bool(allow_list))
     }
 
     /// `config_parse_disable_controllers()`: a space-separated list of
@@ -4740,6 +4866,10 @@ impl Loader<'_> {
             || !self.read_only_directories.is_empty()
             || (self.flag("DynamicUser") && ["StateDirectory", "CacheDirectory", "LogsDirectory"].iter().any(|p| listed(p)))
             || has("RootMStack")
+            // context->n_bind_mounts > 0 (BindPaths=/BindReadOnlyPaths=) and
+            // context->n_temporary_filesystems > 0 (TemporaryFileSystem=).
+            || !self.unit.bind_mounts.is_empty()
+            || !self.unit.temporary_filesystems.is_empty()
             || matches!(self.get_str("MountFlags"), b"slave" | b"private")
             || self.flag("PrivateDevices")
             || self.text("PrivateTmp", "no") != "no"
@@ -5630,6 +5760,22 @@ impl Unit {
         };
         let restart_signal = signal("RestartKillSignal").or(signal("KillSignal")).unwrap_or(15);
         line("RestartKillSignal", restart_signal.to_string().into_bytes());
+        // RestrictAddressFamilies= (property_get_address_families(),
+        // bus-print-properties.c): the line is printed only when the list is
+        // an allow list or holds families, with a leading `~` for a deny
+        // list and the families (already sorted) joined by spaces.
+        {
+            let allow = matches!(self.values.get("RestrictAddressFamiliesAllowList"), Some(Value::Bool(true)));
+            let families = match self.values.get("RestrictAddressFamilies") {
+                Some(Value::Strv(l)) => l.as_slice(),
+                _ => &[],
+            };
+            if allow || !families.is_empty() {
+                let mut v = if allow { Vec::new() } else { b"~".to_vec() };
+                v.extend_from_slice(&families.join(&b' '));
+                line("RestrictAddressFamilies", v);
+            }
+        }
         // exec_context_fdname()
         for (stream, fallback) in [("StandardInput", "stdin"), ("StandardOutput", "stdout"), ("StandardError", "stderr")] {
             let name = format!("{stream}FileDescriptorName");
@@ -5852,7 +5998,7 @@ impl Unit {
                 "Type", "OOMPolicy", "RestartKillSignal", "PrivateTmp", "PrivateTmpEx", "PrivateUsers", "PrivateUsersEx",
                 "ProtectControlGroups", "ProtectControlGroupsEx", "Nice", "OOMScoreAdjust", "IOSchedulingClass",
                 "IOSchedulingPriority", "FailureActionExitStatus", "SuccessActionExitStatus", "TasksMax",
-                "SyslogLevel", "SyslogFacility", "CoredumpFilter",
+                "SyslogLevel", "SyslogFacility", "CoredumpFilter", "RestrictAddressFamilies",
                 "SmackProcessLabel", "LogExtraFields", "LUOSession", "OpenFile", "TimerSlackNSec",
                 "BindPaths", "BindReadOnlyPaths", "TemporaryFileSystem", "StandardInputData",
                 // The slice the service belongs to (bus_unit_vtable).
