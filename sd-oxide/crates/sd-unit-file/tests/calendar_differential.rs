@@ -10,8 +10,11 @@
 //!
 //! Both sides run with the same `TZ`, one of [`TZS`]: UTC, zones with and
 //! without daylight saving time, with offsets that are not whole hours,
-//! and `TZ` strings with rules and without (none with leap seconds:
-//! the system has no such zone files). Our side
+//! and `TZ` strings with rules and without. The system ships no zone with
+//! leap seconds, so one case in five runs instead under a generated
+//! leap-second zone file (`common::leap_zone_files`), which both sides read
+//! from the same path, to exercise the leap-second branch of the
+//! conversions. Our side
 //! keeps one [`Clock`] per case, as the oracle has one C library per
 //! process, so the state `mktime()` carries from one call to the next is
 //! compared too. The times are compared as `systemd-analyze` prints them
@@ -55,8 +58,9 @@ struct Case {
     input: Vec<u8>,
     /// Microseconds since the epoch.
     base: u64,
-    /// `$TZ`
-    tz: &'static str,
+    /// `$TZ`: one of [`TZS`], or the absolute path of a generated
+    /// leap-second zone file.
+    tz: String,
 }
 
 /// What either side makes of a case.
@@ -120,7 +124,7 @@ fn timestamp(clock: &Clock, usec: u64, utc: bool) -> String {
 fn ours(case: &Case, utc_lines: &[bool], bug: Option<Bug>) -> Outcome {
     let mut clock = Clock::new(Some(case.tz.as_bytes()), None);
     let zone = clock.local_zone();
-    let mut spec = match calendar::from_string(&case.input, &zone) {
+    let mut spec = match calendar::from_string(&case.input, &zone, &mut clock) {
         Ok(s) => s,
         Err(e) => return Outcome::ParseError(strerror(e)),
     };
@@ -177,7 +181,7 @@ fn message(stderr: &str, prefix: &str) -> Option<String> {
 /// `(in UTC)` line.
 fn theirs(analyze: &str, case: &Case) -> (Outcome, Vec<bool>) {
     let out = Command::new(analyze)
-        .env("TZ", case.tz)
+        .env("TZ", &case.tz)
         .env("SYSTEMD_COLORS", "0")
         .env("SYSTEMD_LOG_LEVEL", "warning")
         .arg("calendar")
@@ -572,7 +576,12 @@ fn base_time(rng: &mut Rng) -> u64 {
     }
 }
 
-fn cases(n: usize, seed: u64) -> Vec<Case> {
+/// `leaps`: absolute paths of generated leap-second zone files. One case
+/// in five runs under one of them (both the oracle and our side point `TZ`
+/// at the same file), so the leap-second branch of `mktime_or_timegm_usec()`
+/// and `localtime_or_gmtime_usec_zone()` is exercised; the rest run under
+/// [`TZS`].
+fn cases(n: usize, seed: u64, leaps: &[String]) -> Vec<Case> {
     let mut rng = Rng(seed);
     let mut inputs: Vec<Vec<u8>> = upstream_test_strings();
     inputs.extend(MAN_PAGE.iter().map(|s| s.as_bytes().to_vec()));
@@ -592,7 +601,15 @@ fn cases(n: usize, seed: u64) -> Vec<Case> {
         // An argument cannot hold a NUL, and the table of systemd-analyze
         // puts a line break of the expression into its output.
         .filter(|i| !i.contains(&0) && !i.contains(&b'\n'))
-        .map(|input| Case { input, base: base_time(&mut rng), tz: rng.pick(TZS) })
+        .map(|input| {
+            let base = base_time(&mut rng);
+            let tz = if !leaps.is_empty() && rng.below(5) == 0 {
+                leaps[rng.below(leaps.len())].clone()
+            } else {
+                (*rng.pick(TZS)).to_owned()
+            };
+            Case { input, base, tz }
+        })
         .collect()
 }
 
@@ -672,7 +689,11 @@ fn calendar_matches_upstream() {
     eprintln!("oracle: {analyze}: {version}");
     let n = std::env::var("SD_ORACLE_CASES").ok().and_then(|s| s.parse().ok()).unwrap_or(6000);
     let seed = std::env::var("SD_ORACLE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0x5d0c_1de5);
-    let cases = cases(n, seed);
+    // Leap-second zones the system does not ship: generated here, and read
+    // by both the oracle and our side from the same files.
+    let (leap_dir, leaps) = common::leap_zone_files(seed, 8);
+    let cases = cases(n, seed, &leaps);
+    let leap_cases = cases.iter().filter(|c| leaps.iter().any(|z| z == &c.tz)).count();
 
     // Each case: the difference if there is one, what we made of it, and
     // which planted bugs the comparison noticed.
@@ -737,7 +758,9 @@ fn calendar_matches_upstream() {
             .collect()
     };
 
+    let _ = std::fs::remove_dir_all(&leap_dir);
     let count = |f: &dyn Fn(&Outcome) -> bool| results.iter().filter(|r| f(&r.1)).count();
+    eprintln!("{leap_cases} of {} expressions ran under a generated leap-second zone", results.len());
     eprintln!(
         "{} expressions: {} rejected, {} with elapses, {} that never elapse, {} in a state of the time zone code that glibc leaves undefined (normalized form only)",
         results.len(),

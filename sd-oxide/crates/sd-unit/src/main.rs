@@ -470,7 +470,7 @@ fn calendar(args: Vec<OsString>) -> io::Result<bool> {
     let mut ok = true;
     for input in &specs {
         let zone = clock.local_zone();
-        let spec = match calendar::from_string(input, &zone) {
+        let spec = match calendar::from_string(input, &zone, &mut clock) {
             Ok(s) => s,
             Err(e) => {
                 out.write_all(input)?;
