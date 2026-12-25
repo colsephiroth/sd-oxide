@@ -133,6 +133,52 @@ proof fn lemma_eol_end(s: Seq<u8>, i: int, nl: bool, cr: bool)
     }
 }
 
+/// Byte conservation for one physical line. The line that starts at `i` is
+/// split by `read_line` into its content bytes `[i, m)` (`m =
+/// content_end`), returned as the line, and its end-of-line bytes `[m, n)`
+/// (`n = eol_end`), which become the start of the next line. This lemma
+/// shows the two ranges tile the consumed range `[i, n)` exactly and that
+/// reading strictly advances:
+///
+/// - `i <= m <= n <= s.len()`: both ends stay inside the input;
+/// - every byte in `[i, m)` is a non-end-of-line "content" byte, and the
+///   end-of-line range `[m, n)` begins (when non-empty) with an
+///   end-of-line byte, so the split between content and end-of-line is at
+///   the first end-of-line byte and the two ranges do not overlap;
+/// - `i < n`: a line consumes at least one byte, so iterating `read_line`
+///   from offset 0 moves through the whole input with no byte skipped or
+///   read twice. Every input byte is therefore a content byte of exactly
+///   one physical line or part of exactly one end-of-line marker.
+///
+/// The later stages account for each content byte: leading and trailing
+/// whitespace is removed (`strip_spec`), a comment line is dropped
+/// (`is_comment_spec`), a trailing unescaped backslash marks a continuation
+/// (`escaped_spec`), and the rest is classified by `scan_spec` into a
+/// header, an assignment or one of the errors, becoming an entry or a
+/// diagnostic.
+pub proof fn lemma_line_partition(s: Seq<u8>, i: int)
+    requires
+        0 <= i < s.len(),
+    ensures
+        ({
+            let m = content_end(s, i);
+            let n = eol_end(s, m, false, false);
+            &&& i <= m <= n <= s.len()
+            &&& i < n
+            &&& forall|k: int| i <= k < m ==> !eol_spec(#[trigger] s[k])
+            &&& m < s.len() ==> eol_spec(s[m])
+        }),
+{
+    lemma_content_end(s, i);
+    let m = content_end(s, i);
+    lemma_eol_end(s, m, false, false);
+    if m == i {
+        // `content_end` stopped at once, so `s[i]` is an end-of-line byte,
+        // and `eol_end` consumes at least it.
+        assert(eol_spec(s[m]));
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Specification: comments, continuation.
 // ---------------------------------------------------------------------------
@@ -589,9 +635,20 @@ fn warning(line: u32, kind: RawKind) -> Outcome {
 
 /// `parse_line()`: one logical line. `known` is the list of sections that
 /// are accepted, `None` for all.
+///
+/// An empty line is ignored: when the raw line is nothing but whitespace
+/// (`strip_spec(raw@)` is empty) the outcome is `Outcome::Nothing` and the
+/// section the lexer is in is returned unchanged. This is `strstrip()`
+/// collapsing the line to nothing in `config_parse()`.
 // port: src/shared/conf-parser.c parse_line partial
-fn parse_line(st: Section, known: Option<&[&[u8]]>, line: u32, raw: &[u8]) -> (Section, Outcome) {
+fn parse_line(st: Section, known: Option<&[&[u8]]>, line: u32, raw: &[u8]) -> (r: (Section, Outcome))
+    ensures
+        strip_spec(raw@).len() == 0 ==> r.1 is Nothing && r.0 == st,
+{
     let (a, b) = strip(raw);
+    proof {
+        assert(raw@.subrange(a as int, b as int).len() == strip_spec(raw@).len());
+    }
     if a == b {
         return (st, Outcome::Nothing);
     }
@@ -682,6 +739,12 @@ pub fn lex_bytes(input: &[u8], known: Option<&[&[u8]]>) -> RawLexed {
             pos <= input.len(),
         decreases input.len() - pos,
     {
+        // Snapshots to prove a comment line is inert: it changes neither the
+        // continuation being built nor the entries, diagnostics or section.
+        let ghost cont0 = continuation;
+        let ghost st0 = st;
+        let ghost ent0 = entries@;
+        let ghost diag0 = diagnostics@;
         let (buf, next) = match read_line(input, pos, LONG_LINE_MAX) {
             Ok(Some(read)) => read,
             Ok(None) => {
@@ -752,6 +815,19 @@ pub fn lex_bytes(input: &[u8], known: Option<&[&[u8]]>) -> RawLexed {
                         return RawLexed { entries, diagnostics, fatal: Some(d) };
                     },
                 }
+            }
+        }
+        // A comment line (`is_comment` matches `is_comment_spec`) is dropped
+        // before anything else looks at it: the branch above was skipped, so
+        // the continuation being built, the entries, the diagnostics and the
+        // section are all unchanged. A comment between a continued line and
+        // its continuation therefore neither ends nor joins the continuation.
+        proof {
+            if is_comment_spec(buf@) {
+                assert(continuation == cont0);
+                assert(st == st0);
+                assert(entries@ == ent0);
+                assert(diagnostics@ == diag0);
             }
         }
     }
