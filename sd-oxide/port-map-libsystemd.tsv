@@ -921,7 +921,7 @@ src/basic/hexdecoct.c	unbase64mem_full	69	partial	sd_unit_file::settings::unbase
 src/basic/hexdecoct.c	undecchar	5	not-started
 src/basic/hexdecoct.c	unhex_next	21	not-started
 src/basic/hexdecoct.c	unhexchar	9	tested	sd_unit_file::words::unhexchar,sd_verified::hex::unhexchar	escape_differential,words_differential
-src/basic/hexdecoct.c	unhexmem_full	37	not-started
+src/basic/hexdecoct.c	unhexmem_full	37	partial	sd_unit_file::settings::unhexmem
 src/basic/hexdecoct.c	unoctchar	5	tested	sd_unit_file::words::unoctchar	words_differential
 src/basic/hexdecoct.c	urlsafe_base64char	4	not-started
 src/basic/hexdecoct.h	base64mem	3	not-started

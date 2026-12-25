@@ -85,6 +85,7 @@ use crate::env::{self, ARG_MAX};
 use crate::escape;
 use crate::facts::{self, FactsError, Getenv, UnitInput};
 use crate::lexer::{lex, Sections};
+use crate::image_policy;
 use crate::lookup::{self, DependencyEntry, ResolvedUnit, UnitFiles};
 use crate::name;
 use crate::parse::{self, AtoFlags, EINVAL, ERANGE, USEC_INFINITY, USEC_PER_MSEC, USEC_PER_SEC};
@@ -195,6 +196,28 @@ pub struct BindMount {
     pub recursive: bool,
     /// The `-` prefix on the source, rendered as a leading `-`.
     pub ignore_enoent: bool,
+}
+
+/// One `MountImages=`/`ExtensionImages=` entry (`MountImage` in
+/// `src/core/namespace.h`). Both keys append to their own list
+/// (`mount_image_add()`), and an empty assignment of either clears its
+/// list. `ExtensionImages=` has no destination, so `destination` is empty
+/// for it; `systemctl show` renders the two as the struct arrays
+/// `MountImages=` ("a(ssba(ss))") and `ExtensionImages=` ("a(sba(ss))").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageMount {
+    /// The source, specifier-expanded and simplified, without the leading
+    /// `-` that turns on `ignore_enoent`.
+    pub source: Vec<u8>,
+    /// The destination, specifier-expanded and simplified. Empty for an
+    /// `ExtensionImages=` entry, which has none.
+    pub destination: Vec<u8>,
+    /// The `-` prefix on the source, rendered as a leading `-`.
+    pub ignore_enoent: bool,
+    /// The per-partition mount options, as (designator index, options), in
+    /// designator order (`bus_append_mount_options()` walks the designators
+    /// in order). Only non-empty options are kept.
+    pub options: Vec<(usize, Vec<u8>)>,
 }
 
 /// One `SetCredential=`/`SetCredentialEncrypted=` entry (`ExecSetCredential`
@@ -353,6 +376,32 @@ pub struct Unit {
     /// (`temporary_filesystem_add()` appends; options empty when none is
     /// given). An empty assignment clears it.
     pub temporary_filesystems: Vec<(Vec<u8>, Vec<u8>)>,
+    /// `RootHash=` given as inline hex (`config_parse_exec_root_hash()`):
+    /// the decoded bytes (at least 16, `sizeof(sd_id128_t)`). `systemctl
+    /// show` renders `RootHash=` as the hex of these bytes, and omits the
+    /// line when there are none. An absolute-path `RootHash=` goes to
+    /// `RootHashPath` in `values` instead and clears this.
+    pub root_hash: Vec<u8>,
+    /// `RootHashSignature=` given as `base64:…`
+    /// (`config_parse_exec_root_hash_sig()`): the decoded bytes. `systemctl
+    /// show` renders `RootHashSignature=` Base64-encoded, and omits the line
+    /// when there are none. An absolute-path value goes to
+    /// `RootHashSignaturePath` in `values` instead and clears this.
+    pub root_hash_sig: Vec<u8>,
+    /// `RootImageOptions=` of a service's `ExecContext`
+    /// (`config_parse_root_image_options()`): the per-partition mount
+    /// options, as (designator index, options), in designator order. Each
+    /// non-empty assignment replaces the whole set; an empty assignment
+    /// clears it. `systemctl show` prints one `RootImageOptions=part:opts`
+    /// line per designator, in designator order.
+    pub root_image_options: Vec<(usize, Vec<u8>)>,
+    /// `MountImages=` of a service's `ExecContext`, in the order the files
+    /// give them (`mount_image_add()` appends). An empty assignment clears
+    /// the list.
+    pub mount_images: Vec<ImageMount>,
+    /// `ExtensionImages=` of a service's `ExecContext`, in the order the
+    /// files give them. An empty assignment clears the list.
+    pub extension_images: Vec<ImageMount>,
     /// `DeviceAllow=` of a cgroup context, as (path or pattern, the `rwm`
     /// permission bits), in the order the files give them. The permissions
     /// are `CGROUP_DEVICE_MKNOD` (1), `_READ` (2) and `_WRITE` (4); an entry
@@ -541,6 +590,10 @@ const PORTED: &[&str] = &[
     "config_parse_exec_secure_bits",
     "config_parse_exec_utmp_mode",
     "config_parse_exit_status",
+    "config_parse_exec_root_hash",
+    "config_parse_exec_root_hash_sig",
+    "config_parse_extension_images",
+    "config_parse_image_policy",
     "config_parse_import_credential",
     "config_parse_in_addr_prefixes",
     "config_parse_io_device_latency",
@@ -587,9 +640,11 @@ const PORTED: &[&str] = &[
     "config_parse_protect_hostname",
     "config_parse_protect_proc",
     "config_parse_protect_system",
+    "config_parse_mount_images",
     "config_parse_reboot_parameter",
     "config_parse_restrict_network_interfaces",
     "config_parse_rlimit",
+    "config_parse_root_image_options",
     "config_parse_sec",
     "config_parse_sec_def_infinity",
     "config_parse_sec_fix_0",
@@ -1692,6 +1747,55 @@ fn base64mem(data: &[u8]) -> Vec<u8> {
     out
 }
 
+/// `unhexmem()`: decode a hex string to bytes, skipping whitespace between
+/// and around the nibbles. `None` when a non-hex, non-whitespace character
+/// appears, or when the number of hex nibbles is odd.
+// port: src/basic/hexdecoct.c unhexmem_full partial
+fn unhexmem(s: &[u8]) -> Option<Vec<u8>> {
+    const WS: &[u8] = b" \t\n\r";
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    loop {
+        // unhex_next(): skip leading whitespace; end of string stops.
+        while i < s.len() && WS.contains(s.get(i)?) {
+            i += 1;
+        }
+        if i >= s.len() {
+            break;
+        }
+        let a = unhexchar(*s.get(i)?)?;
+        i += 1;
+        while i < s.len() && s.get(i).is_some_and(|c| WS.contains(c)) {
+            i += 1;
+        }
+        // A trailing nibble with no partner is an error.
+        if i >= s.len() {
+            return None;
+        }
+        let b = unhexchar(*s.get(i)?)?;
+        i += 1;
+        while i < s.len() && s.get(i).is_some_and(|c| WS.contains(c)) {
+            i += 1;
+        }
+        out.push(((a << 4) | b) as u8);
+    }
+    Some(out)
+}
+
+/// The per-partition mount options array, collected into (designator,
+/// options) pairs in designator order, keeping only the non-empty ones
+/// (`bus_append_mount_options()` skips empty entries).
+fn collect_mount_options(options: &[Option<Vec<u8>>]) -> Vec<(usize, Vec<u8>)> {
+    options
+        .iter()
+        .enumerate()
+        .filter_map(|(d, o)| match o {
+            Some(v) if !v.is_empty() => Some((d, v.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
 /// `OBJECT_TAGS_MAX` in `src/shared/object-tags.h`.
 const OBJECT_TAGS_MAX: usize = 1024;
 
@@ -2198,6 +2302,11 @@ impl<'a> Loader<'a> {
                 smack_process_label: None,
                 bind_mounts: Vec::new(),
                 temporary_filesystems: Vec::new(),
+                root_hash: Vec::new(),
+                root_hash_sig: Vec::new(),
+                root_image_options: Vec::new(),
+                mount_images: Vec::new(),
+                extension_images: Vec::new(),
                 device_allow: Vec::new(),
                 io_device_weights: Vec::new(),
                 io_device_latencies: Vec::new(),
@@ -3616,6 +3725,361 @@ impl Loader<'_> {
         Flow::Continue
     }
 
+    /// `config_parse_exec_root_hash()`: `RootHash=`. An absolute path is
+    /// stored verbatim in `RootHashPath`; otherwise the value is inline hex,
+    /// decoded (whitespace ignored) and kept only when it is at least
+    /// `sizeof(sd_id128_t)` (16) bytes. Specifiers are not resolved. An empty
+    /// assignment clears both. Each form clears the other.
+    // port: src/core/load-fragment.c config_parse_exec_root_hash tested=settings_differential
+    fn root_hash(&mut self, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.values.remove("RootHashPath");
+            self.unit.root_hash.clear();
+            return Flow::Continue;
+        }
+        // path_is_absolute(): a path to load, kept verbatim.
+        if value.first() == Some(&b'/') {
+            self.unit.values.insert("RootHashPath", Value::Str(value.to_vec()));
+            self.unit.root_hash.clear();
+            return Flow::Continue;
+        }
+        match unhexmem(value) {
+            None => self.warn(format!("Failed to decode RootHash=, ignoring: {}", String::from_utf8_lossy(value))),
+            Some(bytes) if bytes.len() < 16 => {
+                self.warn(format!("RootHash= is too short, ignoring: {}", String::from_utf8_lossy(value)))
+            }
+            Some(bytes) => {
+                self.unit.root_hash = bytes;
+                self.unit.values.remove("RootHashPath");
+                Flow::Continue
+            }
+        }
+    }
+
+    /// `config_parse_exec_root_hash_sig()`: `RootHashSignature=`. An absolute
+    /// path is stored verbatim in `RootHashSignaturePath`; otherwise the
+    /// value must start with `base64:` and the rest is Base64-decoded. An
+    /// empty assignment clears both. Each form clears the other.
+    // port: src/core/load-fragment.c config_parse_exec_root_hash_sig tested=settings_differential
+    fn root_hash_sig(&mut self, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.values.remove("RootHashSignaturePath");
+            self.unit.root_hash_sig.clear();
+            return Flow::Continue;
+        }
+        if value.first() == Some(&b'/') {
+            self.unit.values.insert("RootHashSignaturePath", Value::Str(value.to_vec()));
+            self.unit.root_hash_sig.clear();
+            return Flow::Continue;
+        }
+        let Some(rest) = value.strip_prefix(b"base64:") else {
+            return self.warn(format!(
+                "Failed to decode RootHashSignature=, not a path but doesn't start with 'base64:', ignoring: {}",
+                String::from_utf8_lossy(value)
+            ));
+        };
+        match unbase64mem(rest) {
+            Some(bytes) => {
+                self.unit.root_hash_sig = bytes;
+                self.unit.values.remove("RootHashSignaturePath");
+                Flow::Continue
+            }
+            None => self.warn(format!("Failed to decode RootHashSignature=, ignoring: {}", String::from_utf8_lossy(value))),
+        }
+    }
+
+    /// `config_parse_root_image_options()`: `RootImageOptions=`, a
+    /// space-separated list of `partition:options` (or bare `options` for
+    /// the root partition). The whole list is parsed up front by
+    /// `strv_split_colon_pairs()`, which fails (ignoring the whole setting,
+    /// keeping any previous value) if a group has more than two
+    /// colon-separated words. Each non-empty assignment replaces the set; an
+    /// empty assignment clears it. Options have their specifiers expanded; an
+    /// unknown partition name is skipped.
+    // port: src/core/load-fragment.c config_parse_root_image_options tested=settings_differential
+    fn root_image_options(&mut self, key: &str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.root_image_options.clear();
+            return Flow::Continue;
+        }
+        // strv_split_colon_pairs(): the (first, second-or-empty) pairs.
+        let mut pairs: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        let mut p = Some(value);
+        loop {
+            let tuple = match extract_first_word(&mut p, None, ExtractFlags::UNQUOTE | ExtractFlags::RETAIN_ESCAPE) {
+                Ok(Some(t)) => t,
+                Ok(None) => break,
+                Err(_) => return self.parse_error(key, value),
+            };
+            let mut q = Some(tuple.as_slice());
+            let got = match extract_many_words(&mut q, Some(b":"), ExtractFlags::CUNESCAPE | ExtractFlags::UNESCAPE_SEPARATORS, 2) {
+                Ok(w) => w,
+                Err(_) => return self.parse_error(key, value),
+            };
+            if got.is_empty() {
+                continue;
+            }
+            // At most two colon-separated words per group.
+            if q.is_some_and(|r| !r.is_empty()) {
+                return self.parse_error(key, value);
+            }
+            let first = got.first().cloned().unwrap_or_default();
+            let second = got.get(1).cloned().unwrap_or_default();
+            pairs.push((first, second));
+        }
+        let mut options: [Option<Vec<u8>>; image_policy::PARTITION_DESIGNATOR_MAX] = Default::default();
+        for (first, second) in &pairs {
+            // Format is either 'root:foo' or 'foo' (root is implied).
+            let (partition, mount_options): (&[u8], &[u8]) =
+                if second.is_empty() { (b"root", first) } else { (first, second) };
+            let Some(designator) = image_policy::designator_from_string(partition) else {
+                self.warn(format!("Invalid partition name {}, ignoring", String::from_utf8_lossy(partition)));
+                continue;
+            };
+            let resolved = match self.full(mount_options) {
+                Ok(r) => r,
+                Err(e) => {
+                    self.warn(format!(
+                        "Failed to resolve unit specifiers in {}, ignoring: {e}",
+                        String::from_utf8_lossy(mount_options)
+                    ));
+                    continue;
+                }
+            };
+            if let Some(slot) = options.get_mut(designator) {
+                *slot = Some(resolved);
+            }
+        }
+        self.unit.root_image_options = collect_mount_options(&options);
+        Flow::Continue
+    }
+
+    /// `config_parse_mount_images()`: `MountImages=`, a space-separated list
+    /// of `[-]source:destination[:partition:options…]` tuples. The source
+    /// (whose leading `-` turns on `ignore_enoent`) and destination have
+    /// their specifiers expanded and must be absolute and not below an API
+    /// VFS other than `/dev`. A bad tuple, or a missing destination, skips
+    /// that tuple. An empty assignment clears the list.
+    // port: src/core/load-fragment.c config_parse_mount_images tested=settings_differential
+    fn mount_images(&mut self, key: &str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.mount_images.clear();
+            return Flow::Continue;
+        }
+        let mut p = Some(value);
+        loop {
+            let tuple = match extract_first_word(&mut p, None, ExtractFlags::UNQUOTE | ExtractFlags::RETAIN_ESCAPE) {
+                Ok(Some(t)) => t,
+                Ok(None) => break,
+                Err(_) => {
+                    self.warn(format!("Invalid syntax {key}={}, ignoring", String::from_utf8_lossy(value)));
+                    break;
+                }
+            };
+            let mut q = Some(tuple.as_slice());
+            let fields = match extract_many_words(&mut q, Some(b":"), ExtractFlags::CUNESCAPE | ExtractFlags::UNESCAPE_SEPARATORS, 2) {
+                Ok(f) => f,
+                Err(_) => {
+                    self.warn(format!("Invalid syntax in {key}=, ignoring: {}", String::from_utf8_lossy(&tuple)));
+                    break;
+                }
+            };
+            if fields.is_empty() {
+                continue;
+            }
+            let first = fields.first().map(Vec::as_slice).unwrap_or_default();
+            let (ignore_enoent, s) =
+                if first.first() == Some(&b'-') { (true, first.get(1..).unwrap_or_default()) } else { (false, first) };
+            let sresolved = match self.path(s) {
+                Ok(r) => r,
+                Err(e) => {
+                    self.unresolved(s, e);
+                    continue;
+                }
+            };
+            let Some(source) = self.simplify_path_dev_ok(&sresolved, key) else {
+                continue;
+            };
+            let second = fields.get(1).map(Vec::as_slice).unwrap_or_default();
+            if second.is_empty() {
+                self.warn(format!("Missing destination in {key}, ignoring: {}", String::from_utf8_lossy(value)));
+                continue;
+            }
+            let dresolved = match self.path(second) {
+                Ok(r) => r,
+                Err(e) => {
+                    self.unresolved(second, e);
+                    continue;
+                }
+            };
+            let Some(destination) = self.simplify_path_dev_ok(&dresolved, key) else {
+                continue;
+            };
+            let options = match self.image_options(&mut q) {
+                Some(o) => o,
+                None => return Flow::Continue,
+            };
+            self.unit.mount_images.push(ImageMount { source, destination, ignore_enoent, options });
+        }
+        Flow::Continue
+    }
+
+    /// `config_parse_extension_images()`: `ExtensionImages=`, a
+    /// space-separated list of `[-]source[:partition:options…]` tuples.
+    /// Like `MountImages=` but with no destination, and the source must not
+    /// be below any API VFS (`/dev` included).
+    // port: src/core/load-fragment.c config_parse_extension_images tested=settings_differential
+    fn extension_images(&mut self, key: &str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.extension_images.clear();
+            return Flow::Continue;
+        }
+        let mut p = Some(value);
+        loop {
+            let tuple = match extract_first_word(&mut p, None, ExtractFlags::UNQUOTE | ExtractFlags::RETAIN_ESCAPE) {
+                Ok(Some(t)) => t,
+                Ok(None) => break,
+                Err(_) => {
+                    self.warn(format!("Invalid syntax {key}={}, ignoring", String::from_utf8_lossy(value)));
+                    break;
+                }
+            };
+            let mut q = Some(tuple.as_slice());
+            let source_field = match extract_first_word(&mut q, Some(b":"), ExtractFlags::CUNESCAPE | ExtractFlags::UNESCAPE_SEPARATORS) {
+                Ok(Some(w)) => w,
+                Ok(None) => continue,
+                Err(_) => {
+                    self.warn(format!("Invalid syntax in {key}=, ignoring: {}", String::from_utf8_lossy(&tuple)));
+                    break;
+                }
+            };
+            let (ignore_enoent, s) = if source_field.first() == Some(&b'-') {
+                (true, source_field.get(1..).unwrap_or_default())
+            } else {
+                (false, source_field.as_slice())
+            };
+            let sresolved = match self.path(s) {
+                Ok(r) => r,
+                Err(e) => {
+                    self.unresolved(s, e);
+                    continue;
+                }
+            };
+            let Some(source) = self.simplify_path(&sresolved, key, false, true) else {
+                continue;
+            };
+            let options = match self.image_options(&mut q) {
+                Some(o) => o,
+                None => return Flow::Continue,
+            };
+            self.unit.extension_images.push(ImageMount { source, destination: Vec::new(), ignore_enoent, options });
+        }
+        Flow::Continue
+    }
+
+    /// The `partition:options` loop shared by `MountImages=` and
+    /// `ExtensionImages=`: reads the rest of a tuple (`q`) into a set of
+    /// per-partition mount options. A lone word applies to the root
+    /// partition; an unknown partition name is skipped; an extract failure
+    /// aborts the whole setting (`None`). Options have their specifiers
+    /// expanded.
+    fn image_options(&mut self, q: &mut Option<&[u8]>) -> Option<Vec<(usize, Vec<u8>)>> {
+        let mut options: [Option<Vec<u8>>; image_policy::PARTITION_DESIGNATOR_MAX] = Default::default();
+        loop {
+            let words = match extract_many_words(q, Some(b":"), ExtractFlags::CUNESCAPE | ExtractFlags::UNESCAPE_SEPARATORS, 2) {
+                Ok(w) => w,
+                Err(_) => {
+                    self.warn(format!("Invalid syntax, ignoring: {}", String::from_utf8_lossy(q.unwrap_or_default())));
+                    return None;
+                }
+            };
+            if words.is_empty() {
+                break;
+            }
+            if words.len() == 1 {
+                // A single set of options, applying to the root partition.
+                let single = words.first().map(Vec::as_slice).unwrap_or_default();
+                match self.full(single) {
+                    Ok(r) => {
+                        if let Some(slot) = options.get_mut(image_policy::PARTITION_ROOT) {
+                            *slot = Some(r);
+                        }
+                    }
+                    Err(e) => {
+                        self.unresolved(single, e);
+                    }
+                }
+                break;
+            }
+            let partition = words.first().map(Vec::as_slice).unwrap_or_default();
+            let mount_options = words.get(1).map(Vec::as_slice).unwrap_or_default();
+            let Some(designator) = image_policy::designator_from_string(partition) else {
+                self.warn(format!("Invalid partition name {}, ignoring", String::from_utf8_lossy(partition)));
+                continue;
+            };
+            match self.full(mount_options) {
+                Ok(r) => {
+                    if let Some(slot) = options.get_mut(designator) {
+                        *slot = Some(r);
+                    }
+                }
+                Err(e) => {
+                    self.unresolved(mount_options, e);
+                }
+            }
+        }
+        Some(collect_mount_options(&options))
+    }
+
+    /// `path_simplify_and_warn()` with `PATH_CHECK_ABSOLUTE |
+    /// PATH_CHECK_NON_API_VFS_DEV_OK`: like [`simplify_path`] with
+    /// `non_api_vfs`, but a path below `/dev/` is allowed.
+    fn simplify_path_dev_ok(&mut self, p: &[u8], key: &str) -> Option<Vec<u8>> {
+        match path::check_setting(p, false, false) {
+            Ok(s) => {
+                if path::below_api_vfs(&s) && path::startswith(&s, b"/dev").is_none() {
+                    self.refused_path(&s, key, false, path::PathProblem::BelowApiVfs);
+                    None
+                } else {
+                    Some(s)
+                }
+            }
+            Err(problem) => {
+                self.refused_path(p, key, false, problem);
+                None
+            }
+        }
+    }
+
+    /// `config_parse_image_policy()`: `RootImagePolicy=`, `MountImagePolicy=`
+    /// and `ExtensionImagePolicy=`. The policy string is parsed and stored in
+    /// its canonical (simplified) rendered form, the way `systemctl show`
+    /// prints it. A duplicate rule or a malformed expression is a fatal error
+    /// that fails the unit. An empty assignment resets to the default.
+    // port: src/shared/image-policy.c config_parse_image_policy tested=settings_differential
+    fn image_policy(&mut self, key: &str, value: &[u8]) -> Flow {
+        let prop: &'static str = match key {
+            "RootImagePolicy" => "RootImagePolicy",
+            "MountImagePolicy" => "MountImagePolicy",
+            "ExtensionImagePolicy" => "ExtensionImagePolicy",
+            _ => return Flow::Continue,
+        };
+        if value.is_empty() {
+            self.unit.values.remove(prop);
+            return Flow::Continue;
+        }
+        match image_policy::from_string(value) {
+            Ok(policy) => self.set(prop, Value::Str(image_policy::to_string(Some(&policy)))),
+            Err(errno) => {
+                self.log(
+                    Severity::Error,
+                    format!("Invalid image policy in {key}=, refusing: {}", String::from_utf8_lossy(value)),
+                );
+                Flow::Stop(errno)
+            }
+        }
+    }
+
     /// `config_parse_device_allow()`: one `DeviceAllow=` entry `path [rwm]`.
     /// The device path has its specifiers expanded; unless it is a
     /// `block-`/`char-` subsystem pattern it is then simplified, must be
@@ -4578,6 +5042,12 @@ impl Loader<'_> {
             "config_parse_exec_input_text" => self.exec_input_text(value),
             "config_parse_exec_input_data" => self.exec_input_data(value),
             "config_parse_temporary_filesystems" => self.temporary_filesystems(value),
+            "config_parse_exec_root_hash" => self.root_hash(value),
+            "config_parse_exec_root_hash_sig" => self.root_hash_sig(value),
+            "config_parse_root_image_options" => self.root_image_options(key, value),
+            "config_parse_mount_images" => self.mount_images(key, value),
+            "config_parse_extension_images" => self.extension_images(key, value),
+            "config_parse_image_policy" => self.image_policy(key, value),
             "config_parse_luo_sessions" => self.luo_sessions(value),
             "config_parse_open_file" => self.open_file(key, value),
             "config_parse_nsec" => self.nsec(key, value),
@@ -6311,11 +6781,10 @@ impl Loader<'_> {
         // blocked" (`cgroup_context_has_device_policy()`: a non-`auto`
         // `DevicePolicy=` or any `DeviceAllow=`). The matching modprobe
         // dependencies are not added here (the differential test's `implied()`
-        // accounts for them). `MountImages=` is not a ported setting, so a
-        // unit that uses only it, not `RootImage=` or `RootMStack=`, misses
-        // the image devices.
+        // accounts for them). The image devices are added when `RootImage=`,
+        // `MountImages=` or `RootMStack=` is set (`unit_patch_contexts()`).
         if self.text("DevicePolicy", "auto") != "auto" || !self.unit.device_allow.is_empty() {
-            if !self.get_str("RootImage").is_empty() || !self.get_str("RootMStack").is_empty() {
+            if !self.get_str("RootImage").is_empty() || !self.unit.mount_images.is_empty() || !self.get_str("RootMStack").is_empty() {
                 for dev in [&b"/dev/loop-control"[..], b"/dev/mapper/control"] {
                     self.patch_device_allow(dev, CGROUP_DEVICE_READ | CGROUP_DEVICE_WRITE);
                 }
@@ -7672,6 +8141,73 @@ impl Unit {
         if !self.stdin_data.is_empty() {
             line("StandardInputData", base64mem(&self.stdin_data));
         }
+        // The disk-image settings of a service's ExecContext.
+        if service {
+            // RootHash ("ay"): the hex of the inline root hash bytes, omitted
+            // when none (RootHashPath takes a path instead, a plain string).
+            if !self.root_hash.is_empty() {
+                line("RootHash", hexmem(&self.root_hash));
+            }
+            if let Some(text) = self.values.get("RootHashPath").and_then(|v| format_value("RootHashPath", v)) {
+                line("RootHashPath", text);
+            }
+            // RootHashSignature ("ay"): Base64 of the signature bytes, omitted
+            // when none; RootHashSignaturePath takes a path instead.
+            if !self.root_hash_sig.is_empty() {
+                line("RootHashSignature", base64mem(&self.root_hash_sig));
+            }
+            if let Some(text) = self.values.get("RootHashSignaturePath").and_then(|v| format_value("RootHashSignaturePath", v)) {
+                line("RootHashSignaturePath", text);
+            }
+            // RootImageOptions ("a(ss)"): one `partition:options` line per
+            // designator, in designator order (property_get_root_image_options).
+            for (designator, opts) in &self.root_image_options {
+                let mut v = image_policy::designator_to_string(*designator).to_vec();
+                v.push(b':');
+                v.extend_from_slice(opts);
+                line("RootImageOptions", v);
+            }
+            // MountImages ("a(ssba(ss))") and ExtensionImages ("a(sba(ss))"):
+            // one line each, the entries joined with a space. Each entry is
+            // "[-]source[:dest]" followed by ":partition:options" for every
+            // mount option, as systemctl-show.c renders them.
+            let render_image = |img: &ImageMount, with_dest: bool| -> Vec<u8> {
+                let mut s: Vec<u8> = Vec::new();
+                if img.ignore_enoent {
+                    s.push(b'-');
+                }
+                s.extend_from_slice(&img.source);
+                if with_dest {
+                    s.push(b':');
+                    s.extend_from_slice(&img.destination);
+                }
+                for (designator, opts) in &img.options {
+                    s.push(b':');
+                    s.extend_from_slice(image_policy::designator_to_string(*designator));
+                    s.push(b':');
+                    s.extend_from_slice(opts);
+                }
+                s
+            };
+            if !self.mount_images.is_empty() {
+                let joined: Vec<Vec<u8>> = self.mount_images.iter().map(|i| render_image(i, true)).collect();
+                line("MountImages", joined.join(&b' '));
+            }
+            if !self.extension_images.is_empty() {
+                let joined: Vec<Vec<u8>> = self.extension_images.iter().map(|i| render_image(i, false)).collect();
+                line("ExtensionImages", joined.join(&b' '));
+            }
+            // RootImagePolicy, MountImagePolicy, ExtensionImagePolicy ("s"):
+            // the stored canonical policy string, or the service default
+            // (image_policy_service) when unset. Always shown for a service.
+            for prop in ["RootImagePolicy", "MountImagePolicy", "ExtensionImagePolicy"] {
+                let text = match self.values.get(prop) {
+                    Some(Value::Str(s)) if !s.is_empty() => s.clone(),
+                    _ => image_policy::service_default_string(),
+                };
+                line(prop, text);
+            }
+        }
         out
     }
 
@@ -7756,6 +8292,9 @@ impl Unit {
                 "SyslogLevel", "SyslogFacility", "CoredumpFilter", "RestrictAddressFamilies",
                 "SmackProcessLabel", "LogExtraFields", "LUOSession", "OpenFile", "TimerSlackNSec",
                 "BindPaths", "BindReadOnlyPaths", "TemporaryFileSystem", "StandardInputData",
+                // Disk images and their policies.
+                "RootHash", "RootHashPath", "RootHashSignature", "RootHashSignaturePath", "RootImageOptions",
+                "MountImages", "ExtensionImages", "RootImagePolicy", "MountImagePolicy", "ExtensionImagePolicy",
                 // The slice the service belongs to (bus_unit_vtable).
                 "Slice",
             ] {
