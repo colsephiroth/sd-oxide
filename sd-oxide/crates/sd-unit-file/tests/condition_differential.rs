@@ -8,6 +8,14 @@
 //! the two summaries (`Asserts succeeded.`, `Conditions failed.`) and the
 //! exit status must match.
 //!
+//! The comparison runs under both manager scopes: the system manager
+//! (`systemd-analyze condition`) and the user manager (`--user condition`,
+//! with a sandbox `$HOME` and `$XDG_RUNTIME_DIR`). Almost every condition is
+//! scope-independent; `ConditionCredential=` is the exception — the user
+//! manager also searches the user's credential stores (under
+//! `$XDG_CONFIG_HOME`, `$XDG_RUNTIME_DIR` and `$HOME/.local/lib`), which the
+//! user scope exercises.
+//!
 //! The cases cover the ported types, each with its own generator: files of
 //! every kind below a scratch directory, a kernel command line in
 //! `$SYSTEMD_PROC_CMDLINE`, generated `os-release` and `machine-info` files
@@ -135,6 +143,19 @@ fn scratch(tag: &str, rng: &mut Rng) -> Scratch {
     w("creds-enc/enccred", b"secret");
     std::fs::create_dir_all(dir.join("creds/subdir")).unwrap();
     std::os::unix::fs::symlink("nowhere", dir.join("creds/dangling")).unwrap();
+    // For the user scope's Credential: a sandbox home and the credential stores
+    // the user manager searches — the configuration directory ($XDG_CONFIG_HOME),
+    // the runtime directory ($XDG_RUNTIME_DIR) and the private library directory
+    // ($HOME/.local/lib), each with a `credstore` and a `credstore.encrypted`.
+    // Credentials placed here are found under `--user` but not the system scope.
+    for base in ["xdg-config", "xdg-runtime", "home/.local/lib"] {
+        std::fs::create_dir_all(dir.join(base).join("credstore")).unwrap();
+        std::fs::create_dir_all(dir.join(base).join("credstore.encrypted")).unwrap();
+    }
+    w("xdg-config/credstore/cfgcred", b"secret");
+    w("xdg-runtime/credstore/rtcred", b"secret");
+    w("home/.local/lib/credstore/libcred", b"secret");
+    w("xdg-config/credstore.encrypted/enccfgcred", b"secret");
     let mut os_releases = Vec::new();
     for i in 0..OS_RELEASES {
         let mut c = String::new();
@@ -776,6 +797,8 @@ fn one(rng: &mut Rng, scratch: &Scratch, host: &HostFacts, env: &mut BTreeMap<St
             let name = rng.pick(&[
                 "mycred", "foo.cred", "db-password", "regular", "enccred", "subdir", "dangling", "missing", "nope",
                 "has:colon", "has/slash", "..", ".", "a b", "a~b",
+                // Found only via the user scope's credential stores.
+                "cfgcred", "rtcred", "libcred", "enccfgcred",
             ]);
             ("Credential".into(), name.to_owned())
         }
@@ -842,11 +865,23 @@ fn one(rng: &mut Rng, scratch: &Scratch, host: &HostFacts, env: &mut BTreeMap<St
     }
 }
 
-fn generate(rng: &mut Rng, scratch: &Scratch, host: &HostFacts) -> Case {
+fn generate(rng: &mut Rng, scratch: &Scratch, host: &HostFacts, scope: Scope) -> Case {
     let mut env: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     env.insert("LC_ALL".into(), b"C".to_vec());
     env.insert("SYSTEMD_LOG_LEVEL".into(), b"info".to_vec());
     env.insert("SYSTEMD_LOG_TARGET".into(), b"console".to_vec());
+    if scope == Scope::User {
+        // The user manager needs $XDG_RUNTIME_DIR to start at all; a sandbox
+        // $HOME keeps its state, cache and private library directories off the
+        // real home. The configuration directory ($XDG_CONFIG_HOME), the
+        // runtime directory ($XDG_RUNTIME_DIR) and the private library
+        // directory ($HOME/.local/lib) are where the user scope's
+        // ConditionCredential= looks for its credential stores.
+        let d = scratch.dir.display();
+        env.insert("HOME".into(), format!("{d}/home").into_bytes());
+        env.insert("XDG_RUNTIME_DIR".into(), format!("{d}/xdg-runtime").into_bytes());
+        env.insert("XDG_CONFIG_HOME".into(), format!("{d}/xdg-config").into_bytes());
+    }
     if rng.below(5) == 0 {
         let lines = battery(rng, scratch, host, &mut env);
         return Case { env, lines };
@@ -877,8 +912,12 @@ struct Outcome {
     success: bool,
 }
 
-fn theirs(s: &Settings, case: &Case) -> Outcome {
-    let out = Command::new(&s.analyze)
+fn theirs(s: &Settings, case: &Case, scope: Scope) -> Outcome {
+    let mut cmd = Command::new(&s.analyze);
+    if scope == Scope::User {
+        cmd.arg("--user");
+    }
+    let out = cmd
         .arg("condition")
         .args(case.lines.iter().map(|l| OsStr::from_bytes(l)))
         .env_clear()
@@ -912,11 +951,11 @@ enum Mutation {
 const MUTATIONS: &[Mutation] =
     &[Mutation::FileOrder, Mutation::NoNegate, Mutation::NoTrigger, Mutation::ErrorIsFalse, Mutation::TriggersOptional];
 
-fn ours(case: &Case, mutation: Option<Mutation>) -> Outcome {
+fn ours(case: &Case, mutation: Option<Mutation>, scope: Scope) -> Outcome {
     let getenv = |name: &str| case.env.get(name).cloned();
     let environment: Vec<Vec<u8>> = case.env.iter().map(|(k, v)| [k.as_bytes(), b"=", v.as_slice()].concat()).collect();
-    let host = Host { scope: Scope::System, getenv: &getenv, environment: &environment };
-    let unit = parse_conditions(Scope::System, &case.lines, &getenv).expect("the lines are conditions");
+    let host = Host { scope, getenv: &getenv, environment: &environment };
+    let unit = parse_conditions(scope, &case.lines, &getenv).expect("the lines are conditions");
     let mut lines = Vec::new();
     let mut success = true;
     for (list, prefix, what) in [(&unit.asserts, "Assert", "Asserts"), (&unit.conditions, "Condition", "Conditions")] {
@@ -984,10 +1023,12 @@ fn describe(case: &Case, a: &Outcome, b: &Outcome) -> String {
     format!("{lines:?}\n  env    {env:?}\n  theirs {}\n  ours   {}", show(a), show(b))
 }
 
-fn cases(s: &Settings, scratch: &Scratch, n: usize) -> Vec<Case> {
+fn cases(s: &Settings, scratch: &Scratch, n: usize, scope: Scope) -> Vec<Case> {
     let host = host_facts();
-    let mut rng = Rng(s.seed | 1);
-    (0..n).map(|_| generate(&mut rng, scratch, &host)).collect()
+    // Keep the two scopes' streams apart, so the user cases are not a prefix
+    // of the system ones.
+    let mut rng = Rng((s.seed | 1) ^ if scope == Scope::User { 0xa5a5_5a5a } else { 0 });
+    (0..n).map(|_| generate(&mut rng, scratch, &host, scope)).collect()
 }
 
 /// The types `condition.rs` tests that reach both outcomes on this host.
@@ -1020,10 +1061,10 @@ const PORTED: &[&str] = &[
 
 /// How often each type held, did not hold and could not be tested, by the
 /// lines both sides agree on; conditions with `!` are left out.
-fn coverage(work: &[Case]) -> BTreeMap<String, [usize; 3]> {
+fn coverage(work: &[Case], scope: Scope) -> BTreeMap<String, [usize; 3]> {
     let mut seen: BTreeMap<String, [usize; 3]> = BTreeMap::new();
     for case in work {
-        for line in ours(case, None).lines {
+        for line in ours(case, None, scope).lines {
             let line = String::from_utf8_lossy(&line).into_owned();
             let Some(rest) = line.strip_prefix("test.service: ") else {
                 continue;
@@ -1051,23 +1092,32 @@ fn conditions_match_upstream() {
     let Some(s) = settings(6000) else {
         return;
     };
-    let scratch = scratch("main", &mut Rng(s.seed ^ 0x9e37_79b9));
-    let work = cases(&s, &scratch, s.cases);
-    let failures = parallel(&work, |case| {
-        let (a, b) = (theirs(&s, case), ours(case, None));
-        (a != b).then(|| describe(case, &a, &b))
-    });
-    // The generators have to reach both answers of every type, or the
-    // comparison says little.
-    let seen = coverage(&work);
-    eprintln!("held, did not hold, could not be tested: {seen:?}");
-    if s.cases >= 3000 {
-        for kind in PORTED {
-            let [yes, no, _] = seen.get(*kind).copied().unwrap_or_default();
-            assert!(yes > 0 && no > 0, "{kind} was only ever {}", if yes > 0 { "true" } else { "false" });
+    // The whole suite runs under both manager scopes: the system manager
+    // (`systemd-analyze condition`) and the user manager (`--user`). Almost
+    // every condition is scope-independent; `ConditionCredential=` is not — the
+    // user manager also searches the user's credential stores — so the user
+    // scope exercises that path (the `cfgcred`/`rtcred`/`libcred`/`enccfgcred`
+    // credentials are found only there).
+    for scope in [Scope::System, Scope::User] {
+        let tag = if scope == Scope::User { "main-user" } else { "main" };
+        let scratch = scratch(tag, &mut Rng(s.seed ^ 0x9e37_79b9));
+        let work = cases(&s, &scratch, s.cases, scope);
+        let failures = parallel(&work, |case| {
+            let (a, b) = (theirs(&s, case, scope), ours(case, None, scope));
+            (a != b).then(|| describe(case, &a, &b))
+        });
+        // The generators have to reach both answers of every type, or the
+        // comparison says little.
+        let seen = coverage(&work, scope);
+        eprintln!("{scope:?}: held, did not hold, could not be tested: {seen:?}");
+        if s.cases >= 3000 {
+            for kind in PORTED {
+                let [yes, no, _] = seen.get(*kind).copied().unwrap_or_default();
+                assert!(yes > 0 && no > 0, "{scope:?}: {kind} was only ever {}", if yes > 0 { "true" } else { "false" });
+            }
         }
+        report(&format!("{scope:?} cases"), work.len(), &failures, &s.version);
     }
-    report("cases", work.len(), &failures, &s.version);
 }
 
 #[test]
@@ -1075,11 +1125,15 @@ fn planted_bugs_are_noticed() {
     let Some(s) = settings(6000) else {
         return;
     };
+    // The planted bugs probe the list-combination logic (negation, triggers,
+    // order, errors), which is the same in both scopes, so the system scope is
+    // enough to catch them.
+    let scope = Scope::System;
     let scratch = scratch("planted", &mut Rng(s.seed ^ 0x9e37_79b9));
-    let work = cases(&s, &scratch, s.cases.min(3000));
+    let work = cases(&s, &scratch, s.cases.min(3000), scope);
     let noticed = parallel(&work, |case| {
-        let a = theirs(&s, case);
-        let hits: Vec<String> = MUTATIONS.iter().filter(|m| ours(case, Some(**m)) != a).map(|m| format!("{m:?}")).collect();
+        let a = theirs(&s, case, scope);
+        let hits: Vec<String> = MUTATIONS.iter().filter(|m| ours(case, Some(**m), scope) != a).map(|m| format!("{m:?}")).collect();
         (!hits.is_empty()).then(|| hits.join(","))
     });
     let mut count: BTreeMap<String, usize> = BTreeMap::new();
