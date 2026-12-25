@@ -186,7 +186,7 @@ src/basic/cgroup-util.c	cg_path_open	8	not-started
 src/basic/cgroup-util.c	cg_path_runtime_scope	3	tested	sd_unit_file::cgroup::path_is_user_scope	cgroup_differential
 src/basic/cgroup-util.c	cg_pid_get_machine_name	8	tested	libsystemd::sd_login::Login::pid_get_machine_name	login_differential
 src/basic/cgroup-util.c	cg_pid_get_owner_uid	8	tested	libsystemd::login::pid_owner_uid	login_differential
-src/basic/cgroup-util.c	cg_pid_get_path	38	partial	libsystemd::login::pid_path,sd_unit_file::condition::cg_pid1_path,sd_unit_file::context::cgroup_root
+src/basic/cgroup-util.c	cg_pid_get_path	38	partial	libsystemd::login::pid_path,sd_unit_file::condition::cg_pid1_path,sd_unit_file::condition::cg_self_path,sd_unit_file::context::cgroup_root
 src/basic/cgroup-util.c	cg_pid_get_path_shifted	18	partial	libsystemd::login::pid_path_shifted
 src/basic/cgroup-util.c	cg_pid_get_session	8	tested	libsystemd::login::pid_string	login_differential
 src/basic/cgroup-util.c	cg_pid_get_slice	8	tested	libsystemd::login::pid_string	login_differential
@@ -1399,7 +1399,7 @@ src/basic/parse-util.c	parse_fractional_part_u	24	partial	sd_unit_file::calendar
 src/basic/parse-util.c	parse_ifindex	10	tested	libsystemd::device::parse_ifindex,libsystemd::login::parse_ifindex	device_differential,login_differential
 src/basic/parse-util.c	parse_ip_port	12	not-started
 src/basic/parse-util.c	parse_ip_port_range	18	not-started
-src/basic/parse-util.c	parse_loadavg_fixed_point	21	not-started
+src/basic/parse-util.c	parse_loadavg_fixed_point	21	tested	sd_unit_file::condition::parse_loadavg_fixed_point	condition_differential
 src/basic/parse-util.c	parse_mode	15	tested	sd_unit_file::parse::parse_mode	settings_differential
 src/basic/parse-util.c	parse_mtu	24	not-started
 src/basic/parse-util.c	parse_nice	11	not-started
@@ -1419,7 +1419,7 @@ src/basic/parse-util.c	safe_atou16_full	12	not-started
 src/basic/parse-util.c	safe_atou8_full	12	not-started
 src/basic/parse-util.c	safe_atou_bounded	12	not-started
 src/basic/parse-util.c	safe_atou_full	32	tested	sd_unit_file::parse::safe_atou	settings_differential
-src/basic/parse-util.c	store_loadavg_fixed_point	9	not-started
+src/basic/parse-util.c	store_loadavg_fixed_point	9	tested	sd_unit_file::condition::store_loadavg_fixed_point	condition_differential
 src/basic/parse-util.h	parse_tristate	3	not-started
 src/basic/parse-util.h	safe_atoi32	4	not-started
 src/basic/parse-util.h	safe_atoi64	4	not-started
@@ -1679,13 +1679,13 @@ src/basic/process-util.h	pid_is_automatic	3	not-started
 src/basic/process-util.h	pid_is_valid	3	not-started
 src/basic/process-util.h	pidref_safe_fork	3	not-started
 src/basic/process-util.h	procfs_file_get_field	3	not-started
-src/basic/psi-util.c	is_pressure_supported	14	not-started
+src/basic/psi-util.c	is_pressure_supported	14	partial	sd_unit_file::condition::is_pressure_supported
 src/basic/psi-util.c	pressure_resource_from_string	1	not-started
 src/basic/psi-util.c	pressure_resource_to_string	1	not-started
 src/basic/psi-util.c	pressure_type_from_string	1	not-started
 src/basic/psi-util.c	pressure_type_to_string	1	not-started
-src/basic/psi-util.c	read_resource_pressure	9	not-started
-src/basic/psi-util.c	read_resource_pressure_file	63	not-started
+src/basic/psi-util.c	read_resource_pressure	9	partial	sd_unit_file::condition::read_resource_pressure
+src/basic/psi-util.c	read_resource_pressure_file	63	partial	sd_unit_file::condition::pressure_line
 src/basic/psi-util.h	pressure_resource_get_info	4	not-started
 src/basic/random-util.c	crypto_random_bytes	17	not-started
 src/basic/random-util.c	crypto_random_bytes_allocate_iovec	13	not-started
