@@ -116,6 +116,14 @@ fn scratch(tag: &str, rng: &mut Rng) -> Scratch {
     std::os::unix::fs::symlink("zero", dir.join("to-zero")).unwrap();
     let socket = std::os::unix::net::UnixListener::bind(dir.join("socket")).unwrap();
     std::os::unix::fs::symlink("socket", dir.join("to-socket")).unwrap();
+    // For NeedsUpdate: a directory whose `.updated` is newer than /usr (so
+    // no update is needed) and one whose `.updated` is older (so one is).
+    use std::time::{Duration, SystemTime};
+    for (d, secs) in [("updated-new", 4_000_000_000u64), ("updated-old", 1)] {
+        std::fs::create_dir_all(dir.join(d)).unwrap();
+        let f = std::fs::File::create(dir.join(d).join(".updated")).unwrap();
+        f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs)).unwrap();
+    }
     let mut os_releases = Vec::new();
     for i in 0..OS_RELEASES {
         let mut c = String::new();
@@ -409,7 +417,25 @@ fn one(rng: &mut Rng, scratch: &Scratch, host: &HostFacts, env: &mut BTreeMap<St
             _ => format!("{d}/{name}"),
         }
     };
-    match rng.below(19) {
+    // A path for the mount, read-write and encrypted tests: real mount
+    // points, directories and files below the scratch tree, and misses.
+    let syspath = |rng: &mut Rng| -> String {
+        match rng.below(12) {
+            0 => "/".to_owned(),
+            1 => "/proc".to_owned(),
+            2 => "/sys".to_owned(),
+            3 => "/dev".to_owned(),
+            4 => "/dev/shm".to_owned(),
+            5 => "/proc/self".to_owned(),
+            6 => format!("{d}"),
+            7 => format!("{d}/full"),
+            8 => format!("{d}/zero"),
+            9 => "/nonexist-xyz".to_owned(),
+            10 => rng.pick(&["/usr", "/etc", "/tmp", "/var", "/run", "/opt"]).to_owned(),
+            _ => format!("{d}/{}", rng.pick(&["data", "script", "to-dir", "dangling", "empty", "to-zero"])),
+        }
+    };
+    match rng.below(24) {
         0 => ("PathExists".into(), path(rng)),
         1 => ("PathIsDirectory".into(), path(rng)),
         2 => ("PathIsSymbolicLink".into(), path(rng)),
@@ -562,6 +588,74 @@ fn one(rng: &mut Rng, scratch: &Scratch, host: &HostFacts, env: &mut BTreeMap<St
                 env.insert("SYSTEMD_FIRST_BOOT".into(), v.as_bytes().to_vec());
             }
             ("FirstBoot".into(), rng.pick(&["yes", "no", "true", "false", "1", "0", "on", "off", "maybe", ""]).to_owned())
+        }
+        19 => {
+            let names = [
+                "empty", "full", "hidden", "backups", "almost", "zero", "data", "script", "group-exec", "to-dir",
+                "to-script", "dangling", "to-zero", "socket", "to-socket",
+            ];
+            let p = match rng.below(18) {
+                0 => format!("{d}/*"),
+                1 => format!("{d}/.*"),
+                2 => format!("{d}/{}*", rng.pick(&["f", "e", "d", "s", "z", "t", "b", "a", "x", "nomatch"])),
+                3 => format!("{d}/*{}", rng.pick(&["y", "a", "o", "e", "z", "t"])),
+                4 => format!("{d}/?{}", rng.pick(&["mpty", "ull", "ata", "ero", "idden"])),
+                5 => format!("{d}/[a-z]*"),
+                6 => format!("{d}/[fdsz]*"),
+                7 => format!("{d}/[!.]*"),
+                8 => format!("{d}/[.]*"),
+                9 => format!("{d}/{}", rng.pick(&names)),
+                10 => format!("{d}/full/*"),
+                11 => format!("{d}/*/*"),
+                12 => format!("{d}/{{full,empty}}/*"),
+                13 => format!("{d}/{{nope1,nope2}}"),
+                14 => format!("{d}/f{{ull,oo}}"),
+                15 => format!("{d}/\\*"),
+                16 => rng.pick(&["/etc/*", "/dev/*", "/proc/*", "/nonexist-xyz/*", "/", "/etc", "/etc/hos?s"]).to_owned(),
+                _ => format!("{d}/nomatch-xyz*"),
+            };
+            ("PathExistsGlob".into(), p)
+        }
+        20 => ("PathIsMountPoint".into(), syspath(rng)),
+        21 => {
+            // Also reach read-only mounts, where they exist on the host.
+            let p = if rng.below(3) == 0 {
+                rng.pick(&["/opt/rclone", "/mnt/skills/public", "/mnt/skills/examples", "/opt/claude-code", "/usr", "/proc"]).to_owned()
+            } else {
+                syspath(rng)
+            };
+            ("PathIsReadWrite".into(), p)
+        }
+        22 => ("PathIsEncrypted".into(), syspath(rng)),
+        23 => {
+            if rng.below(2) == 0 {
+                let base = rng.pick(&["quiet ro", "quiet", "", "ro quiet splash"]);
+                let extra = match rng.below(3) {
+                    0 => " systemd.condition_needs_update",
+                    1 => rng.pick(&[
+                        " systemd.condition_needs_update=1",
+                        " systemd.condition_needs_update=0",
+                        " systemd.condition_needs_update=yes",
+                        " systemd.condition_needs_update=maybe",
+                    ]),
+                    _ => "",
+                };
+                env.insert("SYSTEMD_PROC_CMDLINE".into(), format!("{base}{extra}").into_bytes());
+            }
+            if rng.below(4) == 0 {
+                env.insert("SYSTEMD_IN_INITRD".into(), rng.pick(&["1", "0", "yes", "no"]).as_bytes().to_vec());
+            }
+            let p = match rng.below(8) {
+                0 => "/usr".to_owned(),
+                1 => format!("{d}"),
+                2 => format!("{d}/updated-new"),
+                3 => format!("{d}/updated-old"),
+                4 => format!("{d}/full"),
+                5 => format!("{d}/zero"),
+                6 => "/nonexist-xyz".to_owned(),
+                _ => rng.pick(&["/opt/rclone", "/mnt/skills/public", "/etc", "/var", "/run"]).to_owned(),
+            };
+            ("NeedsUpdate".into(), p)
         }
         _ => {
             let op = rng.pick(&["<", "<=", "=", "==", "!=", "<>", ">=", ">", "", "$=", " "]);
@@ -719,10 +813,14 @@ fn cases(s: &Settings, scratch: &Scratch, n: usize) -> Vec<Case> {
 }
 
 /// The types `condition.rs` tests.
+// `PathIsEncrypted` is left out: this environment has no dm-crypt device, so
+// the test can only ever observe the "not encrypted" result for it (its
+// evaluator is still exercised and compared, always giving `false`).
 const PORTED: &[&str] = &[
-    "PathExists", "PathIsDirectory", "PathIsSymbolicLink", "PathIsSocket", "DirectoryNotEmpty", "FileNotEmpty",
-    "FileIsExecutable", "KernelModuleLoaded", "KernelCommandLine", "Version", "OSRelease", "MachineTag", "Environment",
-    "User", "Group", "Host", "Fraction", "FirstBoot", "CPUs",
+    "PathExists", "PathExistsGlob", "PathIsDirectory", "PathIsSymbolicLink", "PathIsSocket", "PathIsMountPoint",
+    "PathIsReadWrite", "DirectoryNotEmpty", "FileNotEmpty", "FileIsExecutable", "NeedsUpdate", "KernelModuleLoaded",
+    "KernelCommandLine", "Version", "OSRelease", "MachineTag", "Environment", "User", "Group", "Host", "Fraction",
+    "FirstBoot", "CPUs",
 ];
 
 /// How often each type held, did not hold and could not be tested, by the

@@ -24,16 +24,16 @@
 //!
 //! # Which conditions are tested
 //!
-//! Nineteen of the thirty-seven types: `PathExists`, `PathIsDirectory`,
-//! `PathIsSymbolicLink`, `PathIsSocket`, `DirectoryNotEmpty`,
-//! `FileNotEmpty`, `FileIsExecutable`, `KernelModuleLoaded`,
-//! `KernelCommandLine`, `Version` (`systemd` and the kernel), `OSRelease`,
-//! `MachineTag`, `Environment`, `User`, `Group`, `Host`, `Fraction`,
-//! `FirstBoot` and `CPUs`.
+//! Twenty-four of the thirty-seven types: `PathExists`, `PathExistsGlob`,
+//! `PathIsDirectory`, `PathIsSymbolicLink`, `PathIsSocket`,
+//! `PathIsMountPoint`, `PathIsReadWrite`, `PathIsEncrypted`,
+//! `DirectoryNotEmpty`, `FileNotEmpty`, `FileIsExecutable`, `NeedsUpdate`,
+//! `KernelModuleLoaded`, `KernelCommandLine`, `Version` (`systemd` and the
+//! kernel), `OSRelease`, `MachineTag`, `Environment`, `User`, `Group`,
+//! `Host`, `Fraction`, `FirstBoot` and `CPUs`.
 //!
 //! The others answer [`TestError::NotPorted`], and a list with one of them
-//! has no result: `PathExistsGlob`, `PathIsMountPoint`, `PathIsReadWrite`,
-//! `PathIsEncrypted`, `NeedsUpdate`, `Virtualization`, `Security`,
+//! has no result: `Virtualization`, `Security`,
 //! `Capability`, `ACPower`, `Architecture`, `Firmware`, `Credential`,
 //! `ControlGroupController`, `Memory`, `CPUFeature`, the three
 //! `…Pressure`, and `Version` for `glibc`.
@@ -56,6 +56,18 @@
 //!   `stat()` can set off an automount that `access()` leaves alone; if it
 //!   then cannot be mounted, the file is not there for us and is for
 //!   upstream;
+//! - `PathIsMountPoint` and `PathIsReadWrite` read `/proc/self/mountinfo`
+//!   and a canonicalised path where upstream calls `statx()` for
+//!   `STATX_ATTR_MOUNT_ROOT` and `statfs()` for `ST_RDONLY`: a path is a
+//!   mount point when its real path is a mount's mount point (or resolves
+//!   to the root inode), and read-only when the mount it lies under is
+//!   marked `ro`. The result matches a modern kernel's `statx` attribute
+//!   and the `statfs` flag;
+//! - `PathIsEncrypted` walks `/sys/dev/block/…/dm/uuid` and `slaves/`, as
+//!   upstream does, but reaches the device through the `st_dev` of a
+//!   `lstat()` rather than opening the path; a `btrfs` file system whose
+//!   backing device upstream finds through an ioctl is treated as having no
+//!   block device (so, as not encrypted). This is why it is `partial`;
 //! - patterns are matched as glibc 2.39 does in the "C" locale
 //!   (`sd_verified::fnmatch`). Upstream's manager runs in the locale of
 //!   its environment, where `?` can stand for one character of UTF-8.
@@ -90,7 +102,7 @@ use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use vstd::prelude::*;
 
 verus! {
@@ -432,6 +444,7 @@ pub fn condition_fraction_value(machine_id: &[u8; 16], text: &[u8]) -> u32 {
 
 const ENOENT: i32 = 2;
 const ESRCH: i32 = 3;
+const ELOOP: i32 = 40;
 const ENOTDIR: i32 = 20;
 const EBADMSG: i32 = 74;
 const EUNATCH: i32 = 49;
@@ -1011,6 +1024,530 @@ fn test_kernel_module_loaded(parameter: &[u8]) -> Result<bool, TestError> {
     Ok(initstate.get(..end) == Some(b"live"))
 }
 
+// -- PathExistsGlob: glob() with GLOB_NOSORT|GLOB_BRACE, GLOB_ALTDIRFUNC ------
+//
+// `glob_exists()` only asks whether any path matches; it uses glibc's
+// `glob()` with a `readdir` that skips `.` and `..`, so we walk the tree
+// component by component and match each with `fnmatch()` in the "C" locale,
+// honouring the leading-period rule (`FNM_PERIOD`) that `glob()` applies.
+
+/// The glob metacharacters `glob()` looks for to decide whether a path
+/// component needs matching rather than a direct `stat()`:
+/// `__glob_pattern_type()` with escaping on.
+fn glob_component_has_meta(c: &[u8]) -> bool {
+    c.iter().any(|&b| matches!(b, b'*' | b'?' | b'[' | b'\\'))
+}
+
+/// Whether a leading-period name may match this component: only when the
+/// pattern itself begins with a literal period, escaped or not. A bracket
+/// or a wildcard never matches a leading period under `FNM_PERIOD`.
+fn glob_component_allows_period(c: &[u8]) -> bool {
+    match c.first() {
+        Some(b'.') => true,
+        Some(b'\\') => c.get(1) == Some(&b'.'),
+        _ => false,
+    }
+}
+
+/// `next_brace_sub()`: scanning from `cp`, the index of the `,` or `}` at
+/// brace depth zero, honouring backslash escapes; `None` for a string with
+/// no such separator or a trailing backslash (an illegal expression).
+fn next_brace_sub(s: &[u8], cp: usize) -> Option<usize> {
+    let mut cp = cp;
+    let mut depth: usize = 0;
+    while let Some(&c) = s.get(cp) {
+        if c == 0 {
+            break;
+        }
+        if c == b'\\' {
+            // A backslash escapes the next byte; a trailing one is illegal.
+            cp += 1;
+            match s.get(cp) {
+                None | Some(0) => return None,
+                Some(_) => cp += 1,
+            }
+            continue;
+        }
+        if c == b'}' {
+            if depth == 0 {
+                return Some(cp);
+            }
+            depth -= 1;
+        } else if c == b',' && depth == 0 {
+            return Some(cp);
+        } else if c == b'{' {
+            depth += 1;
+        }
+        cp += 1;
+    }
+    None
+}
+
+/// The index of the first `{` that is not escaped.
+fn first_unescaped_brace(p: &[u8]) -> Option<usize> {
+    let mut i = 0;
+    while i < p.len() {
+        if p[i] == b'\\' {
+            i += 2;
+            continue;
+        }
+        if p[i] == b'{' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// `GLOB_BRACE`: the patterns `pattern` expands to, in order, pushed onto
+/// `out`. An illegal brace expression keeps the pattern unchanged, as
+/// `glob()` does. `cap` bounds the number produced, so a pathological
+/// pattern cannot blow up memory.
+fn brace_expand(pattern: &[u8], out: &mut Vec<Vec<u8>>, cap: usize) {
+    if out.len() >= cap {
+        return;
+    }
+    let Some(begin) = first_unescaped_brace(pattern) else {
+        out.push(pattern.to_vec());
+        return;
+    };
+    let Some(first) = next_brace_sub(pattern, begin + 1) else {
+        out.push(pattern.to_vec());
+        return;
+    };
+    // The end of the whole expression: the `}` that closes the group.
+    let mut rest = first;
+    while pattern.get(rest) != Some(&b'}') {
+        match next_brace_sub(pattern, rest + 1) {
+            Some(r) => rest = r,
+            None => {
+                out.push(pattern.to_vec());
+                return;
+            }
+        }
+    }
+    let prefix = &pattern[..begin];
+    let suffix = &pattern[rest + 1..];
+    let mut p = begin + 1;
+    let mut n = first;
+    loop {
+        if out.len() >= cap {
+            return;
+        }
+        let alt = pattern.get(p..n).unwrap_or_default();
+        let mut onealt = Vec::with_capacity(prefix.len() + alt.len() + suffix.len());
+        onealt.extend_from_slice(prefix);
+        onealt.extend_from_slice(alt);
+        onealt.extend_from_slice(suffix);
+        brace_expand(&onealt, out, cap);
+        if pattern.get(n) == Some(&b'}') {
+            break;
+        }
+        p = n + 1;
+        match next_brace_sub(pattern, p) {
+            Some(x) => n = x,
+            None => break,
+        }
+    }
+}
+
+/// Whether any filesystem path matches `pattern` below `dir`, walking its
+/// `/`-separated components. `glob_in_dir()` for existence.
+fn glob_descend(dir: &Path, comps: &[&[u8]]) -> bool {
+    let Some((head, tail)) = comps.split_first() else {
+        // No components left: the directory itself is the match.
+        return fs::symlink_metadata(dir).is_ok();
+    };
+    let head = *head;
+    let is_dir = |p: &Path| fs::metadata(p).is_ok_and(|m| m.is_dir());
+    if glob_component_has_meta(head) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return false;
+        };
+        let allow_period = glob_component_allows_period(head);
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.as_bytes();
+            if name.first() == Some(&b'.') && !allow_period {
+                continue;
+            }
+            if !fnmatch(head, name, false) {
+                continue;
+            }
+            if tail.is_empty() {
+                return true;
+            }
+            let child = dir.join(entry.file_name());
+            if is_dir(&child) && glob_descend(&child, tail) {
+                return true;
+            }
+        }
+        false
+    } else {
+        // A literal component (no `* ? [ \`): a direct lookup.
+        let child = dir.join(OsStr::from_bytes(head));
+        if tail.is_empty() {
+            fs::symlink_metadata(&child).is_ok()
+        } else {
+            is_dir(&child) && glob_descend(&child, tail)
+        }
+    }
+}
+
+/// Whether `pattern` (after brace expansion) matches at least one path.
+fn glob_one(pattern: &[u8]) -> bool {
+    if pattern.is_empty() {
+        return false;
+    }
+    let start = if pattern[0] == b'/' { PathBuf::from("/") } else { PathBuf::from(".") };
+    let comps: Vec<&[u8]> = pattern.split(|&c| c == b'/').filter(|s| !s.is_empty()).collect();
+    glob_descend(&start, &comps)
+}
+
+/// `glob_exists()`: whether the glob `parameter` matches a path.
+// port: src/shared/condition.c condition_test_path_exists_glob tested=condition_differential
+// port: src/basic/glob-util.c glob_first tested=condition_differential
+// port: src/basic/glob-util.c safe_glob_full partial
+fn test_path_exists_glob(parameter: &[u8]) -> bool {
+    let mut patterns = Vec::new();
+    brace_expand(parameter, &mut patterns, 16384);
+    patterns.iter().any(|p| glob_one(p))
+}
+
+// -- /proc/self/mountinfo: the mounts, for the mount and read-only tests -----
+
+/// A byte string with mountinfo's octal escapes (`\ooo`) turned back into
+/// the bytes they stand for.
+fn unescape_mountinfo(s: &[u8]) -> Vec<u8> {
+    let octal = |c: u8| (b'0'..=b'7').contains(&c);
+    let mut out = Vec::with_capacity(s.len());
+    let mut i = 0;
+    while i < s.len() {
+        if s[i] == b'\\' && i + 3 < s.len() && octal(s[i + 1]) && octal(s[i + 2]) && octal(s[i + 3]) {
+            let v = u32::from(s[i + 1] - b'0') * 64 + u32::from(s[i + 2] - b'0') * 8 + u32::from(s[i + 3] - b'0');
+            out.push(v as u8);
+            i += 4;
+        } else {
+            out.push(s[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// The mount points of `/proc/self/mountinfo`, each with whether its
+/// per-mount options mark it read-only (`ro`). In the file's order, which
+/// puts a mount stacked on another after the one below it.
+fn mountinfo() -> Vec<(Vec<u8>, bool)> {
+    let Ok(data) = fs::read("/proc/self/mountinfo") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for line in data.split(|&c| c == b'\n') {
+        if line.is_empty() {
+            continue;
+        }
+        // "ID PARENT MAJ:MIN ROOT MOUNTPOINT OPTIONS …": field 4 is the
+        // mount point, field 5 the per-mount options.
+        let mut fields = line.split(|&c| c == b' ');
+        let point = fields.nth(4);
+        let options = fields.next();
+        if let (Some(point), Some(options)) = (point, options) {
+            let ro = options.split(|&c| c == b',').any(|o| o == b"ro");
+            out.push((unescape_mountinfo(point), ro));
+        }
+    }
+    out
+}
+
+/// Whether the mount point `mp` is `path` or an ancestor directory of it;
+/// both are canonical absolute paths.
+fn is_mount_ancestor(mp: &[u8], path: &[u8]) -> bool {
+    mp == b"/" || mp == path || (path.len() > mp.len() && path.starts_with(mp) && path[mp.len()] == b'/')
+}
+
+/// `(dev, ino)` of a path, or `None` if it cannot be read.
+fn dev_ino(path: &Path) -> Option<(u64, u64)> {
+    fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
+}
+
+/// `is_mount_point_at(AT_FDCWD, path, AT_SYMLINK_FOLLOW)`: whether the real
+/// path of `parameter` is the root of a mount, or resolves to the root
+/// directory's inode. Any failure to resolve it means no, as upstream's
+/// `> 0` test treats a negative return.
+// port: src/basic/mountpoint-util.c is_mount_point_at partial
+// port: src/shared/condition.c condition_test_path_is_mount_point tested=condition_differential
+fn test_path_is_mount_point(parameter: &[u8]) -> bool {
+    // path_equal(path, "/")
+    if parameter == b"/" {
+        return true;
+    }
+    let Ok(canon) = fs::canonicalize(to_path(parameter)) else {
+        return false;
+    };
+    let canon_bytes = canon.as_os_str().as_bytes();
+    if canon_bytes == b"/" {
+        return true;
+    }
+    if mountinfo().iter().any(|(mp, _)| mp.as_slice() == canon_bytes) {
+        return true;
+    }
+    // The statx fallback: the same inode as the root directory.
+    dev_ino(&canon).is_some_and(|c| dev_ino(Path::new("/")) == Some(c))
+}
+
+/// `path_is_read_only_fs()`: `Ok(true)` when the real path of `parameter`
+/// lies on a read-only mount, `Ok(false)` when writable, and the `errno` of
+/// resolving it on failure (`ENOENT` when it is not there).
+// port: src/basic/stat-util.c path_is_read_only_fs partial
+// port: src/basic/stat-util.c fd_is_read_only_fs partial
+fn path_is_read_only_fs(parameter: &[u8]) -> Result<bool, i32> {
+    // xopenat(O_PATH) follows symlinks; canonicalising does the same and
+    // fails with the same errnos when the path is not reachable.
+    let canon = fs::canonicalize(to_path(parameter)).map_err(|e| errno(&e))?;
+    let canon_bytes = canon.as_os_str().as_bytes();
+    // The innermost mount the path lies under, by the longest mount point;
+    // of mounts stacked at one point the last listed is on top.
+    let mut ro = false;
+    let mut best = 0usize;
+    let mut seen = false;
+    for (mp, mount_ro) in mountinfo() {
+        if is_mount_ancestor(&mp, canon_bytes) && (!seen || mp.len() >= best) {
+            best = mp.len();
+            ro = mount_ro;
+            seen = true;
+        }
+    }
+    Ok(ro)
+}
+
+// port: src/shared/condition.c condition_test_path_is_read_write tested=condition_differential
+fn test_path_is_read_write(parameter: &[u8]) -> bool {
+    // r <= 0 && r != -ENOENT
+    match path_is_read_only_fs(parameter) {
+        Ok(true) => false,
+        Ok(false) => true,
+        Err(e) if e == ENOENT => false,
+        Err(_) => true,
+    }
+}
+
+// -- PathIsEncrypted: the dm-crypt check through sysfs -------------------------
+
+/// `major()`/`minor()` of a `dev_t`, as glibc's `sysmacros.h` splits them,
+/// so that `/sys/dev/block/MAJOR:MINOR` names the device.
+fn major(dev: u64) -> u64 {
+    ((dev >> 8) & 0xfff) | ((dev >> 32) & !0xfffu64)
+}
+fn minor(dev: u64) -> u64 {
+    (dev & 0xff) | ((dev >> 12) & !0xffu64)
+}
+
+/// `blockdev_data_is_protected(…, DATA_PROTECT_CRYPT)`: whether the block
+/// device whose sysfs directory is `sysfs` is dm-crypt, or stacked only on
+/// devices that are. `EINVAL` past the recursion limit.
+// port: src/shared/blockdev-util.c blockdev_data_is_protected partial
+fn blockdev_data_is_protected(sysfs: &Path, depth_left: u32) -> Result<bool, i32> {
+    if depth_left == 0 {
+        return Err(EINVAL);
+    }
+    match fs::read(sysfs.join("dm/uuid")) {
+        Ok(uuid) => {
+            // read_one_line_file(): the first line only.
+            let line = uuid.split(|&c| c == b'\n').next().unwrap_or_default();
+            if let Some(e) = line.strip_prefix(b"CRYPT-") {
+                // dm-verity authenticates but does not encrypt; the
+                // INTEGRITY- and SUBDEV- helpers encrypt nothing on their
+                // own. Everything else under CRYPT- is dm-crypt.
+                if !e.starts_with(b"VERITY-") && !e.starts_with(b"INTEGRITY-") && !e.starts_with(b"SUBDEV-") {
+                    return Ok(true);
+                }
+            }
+        }
+        Err(e) if errno(&e) == ENOENT => {}
+        Err(e) => return Err(errno(&e)),
+    }
+    let slaves = sysfs.join("slaves");
+    let entries = match fs::read_dir(&slaves) {
+        Ok(d) => d,
+        Err(e) if errno(&e) == ENOENT => return Ok(false),
+        Err(e) => return Err(errno(&e)),
+    };
+    let mut found_protected = false;
+    for entry in entries {
+        let entry = entry.map_err(|e| errno(&e))?;
+        // A slave is reached through its symlink in the slaves directory.
+        match blockdev_data_is_protected(&slaves.join(entry.file_name()), depth_left - 1)? {
+            // One underlying device is not protected? Then neither is this.
+            false => return Ok(false),
+            true => found_protected = true,
+        }
+    }
+    Ok(found_protected)
+}
+
+/// `path_data_is_protected(path, DATA_PROTECT_CRYPT)`: `Ok(true)` when the
+/// file system backing `parameter` is dm-crypt. The path is opened
+/// `O_NOFOLLOW`, so a symlink is `ELOOP`; a file system with no block
+/// device (`major == 0`, e.g. tmpfs, or a `btrfs` whose device upstream
+/// finds through an ioctl we do not make) is not protected.
+// port: src/shared/blockdev-util.c path_data_is_protected partial
+// port: src/shared/blockdev-util.c fd_data_is_protected partial
+// port: src/shared/blockdev-util.c get_block_device_fd partial
+fn path_data_is_protected(parameter: &[u8]) -> Result<bool, i32> {
+    let meta = fs::symlink_metadata(to_path(parameter)).map_err(|e| errno(&e))?;
+    if meta.file_type().is_symlink() {
+        return Err(ELOOP);
+    }
+    let dev = meta.dev();
+    if major(dev) == 0 {
+        return Ok(false);
+    }
+    let sysfs = format!("/sys/dev/block/{}:{}", major(dev), minor(dev));
+    blockdev_data_is_protected(Path::new(&sysfs), 10)
+}
+
+// port: src/shared/condition.c condition_test_path_is_encrypted partial
+fn test_path_is_encrypted(parameter: &[u8]) -> bool {
+    // condition returns `r > 0`: only a positive result is true, every
+    // error (including ENOENT) is false.
+    matches!(path_data_is_protected(parameter), Ok(true))
+}
+
+// -- NeedsUpdate --------------------------------------------------------------
+
+fn path_is_absolute(p: &[u8]) -> bool {
+    p.first() == Some(&b'/')
+}
+
+/// `in_initrd()`: `$SYSTEMD_IN_INITRD` when it is a boolean, else whether
+/// `/etc/initrd-release` exists.
+// port: src/basic/initrd-util.c in_initrd partial
+fn in_initrd(host: &Host) -> bool {
+    if let Some(v) = (host.getenv)("SYSTEMD_IN_INITRD") {
+        if let Some(b) = parse::parse_boolean(&v) {
+            return b;
+        }
+    }
+    fs::metadata("/etc/initrd-release").is_ok()
+}
+
+/// `relaxed_equal_char()`: equal, with `-` and `_` the same.
+fn relaxed_equal_char(a: u8, b: u8) -> bool {
+    a == b || (a == b'-' && b == b'_') || (a == b'_' && b == b'-')
+}
+
+/// `proc_cmdline_key_startswith()`: the rest of `word` after `key`, with
+/// `-` and `_` treated alike, or `None` if `word` does not start with it.
+fn cmdline_key_startswith<'a>(word: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
+    if word.len() < key.len() {
+        return None;
+    }
+    for i in 0..key.len() {
+        if !relaxed_equal_char(word[i], key[i]) {
+            return None;
+        }
+    }
+    word.get(key.len()..)
+}
+
+/// `mangle_word()` for the flags used here (none): an `rd.` argument is
+/// dropped unless we are in the initrd; every other word is kept.
+fn mangle_word<'a>(word: &'a [u8], host: &Host) -> Option<&'a [u8]> {
+    if word.starts_with(b"rd.") && !in_initrd(host) {
+        return None;
+    }
+    Some(word)
+}
+
+/// `proc_cmdline_get_bool("systemd.condition_needs_update")`: `Some(bool)`
+/// when the key is on the kernel command line with a valid value (or bare,
+/// which is `true`), and `None` when it is missing or cannot be read, which
+/// upstream logs and ignores before carrying on.
+// port: src/basic/proc-cmdline.c proc_cmdline_get_bool partial
+// port: src/basic/proc-cmdline.c cmdline_get_key_strv partial
+fn cmdline_condition_needs_update(host: &Host) -> Option<bool> {
+    let args = proc_cmdline_strv(host).ok()?;
+    let key = b"systemd.condition_needs_update";
+    let mut value: Option<Vec<u8>> = None;
+    let mut found = false;
+    for word in &args {
+        let Some(word) = mangle_word(word, host) else {
+            continue;
+        };
+        if let Some(e) = cmdline_key_startswith(word, key) {
+            match e.first() {
+                Some(b'=') => {
+                    value = Some(e.get(1..).unwrap_or_default().to_vec());
+                    found = true;
+                }
+                None => found = true,
+                _ => {}
+            }
+        }
+    }
+    if !found {
+        return None;
+    }
+    match value {
+        // An invalid value is a negative return upstream: logged and ignored.
+        Some(v) => parse::parse_boolean(&v),
+        None => Some(true),
+    }
+}
+
+/// `timespec_load_nsec()` for an ordinary `mtime`: seconds and nanoseconds
+/// as one count of nanoseconds, saturating rather than overflowing.
+fn timespec_load_nsec(sec: i64, nsec: i64) -> u64 {
+    (sec.max(0) as u64).saturating_mul(1_000_000_000).saturating_add(nsec.max(0) as u64)
+}
+
+// port: src/shared/condition.c condition_test_needs_update tested=condition_differential
+fn test_needs_update(parameter: &[u8], host: &Host) -> bool {
+    if let Some(b) = cmdline_condition_needs_update(host) {
+        return b;
+    }
+    if in_initrd(host) {
+        return false;
+    }
+    if !path_is_absolute(parameter) {
+        return true;
+    }
+    // A read-only file system should not suggest an update; any other
+    // failure to tell is ignored so that we rather update too often.
+    if path_is_read_only_fs(parameter) == Ok(true) {
+        return false;
+    }
+    let p = [parameter, b"/.updated"].concat();
+    let Ok(other) = fs::symlink_metadata(to_path(&p)) else {
+        return true;
+    };
+    let Ok(usr) = fs::symlink_metadata("/usr/") else {
+        return true;
+    };
+    // Seconds first, as they are always accurate.
+    if usr.mtime() != other.mtime() {
+        return usr.mtime() > other.mtime();
+    }
+    if usr.mtime_nsec() == 0 || other.mtime_nsec() > 0 {
+        return usr.mtime_nsec() > other.mtime_nsec();
+    }
+    // /usr has sub-second precision and the target does not: fall back to a
+    // TIMESTAMP_NSEC= stored in the target file.
+    let Ok(contents) = fs::read(to_path(&p)) else {
+        return true;
+    };
+    let timestamp = match env_file::last_value(&contents, b"TIMESTAMP_NSEC") {
+        Ok(Some(v)) if !v.is_empty() => v,
+        _ => return true,
+    };
+    let no_flags = parse::AtoFlags { refuse_plus_minus: false, refuse_leading_zero: false, refuse_leading_whitespace: false };
+    match parse::safe_atou(&timestamp, 0, &no_flags, u64::MAX) {
+        Ok(t) => timespec_load_nsec(usr.mtime(), usr.mtime_nsec()) > t,
+        Err(_) => true,
+    }
+}
+
 /// `condition_test()` before the `!` is applied: whether the condition of
 /// type `kind` (`PathExists`, as `Condition::kind` has it) holds for
 /// `parameter`.
@@ -1025,9 +1562,14 @@ pub fn condition_test(kind: &str, parameter: &[u8], host: &Host) -> Result<bool,
     let meta = || fs::metadata(to_path(parameter));
     match kind {
         "PathExists" => Ok(meta().is_ok()),
+        "PathExistsGlob" => Ok(test_path_exists_glob(parameter)),
         "PathIsDirectory" => Ok(meta().is_ok_and(|m| m.is_dir())),
         "PathIsSymbolicLink" => Ok(fs::symlink_metadata(to_path(parameter)).is_ok_and(|m| m.file_type().is_symlink())),
         "PathIsSocket" => Ok(meta().is_ok_and(|m| m.file_type().is_socket())),
+        "PathIsMountPoint" => Ok(test_path_is_mount_point(parameter)),
+        "PathIsReadWrite" => Ok(test_path_is_read_write(parameter)),
+        "PathIsEncrypted" => Ok(test_path_is_encrypted(parameter)),
+        "NeedsUpdate" => Ok(test_needs_update(parameter, host)),
         "DirectoryNotEmpty" => Ok(test_directory_not_empty(parameter)),
         "FileNotEmpty" => Ok(meta().is_ok_and(|m| m.is_file() && m.len() > 0)),
         "FileIsExecutable" => Ok(meta().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)),
