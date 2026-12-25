@@ -142,7 +142,7 @@ when it no longer matches the tables.
 | [percent](percent.md) | 3 | 0 | 1 | 1 | 0 |
 | [resolve](resolve.md) | 5 | 0 | 3 | 0 | 0 |
 | [sha256](sha256.md) | 0 | 0 | 2 | 0 | 0 |
-| [siphash](siphash.md) | 0 | 0 | 1 | 0 | 0 |
+| [siphash](siphash.md) | 1 | 0 | 0 | 0 | 0 |
 | [specifier](specifier.md) | 2 | 0 | 3 | 0 | 0 |
 | [sys](sys.md) | 1 | 0 | 1 | 0 | 3 |
 | [timestamp](timestamp.md) | 1 | 0 | 3 | 0 | 0 |
@@ -151,5 +151,5 @@ when it no longer matches the tables.
 | [utf8](utf8.md) | 3 | 0 | 1 | 0 | 0 |
 | [vercmp](vercmp.md) | 1 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 4 | 0 | 5 | 1 | 0 |
-| all | 241 | 0 | 92 | 26 | 18 |
+| all | 242 | 0 | 91 | 26 | 18 |
 <!-- end of index -->
