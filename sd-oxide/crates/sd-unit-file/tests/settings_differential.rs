@@ -545,6 +545,29 @@ fn mutate(unit: &mut Unit, what: &str) {
 /// Stands in for the properties of a unit `systemctl show` fails for.
 const UNSHOWABLE: &str = "(systemctl show failed)";
 
+/// Properties that upstream renders from a hash `Set`, whose iteration order
+/// is seeded per manager process and so is not deterministic:
+/// `IPAddressAllow`/`IPAddressDeny` (`property_get_ip_address_access()` over a
+/// `Set` of prefixes) and `RestrictNetworkInterfaces`
+/// (`bus_message_append_string_set()`, which does not sort). Their value
+/// carries no order, so the comparison sorts the whitespace-separated tokens
+/// on both sides. `RestrictNetworkInterfaces` keeps its optional leading `~`
+/// (the deny-list marker) apart so sorting does not move it between interfaces.
+const UNORDERED_SET_PROPERTIES: &[&str] = &["IPAddressAllow", "IPAddressDeny", "RestrictNetworkInterfaces"];
+
+fn normalize_unordered(prop: &str, value: String) -> String {
+    if !UNORDERED_SET_PROPERTIES.contains(&prop) {
+        return value;
+    }
+    let (marker, body) = match value.strip_prefix('~') {
+        Some(rest) => ("~", rest),
+        None => ("", value.as_str()),
+    };
+    let mut tokens: Vec<&str> = body.split_whitespace().collect();
+    tokens.sort_unstable();
+    format!("{marker}{}", tokens.join(" "))
+}
+
 fn compare(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>], mutation: Option<&str>) -> Tally {
     let mut tally = Tally::default();
     let scope_name = if scope == Scope::System { "system" } else { "user" };
@@ -669,7 +692,11 @@ fn compare(tools: &Tools, world: &World, scope: Scope, names: &[Vec<u8>], mutati
                 continue;
             }
             let pick = |lines: &[(String, Vec<u8>)]| -> Vec<String> {
-                lines.iter().filter(|(n, _)| *n == prop).map(|(_, v)| lossy(v)).collect()
+                lines
+                    .iter()
+                    .filter(|(n, _)| *n == prop)
+                    .map(|(_, v)| normalize_unordered(&prop, lossy(v)))
+                    .collect()
             };
             let (t, o) = (pick(&theirs), pick(&our_lines));
             // Without a setting, these are what the manager itself runs with.
@@ -1106,6 +1133,64 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
             rng,
             &["/run", "/run:size=10%", "/tmp:mode=0700,size=16M", "%t/x:ro", "/a/../b", "rel", "/c:", "/d:nr,size=1M", "/e:x:y", "%z/p"],
         ),
+        // IPAddressAllow=/IPAddressDeny=: a whitespace-separated list of IPv4
+        // and IPv6 prefixes (with and without a /len), the named shortcuts
+        // (any/localhost/link-local/multicast), addresses that mask to the
+        // same subnet (deduplicated), an out-of-range prefix length, a bad
+        // address (skipped with a warning), and an empty reset.
+        "config_parse_in_addr_prefixes" => {
+            if rng.below(8) == 0 {
+                return pick(rng, &["any", "", "localhost", "any localhost", "bogus", "1.2.3.4/33", "::/129"]).to_owned();
+            }
+            let n = 1 + rng.below(4);
+            (0..n)
+                .map(|_| {
+                    pick(
+                        rng,
+                        &["10.0.0.0/8", "192.168.1.0/24", "192.168.1.5/24", "172.16.0.0/12", "1.2.3.4", "0.0.0.0/0",
+                          "::1", "::1/128", "fe80::/64", "2001:db8::/32", "2001:db8:abcd::1/48", "::/0", "ff00::/8",
+                          "any", "localhost", "link-local", "multicast", "10.0.0.0/8", "bogus", "1.2.3.4/33", "300.0.0.1",
+                          "::ffff:1.2.3.4/120"],
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
+        // SocketBindAllow=/SocketBindDeny=: one "[family:][proto:]ports" item.
+        // A bare port, a range, "any", ipv4/ipv6 and tcp/udp prefixes, port 0,
+        // out-of-range and reversed ranges, repeated families/protocols
+        // (refused), and an empty reset.
+        "config_parse_cgroup_socket_bind" => pick(
+            rng,
+            &["1234", "80", "0", "1-1024", "any", "ipv4", "ipv6", "tcp", "udp", "ipv4:tcp:22", "ipv6:udp:53",
+              "tcp:80-90", "ipv4:any", "ipv6:tcp:any", "udp:1-65535", "65535", "65536", "100000", "90-80",
+              "ipv4:ipv6:tcp:80", "tcp:udp:80", "", "ipv4:", ":80", "tcp:0"],
+        )
+        .to_owned(),
+        // RestrictNetworkInterfaces=: a whitespace/comma-separated list of
+        // interface names, allow or (with a leading `~`) deny, the same name
+        // added then removed by the other list type, invalid names (skipped),
+        // the empty reset, and an alternative-length (long) name.
+        "config_parse_restrict_network_interfaces" => {
+            if rng.below(8) == 0 {
+                return pick(rng, &["", "~", "eth0", "~eth0", "lo,eth0", "all", "default"]).to_owned();
+            }
+            let n = 1 + rng.below(3);
+            let l = (0..n)
+                .map(|_| pick(rng, &["eth0", "eth1", "lo", "wlan0", "en0", "eth0", "bad name", "foo:bar", "1", "0", "a", "veryveryveryverylongname"]))
+                .collect::<Vec<_>>()
+                .join(if rng.below(2) == 0 { " " } else { "," });
+            if rng.below(3) == 0 {
+                format!("~{l}")
+            } else {
+                l
+            }
+        }
+        // BindNetworkInterface=: a single interface name (with specifiers),
+        // invalid names (ignored), and an empty reset.
+        "config_parse_bind_network_interface" => {
+            pick(rng, &["eth0", "eth1", "lo", "%n", "wlan0", "bad name", "foo:bar", "", "1", "all", "iface-%i"]).to_owned()
+        }
         // DeviceAllow=: one "path [rwm]" entry. A device node, a block-/char-
         // subsystem pattern, a glob, the inaccessible prefix; the empty-perms
         // default (all), each rwm combination and order (normalized on show),
@@ -2161,6 +2246,46 @@ fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
         "sockcraft1.socket", "sockcraft2.socket", "sockcraft3.socket", "sockcraft4.socket", "sockcraft5.socket",
         "sockcraft6.socket", "sockcraft7.socket", "sockcraft8.socket", "sockcraft9.socket",
     ] {
+        names.push(n.as_bytes().to_vec());
+    }
+    // The [Service] and [Slice] cgroup network keys of U1.8 (#226), last so
+    // the units above keep their files. Crafted corners that chance does not
+    // reliably bring up: IPAddressAllow=/Deny= with the named shortcuts, a
+    // masked and deduplicated prefix, an IPv6 prefix, a bad address skipped,
+    // and the empty reset; SocketBindAllow=/Deny= with each form and the
+    // newest-first order, a refused item, and the empty clear; a
+    // RestrictNetworkInterfaces= allow list, a deny list, the same name added
+    // then removed, and an allow list emptied to the bare `RestrictNetworkInterfaces=`;
+    // BindNetworkInterface= with a specifier, a bad name, and a reset; the
+    // same keys in a [Slice]. NFTSet= is set too, to confirm it stays out of
+    // the comparison (not rendered by `systemctl show`).
+    world.write(
+        "ncraft1.service",
+        b"[Service]\nExecStart=/bin/true\n\
+          IPAddressAllow=localhost 10.0.0.0/8 192.168.1.5/24 192.168.1.200/24\nIPAddressAllow=any\n\
+          IPAddressDeny=link-local multicast 2001:db8::/32 bogus/99\nIPAddressDeny=::1\n\
+          SocketBindAllow=1234\nSocketBindAllow=ipv4:tcp:22\nSocketBindAllow=ipv6:udp:1-1024\nSocketBindAllow=90-80\n\
+          SocketBindDeny=any\nSocketBindDeny=udp\n\
+          RestrictNetworkInterfaces=eth0 eth1\nRestrictNetworkInterfaces=~lo\nRestrictNetworkInterfaces=eth1\n\
+          BindNetworkInterface=eth9\nNFTSet=cgroup:inet:filter:myset\n",
+    );
+    world.write(
+        "ncraft2.service",
+        b"[Service]\nExecStart=/bin/true\n\
+          IPAddressAllow=10.0.0.0/8\nIPAddressAllow=\n\
+          SocketBindAllow=80\nSocketBindAllow=\n\
+          RestrictNetworkInterfaces=eth0\nRestrictNetworkInterfaces=\n\
+          BindNetworkInterface=bad name\nBindNetworkInterface=eth0\nBindNetworkInterface=\n",
+    );
+    world.write(
+        "ncraft3.slice",
+        b"[Slice]\n\
+          IPAddressAllow=any localhost\nIPAddressDeny=0.0.0.0/0 ::/0\n\
+          SocketBindAllow=ipv6:tcp:443\nSocketBindDeny=53\n\
+          RestrictNetworkInterfaces=~eth0 eth1\n\
+          BindNetworkInterface=%n\nNFTSet=cgroup:inet:filter:sl\n",
+    );
+    for n in ["ncraft1.service", "ncraft2.service", "ncraft3.slice"] {
         names.push(n.as_bytes().to_vec());
     }
     names
