@@ -1149,6 +1149,7 @@ fn mangle_base(s: &[u8], i: usize, base: u64) -> (r: (usize, u64))
         i <= r.0 <= s.len(),
         r.1 == 0 || r.1 == 2 || r.1 == 8 || r.1 == 10 || r.1 == 16,
         s.len() - i < 2 || s[i as int] != b'0' ==> r == (i, base),
+        base != 0 ==> r == (i, base),
 {
     if base != 0 || s.len() - i < 2 || s[i] != b'0' {
         (i, base)
@@ -1167,6 +1168,15 @@ pub open spec fn plain_decimal(s: Seq<u8>) -> bool {
     &&& s.len() > 0
     &&& forall|i: int| 0 <= i < s.len() ==> b'0' <= #[trigger] s[i] && s[i] <= b'9'
     &&& s[0] != b'0' || s.len() == 1
+}
+
+/// Optional leading ASCII white space, then one or more decimal digits, to
+/// the end: the shape of a string `safe_atou()` takes in base 10 with
+/// `refuse_plus_minus`. White space is taken because the flag that would
+/// refuse it (`refuse_leading_whitespace`) is not always set.
+pub open spec fn spaces_then_digits(s: Seq<u8>) -> bool {
+    let i = skip_space(s, 0);
+    i < s.len() && digits_end(s, i, 10) == s.len()
 }
 
 /// A plain decimal is read as what it spells, in C's guess of the base as
@@ -1217,11 +1227,13 @@ pub fn safe_atou(s: &[u8], base: u64, flags: &AtoFlags, max: u64) -> (r: Result<
                 Err(ERANGE)
             }
         },
+        base == 10 && flags.refuse_plus_minus && r is Ok ==> spaces_then_digits(s@),
 {
     proof {
         if (base == 0 || base == 10) && plain_decimal(s@) {
             lemma_plain_decimal(s@, base as int);
         }
+        lemma_skip_space_run(s@, 0);
     }
     if flags.refuse_leading_whitespace && s.len() > 0 && space(s[0]) {
         return Err(EINVAL);
@@ -1253,6 +1265,15 @@ pub fn safe_atou(s: &[u8], base: u64, flags: &AtoFlags, max: u64) -> (r: Result<
     }
     if value > max {
         return Err(ERANGE);
+    }
+    proof {
+        if base == 10 && flags.refuse_plus_minus {
+            // base 10 leaves mangle_base untouched, so the scan starts at `i`,
+            // reads no sign (refuse_plus_minus held), takes no prefix (base 10),
+            // and its digits run to the end (n.end == s.len(), and != i).
+            assert(skip_space(s@, i as int) == i as int);
+            assert(scan_spec(s@, i as int, 10int) == (i as int, 10int, false));
+        }
     }
     Ok(value)
 }
