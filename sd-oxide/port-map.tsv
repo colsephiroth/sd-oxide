@@ -8288,7 +8288,7 @@ src/libsystemd/sd-path/path-lookup.c	state_directory	11	not-started
 src/libsystemd/sd-path/path-lookup.c	state_directory_generic	16	not-started
 src/libsystemd/sd-path/path-lookup.c	user_search_dirs	15	not-started
 src/libsystemd/sd-path/path-lookup.c	user_unit_search_dirs	51	not-started
-src/libsystemd/sd-path/path-lookup.h	credential_store_path	7	not-started
+src/libsystemd/sd-path/path-lookup.h	credential_store_path	7	partial	sd_unit_file::condition::user_credstore_dirs
 src/libsystemd/sd-path/path-lookup.h	credential_store_path_encrypted	7	not-started
 src/libsystemd/sd-path/path-lookup.h	env_generator_binary_paths	3	not-started
 src/libsystemd/sd-path/path-lookup.h	generator_binary_paths	3	not-started

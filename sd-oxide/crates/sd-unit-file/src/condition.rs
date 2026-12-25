@@ -108,8 +108,11 @@
 //!   upstream;
 //! - `Credential` tests existence with `lstat()` where upstream calls
 //!   `access_nofollow(F_OK)`; it searches `$CREDENTIALS_DIRECTORY`,
-//!   `$ENCRYPTED_CREDENTIALS_DIRECTORY` and the system credential stores, but
-//!   not the user scope's XDG stores (the test runs in the system scope);
+//!   `$ENCRYPTED_CREDENTIALS_DIRECTORY` and, depending on the manager scope,
+//!   either the system credential stores or the user scope's stores (the
+//!   configuration directory `$XDG_CONFIG_HOME`/`$HOME/.config`, the runtime
+//!   directory `$XDG_RUNTIME_DIR`, and the private library directory
+//!   `$HOME/.local/lib`); the passwd fallback for `$HOME` is not ported;
 //! - `Security` detectors read `/sys` as upstream does: `selinux` approximates
 //!   `libselinux`'s `is_selinux_enabled()` by whether `selinuxfs` is mounted
 //!   (the library is not called), `apparmor` and `audit` follow the reference
@@ -2101,6 +2104,44 @@ const SYSTEM_CREDSTORE_ENCRYPTED: &[&[u8]] = &[
     b"/usr/lib/credstore.encrypted",
 ];
 
+/// `get_home_dir()` restricted to `$HOME`: the variable when it names an
+/// absolute path, simplified. `partial`: the `/root`, `nobody` and passwd
+/// fallbacks upstream uses when `$HOME` is unset or relative are not ported
+/// (the differential test always sets `$HOME`).
+// port: src/basic/user-util.c get_home_dir partial
+fn home_dir(host: &Host) -> Option<Vec<u8>> {
+    (host.getenv)("HOME").filter(|e| e.first() == Some(&b'/')).map(|e| path::simplify(&e))
+}
+
+/// `credential_store_path()` and `credential_store_path_encrypted()` for the
+/// user scope (`SD_PATH_USER_SEARCH_CREDENTIAL_STORE[_ENCRYPTED]`): the stores
+/// called `suffix` under the user's configuration, runtime and private library
+/// directories, in that order. The configuration directory is `$XDG_CONFIG_HOME`
+/// or `$HOME/.config`, the runtime directory is `$XDG_RUNTIME_DIR` (dropped when
+/// unset), and the private library directory is always `$HOME/.local/lib`.
+/// `get_path_alloc()` joins the suffix and simplifies each result.
+// port: src/libsystemd/sd-path/path-lookup.h credential_store_path partial
+fn user_credstore_dirs(host: &Host, suffix: &[u8]) -> Vec<Vec<u8>> {
+    let home = home_dir(host);
+    let store = |base: &[u8]| path::simplify(&path::join(base, suffix));
+    let mut dirs: Vec<Vec<u8>> = Vec::new();
+    // SD_PATH_USER_CONFIGURATION: $XDG_CONFIG_HOME, else $HOME/.config.
+    if let Some(base) = (host.getenv)("XDG_CONFIG_HOME").filter(|e| e.first() == Some(&b'/')) {
+        dirs.push(store(&base));
+    } else if let Some(h) = &home {
+        dirs.push(store(&path::join(h, b".config")));
+    }
+    // SD_PATH_USER_RUNTIME: $XDG_RUNTIME_DIR, else dropped (upstream's -ENXIO).
+    if let Some(base) = (host.getenv)("XDG_RUNTIME_DIR").filter(|e| e.first() == Some(&b'/')) {
+        dirs.push(store(&base));
+    }
+    // SD_PATH_USER_LIBRARY_PRIVATE: always $HOME/.local/lib (no env override).
+    if let Some(h) = &home {
+        dirs.push(store(&path::join(h, b".local/lib")));
+    }
+    dirs
+}
+
 // port: src/shared/condition.c condition_test_credential tested=condition_differential
 fn test_credential(parameter: &[u8], host: &Host) -> Result<bool, TestError> {
     // Credentials with invalid names do not exist.
@@ -2114,12 +2155,19 @@ fn test_credential(parameter: &[u8], host: &Host) -> Result<bool, TestError> {
         }
     }
     let n_own_dirs = dirs.len();
-    // Service managers also search the credential stores. Only the system
-    // scope's stores are read here; the user scope's XDG-based stores are not
-    // ported (the differential test runs in the system scope).
-    if matches!(host.scope, Scope::System) {
-        dirs.extend(SYSTEM_CREDSTORE.iter().map(|d| d.to_vec()));
-        dirs.extend(SYSTEM_CREDSTORE_ENCRYPTED.iter().map(|d| d.to_vec()));
+    // Service managers also search the credential stores, the same as
+    // ImportCredential= does: the system scope's fixed paths, or the user
+    // scope's XDG-based ones (plain first, then encrypted, as upstream does).
+    match host.scope {
+        Scope::System => {
+            dirs.extend(SYSTEM_CREDSTORE.iter().map(|d| d.to_vec()));
+            dirs.extend(SYSTEM_CREDSTORE_ENCRYPTED.iter().map(|d| d.to_vec()));
+        }
+        Scope::User => {
+            dirs.extend(user_credstore_dirs(host, b"credstore"));
+            dirs.extend(user_credstore_dirs(host, b"credstore.encrypted"));
+        }
+        Scope::Global => {}
     }
     // A broken directory must not hide a match in a later one, so an error is
     // kept only if the credential is found nowhere (RET_GATHER keeps the
