@@ -97,6 +97,8 @@
 
 use crate::escape as name_escape;
 use crate::resolve::{self, Parts, Scope};
+#[cfg(verus_keep_ghost)]
+use sd_verified::json::has_no_nul;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
@@ -814,6 +816,116 @@ pub proof fn lemma_printf_len(
                 // A round without the length check leaves the result as it is.
                 if !(check && acc2.len() > max) {
                     lemma_printf_len(text.skip(1), acc2, percent2, max, table, scope, f);
+                }
+            },
+        }
+    }
+}
+
+/// Every specifier of `table` that has a value has a NUL-free one. The
+/// values come from [`Facts`], which `facts.rs` reads from the system as C
+/// strings; the model here does not constrain them, so this is a hypothesis
+/// about the input, not a fact the code enforces.
+pub open spec fn facts_no_nul(table: Table, scope: Scope, f: Facts) -> bool {
+    forall|c: u8| #[trigger] lookup_spec(table, scope, f, c) matches Some(Ok(w)) ==> has_no_nul(w)
+}
+
+/// Appending a nonzero byte to a NUL-free sequence keeps it NUL-free.
+proof fn lemma_push_byte_no_nul(acc: Seq<u8>, c: u8)
+    requires
+        has_no_nul(acc),
+        c != 0,
+    ensures
+        has_no_nul(acc.push(c)),
+{
+    assert forall|k: int| 0 <= k < acc.push(c).len() implies #[trigger] acc.push(c)[k] != 0 by {
+        if k < acc.len() {
+            assert(acc.push(c)[k] == acc[k]);
+        } else {
+            assert(acc.push(c)[k] == c);
+        }
+    }
+}
+
+/// A round adds only nonzero bytes to a NUL-free result: a copied byte of a
+/// NUL-free text, a `%`, or a specifier value that `facts_no_nul` keeps
+/// NUL-free.
+proof fn lemma_round_no_nul(c: u8, acc: Seq<u8>, percent: bool, table: Table, scope: Scope, f: Facts)
+    requires
+        c != 0,
+        has_no_nul(acc),
+        facts_no_nul(table, scope, f),
+    ensures
+        round_spec(c, acc, percent, table, scope, f) matches Ok((acc2, _, _)) ==> has_no_nul(acc2),
+{
+    if percent {
+        if c != b'%' {
+            match lookup_spec(table, scope, f, c) {
+                Some(Ok(w)) => {
+                    assert(has_no_nul(w));
+                    assert(has_no_nul(acc + w)) by {
+                        assert forall|k: int| 0 <= k < (acc + w).len() implies #[trigger] (acc + w)[k] != 0 by {
+                            if k < acc.len() {
+                                assert((acc + w)[k] == acc[k]);
+                            } else {
+                                assert((acc + w)[k] == w[k - acc.len()]);
+                            }
+                        }
+                    }
+                },
+                Some(Err(_)) => {},
+                None => {
+                    if !possible_spec(c) {
+                        lemma_push_byte_no_nul(acc, b'%');
+                        lemma_push_byte_no_nul(acc.push(b'%'), c);
+                    }
+                },
+            }
+        }
+    } else if c != b'%' {
+        lemma_push_byte_no_nul(acc, c);
+    }
+}
+
+/// A successful expansion of a NUL-free text, with NUL-free specifier values
+/// (`facts_no_nul`), holds no NUL byte. Only a specifier value can bring a
+/// NUL into the result, and the model leaves `Facts` unconstrained: so
+/// without `facts_no_nul` the result may hold one (e.g. `%m` with a
+/// machine-id value that contains `\0`).
+pub proof fn lemma_printf_no_nul(
+    text: Seq<u8>,
+    acc: Seq<u8>,
+    percent: bool,
+    max: int,
+    table: Table,
+    scope: Scope,
+    f: Facts,
+)
+    requires
+        has_no_nul(text),
+        has_no_nul(acc),
+        facts_no_nul(table, scope, f),
+    ensures
+        printf_spec(text, acc, percent, max, table, scope, f) matches Ok(v) ==> has_no_nul(v),
+    decreases text.len(),
+{
+    if text.len() == 0 {
+        if percent {
+            lemma_push_byte_no_nul(acc, b'%');
+        }
+    } else {
+        assert(text[0] != 0);
+        assert(has_no_nul(text.skip(1))) by {
+            assert forall|k: int| 0 <= k < text.skip(1).len() implies #[trigger] text.skip(1)[k] != 0 by {
+                assert(text.skip(1)[k] == text[k + 1]);
+            }
+        }
+        lemma_round_no_nul(text[0], acc, percent, table, scope, f);
+        match round_spec(text[0], acc, percent, table, scope, f) {
+            Err(_) => {},
+            Ok((acc2, percent2, check)) => {
+                if !(check && acc2.len() > max) {
+                    lemma_printf_no_nul(text.skip(1), acc2, percent2, max, table, scope, f);
                 }
             },
         }

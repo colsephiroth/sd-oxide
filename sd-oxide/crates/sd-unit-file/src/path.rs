@@ -151,6 +151,7 @@ pub fn simplify(path: &[u8]) -> (out: Vec<u8>)
     ensures
         out.len() <= path.len(),
         is_absolute_spec(out@) == is_absolute_spec(path@),
+        path.len() > 0 ==> out.len() > 0,
 {
     let mut out = Vec::new();
     if path.is_empty() {
