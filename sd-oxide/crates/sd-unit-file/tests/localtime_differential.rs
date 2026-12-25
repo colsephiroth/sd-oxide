@@ -102,7 +102,7 @@ fn get_timezones_matches() {
             .unwrap_or_else(|| "length differs".to_owned());
         panic!("get_timezones differs: ours {} zones, upstream {} zones; {first}", ours.len(), theirs.len());
     }
-    eprintln!("get_timezones: {} zones, 0 differences", ours.len());
+    eprintln!("compared {} cases, 0 differences", ours.len());
 }
 
 fn hex_to_bytes(s: &str) -> Vec<u8> {
@@ -158,7 +158,7 @@ fn get_timezone_matches() {
         let our = line_of(&localtime::get_timezone_at(path));
         assert_eq!(their, our, "get_timezone case {tag} (link {path:?}): upstream {their} vs ours {our}");
     }
-    eprintln!("get_timezone: {} cases, 0 differences", cases.len());
+    eprintln!("compared {} cases, 0 differences", cases.len());
 }
 
 /// `get_timezone_prefer_env()` over `$TZ` and `/etc/localtime` pairs.
@@ -199,7 +199,7 @@ fn get_timezone_prefer_env_matches() {
         let our = line_of(&localtime::get_timezone_prefer_env_with(*tz, path));
         assert_eq!(their, our, "prefer_env case {tag}: upstream {their} vs ours {our}");
     }
-    eprintln!("get_timezone_prefer_env: {} cases, 0 differences", cases.len());
+    eprintln!("compared {} cases, 0 differences", cases.len());
 }
 
 /// The public wrappers `get_timezone()` and `get_timezone_prefer_env()`,
@@ -225,7 +225,7 @@ fn public_wrappers_match() {
     let their = run(&bin, &env, "V");
     let our = line_of(&localtime::get_timezone_prefer_env());
     assert_eq!(their, our, "get_timezone_prefer_env(): upstream {their} vs ours {our}");
-    eprintln!("public wrappers: 2 cases, 0 differences");
+    eprintln!("compared 2 cases, 0 differences");
 }
 
 /// `etc_localtime()`: the value of `$SYSTEMD_ETC_LOCALTIME`, else
@@ -250,5 +250,5 @@ fn etc_localtime_matches() {
     if std::env::var_os("SYSTEMD_ETC_LOCALTIME").is_none() {
         assert_eq!(localtime::etc_localtime(), Path::new("/etc/localtime"));
     }
-    eprintln!("etc_localtime: 2 cases, 0 differences");
+    eprintln!("compared 2 cases, 0 differences");
 }
