@@ -27,8 +27,12 @@
 //! other. After each
 //! one the lines with which `systemctl` reports a change or a failure,
 //! whether it failed, and every file, directory and symlink of the two
-//! trees, with its mode, must be the same. Other lines it logs (warnings
-//! about what a unit file holds) are counted and not compared. The lines are
+//! trees, with its mode, must be the same. The config-parse /
+//! `unit_file_load` diagnostics it logs while reading the unit files
+//! (`is_parse_warning`) are compared too, against the install path's
+//! warning channel. The remaining lines it logs, the symlink-resolution
+//! (#421) and chase/rm_rf (#422) warnings, are still only counted. The
+//! lines are
 //! compared as a set: the order of removals is the order in which the
 //! file system lists a directory. `changes_under_other_umasks` runs that
 //! test again with umasks other than the one it was started with, and
@@ -71,6 +75,31 @@ fn systemctl() -> Option<OsString> {
         eprintln!("SD_ORACLE_SYSTEMCTL not set, not comparing unit file states");
     }
     v
+}
+
+/// Whether a line `systemctl` logs to stderr is one of the config-parse /
+/// `unit_file_load` diagnostics this test compares (U6.12a, issue #420):
+/// the warnings and errors raised in `src/shared/conf-parser.c` and in
+/// `unit_file_load()` / `config_parse_alias()` /
+/// `config_parse_default_instance()` of `src/shared/install.c`. The
+/// symlink-resolution (#421) and chase/rm_rf (#422) families stay counted,
+/// not compared. The line is already root-neutralized; only its message
+/// tail is matched, which is root-independent.
+fn is_parse_warning(l: &str) -> bool {
+    l.ends_with(" cannot be templated, ignoring.")
+        || (l.contains(": Unknown section '") && l.ends_with("'. Ignoring."))
+        || (l.contains("Alias= is not allowed for ") && l.ends_with(" units, ignoring."))
+        || l.ends_with(": DefaultInstance= only makes sense for template units, ignoring.")
+        || l.ends_with(": Missing '=', ignoring line.")
+        || l.ends_with(": Missing key name before '=', ignoring line.")
+        || l.ends_with(": Assignment outside of section. Ignoring.")
+        || l.contains(": Invalid section header '")
+        || l.contains(": Section header invalid '")
+        || (l.contains(": Unknown key '") && l.ends_with("' in section [Install], ignoring."))
+        || l.contains(": String is not UTF-8 clean, ignoring assignment")
+        || l.contains(": Invalid DefaultInstance= value \"")
+        || l.contains(": Failed to resolve instance name in DefaultInstance=\"")
+        || l.contains(": Failed to resolve unit name in Also=\"")
 }
 
 struct Scratch {
@@ -1026,11 +1055,12 @@ impl World {
         }
         let out = cmd.arg(op.verb).arg("--").args(&op.names).output().expect("systemctl does not run");
         let stderr = String::from_utf8_lossy(&out.stderr).replace(NOTICE_TEXT, &format!("{NOTICE}\n"));
-        // What `install_changes_dump()` and the notice say is compared.
-        // The warnings of the parser and of the lookup about the unit
-        // files themselves, which `systemctl` logs in between, are not.
+        // What `install_changes_dump()` and the notice say is compared, and
+        // so are the config-parse / `unit_file_load` diagnostics (U6.12a).
+        // The symlink-resolution (#421) and chase/rm_rf (#422) warnings
+        // `systemctl` logs in between are only counted, not yet compared.
         let failed = format!("Failed to {} unit", dump_verb(op.verb));
-        let ours = |l: &&str| {
+        let ours = |l: &str| {
             [
                 "Created symlink '",
                 "Removed '",
@@ -1046,9 +1076,18 @@ impl World {
                 .iter()
                 .any(|p| l.starts_with(p))
         };
-        let mut lines: Vec<String> = stderr.lines().filter(ours).map(|l| self.neutral(l)).collect();
+        let mut lines: Vec<String> = Vec::new();
+        let mut other = 0usize;
+        for raw in stderr.lines() {
+            let line = self.neutral(raw);
+            if ours(raw) || is_parse_warning(&line) {
+                lines.push(line);
+            } else {
+                other += 1;
+            }
+        }
         lines.extend(String::from_utf8_lossy(&out.stdout).lines().map(|l| format!("stdout: {l}")));
-        self.other_lines.fetch_add(stderr.lines().count() - lines.len(), std::sync::atomic::Ordering::Relaxed);
+        self.other_lines.fetch_add(other, std::sync::atomic::Ordering::Relaxed);
         lines.sort();
         (lines, out.status.success())
     }
@@ -1064,22 +1103,25 @@ impl World {
         };
         let names: Vec<Vec<u8>> = op.names.iter().map(|n| n.clone().into_bytes()).collect();
         let mut changes: Vec<Change> = Vec::new();
+        // The diagnostics the install path logs while reading unit files,
+        // the counterpart of the warning lines `systemctl` logs to stderr.
+        let mut warnings: install::Warnings = Vec::new();
         let mut notice = false;
         let result = match op.verb {
             "mask" => install::mask(&paths, flags, &names, &mut changes),
-            "unmask" => install::unmask(&paths, flags, &names, &mut changes),
+            "unmask" => install::unmask(&paths, flags, &names, &mut changes, &mut warnings),
             "link" => install::link(&paths, flags, &names, &mut changes),
-            "disable" => install::disable(&paths, flags, &names, &getenv, &mut changes).map(|info| notice = !info),
-            "enable" => install::enable(&paths, flags, &names, &getenv, &mut changes).map(|info| notice = !info),
-            "reenable" => install::reenable(&paths, flags, &names, &getenv, &mut changes).map(|info| notice = !info),
+            "disable" => install::disable(&paths, flags, &names, &getenv, &mut changes, &mut warnings).map(|info| notice = !info),
+            "enable" => install::enable(&paths, flags, &names, &getenv, &mut changes, &mut warnings).map(|info| notice = !info),
+            "reenable" => install::reenable(&paths, flags, &names, &getenv, &mut changes, &mut warnings).map(|info| notice = !info),
             "add-wants" | "add-requires" => {
                 let dependency = if op.verb == "add-wants" { Dependency::Wants } else { Dependency::Requires };
-                install::add_dependency(&paths, flags, &names[1..], &names[0], dependency, &getenv, &mut changes)
+                install::add_dependency(&paths, flags, &names[1..], &names[0], dependency, &getenv, &mut changes, &mut warnings)
             }
             // `systemctl set-default` always forces, and has no --runtime.
             "set-default" => {
                 let flags = Flags { runtime: false, force: mutation != Some("flag-force"), dry_run: false };
-                install::set_default(&paths, flags, &names[0], &getenv, &mut changes)
+                install::set_default(&paths, flags, &names[0], &getenv, &mut changes, &mut warnings)
             }
             "get-default" => Ok(()),
             "revert" => install::revert(&paths, &names, &mut changes),
@@ -1107,6 +1149,13 @@ impl World {
         }
         if notice && result.is_ok() && mutation != Some("no-notice") {
             lines.push(NOTICE.to_owned());
+        }
+        // The diagnostics the install path logged while reading unit files,
+        // compared against the matching warning lines of `systemctl`.
+        if mutation != Some("drop-warnings") {
+            for w in &warnings {
+                lines.push(self.neutral(&String::from_utf8_lossy(w)));
+            }
         }
         lines.sort();
         (lines, result.is_ok())
@@ -1572,7 +1621,7 @@ fn directories_under_umasks_that_lock_them() {
     report("cases", umasks.len() * MAKING_DIRECTORIES.len(), &differences, "systemd 263");
 }
 
-const CHANGE_MUTATIONS: &[&str] = &["flag-runtime", "flag-force", "dry-run", "silent", "no-notice"];
+const CHANGE_MUTATIONS: &[&str] = &["flag-runtime", "flag-force", "dry-run", "silent", "no-notice", "drop-warnings"];
 
 #[test]
 fn planted_bugs_in_changes_are_noticed() {
