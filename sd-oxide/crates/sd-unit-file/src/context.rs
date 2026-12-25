@@ -277,6 +277,14 @@ pub open spec fn known(table: Seq<&[u8]>, w: Seq<u8>) -> bool {
     exists|i: int| 0 <= i < table.len() && (#[trigger] table[i])@ == w
 }
 
+/// No two entries of a table of names are the same, so that a name stands
+/// for one bit.
+pub open spec fn distinct_names(table: Seq<&[u8]>) -> bool {
+    forall|i: int, j: int|
+        0 <= i < table.len() && 0 <= j < table.len() && i != j ==> (#[trigger] table[i])@ != (
+        #[trigger] table[j])@
+}
+
 /// What a list of names says.
 pub struct ListedFlags {
     /// Bit `i` for the `i`th name of the table.
@@ -420,12 +428,14 @@ proof fn lemma_some_bit(b: u64, n: int)
     }
 }
 
-/// The names of the secure bits, by number (`linux/securebits.h`).
+/// The names of the secure bits, by number (`linux/securebits.h`). No two
+/// are the same: they have twelve distinct lengths.
 fn secure_bits() -> (r: [&'static [u8]; 12])
     ensures
         r@.len() == 12,
+        distinct_names(r@),
 {
-    [
+    let r: [&'static [u8]; 12] = [
         b"noroot",
         b"noroot-locked",
         b"no-setuid-fixup",
@@ -438,7 +448,21 @@ fn secure_bits() -> (r: [&'static [u8]; 12])
         b"exec-restrict-file-locked",
         b"exec-deny-interactive",
         b"exec-deny-interactive-locked",
-    ]
+    ];
+    assert(r@[0]@.len() == 6);
+    assert(r@[1]@.len() == 13);
+    assert(r@[2]@.len() == 15);
+    assert(r@[3]@.len() == 22);
+    assert(r@[4]@.len() == 9);
+    assert(r@[5]@.len() == 16);
+    assert(r@[6]@.len() == 20);
+    assert(r@[7]@.len() == 27);
+    assert(r@[8]@.len() == 18);
+    assert(r@[9]@.len() == 25);
+    assert(r@[10]@.len() == 21);
+    assert(r@[11]@.len() == 28);
+    assert(distinct_names(r@));
+    r
 }
 
 /// `secure_bits_from_string()`: the bits of the words it knows. Other
@@ -501,6 +525,58 @@ pub open spec fn coredump_covers(mask: u64, words: Seq<Seq<u8>>, names: &[&[u8]]
     &&& words.contains(seq![b'd', b'e', b'f', b'a', b'u', b'l', b't']) ==> covers(mask, COREDUMP_DEFAULT)
 }
 
+/// A single word `w` can set bit `i` of the mask: `all` sets every bit,
+/// `default` the bits of its own mask, the name at index `i` its one bit,
+/// and any other word is read as a number, which can carry any bit.
+pub open spec fn coredump_word_sets(w: Seq<u8>, i: int, names: &[&[u8]]) -> bool {
+    ||| w == seq![b'a', b'l', b'l']
+    ||| (w == seq![b'd', b'e', b'f', b'a', b'u', b'l', b't'] && has_bit(COREDUMP_DEFAULT, i))
+    ||| (0 <= i < names.len() && names[i]@ == w)
+    ||| coredump_other(w, names)
+}
+
+/// A word that is neither `all`, `default`, nor a name of `names`: it is
+/// taken as a number.
+pub open spec fn coredump_other(w: Seq<u8>, names: &[&[u8]]) -> bool {
+    &&& w != seq![b'a', b'l', b'l']
+    &&& w != seq![b'd', b'e', b'f', b'a', b'u', b'l', b't']
+    &&& !known(names@, w)
+}
+
+/// No bit of `mask` is set unless some word of `words` asked for it: the
+/// soundness companion of `coredump_covers`.
+pub open spec fn coredump_sound(mask: u64, words: Seq<Seq<u8>>, names: &[&[u8]]) -> bool {
+    forall|i: int|
+        0 <= i < 64 && #[trigger] has_bit(mask, i) ==> exists|k: int|
+            0 <= k < words.len() && coredump_word_sets(#[trigger] words[k], i, names)
+}
+
+/// Adding the bits `b`, all of them set by the one word `w`, keeps the mask
+/// sound: the old bits stay asked for by the words before `w`, and the new
+/// ones are asked for by `w`.
+proof fn lemma_coredump_sound_more(m: u64, b: u64, w: Seq<u8>, words: Seq<Seq<u8>>, names: &[&[u8]])
+    requires
+        coredump_sound(m, words, names),
+        forall|i: int| 0 <= i < 64 && #[trigger] has_bit(b, i) ==> coredump_word_sets(w, i, names),
+    ensures
+        coredump_sound(m | b, words.push(w), names),
+{
+    let more = words.push(w);
+    assert forall|i: int| 0 <= i < 64 && #[trigger] has_bit(m | b, i) implies exists|k: int|
+        0 <= k < more.len() && coredump_word_sets(#[trigger] more[k], i, names) by {
+        lemma_or_bit(m, b, i);
+        if has_bit(m, i) {
+            let k = choose|k: int| 0 <= k < words.len() && coredump_word_sets(words[k], i, names);
+            assert(more[k] == words[k]);
+            assert(coredump_word_sets(more[k], i, names));
+        } else {
+            assert(has_bit(b, i));
+            assert(more[words.len() as int] == w);
+            assert(coredump_word_sets(more[words.len() as int], i, names));
+        }
+    }
+}
+
 /// Bits that are added take nothing away.
 proof fn lemma_coredump_more(m: u64, b: u64, words: Seq<Seq<u8>>, names: &[&[u8]])
     requires
@@ -531,7 +607,8 @@ pub fn coredump_mask(s: &[u8], names: &[&[u8]]) -> (r: Result<u64, i32>)
     requires
         names.len() < 32,
     ensures
-        r matches Ok(m) ==> (list_words(s@, false) matches Ok(words) && coredump_covers(m, words, names)),
+        r matches Ok(m) ==> (list_words(s@, false) matches Ok(words) && coredump_covers(m, words, names)
+            && coredump_sound(m, words, names)),
 {
     let seps = [b' ', b'\t', b'\n', b'\r'];
     let o = list_opts(false);
@@ -547,6 +624,9 @@ pub fn coredump_mask(s: &[u8], names: &[&[u8]]) -> (r: Result<u64, i32>)
         assert(default@ =~= seq![b'd', b'e', b'f', b'a', b'u', b'l', b't']);
         assert(s@.skip(0) =~= s@);
         lemma_prepend(done, Seq::empty(), whole);
+        assert forall|i: int| 0 <= i < 64 implies !#[trigger] has_bit(m, i) by {
+            lemma_or_bit(0, 0, i);
+        }
     }
     loop
         invariant
@@ -559,6 +639,7 @@ pub fn coredump_mask(s: &[u8], names: &[&[u8]]) -> (r: Result<u64, i32>)
             whole == list_words(s@, false),
             whole == prepend(done, rest_spec(s@, cursor(p), seps@, o)),
             coredump_covers(m, done, names),
+            coredump_sound(m, done, names),
         decreases
             match p {
                 Some(i) => s.len() - i + 1,
@@ -580,21 +661,57 @@ pub fn coredump_mask(s: &[u8], names: &[&[u8]]) -> (r: Result<u64, i32>)
         let (w, next) = (found.word, found.next);
         let ghost old_m = m;
         let b: u64;
+        let ghost is_all: bool;
         if bytes_eq(w.as_slice(), &default) {
             b = COREDUMP_DEFAULT;
             m = m | b;
+            proof {
+                is_all = false;
+                assert forall|i: int|
+                    0 <= i < 64 && has_bit(b, i) implies coredump_word_sets(w@, i, names) by {}
+            }
         } else if bytes_eq(w.as_slice(), &all) {
             // What is there so far goes.
             b = COREDUMP_ALL;
             m = b;
+            proof {
+                is_all = true;
+                assert forall|i: int|
+                    0 <= i < 64 && has_bit(b, i) implies coredump_word_sets(w@, i, names) by {}
+            }
         } else {
             let named = word_bits(names, w.as_slice());
+            let ghost is_named = named != 0;
             b = if named != 0 {
                 named
             } else {
                 parse::safe_atou(w.as_slice(), 16, &NO_FLAGS, u64::MAX)?
             };
             m = m | b;
+            proof {
+                is_all = false;
+                if is_named {
+                    assert forall|i: int|
+                        0 <= i < 64 && has_bit(b, i) implies coredump_word_sets(w@, i, names) by {
+                        if i >= names.len() {
+                            let ii = i as u64;
+                            let k = names.len() as u64;
+                            assert((b >> ii) & 1 == 0) by (bit_vector)
+                                requires
+                                    b < 1u64 << k,
+                                    k <= ii,
+                                    ii < 64,
+                                    k < 32,
+                            ;
+                        }
+                    }
+                } else {
+                    assert(!known(names@, w@));
+                    assert(coredump_other(w@, names));
+                    assert forall|i: int|
+                        0 <= i < 64 && has_bit(b, i) implies coredump_word_sets(w@, i, names) by {}
+                }
+            }
         }
         proof {
             lemma_coredump_more(old_m, b, done, names);
@@ -609,6 +726,23 @@ pub fn coredump_mask(s: &[u8], names: &[&[u8]]) -> (r: Result<u64, i32>)
                 ) implies has_bit(m, i) by {
                 lemma_contains_push(done, w@, names[i]@);
                 lemma_or_bit(old_m, b, i);
+            }
+            // Soundness: every bit of the new mask is asked for by a word.
+            if is_all {
+                assert(w@ == all@);
+                assert forall|i: int|
+                    0 <= i < 64 && #[trigger] has_bit(m, i) implies exists|k: int|
+                        0 <= k < done.push(w@).len() && coredump_word_sets(
+                            #[trigger] done.push(w@)[k],
+                            i,
+                            names,
+                        ) by {
+                    let k = done.len() as int;
+                    assert(done.push(w@)[k] == w@);
+                    assert(coredump_word_sets(w@, i, names));
+                }
+            } else {
+                lemma_coredump_sound_more(old_m, b, w@, done, names);
             }
             done = done.push(w@);
         }
@@ -1099,11 +1233,19 @@ pub const REFRESH_ALL: u8 = 3;
 pub const REFRESH_DEFAULT: u8 = 1;
 
 /// `service_refresh_on_reload_table`, in its order: a bit for each name.
+/// The two names are not the same (ten letters against eleven).
 fn refresh_names() -> (r: [&'static [u8]; 2])
     ensures
         r@.len() == 2,
+        r@[0]@ == b"extensions"@,
+        r@[1]@ == b"credentials"@,
+        distinct_names(r@),
 {
-    [b"extensions", b"credentials"]
+    let r: [&'static [u8]; 2] = [b"extensions", b"credentials"];
+    assert(r@[0]@.len() == 10);
+    assert(r@[1]@.len() == 11);
+    assert(distinct_names(r@));
+    r
 }
 
 /// `service_refresh_on_reload_from_string_many()`: the flags of a list
@@ -1178,11 +1320,54 @@ pub fn refresh_on_reload_parse(current: Option<u8>, s: &[u8]) -> (r: Option<u8>)
     )
 }
 
-/// `service_refresh_on_reload_to_strv()`
+/// The name of bit `i` of the refresh flags: `extensions` (bit 0) and
+/// `credentials` (bit 1).
+pub open spec fn refresh_name(i: int) -> Seq<u8> {
+    if i == 0 {
+        b"extensions"@
+    } else {
+        b"credentials"@
+    }
+}
+
+/// Reading back the names of a flag set recovers it: if a list of words
+/// shows a name exactly when a flag `flags` has that bit (what
+/// `refresh_on_reload_to_strv` does), and a reader turns the list into
+/// `bits_read` by setting bit `i` exactly when the list shows that name
+/// (what `listed_flags` does), then `bits_read` is `flags`.
+proof fn lemma_refresh_roundtrip(flags: u8, bits_read: u8, words: Seq<Seq<u8>>)
+    requires
+        flags <= REFRESH_ALL,
+        bits_read <= REFRESH_ALL,
+        forall|i: int|
+            0 <= i < 2 ==> #[trigger] has_bit(bits_read as u64, i) == words.contains(refresh_name(i)),
+        forall|i: int| 0 <= i < 2 ==> words.contains(refresh_name(i)) == #[trigger] has_bit(flags as u64, i),
+    ensures
+        bits_read == flags,
+{
+    assert(has_bit(bits_read as u64, 0) == has_bit(flags as u64, 0));
+    assert(has_bit(bits_read as u64, 1) == has_bit(flags as u64, 1));
+    let x = bits_read as u64;
+    let y = flags as u64;
+    assert(x == y) by (bit_vector)
+        requires
+            x <= 3,
+            y <= 3,
+            ((x >> 0u64) & 1 == 1) == ((y >> 0u64) & 1 == 1),
+            ((x >> 1u64) & 1 == 1) == ((y >> 1u64) & 1 == 1),
+    ;
+}
+
+/// `service_refresh_on_reload_to_strv()`. It lists `extensions` exactly when
+/// bit 0 is set and `credentials` exactly when bit 1 is set, and nothing
+/// else; [`lemma_refresh_roundtrip`] shows these names read back as `flags`.
 // port: src/core/service.c service_refresh_on_reload_to_strv tested=settings_differential
 pub fn refresh_on_reload_to_strv(flags: u8) -> (r: Vec<Vec<u8>>)
     ensures
         r.len() <= 2,
+        forall|i: int| 0 <= i < 2 ==> (exists|k: int| 0 <= k < r.len() && (#[trigger] r[k])@ == refresh_name(i))
+            == #[trigger] has_bit(flags as u64, i),
+        forall|k: int| 0 <= k < r.len() ==> ((#[trigger] r[k])@ == refresh_name(0) || r[k]@ == refresh_name(1)),
 {
     let names = refresh_names();
     let mut out: Vec<Vec<u8>> = Vec::new();
@@ -1191,6 +1376,17 @@ pub fn refresh_on_reload_to_strv(flags: u8) -> (r: Vec<Vec<u8>>)
     }
     if flags & 2 != 0 {
         out.push(to_vec(names[1]));
+    }
+    proof {
+        assert((flags & 1 != 0) == has_bit(flags as u64, 0)) by (bit_vector);
+        assert((flags & 2 != 0) == has_bit(flags as u64, 1)) by (bit_vector);
+        assert(refresh_name(0) != refresh_name(1));
+        if flags & 1 != 0 {
+            assert(out[0]@ == refresh_name(0));
+        }
+        if flags & 2 != 0 {
+            assert(out[out.len() - 1]@ == refresh_name(1));
+        }
     }
     out
 }
@@ -1362,8 +1558,34 @@ pub fn log_namespace_name_valid(s: &[u8]) -> (r: bool)
 /// this was built for (`native_architecture()`, `PER_LINUX`) and of its
 /// 32-bit companion (`ARCHITECTURE_SECONDARY`, `PER_LINUX32`), as
 /// `architecture.h` pairs them. Nothing for an architecture that is not
-/// listed here.
-fn personalities() -> (&'static [u8], &'static [u8]) {
+/// listed here. The pair of each architecture is its own: the `ensures`
+/// below names them all, and the build checks the one it is compiled for
+/// (an empty companion where `architecture.h` gives none).
+fn personalities() -> (r: (&'static [u8], &'static [u8]))
+    ensures
+        cfg!(target_arch = "x86_64") ==> (r.0@ == b"x86-64"@ && r.1@ == b"x86"@),
+        cfg!(target_arch = "x86") ==> (r.0@ == b"x86"@ && r.1@ == b""@),
+        cfg!(target_arch = "powerpc64") && cfg!(target_endian = "big") ==> (r.0@ == b"ppc64"@
+            && r.1@ == b"ppc"@),
+        cfg!(target_arch = "powerpc64") && cfg!(target_endian = "little") ==> (r.0@ == b"ppc64-le"@
+            && r.1@ == b"ppc-le"@),
+        cfg!(target_arch = "powerpc") && cfg!(target_endian = "big") ==> (r.0@ == b"ppc"@
+            && r.1@ == b""@),
+        cfg!(target_arch = "powerpc") && cfg!(target_endian = "little") ==> (r.0@ == b"ppc-le"@
+            && r.1@ == b""@),
+        cfg!(target_arch = "s390x") ==> (r.0@ == b"s390x"@ && r.1@ == b"s390"@),
+        cfg!(target_arch = "aarch64") && cfg!(target_endian = "big") ==> (r.0@ == b"arm64-be"@
+            && r.1@ == b""@),
+        cfg!(target_arch = "aarch64") && cfg!(target_endian = "little") ==> (r.0@ == b"arm64"@
+            && r.1@ == b"arm"@),
+        cfg!(target_arch = "arm") && cfg!(target_endian = "big") ==> (r.0@ == b"arm-be"@
+            && r.1@ == b""@),
+        cfg!(target_arch = "arm") && cfg!(target_endian = "little") ==> (r.0@ == b"arm"@
+            && r.1@ == b""@),
+        cfg!(target_arch = "riscv64") ==> (r.0@ == b"riscv64"@ && r.1@ == b""@),
+        cfg!(target_arch = "riscv32") ==> (r.0@ == b"riscv32"@ && r.1@ == b""@),
+        cfg!(target_arch = "loongarch64") ==> (r.0@ == b"loongarch64"@ && r.1@ == b""@),
+{
     let be = cfg!(target_endian = "big");
     if cfg!(target_arch = "x86_64") {
         (b"x86-64", b"x86")
@@ -1406,14 +1628,67 @@ fn personalities() -> (&'static [u8], &'static [u8]) {
     }
 }
 
+/// A name a build supports: it is not empty, and is the native personality
+/// `a` or the companion `b`.
+pub open spec fn supported(name: Seq<u8>, a: Seq<u8>, b: Seq<u8>) -> bool {
+    name.len() > 0 && (name == a || name == b)
+}
+
 /// Whether `personality_from_string()` takes `name`. Every other name of an
 /// architecture is refused, as an unknown word is. The name is kept as it
 /// was written, which is what `personality_to_string()` makes of the two
-/// again.
+/// again. The `ensures` pins the supported names per architecture: on
+/// x86-64, `x86-64` and `x86` and no others, and so down the list.
 // port: src/basic/process-util.c personality_from_string tested=settings_differential
 pub fn personality_is_known(name: &[u8]) -> (r: bool)
     ensures
         r ==> name.len() > 0,
+        cfg!(target_arch = "x86_64") ==> r == supported(name@, b"x86-64"@, b"x86"@),
+        cfg!(target_arch = "x86") ==> r == supported(name@, b"x86"@, b""@),
+        cfg!(target_arch = "powerpc64") && cfg!(target_endian = "big") ==> r == supported(
+            name@,
+            b"ppc64"@,
+            b"ppc"@,
+        ),
+        cfg!(target_arch = "powerpc64") && cfg!(target_endian = "little") ==> r == supported(
+            name@,
+            b"ppc64-le"@,
+            b"ppc-le"@,
+        ),
+        cfg!(target_arch = "powerpc") && cfg!(target_endian = "big") ==> r == supported(
+            name@,
+            b"ppc"@,
+            b""@,
+        ),
+        cfg!(target_arch = "powerpc") && cfg!(target_endian = "little") ==> r == supported(
+            name@,
+            b"ppc-le"@,
+            b""@,
+        ),
+        cfg!(target_arch = "s390x") ==> r == supported(name@, b"s390x"@, b"s390"@),
+        cfg!(target_arch = "aarch64") && cfg!(target_endian = "big") ==> r == supported(
+            name@,
+            b"arm64-be"@,
+            b""@,
+        ),
+        cfg!(target_arch = "aarch64") && cfg!(target_endian = "little") ==> r == supported(
+            name@,
+            b"arm64"@,
+            b"arm"@,
+        ),
+        cfg!(target_arch = "arm") && cfg!(target_endian = "big") ==> r == supported(
+            name@,
+            b"arm-be"@,
+            b""@,
+        ),
+        cfg!(target_arch = "arm") && cfg!(target_endian = "little") ==> r == supported(
+            name@,
+            b"arm"@,
+            b""@,
+        ),
+        cfg!(target_arch = "riscv64") ==> r == supported(name@, b"riscv64"@, b""@),
+        cfg!(target_arch = "riscv32") ==> r == supported(name@, b"riscv32"@, b""@),
+        cfg!(target_arch = "loongarch64") ==> r == supported(name@, b"loongarch64"@, b""@),
 {
     let (native, secondary) = personalities();
     name.len() > 0 && (bytes_eq(name, native) || bytes_eq(name, secondary))
