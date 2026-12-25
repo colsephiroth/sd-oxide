@@ -1297,6 +1297,49 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
               "/dev/sda bogus", "/dev/sda 1K", "/dev/null 2M", "rel 1M", "%t/d 1M", "/dev/sda 500"],
         )
         .to_owned(),
+        // BPFProgram=: "attach:path". Each attach type, an unknown one, an
+        // absolute and a relative path (refused), a missing colon or empty
+        // path (refused), specifiers, and the empty reset.
+        "config_parse_bpf_foreign_program" => pick(
+            rng,
+            &["egress:/sys/fs/bpf/a", "ingress:/sys/fs/bpf/b", "device:/sys/fs/bpf/c", "bind4:/run/x", "connect6:/run/y",
+              "sock_ops:/sys/fs/bpf/d", "getsockopt:/sys/fs/bpf/e", "egress:%t/prog", "bogus:/sys/fs/bpf/f",
+              "egress:relative", "egress:", "noColon", ":", "egress:/a:b", "", "setsockopt:/sys/fs/bpf/g"],
+        )
+        .to_owned(),
+        // IPIngressFilterPath=/IPEgressFilterPath=: one absolute path (with
+        // specifiers), a relative path (refused), the same path twice
+        // (deduplicated), and the empty reset.
+        "config_parse_ip_filter_bpf_progs" => pick(
+            rng,
+            &["/sys/fs/bpf/in", "/sys/fs/bpf/out", "/run/%n.bpf", "relative", "/a/../b", "", "/sys/fs/bpf/in",
+              "/sys/fs/bpf/dup", "%t/f"],
+        )
+        .to_owned(),
+        // IOUringFilter=: a list of io_uring operation names, optionally a
+        // deny list (leading ~), with unknown names skipped, the empty reset,
+        // and comma/space separators.
+        "config_parse_io_uring_filter" => match rng.below(10) {
+            0 => pick(rng, &["", "~", "nop", "~nop", "nope_op"]).to_owned(),
+            _ => {
+                let n = 1 + rng.below(4);
+                let body = (0..n)
+                    .map(|_| {
+                        pick(
+                            rng,
+                            &["nop", "openat", "read", "write", "close", "accept", "connect", "statx", "nope_op", "openat2",
+                              "socket", "epoll_ctl", "", "read,write", "futex_wait", "NOP", "uring_cmd128"],
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(if rng.below(2) == 0 { " " } else { "," });
+                if rng.below(3) == 0 {
+                    format!("~{body}")
+                } else {
+                    body
+                }
+            }
+        },
         "config_parse_capability_set" => {
             let l = several(
                 rng,
@@ -2427,6 +2470,58 @@ fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
         "imcraft1.service", "imcraft2.service", "imcraft3.service", "imcraft4.service", "imcraft5.service",
         "imcraft6.service", "imcraft7.service", "imcraft8.service", "imcraft9.service",
     ] {
+        names.push(n.as_bytes().to_vec());
+    }
+    // The [Service] and [Slice] BPF and io_uring keys of U1.11 (#229), last
+    // so the units above keep their files. Crafted corners that chance does
+    // not reliably bring up: BPFProgram= with several attach types, the
+    // newest-first order, a relative path and an unknown attach type and a
+    // missing colon (all refused), and the empty reset; IPIngressFilterPath=/
+    // IPEgressFilterPath= with the per-key dedup, append order and the empty
+    // reset; IOUringFilter= with an allow list, a deny list with the same op
+    // added then removed, unknown ops skipped, and the empty reset; the same
+    // BPF/filter keys in a [Slice]. The [Service]-only io_uring and
+    // BPFDelegate* keys are set too: IOUringFilter in the service, and
+    // BPFDelegate{Commands,Maps,Programs,Attachments}= to confirm they stay
+    // out of the comparison (their `s`/`(bas)` substance is not observable
+    // on a build without libbpf, so they are deferred, like NFTSet).
+    world.write(
+        "bpcraft1.service",
+        b"[Service]\nExecStart=/bin/true\n\
+          BPFProgram=egress:/sys/fs/bpf/a\nBPFProgram=ingress:/sys/fs/bpf/b\nBPFProgram=device:/sys/fs/bpf/c\n\
+          BPFProgram=bogus:/sys/fs/bpf/d\nBPFProgram=egress:relative\nBPFProgram=noColon\n\
+          IPIngressFilterPath=/sys/fs/bpf/in1\nIPIngressFilterPath=/sys/fs/bpf/in2\nIPIngressFilterPath=/sys/fs/bpf/in1\n\
+          IPEgressFilterPath=/sys/fs/bpf/out\n\
+          IOUringFilter=nop openat read\nIOUringFilter=~write\nIOUringFilter=nope_op close\n\
+          BPFDelegateCommands=map_create\nBPFDelegateMaps=array\nBPFDelegatePrograms=kprobe\nBPFDelegateAttachments=cgroup_inet_ingress\n",
+    );
+    world.write(
+        "bpcraft2.service",
+        b"[Service]\nExecStart=/bin/true\n\
+          BPFProgram=egress:/sys/fs/bpf/a\nBPFProgram=\n\
+          IPIngressFilterPath=/sys/fs/bpf/in\nIPIngressFilterPath=\n\
+          IPEgressFilterPath=/sys/fs/bpf/out\nIPEgressFilterPath=\n\
+          IOUringFilter=~openat nop\nIOUringFilter=\n",
+    );
+    world.write(
+        "bpcraft3.service",
+        b"[Service]\nExecStart=/bin/true\n\
+          IOUringFilter=~accept\nIOUringFilter=accept\n\
+          IOUringFilter=statx,read\nBPFProgram=sock_ops:/a:b\n",
+    );
+    world.write(
+        "bpcraft4.slice",
+        b"[Slice]\n\
+          BPFProgram=egress:/sys/fs/bpf/a\nBPFProgram=ingress:/sys/fs/bpf/b\n\
+          IPIngressFilterPath=/sys/fs/bpf/in\nIPEgressFilterPath=/sys/fs/bpf/out\nIPEgressFilterPath=/sys/fs/bpf/out\n",
+    );
+    world.write(
+        "bpcraft5.slice",
+        b"[Slice]\n\
+          BPFProgram=device:/run/p\nBPFProgram=\n\
+          IPIngressFilterPath=relative\nIPIngressFilterPath=/ok\n",
+    );
+    for n in ["bpcraft1.service", "bpcraft2.service", "bpcraft3.service", "bpcraft4.slice", "bpcraft5.slice"] {
         names.push(n.as_bytes().to_vec());
     }
     names
