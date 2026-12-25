@@ -86,7 +86,7 @@ src/basic/ansi-seq.c	ansi_seq_parser_push_string	14	not-started
 src/basic/ansi-seq.c	ansi_seq_parser_string	6	not-started
 src/basic/architecture.c	architecture_from_string	1	not-started
 src/basic/architecture.c	architecture_to_string	1	not-started
-src/basic/architecture.c	uname_architecture	96	not-started
+src/basic/architecture.c	uname_architecture	96	tested	sd_unit_file::facts::uname_architecture_name	condition_differential
 src/basic/argv-util.c	invoked_as	8	not-started
 src/basic/argv-util.c	invoked_by_systemd	19	not-started
 src/basic/argv-util.c	rename_process_full	42	not-started
@@ -442,7 +442,7 @@ src/basic/efivars.c	efi_set_variable	63	not-started
 src/basic/efivars.c	efi_set_variable_string	7	not-started
 src/basic/efivars.c	efi_tilt_backslashes	3	not-started
 src/basic/efivars.c	efi_verify_variable	12	not-started
-src/basic/efivars.c	is_efi_boot	12	not-started
+src/basic/efivars.c	is_efi_boot	12	partial	sd_unit_file::condition::is_efi_boot
 src/basic/efivars.c	is_efi_secure_boot	14	not-started
 src/basic/efivars.c	read_flag	15	not-started
 src/basic/efivars.c	set_efi_boot	3	not-started
@@ -8665,11 +8665,11 @@ src/shared/barrier.h	barrier_we_aborted	3	not-started
 src/shared/base-filesystem.c	base_filesystem_create	7	not-started
 src/shared/base-filesystem.c	base_filesystem_create_fd	49	not-started
 src/shared/battery-util.c	battery_enumerator_new	25	not-started
-src/shared/battery-util.c	battery_is_discharging	29	not-started
+src/shared/battery-util.c	battery_is_discharging	29	partial	sd_unit_file::condition::battery_is_discharging
 src/shared/battery-util.c	battery_is_discharging_and_low	37	not-started
 src/shared/battery-util.c	battery_read_capacity_percentage	10	not-started
-src/shared/battery-util.c	device_is_power_sink	45	not-started
-src/shared/battery-util.c	on_ac_power	56	not-started
+src/shared/battery-util.c	device_is_power_sink	45	partial	sd_unit_file::condition::usb_is_power_sink
+src/shared/battery-util.c	on_ac_power	56	partial	sd_unit_file::condition::on_ac_power
 src/shared/binfmt-util.c	binfmt_mounted_and_writable	22	not-started
 src/shared/binfmt-util.c	disable_binfmt	15	not-started
 src/shared/bitmap.c	bitmap_clear	6	not-started
@@ -9283,9 +9283,9 @@ src/shared/condition.c	condition_new	18	not-started
 src/shared/condition.c	condition_result_from_string	1	not-started
 src/shared/condition.c	condition_result_to_string	1	not-started
 src/shared/condition.c	condition_test	42	partial	sd_unit_file::condition::condition_test
-src/shared/condition.c	condition_test_ac_power	10	not-started
-src/shared/condition.c	condition_test_architecture	6	not-started
-src/shared/condition.c	condition_test_architecture_parameter	15	not-started
+src/shared/condition.c	condition_test_ac_power	10	tested	sd_unit_file::condition::test_ac_power	condition_differential
+src/shared/condition.c	condition_test_architecture	6	tested	sd_unit_file::condition::test_architecture	condition_differential
+src/shared/condition.c	condition_test_architecture_parameter	15	tested	sd_unit_file::condition::test_architecture_parameter	condition_differential
 src/shared/condition.c	condition_test_capability	14	not-started
 src/shared/condition.c	condition_test_control_group_controller	20	not-started
 src/shared/condition.c	condition_test_cpufeature	19	not-started
@@ -9295,9 +9295,9 @@ src/shared/condition.c	condition_test_directory_not_empty	8	tested	sd_unit_file:
 src/shared/condition.c	condition_test_environment	20	tested	sd_unit_file::condition::assignment_matches	condition_differential
 src/shared/condition.c	condition_test_file_is_executable	9	tested	sd_unit_file::condition::condition_test	condition_differential
 src/shared/condition.c	condition_test_file_not_empty	9	tested	sd_unit_file::condition::condition_test	condition_differential
-src/shared/condition.c	condition_test_firmware	45	not-started
-src/shared/condition.c	condition_test_firmware_devicetree_compatible	24	not-started
-src/shared/condition.c	condition_test_firmware_smbios_field	32	not-started
+src/shared/condition.c	condition_test_firmware	45	tested	sd_unit_file::condition::test_firmware	condition_differential
+src/shared/condition.c	condition_test_firmware_devicetree_compatible	24	partial	sd_unit_file::condition::firmware_devicetree_compatible
+src/shared/condition.c	condition_test_firmware_smbios_field	32	partial	sd_unit_file::condition::firmware_smbios_field
 src/shared/condition.c	condition_test_first_boot	10	tested	sd_unit_file::condition::test_first_boot	condition_differential
 src/shared/condition.c	condition_test_fraction	41	tested	sd_unit_file::condition::test_fraction	condition_differential
 src/shared/condition.c	condition_test_group	13	partial	sd_unit_file::condition::test_group
@@ -9309,7 +9309,7 @@ src/shared/condition.c	condition_test_list	9	tested	sd_unit_file::condition::con
 src/shared/condition.c	condition_test_list_impl	49	tested	sd_unit_file::condition::combine	condition_differential
 src/shared/condition.c	condition_test_list_net	8	not-started
 src/shared/condition.c	condition_test_machine_tag	24	tested	sd_unit_file::condition::test_machine_tag	condition_differential
-src/shared/condition.c	condition_test_memory	18	not-started
+src/shared/condition.c	condition_test_memory	18	tested	sd_unit_file::condition::test_memory	condition_differential
 src/shared/condition.c	condition_test_needs_update	58	tested	sd_unit_file::condition::test_needs_update	condition_differential
 src/shared/condition.c	condition_test_net	13	not-started
 src/shared/condition.c	condition_test_osrelease	35	tested	sd_unit_file::condition::test_osrelease	condition_differential

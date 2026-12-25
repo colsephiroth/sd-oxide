@@ -86,7 +86,7 @@ src/basic/ansi-seq.c	ansi_seq_parser_push_string	14	not-started
 src/basic/ansi-seq.c	ansi_seq_parser_string	6	not-started
 src/basic/architecture.c	architecture_from_string	1	not-started
 src/basic/architecture.c	architecture_to_string	1	not-started
-src/basic/architecture.c	uname_architecture	96	not-started
+src/basic/architecture.c	uname_architecture	96	tested	sd_unit_file::facts::uname_architecture_name	condition_differential
 src/basic/argv-util.c	invoked_as	8	not-started
 src/basic/argv-util.c	invoked_by_systemd	19	not-started
 src/basic/argv-util.c	rename_process_full	42	not-started

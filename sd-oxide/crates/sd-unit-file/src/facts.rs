@@ -417,6 +417,14 @@ fn pretty_hostname(getenv: Getenv) -> Option<Vec<u8>> {
 /// has the machines of the architecture family it was built for; this one
 /// has them all.
 fn architecture() -> Fact {
+    Ok(uname_architecture_name())
+}
+
+/// `architecture_to_string(uname_architecture())` as a plain byte string,
+/// for `ConditionArchitecture=` as well as the `%a` specifier. Upstream
+/// reads `uname()`'s `machine`; we read `/proc/sys/kernel/arch`.
+// port: src/basic/architecture.c uname_architecture tested=condition_differential
+pub(crate) fn uname_architecture_name() -> Vec<u8> {
     let machine = first_line("/proc/sys/kernel/arch").unwrap_or_else(|| std::env::consts::ARCH.as_bytes().to_vec());
     let le = cfg!(target_endian = "little");
     let name: &[u8] = match machine.as_slice() {
@@ -447,7 +455,7 @@ fn architecture() -> Fact {
         b"sh4a" | b"sh4" | b"sh3" | b"sh2a" | b"sh2" => b"sh",
         other => other,
     };
-    Ok(name.to_vec())
+    name.to_vec()
 }
 
 // ---------------------------------------------------------------------------
