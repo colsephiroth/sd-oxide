@@ -24,22 +24,27 @@
 //!
 //! # Which conditions are tested
 //!
-//! Twenty-eight of the thirty-seven types: `PathExists`, `PathExistsGlob`,
+//! Thirty-two of the thirty-seven types: `PathExists`, `PathExistsGlob`,
 //! `PathIsDirectory`, `PathIsSymbolicLink`, `PathIsSocket`,
 //! `PathIsMountPoint`, `PathIsReadWrite`, `PathIsEncrypted`,
 //! `DirectoryNotEmpty`, `FileNotEmpty`, `FileIsExecutable`, `NeedsUpdate`,
 //! `KernelModuleLoaded`, `KernelCommandLine`, `Version` (`systemd` and the
 //! kernel), `OSRelease`, `MachineTag`, `Environment`, `User`, `Group`,
 //! `Host`, `Fraction`, `FirstBoot`, `CPUs`, `Architecture`, `Memory`,
-//! `ACPower` and `Firmware`.
+//! `ACPower`, `Firmware`, `Security`, `Capability`, `Credential` and
+//! `ControlGroupController`.
 //!
 //! The others answer [`TestError::NotPorted`], and a list with one of them
-//! has no result: `Virtualization`, `Security`, `Capability`, `Credential`,
-//! `ControlGroupController`, `CPUFeature`, the three `…Pressure`, and
-//! `Version` for `glibc`. `CPUFeature` needs the CPUID instruction (or
-//! `getauxval`), which cannot be read without `unsafe`; `/proc/cpuinfo`
-//! names it by different flags (`pclmul` vs `pclmulqdq`, `fma3` vs `fma`),
-//! so it cannot match upstream faithfully here.
+//! has no result: `Virtualization`, `CPUFeature`, the three `…Pressure`,
+//! `Version` for `glibc`, and `Security` for `cvm`. `CPUFeature` and the
+//! `Security=cvm` sub-case need the CPUID instruction (or `getauxval`),
+//! which cannot be read without `unsafe`; `/proc/cpuinfo` names CPU features
+//! by different flags (`pclmul` vs `pclmulqdq`, `fma3` vs `fma`), so
+//! `CPUFeature` cannot match upstream faithfully here. `Version=glibc`
+//! compares against `gnu_get_libc_version()`, whose value can only be had
+//! through an FFI call (`unsafe`) or a helper process, so it is left
+//! unported rather than read unfaithfully; its parsing (`test_version_cmp`)
+//! is the same as the ported `systemd`/`kernel` arms.
 //!
 //! # Where this differs from upstream on purpose
 //!
@@ -91,6 +96,30 @@
 //!   is only ever observed `false`. Both are tested against the host but
 //!   reach only one outcome here, so neither is counted among the types the
 //!   differential test proves reach both answers.
+//! - `Capability` reads the bounding set from `/proc/self/status` (`CapBnd`)
+//!   where upstream reads it through `pidref_get_capability()`, and only the
+//!   capability names the reference 263 was compiled with are known by name
+//!   (numbers always work);
+//! - `ControlGroupController` reads `/proc/1/cgroup` and the root cgroup's
+//!   `cgroup.controllers` as `cg_mask_supported()` does; on a host whose
+//!   `/sys/fs/cgroup` is not the unified hierarchy (as here) that file is
+//!   absent, so every controller but `v2`/`v1` is an error, matching
+//!   upstream;
+//! - `Credential` tests existence with `lstat()` where upstream calls
+//!   `access_nofollow(F_OK)`; it searches `$CREDENTIALS_DIRECTORY`,
+//!   `$ENCRYPTED_CREDENTIALS_DIRECTORY` and the system credential stores, but
+//!   not the user scope's XDG stores (the test runs in the system scope);
+//! - `Security` detectors read `/sys` as upstream does: `selinux` approximates
+//!   `libselinux`'s `is_selinux_enabled()` by whether `selinuxfs` is mounted
+//!   (the library is not called), `apparmor` and `audit` follow the reference
+//!   build's `HAVE_APPARMOR=0`/`HAVE_AUDIT=0` (compiled out to false),
+//!   `uefi-secureboot`/`tpm2`/`measured-uki` are gated by `is_efi_boot()` and
+//!   the TPM subsystem, which are absent here. This environment has none of
+//!   the security modules, EFI firmware or a TPM, so every sub-case but
+//!   `measured-os` is only ever observed `false`; `measured-os` reaches both
+//!   outcomes through `$SYSTEMD_FORCE_MEASURE` and the
+//!   `systemd.tpm2_measured_os` kernel command line, so `Security` is counted
+//!   among the types the differential test proves reach both answers;
 //!
 //! To check: `tools/verus.sh`, and `tests/condition_differential.rs`
 //! against `systemd-analyze condition` of v263.
@@ -462,12 +491,15 @@ pub fn condition_fraction_value(machine_id: &[u8; 16], text: &[u8]) -> u32 {
 // The tests that read the host. Not verified.
 // ---------------------------------------------------------------------------
 
+const EPERM: i32 = 1;
 const ENOENT: i32 = 2;
 const ESRCH: i32 = 3;
-const ELOOP: i32 = 40;
+const EACCES: i32 = 13;
 const ENOTDIR: i32 = 20;
-const EBADMSG: i32 = 74;
+const ELOOP: i32 = 40;
 const EUNATCH: i32 = 49;
+const ENODATA: i32 = 61;
+const EBADMSG: i32 = 74;
 
 /// `STRINGIFY(PROJECT_VERSION)`: the version `ConditionVersion=systemd…`
 /// compares with.
@@ -1480,15 +1512,15 @@ fn mangle_word<'a>(word: &'a [u8], host: &Host) -> Option<&'a [u8]> {
     Some(word)
 }
 
-/// `proc_cmdline_get_bool("systemd.condition_needs_update")`: `Some(bool)`
-/// when the key is on the kernel command line with a valid value (or bare,
-/// which is `true`), and `None` when it is missing or cannot be read, which
-/// upstream logs and ignores before carrying on.
+/// `proc_cmdline_get_bool(key)`: `Some(bool)` when `key` is on the kernel
+/// command line with a valid value (or bare, which is `true`), and `None`
+/// when it is missing or cannot be read, which upstream logs and ignores
+/// before carrying on. Used for `systemd.condition_needs_update` (by
+/// `NeedsUpdate`) and `systemd.tpm2_measured_os` (by `Security=measured-os`).
 // port: src/basic/proc-cmdline.c proc_cmdline_get_bool partial
 // port: src/basic/proc-cmdline.c cmdline_get_key_strv partial
-fn cmdline_condition_needs_update(host: &Host) -> Option<bool> {
+fn cmdline_get_bool(key: &[u8], host: &Host) -> Option<bool> {
     let args = proc_cmdline_strv(host).ok()?;
-    let key = b"systemd.condition_needs_update";
     let mut value: Option<Vec<u8>> = None;
     let mut found = false;
     for word in &args {
@@ -1524,7 +1556,7 @@ fn timespec_load_nsec(sec: i64, nsec: i64) -> u64 {
 
 // port: src/shared/condition.c condition_test_needs_update tested=condition_differential
 fn test_needs_update(parameter: &[u8], host: &Host) -> bool {
-    if let Some(b) = cmdline_condition_needs_update(host) {
+    if let Some(b) = cmdline_get_bool(b"systemd.condition_needs_update", host) {
         return b;
     }
     if in_initrd(host) {
@@ -1914,6 +1946,405 @@ fn is_efi_boot(host: &Host) -> bool {
     fs::metadata("/sys/firmware/efi/").is_ok()
 }
 
+// -- Capability ---------------------------------------------------------------
+
+/// The `CapBnd` bounding-set mask from `/proc/self/status`, as
+/// `pidref_get_capability()` reads it (upstream parses it with
+/// `safe_atoux64`). An error where the field is missing or not a hex number.
+// port: src/basic/capability-util.c pidref_get_capability partial
+fn cap_bounding_set() -> Result<u64, i32> {
+    let field = status_field("CapBnd").ok_or(ENOENT)?;
+    u64::from_str_radix(field.trim(), 16).map_err(|_| EBADMSG)
+}
+
+// port: src/shared/condition.c condition_test_capability tested=condition_differential
+fn test_capability(parameter: &[u8]) -> Result<bool, TestError> {
+    // If it's an invalid capability, we don't have it. `capability_from_name`
+    // lives in `settings.rs`, where `CapabilityBoundingSet=` also uses it.
+    let Some(value) = crate::settings::capability_from_name(parameter) else {
+        return Err(TestError::Errno(EINVAL));
+    };
+    let bounding = cap_bounding_set()?;
+    // BIT_SET(q.bounding, value): value is 0..=62, so the shift is in range.
+    Ok((bounding >> value) & 1 == 1)
+}
+
+// -- ControlGroupController ----------------------------------------------------
+
+/// `CGROUP_MASK_V2`: the real controllers available on the unified hierarchy
+/// (`cpu`, `cpuset`, `io`, `memory`, `pids`), as bits of `CGroupController`.
+const CGROUP_MASK_V2: u32 = (1 << 0) | (1 << 2) | (1 << 3) | (1 << 5) | (1 << 7);
+
+/// `cg_pid_get_path(1)`: the unified-hierarchy path of PID 1, from the `0::`
+/// line of `/proc/1/cgroup`.
+// port: src/basic/cgroup-util.c cg_pid_get_path partial
+fn cg_pid1_path() -> Result<Vec<u8>, i32> {
+    let data = fs::read("/proc/1/cgroup").map_err(|e| errno(&e))?;
+    for line in data.split(|&c| c == b'\n') {
+        // startswith(line, "0:") then strchr(e, ':').
+        let Some(rest) = line.strip_prefix(b"0:") else {
+            continue;
+        };
+        let Some(colon) = rest.iter().position(|&c| c == b':') else {
+            continue;
+        };
+        let path = rest.get(colon + 1..).unwrap_or_default();
+        // Refuse cgroup paths from outside our cgroup namespace.
+        if path.starts_with(b"/../") {
+            return Err(EUNATCH);
+        }
+        // Truncate a suffix indicating the process is a zombie.
+        let path = path.strip_suffix(b" (deleted)").unwrap_or(path);
+        return Ok(path.to_vec());
+    }
+    Err(ENODATA)
+}
+
+/// `cg_get_root_path()`: the path of PID 1 with a trailing `/init.scope`
+/// removed.
+// port: src/basic/cgroup-util.c cg_get_root_path tested=condition_differential
+fn cg_get_root_path() -> Result<Vec<u8>, i32> {
+    let mut p = cg_pid1_path()?;
+    let suffix = b"/init.scope";
+    if p.ends_with(suffix) {
+        p.truncate(p.len() - suffix.len());
+    }
+    Ok(p)
+}
+
+/// `read_one_line_file()` with the first line's bytes, or the `errno` of
+/// opening the file (`ENOENT` when it is not there).
+fn read_one_line_file(p: &[u8]) -> Result<Vec<u8>, i32> {
+    let mut v = fs::read(to_path(p)).map_err(|e| errno(&e))?;
+    if let Some(i) = v.iter().position(|&c| c == b'\n') {
+        v.truncate(i);
+    }
+    Ok(v)
+}
+
+/// `cg_mask_supported()`: the mask of controllers the unified hierarchy
+/// offers, read from the root cgroup's `cgroup.controllers` and restricted to
+/// the v2 controllers. On a host whose `/sys/fs/cgroup` is not the unified
+/// hierarchy (e.g. a legacy or hybrid layout) the file is absent and this is
+/// the `errno` of reading it, as upstream's is.
+// port: src/basic/cgroup-util.c cg_mask_supported tested=condition_differential
+// port: src/basic/cgroup-util.c cg_mask_supported_subtree partial
+// port: src/basic/cgroup-util.c cg_get_path partial
+fn cg_mask_supported() -> Result<u32, i32> {
+    let root = cg_get_root_path()?;
+    // cg_get_path(root, "cgroup.controllers") == path_join("/sys/fs/cgroup",
+    // root, "cgroup.controllers"), simplified (an empty root joins the same).
+    let under = path::join(b"/sys/fs/cgroup", &root);
+    let file = path::simplify(&path::join(&under, b"cgroup.controllers"));
+    let controllers = read_one_line_file(&file)?;
+    let mask = crate::cgroup::mask_from_string(&controllers)?;
+    Ok(mask & CGROUP_MASK_V2)
+}
+
+// port: src/shared/condition.c condition_test_control_group_controller tested=condition_differential
+fn test_control_group_controller(parameter: &[u8]) -> Result<bool, TestError> {
+    if parameter == b"v2" {
+        return Ok(true);
+    }
+    if parameter == b"v1" {
+        return Ok(false);
+    }
+    let system_mask = cg_mask_supported()?;
+    // cg_mask_from_string(): an unparsable string or an empty mask (only
+    // unknown controllers) makes the whole condition hold.
+    let wanted_mask = match crate::cgroup::mask_from_string(parameter) {
+        Ok(m) if m != 0 => m,
+        _ => return Ok(true),
+    };
+    // FLAGS_SET(system_mask, wanted_mask)
+    Ok(system_mask & wanted_mask == wanted_mask)
+}
+
+// -- Credential ----------------------------------------------------------------
+
+/// `fdname_is_valid()`: printable ASCII except `:`, up to `FDNAME_MAX`.
+// port: src/basic/fd-util.c fdname_is_valid tested=condition_differential
+fn fdname_is_valid(s: &[u8]) -> bool {
+    s.len() <= 255 && s.iter().all(|&c| (32..127).contains(&c) && c != b':')
+}
+
+/// `credential_name_valid()`: valid both as a filename and as an fdname.
+// port: src/shared/creds-util.c credential_name_valid tested=condition_differential
+fn credential_name_valid(s: &[u8]) -> bool {
+    crate::command::filename_is_valid(s) && fdname_is_valid(s)
+}
+
+/// `get_credentials_dir_internal()`: the absolute, normalised path named by
+/// `var`; `Ok(None)` where the variable is unset (upstream's `-ENXIO`).
+// port: src/shared/creds-util.c get_credentials_dir_internal partial
+fn get_credentials_dir(host: &Host, var: &str) -> Result<Option<Vec<u8>>, i32> {
+    let Some(e) = (host.getenv)(var) else {
+        return Ok(None);
+    };
+    if e.first() != Some(&b'/') || !path::is_normalized(&e) {
+        return Err(EINVAL);
+    }
+    Ok(Some(e))
+}
+
+/// `SD_PATH_SYSTEM_SEARCH_CREDENTIAL_STORE`: the system credential stores
+/// (`CONF_PATHS("credstore")`), searched when the manager runs the test.
+const SYSTEM_CREDSTORE: &[&[u8]] =
+    &[b"/etc/credstore", b"/run/credstore", b"/usr/local/lib/credstore", b"/usr/lib/credstore"];
+/// `SD_PATH_SYSTEM_SEARCH_CREDENTIAL_STORE_ENCRYPTED`.
+const SYSTEM_CREDSTORE_ENCRYPTED: &[&[u8]] = &[
+    b"/etc/credstore.encrypted",
+    b"/run/credstore.encrypted",
+    b"/usr/local/lib/credstore.encrypted",
+    b"/usr/lib/credstore.encrypted",
+];
+
+// port: src/shared/condition.c condition_test_credential tested=condition_differential
+fn test_credential(parameter: &[u8], host: &Host) -> Result<bool, TestError> {
+    // Credentials with invalid names do not exist.
+    if !credential_name_valid(parameter) {
+        return Ok(false);
+    }
+    let mut dirs: Vec<Vec<u8>> = Vec::new();
+    for var in ["CREDENTIALS_DIRECTORY", "ENCRYPTED_CREDENTIALS_DIRECTORY"] {
+        if let Some(d) = get_credentials_dir(host, var)? {
+            dirs.push(d);
+        }
+    }
+    let n_own_dirs = dirs.len();
+    // Service managers also search the credential stores. Only the system
+    // scope's stores are read here; the user scope's XDG-based stores are not
+    // ported (the differential test runs in the system scope).
+    if matches!(host.scope, Scope::System) {
+        dirs.extend(SYSTEM_CREDSTORE.iter().map(|d| d.to_vec()));
+        dirs.extend(SYSTEM_CREDSTORE_ENCRYPTED.iter().map(|d| d.to_vec()));
+    }
+    // A broken directory must not hide a match in a later one, so an error is
+    // kept only if the credential is found nowhere (RET_GATHER keeps the
+    // first).
+    let mut first_err: Option<i32> = None;
+    for (i, d) in dirs.iter().enumerate() {
+        let j = path::join(d, parameter);
+        // access_nofollow(j, F_OK): existence, without following the final
+        // symlink, which lstat matches.
+        match fs::symlink_metadata(to_path(&j)) {
+            Ok(_) => return Ok(true),
+            Err(e) => {
+                let e = errno(&e);
+                if e == ENOENT {
+                    continue;
+                }
+                // System stores may be inaccessible to an unprivileged caller;
+                // that is not an error for them.
+                if i >= n_own_dirs && (e == EACCES || e == EPERM) {
+                    continue;
+                }
+                first_err.get_or_insert(e);
+            }
+        }
+    }
+    match first_err {
+        Some(e) => Err(TestError::Errno(e)),
+        None => Ok(false),
+    }
+}
+
+// -- Security ------------------------------------------------------------------
+//
+// Each sub-case has its own detector. Most read a file or sysfs attribute and
+// are deterministic on the host; this environment has none of the security
+// modules, no EFI firmware and no TPM, so all but `measured-os` are only ever
+// observed to fail here. `apparmor` and `audit` follow the reference 263 build
+// (`HAVE_APPARMOR=0`, `HAVE_AUDIT=0`), which compiles their detectors out to a
+// constant false; auditing also needs an `AF_NETLINK` socket, which cannot be
+// opened without a system call. `cvm` reads CPUID (or `getauxval`), which
+// cannot be done without `unsafe`, so it is left not ported.
+
+/// `mac_selinux_use()` with `HAVE_SELINUX` (the reference build): whether
+/// SELinux is enabled, which upstream asks `libselinux`'s
+/// `is_selinux_enabled()`. Approximated here by whether `selinuxfs` is
+/// mounted, which is what that function reports; `partial` because the
+/// library is not called.
+// port: src/shared/selinux-util.c mac_selinux_use partial
+fn mac_selinux_use() -> bool {
+    // is_selinux_enabled() is true exactly when the selinuxfs is mounted.
+    let Ok(data) = fs::read("/proc/self/mountinfo") else {
+        return false;
+    };
+    data.split(|&c| c == b'\n').any(|line| {
+        // "… - FSTYPE SOURCE OPTIONS": the field after " - " is the type.
+        match line.windows(3).position(|w| w == b" - ") {
+            Some(at) => line.get(at + 3..).unwrap_or_default().split(|&c| c == b' ').next() == Some(b"selinuxfs"),
+            None => false,
+        }
+    })
+}
+
+/// `mac_smack_use()` with `ENABLE_SMACK` (the reference build).
+// port: src/shared/smack-util.c mac_smack_use tested=condition_differential
+fn mac_smack_use() -> bool {
+    fs::metadata("/sys/fs/smackfs/").is_ok()
+}
+
+/// `use_ima()`.
+// port: src/shared/ima-util.c use_ima tested=condition_differential
+fn use_ima() -> bool {
+    fs::metadata("/sys/kernel/security/ima/").is_ok()
+}
+
+/// `mac_tomoyo_use()`.
+// port: src/shared/tomoyo-util.c mac_tomoyo_use tested=condition_differential
+fn mac_tomoyo_use() -> bool {
+    fs::metadata("/sys/kernel/security/tomoyo/version").is_ok()
+}
+
+/// `efi_get_variable()`: the value bytes of an EFI variable, without the
+/// 4-byte attribute prefix the kernel prepends. Only reached on an EFI host.
+// port: src/basic/efivars.c efi_get_variable partial
+fn efi_get_variable(name: &str) -> Result<Vec<u8>, i32> {
+    let path = format!("/sys/firmware/efi/efivars/{name}");
+    let data = fs::read(&path).map_err(|e| errno(&e))?;
+    // The first four bytes are the attribute mask; the rest is the value.
+    match data.get(4..) {
+        Some(v) if data.len() >= 4 => Ok(v.to_vec()),
+        _ => Err(ENODATA),
+    }
+}
+
+/// `efi_get_variable_string()`: an EFI variable decoded from UTF-16LE, with a
+/// trailing NUL dropped. Only reached on an EFI host.
+// port: src/basic/efivars.c efi_get_variable_string partial
+fn efi_get_variable_string(name: &str) -> Result<String, i32> {
+    let value = efi_get_variable(name)?;
+    let units: Vec<u16> = value.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
+    let mut s = String::from_utf16_lossy(&units);
+    while s.ends_with('\0') {
+        s.pop();
+    }
+    Ok(s)
+}
+
+/// `read_flag()`: a one-byte boolean EFI variable (`!!b`); `0` when this is
+/// not an EFI boot. Reaching the variable itself needs an EFI host.
+// port: src/basic/efivars.c read_flag partial
+fn read_flag(host: &Host, name: &str) -> Result<bool, i32> {
+    if !is_efi_boot(host) {
+        return Ok(false);
+    }
+    let v = efi_get_variable(name)?;
+    if v.len() != 1 {
+        return Err(EINVAL);
+    }
+    Ok(v[0] != 0)
+}
+
+/// `is_efi_secure_boot()`: the `SecureBoot` EFI global variable.
+// port: src/basic/efivars.c is_efi_secure_boot partial
+fn is_efi_secure_boot(host: &Host) -> bool {
+    // read_flag() returns 0 (not in SecureBoot mode) for a missing variable
+    // and for a non-EFI boot; is_efi_secure_boot() is `r > 0`.
+    matches!(read_flag(host, "SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"), Ok(true))
+}
+
+/// `loader_has_tpm2()`: whether the boot loader reported any active TPM2 PCR
+/// bank in `LoaderTpm2ActivePcrBanks`. `None` where the variable is absent or
+/// unparsable, which lets `efi_has_tpm2()` fall through. Only reached on an
+/// EFI host.
+// port: src/shared/efi-api.c loader_has_tpm2 partial
+// port: src/shared/efi-api.c efi_get_active_pcr_banks partial
+fn loader_has_tpm2() -> Option<bool> {
+    let s = efi_get_variable_string("LoaderTpm2ActivePcrBanks-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f").ok()?;
+    let efi_bits = u32::from_str_radix(s.trim(), 16).ok()?;
+    // UINT32_MAX means the firmware does not report banks; otherwise any of
+    // the four known EFI hash-algorithm bits (SHA1|SHA256|SHA384|SHA512)
+    // counts as an active bank.
+    Some(efi_bits == u32::MAX || efi_bits & 0x0f != 0)
+}
+
+/// `efi_has_tpm2()`: whether the firmware knows a TPM2 chip. Only the
+/// `is_efi_boot()` gate is reached off an EFI host (where it is false).
+// port: src/shared/efi-api.c efi_has_tpm2 partial
+fn efi_has_tpm2(host: &Host) -> bool {
+    if !is_efi_boot(host) {
+        return false;
+    }
+    if let Some(r) = loader_has_tpm2() {
+        return r;
+    }
+    // The ACPI "TPM2" event-log table.
+    if fs::metadata("/sys/firmware/acpi/tables/TPM2").is_ok() {
+        return true;
+    }
+    // The EFI final-events table, present for TPM 1.2 too, so check the
+    // version.
+    if fs::metadata("/sys/kernel/security/tpm0/binary_bios_measurements").is_ok() {
+        return first_line("/sys/class/tpm/tpm0/tpm_version_major").is_some_and(|v| strstrip(&v) == b"2");
+    }
+    false
+}
+
+/// `has_tpm2()`: the kernel TPM subsystem and the firmware both report TPM2.
+// port: src/shared/condition.c has_tpm2 partial
+// port: src/shared/tpm2-util.c tpm2_support_full partial
+fn has_tpm2(host: &Host) -> bool {
+    // TPM2_SUPPORT_SUBSYSTEM: a /sys/class/tpmrm that exists (containers are
+    // assumed to have no TPM).
+    let subsystem = !in_container(host).unwrap_or(false) && fs::read_dir("/sys/class/tpmrm").is_ok();
+    // TPM2_SUPPORT_FIRMWARE
+    subsystem && efi_has_tpm2(host)
+}
+
+/// `efi_measured_uki()`: whether a measured UKI booted (its stub measured the
+/// kernel into PCR 11). False unless the firmware has TPM2, which it does not
+/// here.
+// port: src/shared/efi-loader.c efi_measured_uki partial
+fn efi_measured_uki(host: &Host) -> bool {
+    if !efi_has_tpm2(host) {
+        return false;
+    }
+    // Reached only on an EFI host with TPM2: the stub reports the PCR it used.
+    let Ok(s) = efi_get_variable_string("StubPcrKernelImage-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f") else {
+        return false;
+    };
+    let no_flags = parse::AtoFlags { refuse_plus_minus: false, refuse_leading_zero: false, refuse_leading_whitespace: false };
+    // TPM2_PCR_KERNEL_BOOT == 11.
+    parse::safe_atou(s.trim().as_bytes(), 0, &no_flags, u64::from(u32::MAX)) == Ok(11)
+}
+
+/// `efi_measured_os()`: whether to assume a measured OS. Overridable by
+/// `$SYSTEMD_FORCE_MEASURE` and the `systemd.tpm2_measured_os` kernel command
+/// line, else it follows `efi_measured_uki()`.
+// port: src/shared/efi-loader.c efi_measured_os tested=condition_differential
+fn efi_measured_os(host: &Host) -> bool {
+    if let Some(b) = (host.getenv)("SYSTEMD_FORCE_MEASURE").and_then(|e| parse::parse_boolean(&e)) {
+        return b;
+    }
+    if let Some(b) = cmdline_get_bool(b"systemd.tpm2_measured_os", host) {
+        return b;
+    }
+    efi_measured_uki(host)
+}
+
+// port: src/shared/condition.c condition_test_security partial
+fn test_security(parameter: &[u8], host: &Host) -> Result<bool, TestError> {
+    Ok(match parameter {
+        b"selinux" => mac_selinux_use(),
+        b"smack" => mac_smack_use(),
+        // The reference build compiles AppArmor and audit out to false.
+        b"apparmor" => false,
+        b"audit" => false,
+        b"ima" => use_ima(),
+        b"tomoyo" => mac_tomoyo_use(),
+        b"uefi-secureboot" => is_efi_secure_boot(host),
+        b"tpm2" => has_tpm2(host),
+        // detect_confidential_virtualization() reads CPUID, which needs unsafe.
+        b"cvm" => return Err(TestError::NotPorted),
+        b"measured-uki" => efi_measured_uki(host),
+        b"measured-os" => efi_measured_os(host),
+        _ => false,
+    })
+}
+
 /// `condition_test()` before the `!` is applied: whether the condition of
 /// type `kind` (`PathExists`, as `Condition::kind` has it) holds for
 /// `parameter`.
@@ -1955,6 +2386,10 @@ pub fn condition_test(kind: &str, parameter: &[u8], host: &Host) -> Result<bool,
         "Memory" => test_memory(parameter),
         "ACPower" => test_ac_power(parameter),
         "Firmware" => test_firmware(parameter, host),
+        "Security" => test_security(parameter, host),
+        "Capability" => test_capability(parameter),
+        "Credential" => test_credential(parameter, host),
+        "ControlGroupController" => test_control_group_controller(parameter),
         _ => Err(TestError::NotPorted),
     }
 }

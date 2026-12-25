@@ -125,6 +125,16 @@ fn scratch(tag: &str, rng: &mut Rng) -> Scratch {
         let f = std::fs::File::create(dir.join(d).join(".updated")).unwrap();
         f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs)).unwrap();
     }
+    // For Credential: a directory of regular files, one subdirectory and one
+    // dangling symlink, that $CREDENTIALS_DIRECTORY can point at.
+    std::fs::create_dir_all(dir.join("creds")).unwrap();
+    std::fs::create_dir_all(dir.join("creds-enc")).unwrap();
+    for n in ["mycred", "foo.cred", "db-password", "regular"] {
+        w(&format!("creds/{n}"), b"secret");
+    }
+    w("creds-enc/enccred", b"secret");
+    std::fs::create_dir_all(dir.join("creds/subdir")).unwrap();
+    std::os::unix::fs::symlink("nowhere", dir.join("creds/dangling")).unwrap();
     let mut os_releases = Vec::new();
     for i in 0..OS_RELEASES {
         let mut c = String::new();
@@ -437,7 +447,7 @@ fn one(rng: &mut Rng, scratch: &Scratch, host: &HostFacts, env: &mut BTreeMap<St
         }
     };
     // Arms 18 and 28 fall through to CPUs.
-    match rng.below(29) {
+    match rng.below(33) {
         0 => ("PathExists".into(), path(rng)),
         1 => ("PathIsDirectory".into(), path(rng)),
         2 => ("PathIsSymbolicLink".into(), path(rng)),
@@ -705,6 +715,80 @@ fn one(rng: &mut Rng, scratch: &Scratch, host: &HostFacts, env: &mut BTreeMap<St
             ]);
             ("Memory".into(), format!("{op}{n}"))
         }
+        29 => {
+            // Security: `measured-os` reaches both outcomes through the env
+            // and kernel-command-line overrides; every other sub-case reads
+            // /sys and is false here. `cvm` is not generated (it is deferred,
+            // needing CPUID).
+            let sec = rng.pick(&[
+                "selinux", "smack", "apparmor", "audit", "ima", "tomoyo", "uefi-secureboot", "tpm2", "measured-uki",
+                "measured-os", "measured-os", "measured-os", "bogus", "",
+            ]);
+            if sec == "measured-os" {
+                match rng.below(3) {
+                    0 => {
+                        env.insert("SYSTEMD_FORCE_MEASURE".into(), rng.pick(&["1", "0", "yes", "no", "maybe", ""]).as_bytes().to_vec());
+                    }
+                    1 => {
+                        env.insert(
+                            "SYSTEMD_PROC_CMDLINE".into(),
+                            rng.pick(&["systemd.tpm2_measured_os=1", "systemd.tpm2_measured_os=0", "systemd.tpm2_measured_os", "quiet"]).as_bytes().to_vec(),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            ("Security".into(), sec.to_owned())
+        }
+        30 => {
+            // Capability: low numbers and names in the bounding set hold, the
+            // high ones do not, and an unknown name or out-of-range number is
+            // an error.
+            let mut names: Vec<String> = (0..=40).map(|n| n.to_string()).collect();
+            names.extend(
+                [
+                    "cap_chown", "CAP_CHOWN", "cap_kill", "cap_sys_admin", "cap_net_bind_service", "cap_audit_read",
+                    "cap_checkpoint_restore", "Cap_Sys_Admin", "62", "61", "63", "99", "-1", "0x4", "04", "chown",
+                    "cap_bogus", "cap_",
+                ]
+                .map(str::to_owned),
+            );
+            ("Capability".into(), names[rng.below(names.len())].clone())
+        }
+        31 => {
+            // Credential: $CREDENTIALS_DIRECTORY points at a filled directory
+            // most of the time; sometimes it is unset or an invalid value.
+            match rng.below(8) {
+                0 => {}
+                1 => {
+                    env.insert("CREDENTIALS_DIRECTORY".into(), b"relative/dir".to_vec());
+                }
+                2 => {
+                    env.insert("CREDENTIALS_DIRECTORY".into(), b"/etc/../etc".to_vec());
+                }
+                _ => {
+                    env.insert("CREDENTIALS_DIRECTORY".into(), format!("{d}/creds").into_bytes());
+                }
+            }
+            if rng.below(3) == 0 {
+                env.insert("ENCRYPTED_CREDENTIALS_DIRECTORY".into(), format!("{d}/creds-enc").into_bytes());
+            }
+            let name = rng.pick(&[
+                "mycred", "foo.cred", "db-password", "regular", "enccred", "subdir", "dangling", "missing", "nope",
+                "has:colon", "has/slash", "..", ".", "a b", "a~b",
+            ]);
+            ("Credential".into(), name.to_owned())
+        }
+        32 => {
+            // ControlGroupController: `v2`/`v1` are decided outright; every
+            // real controller errors here (no unified hierarchy at
+            // /sys/fs/cgroup), as it does upstream.
+            let p = rng.pick(&[
+                "v2", "v1", "v2", "v1", "cpu", "memory", "io", "pids", "cpuset", "blkio", "devices", "blah", "bogus",
+                "cpu io", "cpu bogus", "v2x", "v1x",
+            ]);
+            ("ControlGroupController".into(), p.to_owned())
+        }
         _ => {
             let op = rng.pick(&["<", "<=", "=", "==", "!=", "<>", ">=", ">", "", "$=", " "]);
             let n = rng.pick(&["0", "1", "2", "3", "4", "5", "8", "64", "1000", "0x4", "0b100", "+0b100", "0b0b100", "0b -1", "0b +100", "0o4", "04", "+4", " 4", "4 ", "x", "", "-1", "4294967296"]);
@@ -869,11 +953,16 @@ fn cases(s: &Settings, scratch: &Scratch, n: usize) -> Vec<Case> {
 // every sub-case is observed `false` (or an error for a malformed smbios
 // expression); the evaluator is still exercised and compared. `CPUFeature`
 // is not ported (it needs CPUID, which cannot be read without `unsafe`).
+// `Security` is included: although every detector but `measured-os` is only
+// ever observed `false` here (no security modules, EFI or TPM), `measured-os`
+// reaches both outcomes through `$SYSTEMD_FORCE_MEASURE` and the
+// `systemd.tpm2_measured_os` kernel command line.
 const PORTED: &[&str] = &[
     "PathExists", "PathExistsGlob", "PathIsDirectory", "PathIsSymbolicLink", "PathIsSocket", "PathIsMountPoint",
     "PathIsReadWrite", "DirectoryNotEmpty", "FileNotEmpty", "FileIsExecutable", "NeedsUpdate", "KernelModuleLoaded",
     "KernelCommandLine", "Version", "OSRelease", "MachineTag", "Environment", "User", "Group", "Host", "Fraction",
-    "FirstBoot", "CPUs", "Architecture", "Memory", "ACPower",
+    "FirstBoot", "CPUs", "Architecture", "Memory", "ACPower", "Security", "Capability", "Credential",
+    "ControlGroupController",
 ];
 
 /// How often each type held, did not hold and could not be tested, by the
