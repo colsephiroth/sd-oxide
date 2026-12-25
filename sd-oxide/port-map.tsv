@@ -808,9 +808,9 @@ src/basic/fs-util.h	xopenat_lock_full	3	not-started
 src/basic/glob-util.c	closedir_wrapper	1	not-started
 src/basic/glob-util.c	filter_glob_result	26	not-started
 src/basic/glob-util.c	glob_extend	9	not-started
-src/basic/glob-util.c	glob_first	20	not-started
+src/basic/glob-util.c	glob_first	20	tested	sd_unit_file::condition::test_path_exists_glob	condition_differential
 src/basic/glob-util.c	glob_non_glob_prefix	15	not-started
-src/basic/glob-util.c	safe_glob_full	29	not-started
+src/basic/glob-util.c	safe_glob_full	29	partial	sd_unit_file::condition::test_path_exists_glob
 src/basic/glob-util.c	safe_glob_verify	29	not-started
 src/basic/glob-util.c	string_is_glob	3	tested	sd_unit_file::name::is_glob	name_differential
 src/basic/glob-util.h	safe_glob	3	not-started
@@ -1098,7 +1098,7 @@ src/basic/in-addr-util.h	in_addr_port_to_string	3	not-started
 src/basic/in-addr-util.h	in_addr_prefix_covers	3	not-started
 src/basic/in-addr-util.h	in_addr_prefix_from_string_auto	3	not-started
 src/basic/initrd-util.c	in_first_boot	17	tested	sd_unit_file::condition::in_first_boot	condition_differential
-src/basic/initrd-util.c	in_initrd	17	not-started
+src/basic/initrd-util.c	in_initrd	17	partial	sd_unit_file::condition::in_initrd
 src/basic/initrd-util.c	in_initrd_force	3	not-started
 src/basic/inotify-util.c	inotify_add_watch_and_warn	10	not-started
 src/basic/inotify-util.c	inotify_add_watch_fd	12	not-started
@@ -1414,7 +1414,7 @@ src/basic/mountpoint-util.c	fstype_is_network	13	not-started
 src/basic/mountpoint-util.c	fstype_is_ro	8	not-started
 src/basic/mountpoint-util.c	fstype_needs_quota	9	not-started
 src/basic/mountpoint-util.c	fstype_norecovery_option	18	not-started
-src/basic/mountpoint-util.c	is_mount_point_at	32	partial	sd_unit_file::rm_rf::OpenDir::remove_entry
+src/basic/mountpoint-util.c	is_mount_point_at	32	partial	sd_unit_file::condition::test_path_is_mount_point,sd_unit_file::rm_rf::OpenDir::remove_entry
 src/basic/mountpoint-util.c	is_name_to_handle_at_fatal_error	8	ported	libsystemd::sd_daemon::handle_error_is_fatal
 src/basic/mountpoint-util.c	mount_fd	16	not-started
 src/basic/mountpoint-util.c	mount_new_api_supported	10	not-started
@@ -1718,11 +1718,11 @@ src/basic/prioq.h	prioq_freep	1	not-started
 src/basic/prioq.h	prioq_peek	3	not-started
 src/basic/proc-cmdline.c	cmdline_get_key	13	not-started
 src/basic/proc-cmdline.c	cmdline_get_key_ap	25	not-started
-src/basic/proc-cmdline.c	cmdline_get_key_strv	33	not-started
+src/basic/proc-cmdline.c	cmdline_get_key_strv	33	partial	sd_unit_file::condition::cmdline_condition_needs_update
 src/basic/proc-cmdline.c	mangle_word	11	not-started
 src/basic/proc-cmdline.c	proc_cmdline	9	not-started
 src/basic/proc-cmdline.c	proc_cmdline_filter_pid1_args	90	not-started
-src/basic/proc-cmdline.c	proc_cmdline_get_bool	20	not-started
+src/basic/proc-cmdline.c	proc_cmdline_get_bool	20	partial	sd_unit_file::condition::cmdline_condition_needs_update
 src/basic/proc-cmdline.c	proc_cmdline_get_key	13	not-started
 src/basic/proc-cmdline.c	proc_cmdline_get_key_many_internal	13	not-started
 src/basic/proc-cmdline.c	proc_cmdline_key_startswith	8	not-started
@@ -2080,7 +2080,7 @@ src/basic/stat-util.c	_is_fs_types	8	not-started
 src/basic/stat-util.c	dir_is_empty_at	25	not-started
 src/basic/stat-util.c	fd_is_dev_null	8	not-started
 src/basic/stat-util.c	fd_is_network_fs	8	not-started
-src/basic/stat-util.c	fd_is_read_only_fs	12	not-started
+src/basic/stat-util.c	fd_is_read_only_fs	12	partial	sd_unit_file::condition::path_is_read_only_fs
 src/basic/stat-util.c	fd_is_regular_fs	8	not-started
 src/basic/stat-util.c	fd_is_temporary_fs	8	not-started
 src/basic/stat-util.c	fd_verify_block	5	not-started
@@ -2113,7 +2113,7 @@ src/basic/stat-util.c	mode_verify_directory	7	not-started
 src/basic/stat-util.c	mode_verify_regular	9	not-started
 src/basic/stat-util.c	mode_verify_socket	9	not-started
 src/basic/stat-util.c	null_or_empty_path_with_root	24	tested	sd_unit_file::install::null_or_empty_path_with_root	install_differential
-src/basic/stat-util.c	path_is_read_only_fs	8	not-started
+src/basic/stat-util.c	path_is_read_only_fs	8	partial	sd_unit_file::condition::path_is_read_only_fs
 src/basic/stat-util.c	path_is_temporary_fs	6	not-started
 src/basic/stat-util.c	proc_mounted	8	ported	libsystemd::sd_id128::proc_mounted
 src/basic/stat-util.c	stat_inode_same	6	ported	libsystemd::sd_daemon::inode_same
@@ -8709,24 +8709,24 @@ src/shared/blockdev-util.c	block_device_remove_partition	13	not-started
 src/shared/blockdev-util.c	block_device_resize_partition	19	not-started
 src/shared/blockdev-util.c	block_get_originating	12	not-started
 src/shared/blockdev-util.c	block_get_whole_disk	31	not-started
-src/shared/blockdev-util.c	blockdev_data_is_protected	58	not-started
+src/shared/blockdev-util.c	blockdev_data_is_protected	58	partial	sd_unit_file::condition::blockdev_data_is_protected
 src/shared/blockdev-util.c	blockdev_get_device_size	9	not-started
 src/shared/blockdev-util.c	blockdev_get_root	45	not-started
 src/shared/blockdev-util.c	blockdev_get_sector_size	11	not-started
 src/shared/blockdev-util.c	blockdev_partscan_enabled	37	not-started
 src/shared/blockdev-util.c	blockdev_partscan_enabled_fd	9	not-started
 src/shared/blockdev-util.c	blockdev_zero_out	55	not-started
-src/shared/blockdev-util.c	fd_data_is_protected	13	not-started
+src/shared/blockdev-util.c	fd_data_is_protected	13	partial	sd_unit_file::condition::path_data_is_protected
 src/shared/blockdev-util.c	fd_get_devnum	26	not-started
 src/shared/blockdev-util.c	fd_get_whole_disk	10	not-started
 src/shared/blockdev-util.c	get_block_device	9	not-started
-src/shared/blockdev-util.c	get_block_device_fd	17	not-started
+src/shared/blockdev-util.c	get_block_device_fd	17	partial	sd_unit_file::condition::path_data_is_protected
 src/shared/blockdev-util.c	get_block_device_harder	9	not-started
 src/shared/blockdev-util.c	get_block_device_harder_fd	12	not-started
 src/shared/blockdev-util.c	lock_whole_block_device	14	not-started
 src/shared/blockdev-util.c	partition_enumerator_new	36	not-started
 src/shared/blockdev-util.c	partition_node_of	26	not-started
-src/shared/blockdev-util.c	path_data_is_protected	8	not-started
+src/shared/blockdev-util.c	path_data_is_protected	8	partial	sd_unit_file::condition::path_data_is_protected
 src/shared/blockdev-util.c	path_get_whole_disk	7	not-started
 src/shared/blockdev-util.c	write_zeroes	26	not-started
 src/shared/bond-util.c	bond_ad_select_from_string	1	not-started
@@ -9310,15 +9310,15 @@ src/shared/condition.c	condition_test_list_impl	49	tested	sd_unit_file::conditio
 src/shared/condition.c	condition_test_list_net	8	not-started
 src/shared/condition.c	condition_test_machine_tag	24	tested	sd_unit_file::condition::test_machine_tag	condition_differential
 src/shared/condition.c	condition_test_memory	18	not-started
-src/shared/condition.c	condition_test_needs_update	58	not-started
+src/shared/condition.c	condition_test_needs_update	58	tested	sd_unit_file::condition::test_needs_update	condition_differential
 src/shared/condition.c	condition_test_net	13	not-started
 src/shared/condition.c	condition_test_osrelease	35	tested	sd_unit_file::condition::test_osrelease	condition_differential
 src/shared/condition.c	condition_test_path_exists	6	partial	sd_unit_file::condition::condition_test
-src/shared/condition.c	condition_test_path_exists_glob	6	not-started
+src/shared/condition.c	condition_test_path_exists_glob	6	tested	sd_unit_file::condition::test_path_exists_glob	condition_differential
 src/shared/condition.c	condition_test_path_is_directory	6	tested	sd_unit_file::condition::condition_test	condition_differential
-src/shared/condition.c	condition_test_path_is_encrypted	10	not-started
-src/shared/condition.c	condition_test_path_is_mount_point	6	not-started
-src/shared/condition.c	condition_test_path_is_read_write	8	not-started
+src/shared/condition.c	condition_test_path_is_encrypted	10	partial	sd_unit_file::condition::test_path_is_encrypted
+src/shared/condition.c	condition_test_path_is_mount_point	6	tested	sd_unit_file::condition::test_path_is_mount_point	condition_differential
+src/shared/condition.c	condition_test_path_is_read_write	8	tested	sd_unit_file::condition::test_path_is_read_write	condition_differential
 src/shared/condition.c	condition_test_path_is_socket	6	tested	sd_unit_file::condition::condition_test	condition_differential
 src/shared/condition.c	condition_test_path_is_symbolic_link	6	tested	sd_unit_file::condition::condition_test	condition_differential
 src/shared/condition.c	condition_test_psi	106	not-started
