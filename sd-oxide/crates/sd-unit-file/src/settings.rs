@@ -18,10 +18,14 @@
 //! out of the diagnostics. Ported are all of `[Unit]`, all of
 //! `[Install]`, all 10 keys of `[Path]`, all 17 keys of `[Timer]`, 275 of
 //! the 304 keys of `[Service]` and 70 of the 80 of `[Slice]`. Of `[Socket]`
-//! only the eight `Listen*=` keys, `Symlinks=`, `FileDescriptorName=`,
-//! `Service=` and `Accept=` (which `FileDescriptorName=` needs) are read so
-//! far; the rest of the section, and the sections of the other unit types,
-//! are not read at all. Not ported of the covered sections, in the
+//! the socket's own options are read: the eight `Listen*=` keys,
+//! `Symlinks=`, `FileDescriptorName=`, `Service=` and every scalar, string,
+//! timeout, `XAttr*=` and rate-limit option of the section (with `Accept=`,
+//! which `FileDescriptorName=` and the rate-limit defaults need). The four
+//! `Exec*=` commands (`config_parse_exec`) and the `ExecContext`,
+//! `CGroupContext` and `KillContext` keys the section shares with services
+//! are not read, nor are the sections of the other unit types. Not ported of
+//! the covered sections, in the
 //! order of how often distributions use them: `SystemCallFilter=`,
 //! `SystemCallArchitectures=`,
 //! `SystemCallErrorNumber=`, `IPAddressAllow=` and
@@ -126,6 +130,9 @@ impl LoadState {
 pub enum Value {
     Bool(bool),
     I32(i32),
+    /// A signed 64-bit value (`long`), for `MessageQueueMaxMessages=` and
+    /// `MessageQueueMessageSize=`, which `systemctl show` prints as `x`.
+    I64(i64),
     U32(u32),
     U64(u64),
     /// Microseconds.
@@ -293,6 +300,23 @@ pub struct Unit {
     /// assignment clears it. `systemctl show` prints it, defaulting to the
     /// unit's own name when unset (`socket_fdname()`, with `Accept=no`).
     pub socket_fdname: Option<Vec<u8>>,
+    /// A `.socket` unit's extended attributes from `XAttrEntryPoint=`,
+    /// `XAttrListen=` and `XAttrAccept=`, as (property name, name, value) in
+    /// the order the files give them (`strv_push_pair` appends). The property
+    /// name is `XAttrEntryPoint`, `XAttrListen` or `XAttrAccept`; both the
+    /// name (which begins with `user.`) and the value are specifier-expanded.
+    /// `systemctl show` prints one `KEY=name=value` line per pair. An empty
+    /// assignment of a key clears that key's pairs (`strv_free`).
+    pub socket_xattr: Vec<(&'static str, Vec<u8>, Vec<u8>)>,
+    /// Whether `socket_add_extras()` ran, which it does only once the fragment
+    /// and drop-ins have loaded without a fatal error (`socket_load()` calls
+    /// it when `load_state == UNIT_LOADED`), before `socket_verify()`. It is
+    /// what resets the trigger and poll rate limits from `RATELIMIT_OFF` to
+    /// their real defaults, so `systemctl show` prints the `RATELIMIT_OFF`
+    /// sentinels (`infinity`, `4294967295`) for a `.socket` whose fragment
+    /// failed to parse, and the resolved defaults for one that merely failed
+    /// `socket_verify()`.
+    pub socket_extras: bool,
     /// A `.timer` unit's monotonic timer values, in the order the file gives
     /// them, as (the `…USec` base name `systemctl show` prints,
     /// e.g. `OnActiveUSec`, the value in µs). `systemctl show` prints them
@@ -602,23 +626,92 @@ const PORTED: &[&str] = &[
 pub fn covers(section: &str, key: &str) -> Option<bool> {
     let item = find_item(section, key)?;
     let ported = matches!(section, "Unit" | "Install" | "Service" | "Slice" | "Path" | "Timer") && PORTED.contains(&item.parser);
-    // The `[Socket]` section is partial: only the `Listen*=` keys,
-    // `Symlinks=`, `FileDescriptorName=` and `Service=` are read so far,
-    // so it has its own, narrower set rather than all of `PORTED`. `Accept=`
-    // is read too, since `FileDescriptorName=` defaults to `connection`
-    // under it (`socket_fdname()`), but nothing else of its `config_parse_bool`.
-    let socket = section == "Socket" && (SOCKET_PORTED.contains(&item.parser) || key == "Accept");
+    // The `[Socket]` section covers the socket's own options (the `Socket`
+    // struct), not the `ExecContext`, `CGroupContext` or `KillContext` it
+    // shares with services, which are tracked by other tasks. The
+    // socket-only `config_parse_*()` functions in [`SOCKET_PORTED`] are used
+    // by no other covered section, so a key is theirs by parser. The options
+    // that reuse a shared parser (`config_parse_bool`, `_unsigned`, `_mode`,
+    // `_sec`, `_sec_fix_0`, `_user_group_compat`, `_unit_string_printf`) are
+    // named one by one in [`SOCKET_OPTION_KEYS`] so the shared keys of the
+    // other contexts stay out. `ExecStartPre=` and its three relatives
+    // (`config_parse_exec`) are not covered yet.
+    let socket = section == "Socket" && (SOCKET_PORTED.contains(&item.parser) || SOCKET_OPTION_KEYS.contains(&key));
     Some(ported || socket)
 }
 
 /// The `config_parse_*()` functions of the `[Socket]` section that are
-/// ported. None of these is used by any other covered section, so they are
-/// kept apart from [`PORTED`] to keep `[Socket]` partial.
+/// ported and are used by no other covered section, so a `[Socket]` key is
+/// covered whenever it uses one of them. Kept apart from [`PORTED`] to keep
+/// the section's shared `ExecContext`/`CGroupContext`/`KillContext` keys out.
 const SOCKET_PORTED: &[&str] = &[
     "config_parse_socket_listen",
     "config_parse_unit_path_strv_printf",
     "config_parse_fdname",
     "config_parse_socket_service",
+    "config_parse_socket_protocol",
+    "config_parse_socket_bind",
+    "config_parse_socket_bindtodevice",
+    "config_parse_ip_tos",
+    "config_parse_socket_timestamping",
+    "config_parse_socket_defer_trigger",
+    "config_parse_xattr",
+    "config_parse_int",
+    "config_parse_long",
+    "config_parse_iec_size",
+    "config_parse_iec_size_long",
+    "config_parse_string",
+];
+
+/// The `[Socket]` option keys whose parser is shared with other sections
+/// (`config_parse_bool` and the like). Only these keys of those parsers are
+/// read for a socket; the `ExecContext`/`CGroupContext`/`KillContext` keys
+/// that use the same parsers are not. `Accept=` is here because
+/// `FileDescriptorName=` defaults to `connection` under it (`socket_fdname()`)
+/// and because `systemctl show` prints `Accept=`.
+const SOCKET_OPTION_KEYS: &[&str] = &[
+    // config_parse_bool
+    "Accept",
+    "FlushPending",
+    "Writable",
+    "KeepAlive",
+    "NoDelay",
+    "FreeBind",
+    "Transparent",
+    "Broadcast",
+    "PassCredentials",
+    "PassPIDFD",
+    "PassSecurity",
+    "PassPacketInfo",
+    "AcceptFileDescriptors",
+    "ReusePort",
+    "RemoveOnStop",
+    "PassFileDescriptorsToExec",
+    // config_parse_unsigned
+    "Backlog",
+    "MaxConnections",
+    "MaxConnectionsPerSource",
+    "KeepAliveProbes",
+    "TriggerLimitBurst",
+    "PollLimitBurst",
+    // config_parse_mode
+    "SocketMode",
+    "DirectoryMode",
+    // config_parse_sec / config_parse_sec_fix_0
+    "TimeoutSec",
+    "KeepAliveTimeSec",
+    "KeepAliveIntervalSec",
+    "DeferAcceptSec",
+    "TriggerLimitIntervalSec",
+    "PollLimitIntervalSec",
+    "DeferTriggerMaxSec",
+    // config_parse_user_group_compat
+    "SocketUser",
+    "SocketGroup",
+    // config_parse_unit_string_printf
+    "SmackLabel",
+    "SmackLabelIPIn",
+    "SmackLabelIPOut",
 ];
 
 // ---------------------------------------------------------------------------
@@ -784,6 +877,49 @@ const SIGRTMAX: i64 = 64;
 
 fn atoi(s: &[u8]) -> Result<i32, i32> {
     parse::safe_atoi(s, i64::from(i32::MIN), i64::from(i32::MAX)).and_then(|v| i32::try_from(v).map_err(|_| ERANGE))
+}
+
+/// `safe_atoli()` on a 64-bit host: a `long` (`i64`) over its whole range.
+fn atol(s: &[u8]) -> Result<i64, i32> {
+    parse::safe_atoi(s, i64::MIN, i64::MAX)
+}
+
+/// `ifname_valid_char()`: a non-control, non-space ASCII character that is
+/// not one of `:`, `/` or `%`.
+// port: src/basic/socket-util.c ifname_valid_char tested=settings_differential
+fn ifname_valid_char(a: u8) -> bool {
+    a > 32 && a < 127 && !matches!(a, b':' | b'/' | b'%')
+}
+
+/// `ifname_valid()` (`ifname_valid_full()` with no flags): a valid network
+/// interface name. A positive decimal (an ifindex) is refused because the
+/// `IFNAME_VALID_NUMERIC` flag is off, as are names of 16 bytes or more
+/// (`IFNAMSIZ`), `.`/`..`, `all`/`default`, names with a bad character and
+/// fully numeric names.
+// port: src/basic/socket-util.c ifname_valid_full tested=settings_differential
+fn ifname_valid(p: &[u8]) -> bool {
+    if p.is_empty() {
+        return false;
+    }
+    // parse_ifindex() succeeds for a positive decimal; with no flags such a
+    // name is refused.
+    if atoi(p).is_ok_and(|i| i > 0) {
+        return false;
+    }
+    if p.len() >= 16 {
+        return false;
+    }
+    if p == b"." || p == b".." || p == b"all" || p == b"default" {
+        return false;
+    }
+    let mut numeric = true;
+    for &c in p {
+        if !ifname_valid_char(c) {
+            return false;
+        }
+        numeric = numeric && c.is_ascii_digit();
+    }
+    !numeric
 }
 
 const NO_FLAGS: AtoFlags =
@@ -1611,6 +1747,7 @@ fn format_value(name: &str, v: &Value) -> Option<Vec<u8>> {
     match v {
         Value::Bool(b) => text(if *b { "yes" } else { "no" }.to_owned()),
         Value::I32(i) => text(i.to_string()),
+        Value::I64(i) => text(i.to_string()),
         Value::U32(u) if name.ends_with("DirectoryQuota") => Some(percent::format_percent(*u)),
         Value::U32(u) if name.contains("UMask") || name.contains("Mode") => text(format!("{u:04o}")),
         Value::U32(u) => text(u.to_string()),
@@ -1779,6 +1916,8 @@ impl<'a> Loader<'a> {
                 path_specs: Vec::new(),
                 socket_ports: Vec::new(),
                 socket_fdname: None,
+                socket_xattr: Vec::new(),
+                socket_extras: false,
                 timer_monotonic: Vec::new(),
                 timer_calendar: Vec::new(),
                 log_extra_fields: Vec::new(),
@@ -2425,6 +2564,217 @@ impl Loader<'_> {
         // trigger dependency it adds is UNIT_DEPENDENCY_IMPLICIT, so the
         // differential test compares nothing about it.
         Flow::Continue
+    }
+
+    /// `config_parse_socket_protocol()` with `parse_socket_protocol()`: the
+    /// `SocketProtocol=` value, stored as the integer `systemctl show` prints.
+    /// An empty value resets to `IPPROTO_IP` (0); only `udplite`, `sctp`,
+    /// `mptcp` and `mptcp-auto` (by name, case-insensitively, or by their
+    /// number) are accepted, anything else warns and is ignored
+    /// (`-EPROTONOSUPPORT`).
+    // port: src/core/load-fragment.c config_parse_socket_protocol tested=settings_differential
+    // port: src/core/load-fragment.c parse_socket_protocol tested=settings_differential
+    fn socket_protocol(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        // IPPROTO_SCTP, IPPROTO_UDPLITE and IPPROTO_MPTCP are fixed Linux
+        // numbers; SOCKET_PROTOCOL_AUTO is `1 << 30`
+        // (src/shared/ip-protocol-list.h).
+        const SCTP: i32 = 132;
+        const UDPLITE: i32 = 136;
+        const MPTCP: i32 = 262;
+        const AUTO: i32 = 1 << 30;
+        if value.is_empty() {
+            return self.set(key, Value::I32(0));
+        }
+        if value.eq_ignore_ascii_case(b"mptcp-auto") {
+            return self.set(key, Value::I32(MPTCP | AUTO));
+        }
+        // socket_protocol_from_string() looks up a protocol name (any case),
+        // then a base-0 number of a protocol that has a name. Of all those,
+        // parse_socket_protocol() keeps only these three.
+        let lower = value.to_ascii_lowercase();
+        let proto = match lower.as_slice() {
+            b"sctp" => Some(SCTP),
+            b"udplite" => Some(UDPLITE),
+            b"mptcp" => Some(MPTCP),
+            _ => atoi(value).ok().filter(|n| matches!(*n, SCTP | UDPLITE | MPTCP)),
+        };
+        match proto {
+            Some(n) => self.set(key, Value::I32(n)),
+            None => self.parse_error(key, value),
+        }
+    }
+
+    /// `config_parse_socket_bind()` for `BindIPv6Only=`
+    /// (`socket_address_bind_ipv6_only_or_bool_from_string()`): a boolean
+    /// (`yes` is `ipv6-only`, `no` is `both`) or one of `default`, `both`,
+    /// `ipv6-only`. Anything else (an empty value included) warns and keeps
+    /// the current value.
+    // port: src/core/load-fragment.c config_parse_socket_bind tested=settings_differential
+    // port: src/shared/socket-label.c socket_address_bind_ipv6_only_or_bool_from_string tested=settings_differential
+    fn socket_bind(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        let word = match parse::parse_boolean(value) {
+            Some(true) => "ipv6-only",
+            Some(false) => "both",
+            None => match value {
+                b"default" => "default",
+                b"both" => "both",
+                b"ipv6-only" => "ipv6-only",
+                _ => return self.parse_error(key, value),
+            },
+        };
+        self.set(key, str_value(word))
+    }
+
+    /// `config_parse_socket_bindtodevice()` for `BindToDevice=`:
+    /// unit_full_printf() then ifname_valid(). An empty value or `*` clears it;
+    /// an invalid interface name warns and is ignored.
+    // port: src/core/load-fragment.c config_parse_socket_bindtodevice tested=settings_differential
+    fn socket_bindtodevice(&mut self, value: &[u8]) -> Flow {
+        if value.is_empty() || value == b"*" {
+            self.unit.values.remove("BindToDevice");
+            return Flow::Continue;
+        }
+        let p = match self.full(value) {
+            Ok(p) => p,
+            Err(e) => return self.unresolved(value, e),
+        };
+        if !ifname_valid(&p) {
+            return self.warn(format!("Invalid interface name, ignoring: {}", String::from_utf8_lossy(&p)));
+        }
+        self.set("BindToDevice", Value::Str(p))
+    }
+
+    /// `config_parse_ip_tos()` for `IPTOS=` (`ip_tos_from_string()` with a
+    /// fallback to a number): one of `low-delay`, `throughput`, `reliability`
+    /// or `low-cost`, or a number from 0 to 255. An empty value resets to the
+    /// default (-1); anything else warns and keeps the current value.
+    // port: src/core/load-fragment.c config_parse_ip_tos tested=settings_differential
+    // port: src/basic/socket-util.c ip_tos_from_string tested=settings_differential
+    fn ip_tos(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            return self.set(key, Value::I32(-1));
+        }
+        // IPTOS_LOWDELAY 0x10, IPTOS_THROUGHPUT 0x08, IPTOS_RELIABILITY 0x04,
+        // IPTOS_LOWCOST 0x02.
+        let tos = match value {
+            b"low-delay" => Some(0x10),
+            b"throughput" => Some(0x08),
+            b"reliability" => Some(0x04),
+            b"low-cost" => Some(0x02),
+            _ => atou(value, 0xff).ok().map(|u| u as i32),
+        };
+        match tos {
+            Some(n) => self.set(key, Value::I32(n)),
+            None => self.parse_error(key, value),
+        }
+    }
+
+    /// `config_parse_socket_timestamping()` for `Timestamping=`
+    /// (`socket_timestamping_from_string_harder()`): `off`, `us`, `ns`, the
+    /// aliases `usec`/`µs`/`μs` and `nsec`, or a boolean (`yes` is `ns`, `no`
+    /// is `off`). Anything else (an empty value included) warns and keeps the
+    /// current value.
+    // port: src/core/load-fragment.c config_parse_socket_timestamping tested=settings_differential
+    // port: src/core/socket.c socket_timestamping_from_string_harder tested=settings_differential
+    fn socket_timestamping(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        let word = match value {
+            b"off" => Some("off"),
+            b"us" => Some("us"),
+            b"ns" => Some("ns"),
+            b"nsec" => Some("ns"),
+            // "usec", and the micro sign and the small greek mu.
+            b"usec" => Some("us"),
+            _ if value == "µs".as_bytes() || value == "μs".as_bytes() => Some("us"),
+            _ => match parse::parse_boolean(value) {
+                Some(true) => Some("ns"),
+                Some(false) => Some("off"),
+                None => None,
+            },
+        };
+        match word {
+            Some(w) => self.set(key, str_value(w)),
+            None => self.parse_error(key, value),
+        }
+    }
+
+    /// `config_parse_socket_defer_trigger()` for `DeferTrigger=`
+    /// (`socket_defer_trigger_from_string()`, a table with a boolean): `no`,
+    /// `yes`, `patient`, or a boolean (`no`/`yes`). Anything else (an empty
+    /// value included) warns and keeps the current value.
+    // port: src/core/load-fragment.c config_parse_socket_defer_trigger tested=settings_differential
+    // port: src/core/socket.c socket_defer_trigger_from_string tested=settings_differential
+    fn socket_defer_trigger(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        let word = match parse::parse_boolean(value) {
+            Some(false) => Some("no"),
+            Some(true) => Some("yes"),
+            None => match value {
+                b"no" => Some("no"),
+                b"yes" => Some("yes"),
+                b"patient" => Some("patient"),
+                _ => None,
+            },
+        };
+        match word {
+            Some(w) => self.set(key, str_value(w)),
+            None => self.parse_error(key, value),
+        }
+    }
+
+    /// `config_parse_xattr()` for `XAttrEntryPoint=`, `XAttrListen=` and
+    /// `XAttrAccept=`: a `name=value` pair, both halves specifier-expanded,
+    /// the name required to begin with `user.`. An empty value clears that
+    /// key's list; a missing `=`, a specifier that will not resolve or a name
+    /// that is not under `user.` warns and is ignored.
+    // port: src/core/load-fragment.c config_parse_xattr tested=settings_differential
+    fn xattr(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.socket_xattr.retain(|(prop, _, _)| *prop != key);
+            return Flow::Continue;
+        }
+        // split_pair(rvalue, "="): the name up to the first `=`, the value
+        // after it.
+        let Some(eq) = value.iter().position(|&c| c == b'=') else {
+            return self.parse_error(key, value);
+        };
+        let (name_raw, rest) = value.split_at(eq);
+        let value_raw = rest.split_first().map_or(&[][..], |(_, v)| v);
+        let name = match self.full(name_raw) {
+            Ok(n) => n,
+            Err(_) => {
+                return self.warn(format!(
+                    "Failed to expand specifiers in extended attribute expression, ignoring: {}",
+                    String::from_utf8_lossy(name_raw)
+                ));
+            }
+        };
+        if !name.starts_with(b"user.") {
+            return self.warn(format!(
+                "Extended attribute name does not begin with 'user.', ignoring: {}",
+                String::from_utf8_lossy(&name)
+            ));
+        }
+        let val = match self.full(value_raw) {
+            Ok(v) => v,
+            Err(_) => {
+                return self.warn(format!(
+                    "Failed to expand specifiers in extended attribute expression, ignoring: {}",
+                    String::from_utf8_lossy(value_raw)
+                ));
+            }
+        };
+        self.unit.socket_xattr.push((key, name, val));
+        Flow::Continue
+    }
+
+    /// `config_parse_string()` with no flags, for `TCPCongestion=`: the string
+    /// as written (no specifier expansion). An empty value clears it.
+    // port: src/shared/conf-parser.c config_parse_string tested=settings_differential
+    fn plain_string(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.values.remove(key);
+            return Flow::Continue;
+        }
+        self.set(key, Value::Str(value.to_vec()))
     }
 
     /// The local time zone, computed once from the unit's environment
@@ -3495,7 +3845,8 @@ impl Loader<'_> {
         if !valid_user_group_name(&k) {
             return self.fatal("Invalid user/group name or numeric ID".to_owned());
         }
-        if prop == "User" && k == b"nobody" {
+        // strstr(lvalue, "User"): User= and SocketUser=, not the Group= keys.
+        if prop.contains("User") && k == b"nobody" {
             self.log(Severity::Notice, "Special user nobody configured, this is not safe!".to_owned());
         }
         self.set(prop, Value::Str(k))
@@ -3702,6 +4053,10 @@ impl Loader<'_> {
     // port: src/core/load-fragment.c config_parse_service_timeout tested=settings_differential
     // port: src/core/load-fragment.c config_parse_service_timeout_abort tested=settings_differential
     // port: src/shared/conf-parser.c config_parse_unsigned tested=settings_differential
+    // port: src/shared/conf-parser.c config_parse_int tested=settings_differential
+    // port: src/shared/conf-parser.c config_parse_long tested=settings_differential
+    // port: src/shared/conf-parser.c config_parse_iec_size tested=settings_differential
+    // port: src/shared/conf-parser.c config_parse_iec_size_long tested=settings_differential
     // port: src/core/load-fragment.c config_parse_exit_status tested=settings_differential
     // port: src/shared/conf-parser.c config_parse_mode tested=settings_differential
     // port: src/shared/conf-parser.c config_parse_signal tested=settings_differential
@@ -3767,6 +4122,31 @@ impl Loader<'_> {
             "config_parse_unit_path_strv_printf" => self.socket_symlinks(key, value),
             "config_parse_fdname" => self.fdname(value),
             "config_parse_socket_service" => self.socket_service(value),
+            "config_parse_socket_protocol" => self.socket_protocol(key, value),
+            "config_parse_socket_bind" => self.socket_bind(key, value),
+            "config_parse_socket_bindtodevice" => self.socket_bindtodevice(value),
+            "config_parse_ip_tos" => self.ip_tos(key, value),
+            "config_parse_socket_timestamping" => self.socket_timestamping(key, value),
+            "config_parse_socket_defer_trigger" => self.socket_defer_trigger(key, value),
+            "config_parse_xattr" => self.xattr(key, value),
+            "config_parse_int" => match atoi(value) {
+                Ok(i) => self.set(key, Value::I32(i)),
+                Err(_) => self.parse_error(key, value),
+            },
+            "config_parse_long" => match atol(value) {
+                Ok(i) => self.set(key, Value::I64(i)),
+                Err(_) => self.parse_error(key, value),
+            },
+            "config_parse_iec_size" => match parse::parse_size(value, true) {
+                Ok(v) => self.set(key, Value::U64(v)),
+                Err(_) => self.parse_error(key, value),
+            },
+            "config_parse_iec_size_long" => match parse::parse_size(value, true) {
+                // config_parse_iec_size_long caps at LONG_MAX (i64::MAX).
+                Ok(v) if v <= i64::MAX as u64 => self.set(key, Value::I64(v as i64)),
+                _ => self.parse_error(key, value),
+            },
+            "config_parse_string" => self.plain_string(key, value),
             "config_parse_trigger_unit" => self.trigger_unit(value),
             "config_parse_unit_condition_path" | "config_parse_unit_condition_string" => {
                 match condition_name(item.ltype) {
@@ -5308,7 +5688,30 @@ impl Loader<'_> {
     /// differential test compares (implicit, default or implied origins).
     // port: src/core/socket.c socket_verify partial
     // port: src/core/socket.c socket_add_extras partial
+    // port: src/core/socket.c socket_add_device_dependencies tested=settings_differential
+    // port: src/core/unit.c unit_add_node_dependency partial
     fn socket_loaded(&mut self) {
+        // This runs only once the fragment has loaded cleanly, so
+        // socket_add_extras() runs here, before socket_verify() can fail the
+        // unit. Record that it ran so the rate limits are shown resolved.
+        self.unit.socket_extras = true;
+        // socket_add_device_dependencies(): BindToDevice= other than "lo" ties
+        // the socket to the network device's `.device` unit with a FILE-origin
+        // After + BindsTo (Wants in a user manager) + References
+        // (unit_add_node_dependency() with add_reference).
+        let device = match self.unit.values.get("BindToDevice") {
+            Some(Value::Str(dev)) if !dev.is_empty() && dev != b"lo" => {
+                let path = [b"/sys/subsystem/net/devices/".as_slice(), dev.as_slice()].concat();
+                name::from_path_bytes(&path, b".device").ok()
+            }
+            _ => None,
+        };
+        if let Some(unit) = device {
+            let bind = if self.scope == Scope::System { "BindsTo" } else { "Wants" };
+            for kind in ["After", bind, "References"] {
+                self.unit.dependencies.push((kind, unit.clone()));
+            }
+        }
         if self.unit.socket_ports.is_empty() {
             self.unit.load_state = LoadState::BadSetting;
             self.unit.load_error = ENOEXEC;
@@ -5585,6 +5988,13 @@ fn sec_property(key: &'static str) -> &'static str {
         "IOPressureThresholdSec" => "IOPressureThresholdUSec",
         "CPUQuotaPeriodSec" => "CPUQuotaPeriodUSec",
         "TriggerLimitIntervalSec" => "TriggerLimitIntervalUSec",
+        // `[Socket]` timeouts (config_parse_sec / config_parse_sec_fix_0).
+        "TimeoutSec" => "TimeoutUSec",
+        "KeepAliveTimeSec" => "KeepAliveTimeUSec",
+        "KeepAliveIntervalSec" => "KeepAliveIntervalUSec",
+        "DeferAcceptSec" => "DeferAcceptUSec",
+        "PollLimitIntervalSec" => "PollLimitIntervalUSec",
+        "DeferTriggerMaxSec" => "DeferTriggerMaxUSec",
         "AccuracySec" => "AccuracyUSec",
         "RandomizedDelaySec" => "RandomizedDelayUSec",
         "RandomizedOffsetSec" => "RandomizedOffsetUSec",
@@ -6076,6 +6486,61 @@ fn slice_defaults() -> Vec<(&'static str, Value)> {
     d
 }
 
+/// The scalar options of `[Socket]` that `systemctl show` always prints, with
+/// the default `socket_init()` gives them (`bus_socket_vtable`). The string
+/// options (shown only when set), the `XAttr*=` pairs and the rate limits
+/// (`socket_add_extras()`) are rendered apart.
+fn socket_defaults() -> Vec<(&'static str, Value)> {
+    let b = |n: &'static str, v: bool| (n, Value::Bool(v));
+    let i = |n: &'static str, v: i32| (n, Value::I32(v));
+    let u = |n: &'static str, v: u32| (n, Value::U32(v));
+    let t = |n: &'static str, v: u64| (n, Value::Usec(v));
+    vec![
+        b("Accept", false),
+        b("FlushPending", false),
+        b("Writable", false),
+        b("KeepAlive", false),
+        b("NoDelay", false),
+        b("FreeBind", false),
+        b("Transparent", false),
+        b("Broadcast", false),
+        b("PassCredentials", false),
+        b("PassPIDFD", false),
+        b("PassSecurity", false),
+        b("PassPacketInfo", false),
+        // pass_rights defaults to true (enabled in the kernel).
+        b("AcceptFileDescriptors", true),
+        b("ReusePort", false),
+        b("RemoveOnStop", false),
+        b("PassFileDescriptorsToExec", false),
+        i("Priority", -1),
+        i("IPTOS", -1),
+        i("IPTTL", -1),
+        i("Mark", -1),
+        i("SocketProtocol", 0),
+        // SOMAXCONN_DELUXE is INT_MAX.
+        u("Backlog", i32::MAX as u32),
+        u("MaxConnections", 64),
+        u("MaxConnectionsPerSource", 0),
+        u("KeepAliveProbes", 0),
+        u("SocketMode", 0o666),
+        u("DirectoryMode", 0o755),
+        t("TimeoutUSec", 90 * USEC_PER_SEC),
+        t("KeepAliveTimeUSec", 0),
+        t("KeepAliveIntervalUSec", 0),
+        t("DeferAcceptUSec", 0),
+        t("DeferTriggerMaxUSec", USEC_INFINITY),
+        ("ReceiveBuffer", Value::U64(0)),
+        ("SendBuffer", Value::U64(0)),
+        ("PipeSize", Value::U64(0)),
+        ("MessageQueueMaxMessages", Value::I64(0)),
+        ("MessageQueueMessageSize", Value::I64(0)),
+        ("BindIPv6Only", str_value("default")),
+        ("Timestamping", str_value("off")),
+        ("DeferTrigger", str_value("no")),
+    ]
+}
+
 /// The same for the settings of `[Service]`.
 fn service_defaults() -> Vec<(&'static str, Value)> {
     let b = |n: &'static str, v: bool| (n, Value::Bool(v));
@@ -6402,6 +6867,52 @@ impl Unit {
                 .clone()
                 .unwrap_or_else(|| if accept { b"connection".to_vec() } else { self.name.clone() });
             line("FileDescriptorName", fdname);
+            // The socket's own options, each shown with its socket_init()
+            // default when the files do not set it.
+            for (name, default) in socket_defaults() {
+                let v = self.values.get(name).unwrap_or(&default);
+                if let Some(text) = format_value(name, v) {
+                    line(name, text);
+                }
+            }
+            // String options (property with a NULL getter): shown only when
+            // set to a non-empty value (format_value drops the empty ones).
+            for name in ["BindToDevice", "SocketUser", "SocketGroup", "TCPCongestion", "SmackLabel", "SmackLabelIPIn", "SmackLabelIPOut"]
+            {
+                if let Some(text) = self.values.get(name).and_then(|v| format_value(name, v)) {
+                    line(name, text);
+                }
+            }
+            // XAttr*= ("a(ss)"): one `name=value` line per pair, in file order.
+            for (prop, xname, xvalue) in &self.socket_xattr {
+                let mut v = xname.clone();
+                v.push(b'=');
+                v.extend_from_slice(xvalue);
+                line(prop, v);
+            }
+            // The trigger and poll rate limits. socket_init() leaves them at
+            // RATELIMIT_OFF (interval USEC_INFINITY, burst UINT_MAX);
+            // socket_add_extras() then resets an infinite interval to 2s and a
+            // UINT_MAX burst to an Accept=-dependent value. When the fragment
+            // failed to parse, socket_add_extras() did not run and the
+            // sentinels (or whatever was parsed) are shown as they are.
+            let interval = |name: &str| match self.values.get(name) {
+                Some(Value::Usec(u)) => *u,
+                _ => USEC_INFINITY,
+            };
+            let burst = |name: &str| match self.values.get(name) {
+                Some(Value::U32(u)) => *u,
+                _ => u32::MAX,
+            };
+            let reset_interval = |u: u64| if self.socket_extras && u == USEC_INFINITY { 2 * USEC_PER_SEC } else { u };
+            let reset_burst = |u: u32, dfault: u32| if self.socket_extras && u == u32::MAX { dfault } else { u };
+            line("TriggerLimitIntervalUSec", format_timespan(reset_interval(interval("TriggerLimitIntervalUSec"))).into_bytes());
+            line(
+                "TriggerLimitBurst",
+                reset_burst(burst("TriggerLimitBurst"), if accept { 200 } else { 20 }).to_string().into_bytes(),
+            );
+            line("PollLimitIntervalUSec", format_timespan(reset_interval(interval("PollLimitIntervalUSec"))).into_bytes());
+            line("PollLimitBurst", reset_burst(burst("PollLimitBurst"), if accept { 150 } else { 15 }).to_string().into_bytes());
         }
         // The cgroup device and I/O device settings, shown for both services
         // and slices. Each entry is its own `Name=value` line
@@ -6701,6 +7212,15 @@ impl Unit {
         }
         if name.ends_with(b".socket") {
             for n in ["Listen", "Symlinks", "FileDescriptorName"] {
+                names.push(n.to_owned());
+            }
+            // The socket's own options (bus_socket_vtable).
+            names.extend(socket_defaults().iter().map(|(n, _)| (*n).to_owned()));
+            for n in [
+                "BindToDevice", "SocketUser", "SocketGroup", "TCPCongestion", "SmackLabel", "SmackLabelIPIn",
+                "SmackLabelIPOut", "XAttrEntryPoint", "XAttrListen", "XAttrAccept", "TriggerLimitIntervalUSec",
+                "TriggerLimitBurst", "PollLimitIntervalUSec", "PollLimitBurst",
+            ] {
                 names.push(n.to_owned());
             }
         }

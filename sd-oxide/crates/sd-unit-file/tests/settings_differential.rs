@@ -1226,6 +1226,76 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
         "config_parse_socket_service" => {
             pick(rng, &["custom.service", "x.service", "%n", "foo.timer", "bad name.service", "notservice", "foo@.service"]).to_owned()
         }
+        // SocketProtocol=: the four names parse_socket_protocol() keeps (any
+        // case, and by number), with protocols it rejects, a number with no
+        // protocol, and garbage.
+        "config_parse_socket_protocol" => pick(
+            rng,
+            &["sctp", "udplite", "mptcp", "mptcp-auto", "SCTP", "MPTCP", "tcp", "udp", "132", "136", "262", "6", "0x84", "999", "bogus", ""],
+        )
+        .to_owned(),
+        // BindIPv6Only=: a boolean, the three enum words, and values that warn.
+        "config_parse_socket_bind" => {
+            pick(rng, &["yes", "no", "both", "ipv6-only", "default", "true", "0", "bogus", "", "IPV6-ONLY"]).to_owned()
+        }
+        // BindToDevice=: an interface name, the "*" reset, an empty reset and
+        // names ifname_valid() rejects (a space, too long, numeric, bad char).
+        "config_parse_socket_bindtodevice" => pick(
+            rng,
+            &["eth0", "lo", "wlan0", "br0", "*", "", "eth 0", "0", "-5", "my%dev", "net:0", ".", "..", "all", "default",
+              "0x5", "toolonginterfacename", "%n"],
+        )
+        .to_owned(),
+        // IPTOS=: the four names, numbers in and out of range, the empty
+        // default, and garbage.
+        "config_parse_ip_tos" => {
+            pick(rng, &["low-delay", "throughput", "reliability", "low-cost", "0", "5", "16", "255", "256", "-1", "0x10", "bogus", ""]).to_owned()
+        }
+        // Timestamping=: the enum words, their aliases, booleans and garbage.
+        "config_parse_socket_timestamping" => {
+            pick(rng, &["off", "us", "ns", "nsec", "usec", "\u{b5}s", "\u{3bc}s", "yes", "no", "on", "1", "0", "bogus", ""]).to_owned()
+        }
+        // DeferTrigger=: the table words and a boolean, with garbage.
+        "config_parse_socket_defer_trigger" => {
+            pick(rng, &["no", "yes", "patient", "true", "false", "1", "0", "bogus", ""]).to_owned()
+        }
+        // XAttr*=: a user. name=value pair, both halves specifier-expanded,
+        // with a missing "=", a name not under user., an empty reset and a
+        // value that itself holds "=".
+        "config_parse_xattr" => pick(
+            rng,
+            &["user.foo=bar", "user.a=b", "user.x=", "user.%p=v", "user.a=%n", "bad=x", "user.no", "nodot", "=val",
+              "user.multi=a=b", "%z=x", ""],
+        )
+        .to_owned(),
+        // Priority=/IPTTL=/Mark= (config_parse_int): signed numbers including
+        // the int boundaries, hex and octal, with garbage.
+        "config_parse_int" => pick(
+            rng,
+            &["0", "-1", "1", "6", "64", "255", "2147483647", "-2147483648", "2147483648", "-2147483649", "0x10", "010",
+              "+5", " 7", "1.5", "bogus", ""],
+        )
+        .to_owned(),
+        // MessageQueueMaxMessages= (config_parse_long): signed 64-bit numbers
+        // including the boundaries, hex and garbage.
+        "config_parse_long" => pick(
+            rng,
+            &["0", "10", "-5", "9223372036854775807", "-9223372036854775808", "9223372036854775808", "0x64", "bogus", ""],
+        )
+        .to_owned(),
+        // ReceiveBuffer=/SendBuffer=/PipeSize= (config_parse_iec_size): a byte
+        // count with IEC suffixes, zero, and values parse_size() rejects.
+        "config_parse_iec_size" => {
+            pick(rng, &["0", "1024", "1K", "2M", "4096", "1G", "64k", "16E", "17E", "-1", "bogus", ""]).to_owned()
+        }
+        // MessageQueueMessageSize= (config_parse_iec_size_long): the same,
+        // capped at LONG_MAX, so a very large value is rejected.
+        "config_parse_iec_size_long" => {
+            pick(rng, &["0", "1024", "1K", "2M", "-3", "8E", "9E", "bogus", "", "8192"]).to_owned()
+        }
+        // TCPCongestion= (config_parse_string): a string kept as written, the
+        // empty reset, and a value with a space.
+        "config_parse_string" => pick(rng, &["bbr", "cubic", "reno", "dctcp", "has space", "", "verylongname"]).to_owned(),
         // Tags= of [Unit]: words that are valid object tags (bare or an
         // assignment), with a few the validator rejects.
         "config_parse_tags" => several(
