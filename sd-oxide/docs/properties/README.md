@@ -116,7 +116,7 @@ when it no longer matches the tables.
 | [cmem](cmem.md) | 3 | 0 | 1 | 0 | 7 |
 | [command](command.md) | 1 | 0 | 3 | 0 | 0 |
 | [condition](condition.md) | 4 | 0 | 1 | 0 | 0 |
-| [context](context.md) | 16 | 0 | 4 | 1 | 0 |
+| [context](context.md) | 20 | 0 | 0 | 1 | 0 |
 | [cpu_set](cpu_set.md) | 6 | 0 | 2 | 0 | 0 |
 | [daemon](daemon.md) | 7 | 0 | 2 | 1 | 0 |
 | [device](device.md) | 18 | 0 | 2 | 0 | 0 |
@@ -151,5 +151,5 @@ when it no longer matches the tables.
 | [utf8](utf8.md) | 3 | 0 | 1 | 0 | 0 |
 | [vercmp](vercmp.md) | 1 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 4 | 0 | 5 | 1 | 0 |
-| all | 241 | 0 | 92 | 26 | 18 |
+| all | 245 | 0 | 88 | 26 | 18 |
 <!-- end of index -->
