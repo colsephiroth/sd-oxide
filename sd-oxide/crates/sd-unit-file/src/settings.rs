@@ -355,6 +355,24 @@ pub struct Unit {
     /// `Options=` (`swap_get_priority()`/`property_get_options()` read
     /// `from_fragment`, which `swap_add_extras()` sets).
     pub swap_extras: bool,
+    /// Whether `mount_add_extras()` ran, which `mount_load()` does only once
+    /// the fragment and drop-ins have loaded without a fatal error
+    /// (`load_state == UNIT_LOADED`). It sets `m->from_fragment` and resolves
+    /// `Where=` (from the fragment or, when unset, from the unit name), so
+    /// `systemctl show` prints `Where=`, `What=`, `Options=` and `Type=` only
+    /// for a `.mount` whose fragment loaded; one whose fragment failed to parse
+    /// shows none of those (their getters read `from_fragment`, or `m->where`,
+    /// which `mount_add_extras()` sets). The `mode`, `bool` and `USec`
+    /// properties always print, from their defaults.
+    pub mount_extras: bool,
+    /// Whether `automount_add_extras()` ran, which `automount_load()` does only
+    /// once the fragment and drop-ins have loaded without a fatal error
+    /// (`load_state == UNIT_LOADED`). It resolves `Where=` from the unit name
+    /// when the fragment leaves it unset (`automount_set_where()`), so
+    /// `systemctl show` prints `Where=` and `ExtraOptions=` only for a
+    /// `.automount` whose fragment loaded; `DirectoryMode=`,
+    /// `TimeoutIdleUSec=` and `Result=` always print from their defaults.
+    pub automount_extras: bool,
     /// A `.timer` unit's monotonic timer values, in the order the file gives
     /// them, as (the `…USec` base name `systemctl show` prints,
     /// e.g. `OnActiveUSec`, the value in µs). `systemctl show` prints them
@@ -732,10 +750,43 @@ pub fn covers(section: &str, key: &str) -> Option<bool> {
     // `Options=` and `TimeoutSec=` reuse shared parsers
     // (`config_parse_unit_string_printf`, `config_parse_sec_fix_0`) and so are
     // named one by one in [`SWAP_OPTION_KEYS`]. (`config_parse_mount_node`
-    // is also `Mount.What=`, which is not covered yet.)
+    // is also `Mount.What=`, covered via [`MOUNT_PORTED`].)
     let swap = section == "Swap" && (SWAP_PORTED.contains(&item.parser) || SWAP_OPTION_KEYS.contains(&key));
-    Some(ported || socket || swap)
+    // The `[Mount]` section covers the mount's own options, not the
+    // `ExecContext`, `CGroupContext` or `KillContext` it shares with services.
+    // `What=` uses the mount/swap-only `config_parse_mount_node`
+    // ([`MOUNT_PORTED`]); the other keys reuse shared parsers
+    // (`config_parse_unit_path_printf`, `config_parse_unit_string_printf`,
+    // `config_parse_bool`, `config_parse_mode`, `config_parse_sec_fix_0`) and
+    // so are named one by one in [`MOUNT_OPTION_KEYS`].
+    let mount = section == "Mount" && (MOUNT_PORTED.contains(&item.parser) || MOUNT_OPTION_KEYS.contains(&key));
+    // The `[Automount]` section's four keys all use shared parsers, so they
+    // are named one by one in [`AUTOMOUNT_OPTION_KEYS`].
+    let automount = section == "Automount" && AUTOMOUNT_OPTION_KEYS.contains(&key);
+    Some(ported || socket || swap || mount || automount)
 }
+
+/// The `config_parse_*()` functions of the `[Mount]` section that are ported
+/// and used by no other covered section except `[Swap]`, so a `[Mount]` key is
+/// covered whenever it uses one of them. (`config_parse_mount_node` is also
+/// `Swap.What=`.)
+const MOUNT_PORTED: &[&str] = &["config_parse_mount_node"];
+
+/// The `[Mount]` option keys whose parser is shared with other sections. The
+/// parsers are `config_parse_unit_path_printf` (`Where=`),
+/// `config_parse_unit_string_printf` (`Type=`, `Options=`),
+/// `config_parse_bool` (`SloppyOptions=`, `LazyUnmount=`, `ReadWriteOnly=`,
+/// `ForceUnmount=`), `config_parse_mode` (`DirectoryMode=`) and
+/// `config_parse_sec_fix_0` (`TimeoutSec=`).
+const MOUNT_OPTION_KEYS: &[&str] =
+    &["Where", "Type", "Options", "SloppyOptions", "LazyUnmount", "ReadWriteOnly", "ForceUnmount", "DirectoryMode", "TimeoutSec"];
+
+/// The `[Automount]` option keys. The parsers are
+/// `config_parse_unit_path_printf` (`Where=`),
+/// `config_parse_unit_string_printf` (`ExtraOptions=`), `config_parse_mode`
+/// (`DirectoryMode=`) and `config_parse_sec_fix_0` (`TimeoutIdleSec=`), all
+/// shared with other sections.
+const AUTOMOUNT_OPTION_KEYS: &[&str] = &["Where", "ExtraOptions", "DirectoryMode", "TimeoutIdleSec"];
 
 /// The `config_parse_*()` functions of the `[Swap]` section that are ported
 /// and are used by no other covered section, so a `[Swap]` key is covered
@@ -2454,6 +2505,8 @@ impl<'a> Loader<'a> {
                 socket_xattr: Vec::new(),
                 socket_extras: false,
                 swap_extras: false,
+                mount_extras: false,
+                automount_extras: false,
                 timer_monotonic: Vec::new(),
                 timer_calendar: Vec::new(),
                 log_extra_fields: Vec::new(),
@@ -2617,8 +2670,14 @@ impl Loader<'_> {
 
     // -- [Unit] -----------------------------------------------------------
 
-    /// `config_parse_unit_description()`
+    /// `config_parse_unit_description()`, which calls `unit_set_description()`:
+    /// the value is specifier-expanded, checked for control characters and
+    /// invalid UTF-8, and then stored with `empty_to_null()` — an empty
+    /// result clears the description (so `systemctl show` falls back to the
+    /// unit id, or, for a `.mount`/`.automount`/`.swap`, to the path its
+    /// loading derives).
     // port: src/core/load-fragment.c config_parse_unit_description tested=settings_differential
+    // port: src/core/unit.c unit_set_description tested=settings_differential
     fn description(&mut self, value: &[u8]) -> Flow {
         let k = match self.full(value) {
             Ok(k) => k,
@@ -2626,6 +2685,11 @@ impl Loader<'_> {
         };
         if !description_is_valid(&k) {
             return self.warn("Unit description contains control characters or invalid UTF-8, ignoring".to_owned());
+        }
+        // unit_set_description() stores empty_to_null(description).
+        if k.is_empty() {
+            self.unit.values.remove("Description");
+            return Flow::Continue;
         }
         self.set("Description", Value::Str(k))
     }
@@ -7168,6 +7232,161 @@ impl Loader<'_> {
         }
     }
 
+    /// `mount_verify()` and the parts of `mount_add_extras()` the differential
+    /// test observes, run once a `.mount`'s files have loaded without a fatal
+    /// error (`mount_load()` reaches here only with `load_state ==
+    /// UNIT_LOADED`). `mount_add_extras()` sets `m->from_fragment` and resolves
+    /// `Where=` — from the fragment, or from the unit name
+    /// (`unit_name_to_path()`) when the fragment leaves it unset — then
+    /// simplifies it. `mount_verify()` then refuses a unit whose name does not
+    /// match its `Where=`, or whose fragment set no `What=`.
+    ///
+    /// The implicit device dependencies (`mount_add_device_dependencies()`)
+    /// and the mount/default dependencies all go in under
+    /// `UNIT_DEPENDENCY_MOUNT_FILE`, `UNIT_DEPENDENCY_IMPLICIT` or
+    /// `UNIT_DEPENDENCY_DEFAULT`, none of which the oracle's `deps` command
+    /// reports (it reads only `UNIT_DEPENDENCY_FILE`); unlike a swap, whose
+    /// device dependencies use `UNIT_DEPENDENCY_FILE`, a mount's are not
+    /// observable, so none is ported. The `mount_point_is_api()`/`_ignore()`/
+    /// `_credentials()` refusals of `mount_verify()` change only the load
+    /// state, which `systemctl show` does not vary on and the test does not
+    /// compare for a `.mount`, so they are not ported either.
+    /// The observable part of `mount_add_extras()`: set `m->from_fragment`
+    /// (`mount_extras`) and resolve `Where=` — from the fragment, else from
+    /// the unit name (`unit_name_to_path()`), simplified. It runs whether or
+    /// not the fragment parsed cleanly, because `unit_load_fragment()` sets
+    /// `load_state = UNIT_LOADED` before `config_parse()`, so a later parse
+    /// error (an invalid-UTF-8 line, say) aborts the fragment but still leaves
+    /// `mount_add_extras()` to run (the error then propagates and
+    /// `mount_verify()` is skipped). Returns the resolved `Where=`, or `None`
+    /// when deriving it failed (a hashed name).
+    // port: src/core/mount.c mount_add_extras partial
+    fn mount_add_extras(&mut self) -> Option<Vec<u8>> {
+        self.unit.mount_extras = true;
+        // mount_add_extras(): derive Where= from the unit name when unset
+        // (config_parse_path() resets an empty Where= to NULL), then
+        // path_simplify() it. An explicit Where= is already simplified by
+        // config_parse_path().
+        let where_bytes = match self.unit.values.get("Where") {
+            Some(Value::Str(w)) if !w.is_empty() => w.clone(),
+            _ => match name::to_path_bytes(&self.unit.name) {
+                Ok(p) => path::simplify(&p),
+                // unit_name_to_path() failed (a hashed name): no Where=.
+                Err(_) => return None,
+            },
+        };
+        self.unit.values.insert("Where", Value::Str(where_bytes.clone()));
+        Some(where_bytes)
+    }
+
+    /// `mount_verify()` and the observable part of `mount_add_extras()`, for a
+    /// `.mount` whose fragment and drop-ins loaded without a fatal error
+    /// (`load_state == UNIT_LOADED`). `mount_add_extras()` sets
+    /// `m->from_fragment` and resolves `Where=`; `mount_verify()` then refuses
+    /// a unit whose name does not match its `Where=`, or whose fragment set no
+    /// `What=`.
+    ///
+    /// The implicit device dependencies (`mount_add_device_dependencies()`)
+    /// and the mount/default dependencies all go in under
+    /// `UNIT_DEPENDENCY_MOUNT_FILE`, `UNIT_DEPENDENCY_IMPLICIT` or
+    /// `UNIT_DEPENDENCY_DEFAULT`, none of which the oracle's `deps` command
+    /// reports (it reads only `UNIT_DEPENDENCY_FILE`); unlike a swap, whose
+    /// device dependencies use `UNIT_DEPENDENCY_FILE`, a mount's are not
+    /// observable, so none is ported. The `mount_point_is_api()`/`_ignore()`/
+    /// `_credentials()` refusals of `mount_verify()` change only the load
+    /// state, which `systemctl show` does not vary on and the test does not
+    /// compare for a `.mount`, so they are not ported either.
+    // port: src/core/mount.c mount_load partial
+    // port: src/core/mount.c mount_verify partial
+    fn mount_loaded(&mut self) {
+        let Some(where_bytes) = self.mount_add_extras() else {
+            self.unit.load_state = LoadState::Error;
+            self.unit.load_error = EINVAL;
+            return;
+        };
+        // mount_verify(): the unit's name must be the one Where= yields, and
+        // the fragment must have set What=.
+        match name::from_path_bytes(&where_bytes, b".mount") {
+            Ok(e) if e == self.unit.name => {
+                let has_what = matches!(self.unit.values.get("What"), Some(Value::Str(w)) if !w.is_empty());
+                if !has_what {
+                    self.unit.load_state = LoadState::BadSetting;
+                    self.unit.load_error = ENOEXEC;
+                }
+            }
+            Ok(_) => {
+                self.unit.load_state = LoadState::BadSetting;
+                self.unit.load_error = ENOEXEC;
+            }
+            Err(_) => {
+                self.unit.load_state = LoadState::Error;
+                self.unit.load_error = EINVAL;
+            }
+        }
+    }
+
+    /// `automount_verify()` and the `Where=` resolution of
+    /// `automount_add_extras()` (`automount_set_where()`), run once a
+    /// `.automount`'s files have loaded without a fatal error. `Where=` is
+    /// resolved from the unit name when unset, then simplified;
+    /// `automount_verify()` refuses `Where=/` and a unit whose name does not
+    /// match its `Where=`. Its trigger/mount/default dependencies are added
+    /// under origins the oracle's `deps` command does not report. (The
+    /// reserved-`ExtraOptions=` refusal changes only the uncompared load
+    /// state and is not ported.)
+    /// `automount_set_where()` and the `automount_extras` flag: resolve
+    /// `Where=` from the unit name when the fragment leaves it unset, then
+    /// simplify it. Like [`mount_add_extras`], it runs whether or not the
+    /// fragment parsed cleanly. Returns the resolved `Where=`, or `None` when
+    /// deriving it failed.
+    // port: src/core/automount.c automount_add_extras partial
+    // port: src/core/automount.c automount_set_where tested=settings_differential
+    fn automount_add_extras(&mut self) -> Option<Vec<u8>> {
+        self.unit.automount_extras = true;
+        let where_bytes = match self.unit.values.get("Where") {
+            Some(Value::Str(w)) if !w.is_empty() => w.clone(),
+            _ => match name::to_path_bytes(&self.unit.name) {
+                Ok(p) => path::simplify(&p),
+                Err(_) => return None,
+            },
+        };
+        self.unit.values.insert("Where", Value::Str(where_bytes.clone()));
+        Some(where_bytes)
+    }
+
+    /// `automount_verify()` and the observable part of
+    /// `automount_add_extras()`, for a `.automount` whose fragment loaded
+    /// without a fatal error. `automount_verify()` refuses `Where=/` and a
+    /// unit whose name does not match its `Where=`. Its trigger/mount/default
+    /// dependencies are added under origins the oracle's `deps` command does
+    /// not report. (The reserved-`ExtraOptions=` refusal changes only the
+    /// uncompared load state and is not ported.)
+    // port: src/core/automount.c automount_load partial
+    // port: src/core/automount.c automount_verify partial
+    fn automount_loaded(&mut self) {
+        let Some(where_bytes) = self.automount_add_extras() else {
+            self.unit.load_state = LoadState::Error;
+            self.unit.load_error = EINVAL;
+            return;
+        };
+        if where_bytes == b"/" {
+            self.unit.load_state = LoadState::BadSetting;
+            self.unit.load_error = ENOEXEC;
+            return;
+        }
+        match name::from_path_bytes(&where_bytes, b".automount") {
+            Ok(e) if e == self.unit.name => {}
+            Ok(_) => {
+                self.unit.load_state = LoadState::BadSetting;
+                self.unit.load_error = ENOEXEC;
+            }
+            Err(_) => {
+                self.unit.load_state = LoadState::Error;
+                self.unit.load_error = EINVAL;
+            }
+        }
+    }
+
     fn flag(&self, prop: &str) -> bool {
         matches!(self.unit.values.get(prop), Some(Value::Bool(true)))
     }
@@ -7426,8 +7645,10 @@ fn sec_property(key: &'static str) -> &'static str {
         "IOPressureThresholdSec" => "IOPressureThresholdUSec",
         "CPUQuotaPeriodSec" => "CPUQuotaPeriodUSec",
         "TriggerLimitIntervalSec" => "TriggerLimitIntervalUSec",
-        // `[Socket]` timeouts (config_parse_sec / config_parse_sec_fix_0).
+        // `[Socket]`/`[Mount]` timeouts (config_parse_sec / config_parse_sec_fix_0).
         "TimeoutSec" => "TimeoutUSec",
+        // `[Automount]` (config_parse_sec_fix_0).
+        "TimeoutIdleSec" => "TimeoutIdleUSec",
         "KeepAliveTimeSec" => "KeepAliveTimeUSec",
         "KeepAliveIntervalSec" => "KeepAliveIntervalUSec",
         "DeferAcceptSec" => "DeferAcceptUSec",
@@ -7748,6 +7969,29 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
         l.unit.values.insert("TimeoutUSec", Value::Usec(90 * USEC_PER_SEC));
         l.unit.values.insert("Result", str_value("success"));
     }
+    if suffix == "mount" {
+        // mount_init(): the values `systemctl show` always prints
+        // (bus_mount_vtable's non-string properties). `DirectoryMode` is
+        // 0755, `TimeoutUSec` the manager's `defaults.timeout_start_usec`
+        // (90s), the four booleans false, and `Result` is `success`. `Where`,
+        // `What`, `Options` and `Type` have no default (their getters print
+        // nothing until set), so they are not inserted here.
+        l.unit.values.insert("DirectoryMode", Value::U32(0o755));
+        l.unit.values.insert("TimeoutUSec", Value::Usec(90 * USEC_PER_SEC));
+        l.unit.values.insert("SloppyOptions", Value::Bool(false));
+        l.unit.values.insert("LazyUnmount", Value::Bool(false));
+        l.unit.values.insert("ForceUnmount", Value::Bool(false));
+        l.unit.values.insert("ReadWriteOnly", Value::Bool(false));
+        l.unit.values.insert("Result", str_value("success"));
+    }
+    if suffix == "automount" {
+        // automount_init(): `DirectoryMode` is 0755, `TimeoutIdleUSec` 0 (the
+        // field is left zero), and `Result` is `success`. `Where` and
+        // `ExtraOptions` have no default.
+        l.unit.values.insert("DirectoryMode", Value::U32(0o755));
+        l.unit.values.insert("TimeoutIdleUSec", Value::Usec(0));
+        l.unit.values.insert("Result", str_value("success"));
+    }
     let perpetual = suffix == "slice" && l.perpetual_slice();
     match &found.fragment {
         // "don't allow perpetual units to ever be masked"
@@ -7761,6 +8005,18 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
             if let Err(errno) = l.read_file(fragment, sections) {
                 l.unit.load_state = if errno == ENOEXEC { LoadState::BadSetting } else { LoadState::Error };
                 l.unit.load_error = errno;
+                // unit_load_fragment() sets load_state = UNIT_LOADED before
+                // config_parse(), so for a mount or automount
+                // mount_add_extras()/automount_add_extras() still runs after a
+                // fatal parse error (deriving Where= from the name), while
+                // mount_verify()/automount_verify() do not. The parse error
+                // keeps the load state (RET_GATHER returns the first error).
+                if suffix == "mount" {
+                    let _ = l.mount_add_extras();
+                }
+                if suffix == "automount" {
+                    let _ = l.automount_add_extras();
+                }
                 return Ok(l.unit);
             }
         }
@@ -7808,6 +8064,12 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
     }
     if suffix == "swap" {
         l.swap_loaded();
+    }
+    if suffix == "mount" {
+        l.mount_loaded();
+    }
+    if suffix == "automount" {
+        l.automount_loaded();
     }
     if suffix == "slice" && l.unit.load_state == LoadState::Loaded && !name::slice_name_is_valid_bytes(&l.unit.name) {
         // slice_load(): slice_add_parent_slice() cannot name the parent
@@ -8398,6 +8660,51 @@ impl Unit {
                 line("Result", text);
             }
         }
+        if self.name.ends_with(b".mount") {
+            // bus_mount_vtable. Where= (property_get_where(), from m->where),
+            // What= (property_get_what(), from_fragment), Options=
+            // (property_get_options(), from_fragment) and Type=
+            // (property_get_type()->mount_get_fstype(), from_fragment) are
+            // strings `systemctl show` leaves out when empty — and all four
+            // read fields that mount_add_extras() fills, so they print only
+            // once the fragment loaded (`mount_extras`). The mode, bool and
+            // USec properties (DirectoryMode=, SloppyOptions=, LazyUnmount=,
+            // ForceUnmount=, ReadWriteOnly=, TimeoutUSec=) and Result= always
+            // print, from their defaults. ControlPID, UID, GID and the
+            // ExecMount/ExecUnmount/ExecRemount commands are runtime or exec
+            // state, not covered.
+            if self.mount_extras {
+                for name in ["Where", "What", "Options", "Type"] {
+                    if let Some(text) = self.values.get(name).and_then(|v| format_value(name, v)) {
+                        line(name, text);
+                    }
+                }
+            }
+            for name in ["TimeoutUSec", "DirectoryMode", "SloppyOptions", "LazyUnmount", "ForceUnmount", "ReadWriteOnly", "Result"] {
+                if let Some(text) = self.values.get(name).and_then(|v| format_value(name, v)) {
+                    line(name, text);
+                }
+            }
+        }
+        if self.name.ends_with(b".automount") {
+            // bus_automount_vtable. Where= and ExtraOptions= are strings left
+            // out when empty; both read fields automount_add_extras() fills
+            // (Where= also derived from the name), so they print only once the
+            // fragment loaded (`automount_extras`). DirectoryMode=, Result=
+            // and TimeoutIdleUSec= always print, from their defaults.
+            if self.automount_extras {
+                for name in ["Where", "ExtraOptions"] {
+                    if let Some(text) = self.values.get(name).and_then(|v| format_value(name, v)) {
+                        line(name, text);
+                    }
+                }
+            }
+            for name in ["DirectoryMode", "Result", "TimeoutIdleUSec"] {
+                if let Some(text) = self.values.get(name).and_then(|v| format_value(name, v)) {
+                    line(name, text);
+                }
+            }
+        }
         // The cgroup device and I/O device settings, shown for both services
         // and slices. Each entry is its own `Name=value` line
         // (systemctl-show.c, one `bus_print_property_valuef()` per array
@@ -8856,6 +9163,23 @@ impl Unit {
             // and the ExecActivate/ExecDeactivate commands are runtime or
             // exec state, not covered.
             for n in ["What", "Priority", "Options", "TimeoutUSec", "Result"] {
+                names.push(n.to_owned());
+            }
+        }
+        if name.ends_with(b".mount") {
+            // bus_mount_vtable: the mount's own options. ControlPID, UID, GID,
+            // ReloadResult, CleanResult and the ExecMount/ExecUnmount/
+            // ExecRemount commands are runtime or exec state, not covered.
+            for n in [
+                "Where", "What", "Options", "Type", "TimeoutUSec", "DirectoryMode", "SloppyOptions", "LazyUnmount", "ForceUnmount",
+                "ReadWriteOnly", "Result",
+            ] {
+                names.push(n.to_owned());
+            }
+        }
+        if name.ends_with(b".automount") {
+            // bus_automount_vtable: the automount's own options.
+            for n in ["Where", "ExtraOptions", "DirectoryMode", "Result", "TimeoutIdleUSec"] {
                 names.push(n.to_owned());
             }
         }

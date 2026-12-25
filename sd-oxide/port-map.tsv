@@ -2866,7 +2866,7 @@ src/core/automount.c	autofs_set_catatonic	8	not-started
 src/core/automount.c	autofs_set_timeout	12	not-started
 src/core/automount.c	automount_active_state	4	not-started
 src/core/automount.c	automount_add_default_dependencies	18	not-started
-src/core/automount.c	automount_add_extras	13	not-started
+src/core/automount.c	automount_add_extras	13	partial	sd_unit_file::settings::Loader::automount_add_extras
 src/core/automount.c	automount_add_mount_dependencies	9	not-started
 src/core/automount.c	automount_add_trigger_dependencies	9	not-started
 src/core/automount.c	automount_coldplug	29	not-started
@@ -2881,7 +2881,7 @@ src/core/automount.c	automount_enter_running	41	not-started
 src/core/automount.c	automount_enter_waiting	82	not-started
 src/core/automount.c	automount_init	7	not-started
 src/core/automount.c	automount_keep_mount_point	4	not-started
-src/core/automount.c	automount_load	14	not-started
+src/core/automount.c	automount_load	14	partial	sd_unit_file::settings::Loader::automount_loaded
 src/core/automount.c	automount_may_gc	8	not-started
 src/core/automount.c	automount_release_requests	11	not-started
 src/core/automount.c	automount_reset_failed	6	not-started
@@ -2891,7 +2891,7 @@ src/core/automount.c	automount_send_ready	25	not-started
 src/core/automount.c	automount_serialize	18	not-started
 src/core/automount.c	automount_set_catatonic	14	not-started
 src/core/automount.c	automount_set_state	15	not-started
-src/core/automount.c	automount_set_where	11	not-started
+src/core/automount.c	automount_set_where	11	tested	sd_unit_file::settings::Loader::automount_add_extras	settings_differential
 src/core/automount.c	automount_shutdown	4	not-started
 src/core/automount.c	automount_start	13	not-started
 src/core/automount.c	automount_start_expire	23	not-started
@@ -2901,7 +2901,7 @@ src/core/automount.c	automount_sub_state_to_string	4	not-started
 src/core/automount.c	automount_supported	8	not-started
 src/core/automount.c	automount_test_startable	13	not-started
 src/core/automount.c	automount_trigger_notify	39	not-started
-src/core/automount.c	automount_verify	29	not-started
+src/core/automount.c	automount_verify	29	partial	sd_unit_file::settings::Loader::automount_loaded
 src/core/automount.c	open_dev_autofs	19	not-started
 src/core/automount.c	open_ioctl_fd	19	not-started
 src/core/automount.c	unmount_autofs	15	not-started
@@ -4701,7 +4701,7 @@ src/core/mount.c	mount_add_default_dependencies	21	not-started
 src/core/mount.c	mount_add_default_network_dependencies	12	not-started
 src/core/mount.c	mount_add_default_ordering_dependencies	40	not-started
 src/core/mount.c	mount_add_device_dependencies	52	not-started
-src/core/mount.c	mount_add_extras	33	not-started
+src/core/mount.c	mount_add_extras	33	partial	sd_unit_file::settings::Loader::mount_add_extras
 src/core/mount.c	mount_add_mount_dependencies	51	not-started
 src/core/mount.c	mount_add_non_exec_dependencies	17	not-started
 src/core/mount.c	mount_apply_graceful_options	39	not-started
@@ -4744,7 +4744,7 @@ src/core/mount.c	mount_is_loop	6	not-started
 src/core/mount.c	mount_is_mounted	4	not-started
 src/core/mount.c	mount_is_network	8	not-started
 src/core/mount.c	mount_is_nofail	6	not-started
-src/core/mount.c	mount_load	17	not-started
+src/core/mount.c	mount_load	17	partial	sd_unit_file::settings::Loader::mount_loaded
 src/core/mount.c	mount_load_proc_self_mountinfo	29	not-started
 src/core/mount.c	mount_load_root_mount	12	not-started
 src/core/mount.c	mount_may_gc	6	not-started
@@ -4774,7 +4774,7 @@ src/core/mount.c	mount_subsystem_ratelimited	6	not-started
 src/core/mount.c	mount_supported	3	not-started
 src/core/mount.c	mount_test_startable	14	not-started
 src/core/mount.c	mount_unwatch_control_pid	4	not-started
-src/core/mount.c	mount_verify	24	not-started
+src/core/mount.c	mount_verify	24	partial	sd_unit_file::settings::Loader::mount_loaded
 src/core/mount.c	state_to_kill_operation	13	not-started
 src/core/mount.c	update_parameters_proc_self_mountinfo	20	not-started
 src/core/mount.h	MOUNT	1	not-started
@@ -5707,7 +5707,7 @@ src/core/unit.c	unit_reserve_dependencies	25	not-started
 src/core/unit.c	unit_reset_failed	8	not-started
 src/core/unit.c	unit_set_debug_invocation	16	not-started
 src/core/unit.c	unit_set_default_slice	43	partial	sd_unit_file::settings::Loader::default_slice
-src/core/unit.c	unit_set_description	12	not-started
+src/core/unit.c	unit_set_description	12	tested	sd_unit_file::settings::Loader::description	settings_differential
 src/core/unit.c	unit_set_description_escaped	9	not-started
 src/core/unit.c	unit_set_exec_params	39	not-started
 src/core/unit.c	unit_set_freezer_state	11	not-started
