@@ -412,7 +412,7 @@ src/basic/confidential-virt.c	detect_tdx	10	not-started
 src/basic/confidential-virt.c	msr	23	not-started
 src/basic/device-nodes.c	allow_listed_char_for_devnode	7	not-started
 src/basic/device-nodes.c	devnode_same	21	not-started
-src/basic/device-nodes.c	encode_devnode_name	31	not-started
+src/basic/device-nodes.c	encode_devnode_name	31	tested	sd_unit_file::settings::encode_devnode_name	settings_differential
 src/basic/devnum-util.c	device_path_make_canonical	11	not-started
 src/basic/devnum-util.c	device_path_make_inaccessible	11	not-started
 src/basic/devnum-util.c	device_path_make_major_minor	12	not-started
@@ -4330,7 +4330,7 @@ src/core/load-fragment.c	config_parse_managed_oom_preference	1	tested	sd_unit_fi
 src/core/load-fragment.c	config_parse_managed_oom_rules	44	tested	sd_unit_file::settings::Loader::oom_rules	settings_differential
 src/core/load-fragment.c	config_parse_memory_limit	72	tested	sd_unit_file::settings::Loader::memory_limit	settings_differential
 src/core/load-fragment.c	config_parse_mount_images	128	tested	sd_unit_file::settings::Loader::mount_images	settings_differential
-src/core/load-fragment.c	config_parse_mount_node	31	not-started
+src/core/load-fragment.c	config_parse_mount_node	31	tested	sd_unit_file::settings::Loader::mount_node	settings_differential
 src/core/load-fragment.c	config_parse_namespace_flags	46	tested	sd_unit_file::settings::Loader::namespace_flags	settings_differential
 src/core/load-fragment.c	config_parse_namespace_path_strv	61	tested	sd_unit_file::settings::Loader::namespace_paths	settings_differential
 src/core/load-fragment.c	config_parse_notify_access	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
@@ -4378,7 +4378,7 @@ src/core/load-fragment.c	config_parse_socket_protocol	1	tested	sd_unit_file::set
 src/core/load-fragment.c	config_parse_socket_service	36	tested	sd_unit_file::settings::Loader::socket_service	settings_differential
 src/core/load-fragment.c	config_parse_socket_timestamping	1	tested	sd_unit_file::settings::Loader::socket_timestamping	settings_differential
 src/core/load-fragment.c	config_parse_status_unit_format	1	not-started
-src/core/load-fragment.c	config_parse_swap_priority	39	not-started
+src/core/load-fragment.c	config_parse_swap_priority	39	tested	sd_unit_file::settings::Loader::swap_priority	settings_differential
 src/core/load-fragment.c	config_parse_syscall_archs	41	not-started
 src/core/load-fragment.c	config_parse_syscall_errno	30	not-started
 src/core/load-fragment.c	config_parse_syscall_filter	78	not-started
@@ -5324,8 +5324,8 @@ src/core/swap.c	SWAP_STATE_WITH_PROCESS	9	not-started
 src/core/swap.c	state_to_kill_operation	9	not-started
 src/core/swap.c	swap_active_state	4	not-started
 src/core/swap.c	swap_add_default_dependencies	37	not-started
-src/core/swap.c	swap_add_device_dependencies	19	not-started
-src/core/swap.c	swap_add_extras	47	not-started
+src/core/swap.c	swap_add_device_dependencies	19	tested	sd_unit_file::settings::Loader::swap_loaded	settings_differential
+src/core/swap.c	swap_add_extras	47	partial	sd_unit_file::settings::Loader::swap_loaded
 src/core/swap.c	swap_arm_timer	4	not-started
 src/core/swap.c	swap_can_clean	4	not-started
 src/core/swap.c	swap_clean	33	not-started
@@ -5355,7 +5355,7 @@ src/core/swap.c	swap_get_timeout	15	not-started
 src/core/swap.c	swap_handoff_timestamp	12	not-started
 src/core/swap.c	swap_init	10	not-started
 src/core/swap.c	swap_is_extrinsic	4	not-started
-src/core/swap.c	swap_load	13	not-started
+src/core/swap.c	swap_load	13	partial	sd_unit_file::settings::Loader::swap_loaded
 src/core/swap.c	swap_load_devnode	15	not-started
 src/core/swap.c	swap_load_proc_swaps	28	not-started
 src/core/swap.c	swap_may_gc	6	not-started
@@ -5380,7 +5380,7 @@ src/core/swap.c	swap_supported	8	not-started
 src/core/swap.c	swap_test_startable	12	not-started
 src/core/swap.c	swap_unset_proc_swaps	7	not-started
 src/core/swap.c	swap_unwatch_control_pid	4	not-started
-src/core/swap.c	swap_verify	12	not-started
+src/core/swap.c	swap_verify	12	tested	sd_unit_file::settings::Loader::swap_loaded	settings_differential
 src/core/swap.h	SWAP	1	not-started
 src/core/taint.c	short_uid_gid_range	10	not-started
 src/core/taint.c	taint_string	7	not-started
@@ -5540,7 +5540,7 @@ src/core/unit.c	unit_acquire_invocation_id	13	not-started
 src/core/unit.c	unit_active_or_pending	8	not-started
 src/core/unit.c	unit_active_state	6	not-started
 src/core/unit.c	unit_add_alias	8	not-started
-src/core/unit.c	unit_add_blockdev_dependency	18	not-started
+src/core/unit.c	unit_add_blockdev_dependency	18	tested	sd_unit_file::settings::Loader::swap_loaded	settings_differential
 src/core/unit.c	unit_add_default_target_dependency	15	not-started
 src/core/unit.c	unit_add_dependency	66	not-started
 src/core/unit.c	unit_add_dependency_by_name	16	partial	sd_unit_file::settings::Loader::add_dependency
@@ -5549,7 +5549,7 @@ src/core/unit.c	unit_add_exec_dependencies	109	not-started
 src/core/unit.c	unit_add_mount_dependencies	56	not-started
 src/core/unit.c	unit_add_mounts_for	59	not-started
 src/core/unit.c	unit_add_name	72	not-started
-src/core/unit.c	unit_add_node_dependency	23	partial	sd_unit_file::settings::Loader::socket_loaded
+src/core/unit.c	unit_add_node_dependency	23	partial	sd_unit_file::settings::Loader::socket_loaded,sd_unit_file::settings::Loader::swap_loaded
 src/core/unit.c	unit_add_oomd_dependencies	20	partial	sd_unit_file::settings::Loader::oomd_error
 src/core/unit.c	unit_add_slice_dependencies	16	not-started
 src/core/unit.c	unit_add_startup_units	5	not-started
@@ -10541,10 +10541,10 @@ src/shared/fstab-util.c	fstab_is_bind	7	not-started
 src/shared/fstab-util.c	fstab_is_extrinsic	17	not-started
 src/shared/fstab-util.c	fstab_is_mount_point_full	32	not-started
 src/shared/fstab-util.c	fstab_is_same_node	13	not-started
-src/shared/fstab-util.c	fstab_node_to_udev_node	17	not-started
+src/shared/fstab-util.c	fstab_node_to_udev_node	17	tested	sd_unit_file::settings::fstab_node_to_udev_node	settings_differential
 src/shared/fstab-util.c	fstab_path	3	not-started
 src/shared/fstab-util.c	fstab_unescape_option	21	not-started
-src/shared/fstab-util.c	tag_to_udev_node	14	not-started
+src/shared/fstab-util.c	tag_to_udev_node	14	tested	sd_unit_file::settings::tag_to_udev_node	settings_differential
 src/shared/fstab-util.c	unquote	10	not-started
 src/shared/fstab-util.h	fstab_enabled	3	not-started
 src/shared/fstab-util.h	fstab_has_node	3	not-started
