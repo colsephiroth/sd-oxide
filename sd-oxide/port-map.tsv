@@ -12909,10 +12909,10 @@ src/shared/unit-file.c	runlevel_to_target	16	not-started
 src/shared/unit-file.c	unit_file_build_name_map	171	tested	sd_unit_file::lookup::UnitFiles::load,sd_unit_file::resolve::build_names	resolve_differential
 src/shared/unit-file.c	unit_file_find_fragment	46	tested	sd_unit_file::resolve::find_fragment	resolve_differential
 src/shared/unit-file.c	unit_file_remove_from_name_map	26	not-started
-src/shared/unit-file.c	unit_file_resolve_symlink	66	tested	sd_unit_file::resolve::symlink_target	resolve_differential
+src/shared/unit-file.c	unit_file_resolve_symlink	66	tested	sd_unit_file::install::resolve_symlink_failed,sd_unit_file::install::suspicious_symlink,sd_unit_file::resolve::symlink_target	install_differential,resolve_differential
 src/shared/unit-file.c	unit_ids_map_get	30	tested	sd_unit_file::resolve::ids_get	resolve_differential
 src/shared/unit-file.c	unit_symlink_name_compatible	24	tested	sd_unit_file::resolve::symlink_name_compatible	settings_differential
-src/shared/unit-file.c	unit_validate_alias_symlink_or_warn	56	tested	sd_unit_file::resolve::validate_alias_errno	resolve_differential
+src/shared/unit-file.c	unit_validate_alias_symlink_or_warn	56	tested	sd_unit_file::install::alias_reject_message,sd_unit_file::resolve::validate_alias_errno	install_differential,resolve_differential
 src/shared/unit-file.h	unit_type_may_alias	9	tested	sd_unit_file::resolve::may_alias	resolve_differential
 src/shared/unit-file.h	unit_type_may_template	8	tested	sd_unit_file::resolve::may_template	resolve_differential
 src/shared/unit-result.c	unit_result_done	6	not-started
