@@ -30,9 +30,9 @@
 //! trees, with its mode, must be the same. The config-parse /
 //! `unit_file_load` diagnostics it logs while reading the unit files
 //! (`is_parse_warning`) are compared too, against the install path's
-//! warning channel. The remaining lines it logs, the symlink-resolution
-//! (#421) and chase/rm_rf (#422) warnings, are still only counted. The
-//! lines are
+//! warning channel, and so are the symlink-resolution warnings
+//! (`is_symlink_warning`, #421). The remaining lines it logs, the
+//! chase/rm_rf warnings (#422), are still only counted. The lines are
 //! compared as a set: the order of removals is the order in which the
 //! file system lists a directory. `changes_under_other_umasks` runs that
 //! test again with umasks other than the one it was started with, and
@@ -100,6 +100,26 @@ fn is_parse_warning(l: &str) -> bool {
         || l.contains(": Invalid DefaultInstance= value \"")
         || l.contains(": Failed to resolve instance name in DefaultInstance=\"")
         || l.contains(": Failed to resolve unit name in Also=\"")
+}
+
+/// Whether a line is one of the symlink-resolution warnings this test now
+/// compares (U6.12b, issue #421): the diagnostics
+/// `unit_file_resolve_symlink()` and `unit_validate_alias_symlink_or_warn()`
+/// log in `src/shared/unit-file.c`. The chase/`rm_rf` family (#422) — the
+/// "Failed to determine whether ... is the root file system", "Attempted to
+/// remove entire root file system" and "Failed to canonicalize path"
+/// lines — stays counted, not compared. The line is already
+/// root-neutralized.
+fn is_symlink_warning(l: &str) -> bool {
+    (l.contains(": symlink target name type \"") && l.ends_with(" does not match source, rejecting."))
+        || (l.contains(": symlink target \"") && l.ends_with(" has incompatible suffix, rejecting."))
+        || l.ends_with(": symlinks are not allowed for units of this type, rejecting.")
+        || (l.contains(": unit symlink target \"") && l.ends_with(" instance name doesn't match, rejecting."))
+        || (l.contains(": templates not allowed for ") && l.ends_with(" units, rejecting."))
+        || (l.contains(": not a valid unit name \"") && !l.contains(" points to \""))
+        || (l.contains(" points to \"") && l.contains("\" which is not a valid unit name: "))
+        || (l.starts_with("Suspicious symlink ") && l.ends_with(", treating as alias."))
+        || (l.starts_with("Failed to resolve symlink ") && l.contains(" pointing to "))
 }
 
 struct Scratch {
@@ -1056,9 +1076,9 @@ impl World {
         let out = cmd.arg(op.verb).arg("--").args(&op.names).output().expect("systemctl does not run");
         let stderr = String::from_utf8_lossy(&out.stderr).replace(NOTICE_TEXT, &format!("{NOTICE}\n"));
         // What `install_changes_dump()` and the notice say is compared, and
-        // so are the config-parse / `unit_file_load` diagnostics (U6.12a).
-        // The symlink-resolution (#421) and chase/rm_rf (#422) warnings
-        // `systemctl` logs in between are only counted, not yet compared.
+        // so are the config-parse / `unit_file_load` diagnostics (U6.12a)
+        // and the symlink-resolution warnings (U6.12b, #421). The chase/
+        // rm_rf warnings (#422) `systemctl` logs are only counted.
         let failed = format!("Failed to {} unit", dump_verb(op.verb));
         let ours = |l: &str| {
             [
@@ -1080,7 +1100,7 @@ impl World {
         let mut other = 0usize;
         for raw in stderr.lines() {
             let line = self.neutral(raw);
-            if ours(raw) || is_parse_warning(&line) {
+            if ours(raw) || is_parse_warning(&line) || is_symlink_warning(&line) {
                 lines.push(line);
             } else {
                 other += 1;
@@ -1135,7 +1155,7 @@ impl World {
         // What `systemctl` does around the default target: it prints it,
         // or after setting it says so when another unit is the default.
         if result.is_ok() && (op.verb == "get-default" || op.verb == "set-default") {
-            match install::get_default(&paths, &getenv) {
+            match install::get_default(&paths, &getenv, &mut warnings) {
                 Ok(name) if op.verb == "get-default" => lines.push(format!("stdout: {}", String::from_utf8_lossy(&name))),
                 Ok(name) if name != names[0] => {
                     lines.push(format!("Note: \"{}\" is the default unit (possibly a runtime override).", String::from_utf8_lossy(&name)));

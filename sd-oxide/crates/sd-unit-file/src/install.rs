@@ -298,6 +298,82 @@ fn type_to_string(t: resolve::Ty) -> &'static str {
     }
 }
 
+/// The `LOG_NOTICE` that `unit_validate_alias_symlink_or_warn()` logs when
+/// the symlink `src` is not a valid alias of the unit file named `dst`
+/// (both bare file names) — the classification that
+/// [`resolve::validate_alias_errno`] drops, since it returns only the
+/// errno and two of the messages share one. This mirrors that proven
+/// function branch for branch; it is the plain-Rust side of the same
+/// classification, kept out of the `verus!` block so the proof and
+/// `resolve_differential` stay untouched. `None` for a self-alias, which
+/// upstream logs only at debug, and for a name that is a valid alias.
+// port: src/shared/unit-file.c unit_validate_alias_symlink_or_warn tested=install_differential
+fn alias_reject_message(src: &[u8], dst: &[u8]) -> Option<Vec<u8>> {
+    let s = match resolve::parse(src) {
+        None => {
+            return Some(format!("{}: not a valid unit name \"{}\": {}", show(src), show(src), strerror(EINVAL)).into_bytes());
+        }
+        Some(s) => s,
+    };
+    if !resolve::may_alias(s.ty) {
+        return Some(format!("{}: symlinks are not allowed for units of this type, rejecting.", show(src)).into_bytes());
+    }
+    if s.at.is_some() && !resolve::may_template(s.ty) {
+        return Some(
+            format!("{}: templates not allowed for {} units, rejecting.", show(src), type_to_string(s.ty)).into_bytes(),
+        );
+    }
+    if src == dst {
+        // `unit self-alias`: upstream logs this at debug, not at the notice
+        // level, so nothing surfaces here.
+        return None;
+    }
+    let d = match resolve::parse(dst) {
+        None => {
+            return Some(
+                format!("{} points to \"{}\" which is not a valid unit name: {}", show(src), show(dst), strerror(EXDEV)).into_bytes(),
+            );
+        }
+        Some(d) => d,
+    };
+    let same_kind =
+        (s.at.is_none() && d.at.is_none()) || (s.is_template() && d.is_template()) || (s.is_instance() && d.is_instance());
+    if !(same_kind || (s.is_instance() && d.is_template())) {
+        return Some(
+            format!("{}: symlink target name type \"{}\" does not match source, rejecting.", show(src), show(dst)).into_bytes(),
+        );
+    }
+    if d.is_instance() {
+        let matched = match (s.at, d.at) {
+            (Some(a), Some(b)) => src.get(a + 1..s.dot) == dst.get(b + 1..d.dot),
+            _ => false,
+        };
+        if !matched {
+            return Some(
+                format!("{}: unit symlink target \"{}\" instance name doesn't match, rejecting.", show(src), show(dst)).into_bytes(),
+            );
+        }
+    }
+    if s.ty != d.ty {
+        return Some(format!("{}: symlink target \"{}\" has incompatible suffix, rejecting.", show(src), show(dst)).into_bytes());
+    }
+    None
+}
+
+/// `log_warning()` of `unit_file_resolve_symlink()` when `chase()` cannot
+/// resolve the symlink `filename` in `dir`, which points at `target`.
+// port: src/shared/unit-file.c unit_file_resolve_symlink tested=install_differential
+fn resolve_symlink_failed(dir: &[u8], filename: &[u8], target: &[u8], e: i32) -> Vec<u8> {
+    format!("Failed to resolve symlink {}/{} pointing to {}: {}", show(dir), show(filename), show(target), strerror(e)).into_bytes()
+}
+
+/// `log_warning()` of `unit_file_resolve_symlink()` for an alias whose
+/// target `simplified` sits in a subdirectory of the search path.
+// port: src/shared/unit-file.c unit_file_resolve_symlink tested=install_differential
+fn suspicious_symlink(dir: &[u8], filename: &[u8], simplified: &[u8]) -> Vec<u8> {
+    format!("Suspicious symlink {}/{} \u{2192} {}, treating as alias.", show(dir), show(filename), show(simplified)).into_bytes()
+}
+
 /// `InstallContext`: the unit files looked at so far, in the order they
 /// were first named.
 struct Context<'a> {
@@ -790,11 +866,32 @@ impl<'a> Context<'a> {
             (true, Some(r)) => join(r, &link),
             (false, _) => join(&dir, &link),
         };
-        let simplified = chase(&target, root, ChaseFlags { nofollow: true, nonexistent: true }).map_err(|e| errno(&e))?;
-        let inside = self.paths.lookup.search_path.iter().any(|d| path::startswith(&simplified, d).is_some());
-        if inside {
+        let simplified = match chase(&target, root, ChaseFlags { nofollow: true, nonexistent: true }) {
+            Ok(simplified) => simplified,
+            Err(e) => {
+                let e = errno(&e);
+                warnings.push(resolve_symlink_failed(&dir, filename, &target, e));
+                return Err(e);
+            }
+        };
+        // `path_startswith_strv()`: the rest of the target below the first
+        // search directory it is in, or `None` when it is a linked unit.
+        let tail = self.paths.lookup.search_path.iter().find_map(|d| path::startswith(&simplified, d));
+        let inside = tail.is_some();
+        if let Some(rest) = tail {
             let (s, l) = path::extract_filename(&simplified)?;
-            resolve::validate_alias_errno(filename, simplified.get(s..s + l).unwrap_or_default())?;
+            let target_name = simplified.get(s..s + l).unwrap_or_default();
+            if let Err(e) = resolve::validate_alias_errno(filename, target_name) {
+                if let Some(message) = alias_reject_message(filename, target_name) {
+                    warnings.push(message);
+                }
+                return Err(e);
+            }
+            // `is_path(tail)`: an alias whose target is not directly in the
+            // search directory but in a subdirectory of it.
+            if rest.contains(&b'/') {
+                warnings.push(suspicious_symlink(&dir, filename, &simplified));
+            }
         }
         let masked = match null_or_empty_path_with_root(&simplified, root) {
             Ok(m) => m,
@@ -2541,11 +2638,12 @@ pub fn set_default(paths: &InstallPaths, flags: Flags, name: &[u8], getenv: Gete
 /// `unit_file_get_default()`: the name of the unit `default.target` leads
 /// to.
 // port: src/shared/install.c unit_file_get_default tested=install_differential
-pub fn get_default(paths: &InstallPaths, getenv: Getenv) -> Result<Vec<u8>, i32> {
+pub fn get_default(paths: &InstallPaths, getenv: Getenv, warnings: &mut Warnings) -> Result<Vec<u8>, i32> {
     let mut ctx = Context { paths, getenv, infos: Vec::new() };
-    // `get-default` reads no `[Install]` section, so no diagnostics arise.
-    let mut warnings = Warnings::new();
-    let i = ctx.discover(DEFAULT_TARGET, Search { load: false, follow_config_symlinks: true, dropin: false }, &mut warnings)?;
+    // `get-default` reads no `[Install]` section, so no config-parse
+    // diagnostic arises, but following `default.target` can still log a
+    // symlink-resolution warning (#421).
+    let i = ctx.discover(DEFAULT_TARGET, Search { load: false, follow_config_symlinks: true, dropin: false }, warnings)?;
     ctx.infos.get(i).map(|info| info.name.clone()).ok_or(EINVAL)
 }
 
