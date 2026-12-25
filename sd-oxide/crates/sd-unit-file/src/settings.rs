@@ -624,7 +624,7 @@ fn all_capabilities() -> u64 {
 
 /// `capability_from_name()`: a number up to `CAP_LIMIT`, or a name in any case.
 // port: src/basic/capability-list.c capability_from_name tested=settings_differential
-fn capability_from_name(name: &[u8]) -> Option<u32> {
+pub(crate) fn capability_from_name(name: &[u8]) -> Option<u32> {
     if let Ok(i) = atoi(name) {
         return u32::try_from(i).ok().filter(|i| *i <= CAP_LIMIT);
     }

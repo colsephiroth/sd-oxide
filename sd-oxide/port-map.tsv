@@ -147,7 +147,7 @@ src/basic/capability-util.c	drop_privileges	29	not-started
 src/basic/capability-util.c	have_effective_cap	9	not-started
 src/basic/capability-util.c	have_inheritable_cap	9	not-started
 src/basic/capability-util.c	keep_capability	3	not-started
-src/basic/capability-util.c	pidref_get_capability	54	not-started
+src/basic/capability-util.c	pidref_get_capability	54	partial	sd_unit_file::condition::cap_bounding_set
 src/basic/capability-util.h	all_capabilities	3	tested	sd_unit_file::settings::all_capabilities	settings_differential
 src/basic/capability-util.h	cap_test_all	3	not-started
 src/basic/capability-util.h	capability_is_set	3	not-started
@@ -166,7 +166,7 @@ src/basic/cgroup-util.c	cg_get_keyed_attribute	59	not-started
 src/basic/cgroup-util.c	cg_get_keyed_attribute_uint64	13	not-started
 src/basic/cgroup-util.c	cg_get_owner	16	not-started
 src/basic/cgroup-util.c	cg_get_path	11	tested	sd_unit_file::cgroup::get_path	cgroup_differential
-src/basic/cgroup-util.c	cg_get_root_path	13	tested	libsystemd::login::root_path	login_differential
+src/basic/cgroup-util.c	cg_get_root_path	13	tested	libsystemd::login::root_path,sd_unit_file::condition::cg_get_root_path	condition_differential,login_differential
 src/basic/cgroup-util.c	cg_get_xattr	10	not-started
 src/basic/cgroup-util.c	cg_get_xattr_bool	10	not-started
 src/basic/cgroup-util.c	cg_has_coredump_receive	8	not-started
@@ -180,8 +180,8 @@ src/basic/cgroup-util.c	cg_kill_kernel_sigkill	22	not-started
 src/basic/cgroup-util.c	cg_kill_recursive	44	not-started
 src/basic/cgroup-util.c	cg_kill_supported	12	not-started
 src/basic/cgroup-util.c	cg_mask_from_string	21	tested	sd_unit_file::cgroup::mask_from_string	cgroup_differential
-src/basic/cgroup-util.c	cg_mask_supported	8	partial	sd_unit_file::settings::memory_controller
-src/basic/cgroup-util.c	cg_mask_supported_subtree	18	partial	sd_unit_file::settings::memory_controller
+src/basic/cgroup-util.c	cg_mask_supported	8	tested	sd_unit_file::condition::cg_mask_supported	condition_differential
+src/basic/cgroup-util.c	cg_mask_supported_subtree	18	partial	sd_unit_file::condition::cg_mask_supported,sd_unit_file::settings::memory_controller
 src/basic/cgroup-util.c	cg_mask_to_string	30	tested	sd_unit_file::cgroup::mask_to_string	cgroup_differential
 src/basic/cgroup-util.c	cg_needs_escape	19	tested	sd_unit_file::cgroup::needs_escape	cgroup_differential
 src/basic/cgroup-util.c	cg_path_decode_unit	14	tested	sd_unit_file::cgroup::path_decode_unit	cgroup_differential
@@ -199,7 +199,7 @@ src/basic/cgroup-util.c	cg_path_open	8	not-started
 src/basic/cgroup-util.c	cg_path_runtime_scope	3	tested	sd_unit_file::cgroup::path_is_user_scope	cgroup_differential
 src/basic/cgroup-util.c	cg_pid_get_machine_name	8	tested	libsystemd::sd_login::Login::pid_get_machine_name	login_differential
 src/basic/cgroup-util.c	cg_pid_get_owner_uid	8	tested	libsystemd::login::pid_owner_uid	login_differential
-src/basic/cgroup-util.c	cg_pid_get_path	38	partial	libsystemd::login::pid_path,sd_unit_file::context::cgroup_root
+src/basic/cgroup-util.c	cg_pid_get_path	38	partial	libsystemd::login::pid_path,sd_unit_file::condition::cg_pid1_path,sd_unit_file::context::cgroup_root
 src/basic/cgroup-util.c	cg_pid_get_path_shifted	18	partial	libsystemd::login::pid_path_shifted
 src/basic/cgroup-util.c	cg_pid_get_session	8	tested	libsystemd::login::pid_string	login_differential
 src/basic/cgroup-util.c	cg_pid_get_slice	8	tested	libsystemd::login::pid_string	login_differential
@@ -435,16 +435,16 @@ src/basic/dlfcn-util.c	dlsym_many_or_warnv	15	not-started
 src/basic/dlfcn-util.c	safe_dlclose	6	not-started
 src/basic/dlfcn-util.h	dlclosep	3	not-started
 src/basic/efivars.c	efi_get_secure_boot_mode	18	not-started
-src/basic/efivars.c	efi_get_variable	93	not-started
+src/basic/efivars.c	efi_get_variable	93	partial	sd_unit_file::condition::efi_get_variable
 src/basic/efivars.c	efi_get_variable_path	10	not-started
-src/basic/efivars.c	efi_get_variable_string	15	not-started
+src/basic/efivars.c	efi_get_variable_string	15	partial	sd_unit_file::condition::efi_get_variable_string
 src/basic/efivars.c	efi_set_variable	63	not-started
 src/basic/efivars.c	efi_set_variable_string	7	not-started
 src/basic/efivars.c	efi_tilt_backslashes	3	not-started
 src/basic/efivars.c	efi_verify_variable	12	not-started
 src/basic/efivars.c	is_efi_boot	12	partial	sd_unit_file::condition::is_efi_boot
-src/basic/efivars.c	is_efi_secure_boot	14	not-started
-src/basic/efivars.c	read_flag	15	not-started
+src/basic/efivars.c	is_efi_secure_boot	14	partial	sd_unit_file::condition::is_efi_secure_boot
+src/basic/efivars.c	read_flag	15	partial	sd_unit_file::condition::read_flag
 src/basic/efivars.c	set_efi_boot	3	not-started
 src/basic/efivars.h	efi_get_secure_boot_mode	3	not-started
 src/basic/efivars.h	efi_get_variable	3	not-started
@@ -628,7 +628,7 @@ src/basic/fd-util.c	fd_validate	7	ported	libsystemd::sys::fd_validate
 src/basic/fd-util.c	fd_verify_safe_flags_full	13	not-started
 src/basic/fd-util.c	fd_vet_accmode	18	not-started
 src/basic/fd-util.c	fdname_glob_is_valid	3	not-started
-src/basic/fd-util.c	fdname_is_valid	3	tested	sd_unit_file::settings::fdname_is_valid	settings_differential
+src/basic/fd-util.c	fdname_is_valid	3	tested	sd_unit_file::condition::fdname_is_valid,sd_unit_file::settings::fdname_is_valid	condition_differential,settings_differential
 src/basic/fd-util.c	fdname_is_valid_full	14	not-started
 src/basic/fd-util.c	fds_inode_and_mount_same	22	not-started
 src/basic/fd-util.c	format_proc_fd_path	6	not-started
@@ -1718,11 +1718,11 @@ src/basic/prioq.h	prioq_freep	1	not-started
 src/basic/prioq.h	prioq_peek	3	not-started
 src/basic/proc-cmdline.c	cmdline_get_key	13	not-started
 src/basic/proc-cmdline.c	cmdline_get_key_ap	25	not-started
-src/basic/proc-cmdline.c	cmdline_get_key_strv	33	partial	sd_unit_file::condition::cmdline_condition_needs_update
+src/basic/proc-cmdline.c	cmdline_get_key_strv	33	partial	sd_unit_file::condition::cmdline_get_bool
 src/basic/proc-cmdline.c	mangle_word	11	not-started
 src/basic/proc-cmdline.c	proc_cmdline	9	not-started
 src/basic/proc-cmdline.c	proc_cmdline_filter_pid1_args	90	not-started
-src/basic/proc-cmdline.c	proc_cmdline_get_bool	20	partial	sd_unit_file::condition::cmdline_condition_needs_update
+src/basic/proc-cmdline.c	proc_cmdline_get_bool	20	partial	sd_unit_file::condition::cmdline_get_bool
 src/basic/proc-cmdline.c	proc_cmdline_get_key	13	not-started
 src/basic/proc-cmdline.c	proc_cmdline_get_key_many_internal	13	not-started
 src/basic/proc-cmdline.c	proc_cmdline_key_startswith	8	not-started
@@ -9286,11 +9286,11 @@ src/shared/condition.c	condition_test	42	partial	sd_unit_file::condition::condit
 src/shared/condition.c	condition_test_ac_power	10	tested	sd_unit_file::condition::test_ac_power	condition_differential
 src/shared/condition.c	condition_test_architecture	6	tested	sd_unit_file::condition::test_architecture	condition_differential
 src/shared/condition.c	condition_test_architecture_parameter	15	tested	sd_unit_file::condition::test_architecture_parameter	condition_differential
-src/shared/condition.c	condition_test_capability	14	not-started
-src/shared/condition.c	condition_test_control_group_controller	20	not-started
+src/shared/condition.c	condition_test_capability	14	tested	sd_unit_file::condition::test_capability	condition_differential
+src/shared/condition.c	condition_test_control_group_controller	20	tested	sd_unit_file::condition::test_control_group_controller	condition_differential
 src/shared/condition.c	condition_test_cpufeature	19	not-started
 src/shared/condition.c	condition_test_cpus	20	partial	sd_unit_file::condition::test_cpus
-src/shared/condition.c	condition_test_credential	53	not-started
+src/shared/condition.c	condition_test_credential	53	tested	sd_unit_file::condition::test_credential	condition_differential
 src/shared/condition.c	condition_test_directory_not_empty	8	tested	sd_unit_file::condition::test_directory_not_empty	condition_differential
 src/shared/condition.c	condition_test_environment	20	tested	sd_unit_file::condition::assignment_matches	condition_differential
 src/shared/condition.c	condition_test_file_is_executable	9	tested	sd_unit_file::condition::condition_test	condition_differential
@@ -9322,7 +9322,7 @@ src/shared/condition.c	condition_test_path_is_read_write	8	tested	sd_unit_file::
 src/shared/condition.c	condition_test_path_is_socket	6	tested	sd_unit_file::condition::condition_test	condition_differential
 src/shared/condition.c	condition_test_path_is_symbolic_link	6	tested	sd_unit_file::condition::condition_test	condition_differential
 src/shared/condition.c	condition_test_psi	106	not-started
-src/shared/condition.c	condition_test_security	28	not-started
+src/shared/condition.c	condition_test_security	28	partial	sd_unit_file::condition::test_security
 src/shared/condition.c	condition_test_user	27	partial	sd_unit_file::condition::test_user
 src/shared/condition.c	condition_test_version	24	partial	sd_unit_file::condition::test_version
 src/shared/condition.c	condition_test_version_cmp	39	tested	sd_unit_file::condition::test_version_cmp	condition_differential
@@ -9330,7 +9330,7 @@ src/shared/condition.c	condition_test_virtualization	20	not-started
 src/shared/condition.c	condition_type_from_string	5	not-started
 src/shared/condition.c	condition_type_to_string	3	not-started
 src/shared/condition.c	condition_types_list	3	not-started
-src/shared/condition.c	has_tpm2	3	not-started
+src/shared/condition.c	has_tpm2	3	partial	sd_unit_file::condition::has_tpm2
 src/shared/condition.h	condition_free_list	3	not-started
 src/shared/condition.h	condition_takes_path	15	not-started
 src/shared/conf-parser.c	_hashmap_by_section_find_unused_line	18	not-started
@@ -9499,7 +9499,7 @@ src/shared/creds-util.c	credential_boot_policy_accepts_null	14	not-started
 src/shared/creds-util.c	credential_boot_policy_from_string	1	not-started
 src/shared/creds-util.c	credential_boot_policy_to_string	1	not-started
 src/shared/creds-util.c	credential_glob_valid	18	not-started
-src/shared/creds-util.c	credential_name_valid	3	not-started
+src/shared/creds-util.c	credential_name_valid	3	tested	sd_unit_file::condition::credential_name_valid	condition_differential
 src/shared/creds-util.c	credentials_varlink_error_by_errno	8	not-started
 src/shared/creds-util.c	credentials_varlink_error_by_id	7	not-started
 src/shared/creds-util.c	decrypt_credential_and_warn	289	not-started
@@ -9507,7 +9507,7 @@ src/shared/creds-util.c	encrypt_credential_and_warn	302	not-started
 src/shared/creds-util.c	get_credential_host_secret	131	not-started
 src/shared/creds-util.c	get_credential_user_password	27	not-started
 src/shared/creds-util.c	get_credentials_dir	3	not-started
-src/shared/creds-util.c	get_credentials_dir_internal	11	not-started
+src/shared/creds-util.c	get_credentials_dir_internal	11	partial	sd_unit_file::condition::get_credentials_dir
 src/shared/creds-util.c	get_encrypted_credentials_dir	3	not-started
 src/shared/creds-util.c	get_encrypted_system_credentials_dir	9	not-started
 src/shared/creds-util.c	get_global_boot_credentials_path	33	not-started
@@ -10207,13 +10207,13 @@ src/shared/edit-util.c	strip_edit_temp_file	53	not-started
 src/shared/efi-api.c	boot_id_hex	12	not-started
 src/shared/efi-api.c	efi_add_boot_option	59	not-started
 src/shared/efi-api.c	efi_arch_to_string	1	not-started
-src/shared/efi-api.c	efi_get_active_pcr_banks	38	not-started
+src/shared/efi-api.c	efi_get_active_pcr_banks	38	partial	sd_unit_file::condition::loader_has_tpm2
 src/shared/efi-api.c	efi_get_boot_option	86	not-started
 src/shared/efi-api.c	efi_get_boot_options	33	not-started
 src/shared/efi-api.c	efi_get_boot_order	22	not-started
 src/shared/efi-api.c	efi_get_reboot_to_firmware	12	not-started
 src/shared/efi-api.c	efi_guid_to_id128	15	not-started
-src/shared/efi-api.c	efi_has_tpm2	28	not-started
+src/shared/efi-api.c	efi_has_tpm2	28	partial	sd_unit_file::condition::efi_has_tpm2
 src/shared/efi-api.c	efi_id128_to_guid	10	not-started
 src/shared/efi-api.c	efi_reboot_to_firmware_supported	32	not-started
 src/shared/efi-api.c	efi_remove_boot_option	11	not-started
@@ -10222,7 +10222,7 @@ src/shared/efi-api.c	efi_set_boot_order	9	not-started
 src/shared/efi-api.c	efi_set_reboot_to_firmware	15	not-started
 src/shared/efi-api.c	get_efi_arch	23	not-started
 src/shared/efi-api.c	get_os_indications	33	not-started
-src/shared/efi-api.c	loader_has_tpm2	8	not-started
+src/shared/efi-api.c	loader_has_tpm2	8	partial	sd_unit_file::condition::loader_has_tpm2
 src/shared/efi-api.c	tilt_slashes	6	not-started
 src/shared/efi-api.c	to_utf16	6	not-started
 src/shared/efi-api.c	utf16_size	9	not-started
@@ -10237,9 +10237,9 @@ src/shared/efi-loader.c	efi_loader_get_device_part_uuid	7	not-started
 src/shared/efi-loader.c	efi_loader_get_entries	39	not-started
 src/shared/efi-loader.c	efi_loader_get_features	37	not-started
 src/shared/efi-loader.c	efi_loader_update_entry_one_shot_cache	23	not-started
-src/shared/efi-loader.c	efi_measured_os	22	not-started
+src/shared/efi-loader.c	efi_measured_os	22	tested	sd_unit_file::condition::efi_measured_os	condition_differential
 src/shared/efi-loader.c	efi_measured_smbios	24	not-started
-src/shared/efi-loader.c	efi_measured_uki	29	not-started
+src/shared/efi-loader.c	efi_measured_uki	29	partial	sd_unit_file::condition::efi_measured_uki
 src/shared/efi-loader.c	efi_stub_get_device_part_uuid	7	not-started
 src/shared/efi-loader.c	efi_stub_get_features	35	not-started
 src/shared/efi-loader.c	get_device_part_uuid	5	not-started
@@ -10705,7 +10705,7 @@ src/shared/id128-print.c	id128_pretty_print	14	not-started
 src/shared/id128-print.c	id128_pretty_print_sample	28	not-started
 src/shared/id128-print.c	id128_print_new	8	not-started
 src/shared/idn-util.c	dlopen_idn	13	not-started
-src/shared/ima-util.c	use_ima	5	not-started
+src/shared/ima-util.c	use_ima	5	tested	sd_unit_file::condition::use_ima	condition_differential
 src/shared/image-policy.c	config_parse_image_policy	30	not-started
 src/shared/image-policy.c	image_policy_bsearch	9	not-started
 src/shared/image-policy.c	image_policy_copy	4	not-started
@@ -12185,7 +12185,7 @@ src/shared/selinux-util.c	mac_selinux_label_pre	3	not-started
 src/shared/selinux-util.c	mac_selinux_maybe_reload	16	not-started
 src/shared/selinux-util.c	mac_selinux_reload	5	not-started
 src/shared/selinux-util.c	mac_selinux_retest	5	not-started
-src/shared/selinux-util.c	mac_selinux_use	13	not-started
+src/shared/selinux-util.c	mac_selinux_use	13	partial	sd_unit_file::condition::mac_selinux_use
 src/shared/selinux-util.c	open_label_db	28	not-started
 src/shared/selinux-util.c	selabel_closepp	1	not-started
 src/shared/selinux-util.c	selinux_create_file_prepare_abspath	21	not-started
@@ -12262,7 +12262,7 @@ src/shared/smack-util.c	mac_smack_init	9	not-started
 src/shared/smack-util.c	mac_smack_label_post	5	not-started
 src/shared/smack-util.c	mac_smack_label_pre	3	not-started
 src/shared/smack-util.c	mac_smack_read_at	14	not-started
-src/shared/smack-util.c	mac_smack_use	10	not-started
+src/shared/smack-util.c	mac_smack_use	10	tested	sd_unit_file::condition::mac_smack_use	condition_differential
 src/shared/smack-util.c	renameat_and_apply_smack_floor_label	11	not-started
 src/shared/smack-util.c	smack_attr_to_string	1	not-started
 src/shared/smack-util.c	smack_fix_fd	31	not-started
@@ -12435,7 +12435,7 @@ src/shared/tests.h	log_set_assert_return_is_criticalp	3	not-started
 src/shared/tests.h	manager_errno_skip_test	10	not-started
 src/shared/tmpfile-util.c	fopen_temporary_at_label	17	not-started
 src/shared/tmpfile-util.h	fopen_temporary_label	3	not-started
-src/shared/tomoyo-util.c	mac_tomoyo_use	7	not-started
+src/shared/tomoyo-util.c	mac_tomoyo_use	7	tested	sd_unit_file::condition::mac_tomoyo_use	condition_differential
 src/shared/tpm2-event-log.c	tpm2_log_event_type_info_cmp	3	not-started
 src/shared/tpm2-event-log.c	tpm2_log_event_type_to_string	7	not-started
 src/shared/tpm2-report.c	make_nvpcr_report_authenticated_data	18	not-started
@@ -12710,7 +12710,7 @@ src/shared/tpm2-util.c	tpm2_set_auth_binary	12	not-started
 src/shared/tpm2-util.c	tpm2_sig_alg_to_string	15	not-started
 src/shared/tpm2-util.c	tpm2_sort_pcr_values	3	not-started
 src/shared/tpm2-util.c	tpm2_st_attest_to_string	15	not-started
-src/shared/tpm2-util.c	tpm2_support_full	33	not-started
+src/shared/tpm2-util.c	tpm2_support_full	33	partial	sd_unit_file::condition::has_tpm2
 src/shared/tpm2-util.c	tpm2_supports_alg	3	not-started
 src/shared/tpm2-util.c	tpm2_supports_command	3	not-started
 src/shared/tpm2-util.c	tpm2_supports_ecc_curve	8	not-started
