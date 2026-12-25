@@ -2031,7 +2031,7 @@ src/basic/socket-util.c	socket_get_family	7	not-started
 src/basic/socket-util.c	socket_get_mtu	25	not-started
 src/basic/socket-util.c	socket_ioctl_fd	9	not-started
 src/basic/socket-util.c	socket_ipv6_is_enabled	17	not-started
-src/basic/socket-util.c	socket_ipv6_is_supported	14	not-started
+src/basic/socket-util.c	socket_ipv6_is_supported	14	tested	sd_unit_file::settings::socket_ipv6_supported	settings_differential
 src/basic/socket-util.c	socket_set_option	15	not-started
 src/basic/socket-util.c	socket_set_recvpktinfo	19	not-started
 src/basic/socket-util.c	socket_set_unicast_if	16	not-started
@@ -4305,7 +4305,7 @@ src/core/load-fragment.c	config_parse_exec_smack_process_label	40	tested	sd_unit
 src/core/load-fragment.c	config_parse_exec_utmp_mode	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
 src/core/load-fragment.c	config_parse_exit_status	27	tested	sd_unit_file::settings::Loader::apply	settings_differential
 src/core/load-fragment.c	config_parse_extension_images	118	not-started
-src/core/load-fragment.c	config_parse_fdname	32	not-started
+src/core/load-fragment.c	config_parse_fdname	32	tested	sd_unit_file::settings::Loader::fdname	settings_differential
 src/core/load-fragment.c	config_parse_import_credential	48	partial	sd_unit_file::settings::Loader::credential
 src/core/load-fragment.c	config_parse_io_device_latency	59	tested	sd_unit_file::settings::Loader::io_device_latency	settings_differential
 src/core/load-fragment.c	config_parse_io_device_weight	60	tested	sd_unit_file::settings::Loader::io_device_weight	settings_differential
@@ -4373,9 +4373,9 @@ src/core/load-fragment.c	config_parse_show_status	21	not-started
 src/core/load-fragment.c	config_parse_socket_bind	1	not-started
 src/core/load-fragment.c	config_parse_socket_bindtodevice	32	not-started
 src/core/load-fragment.c	config_parse_socket_defer_trigger	1	not-started
-src/core/load-fragment.c	config_parse_socket_listen	96	not-started
+src/core/load-fragment.c	config_parse_socket_listen	96	tested	sd_unit_file::settings::Loader::socket_listen	settings_differential
 src/core/load-fragment.c	config_parse_socket_protocol	1	not-started
-src/core/load-fragment.c	config_parse_socket_service	36	not-started
+src/core/load-fragment.c	config_parse_socket_service	36	tested	sd_unit_file::settings::Loader::socket_service	settings_differential
 src/core/load-fragment.c	config_parse_socket_timestamping	1	not-started
 src/core/load-fragment.c	config_parse_status_unit_format	1	not-started
 src/core/load-fragment.c	config_parse_swap_priority	39	not-started
@@ -4398,7 +4398,7 @@ src/core/load-fragment.c	config_parse_unit_description	31	tested	sd_unit_file::s
 src/core/load-fragment.c	config_parse_unit_env_file	36	tested	sd_unit_file::settings::Loader::environment_file	settings_differential
 src/core/load-fragment.c	config_parse_unit_mounts_for	45	tested	sd_unit_file::settings::Loader::mounts_for	settings_differential
 src/core/load-fragment.c	config_parse_unit_path_printf	27	tested	sd_unit_file::settings::Loader::path_setting	settings_differential
-src/core/load-fragment.c	config_parse_unit_path_strv_printf	47	not-started
+src/core/load-fragment.c	config_parse_unit_path_strv_printf	47	tested	sd_unit_file::settings::Loader::socket_symlinks	settings_differential
 src/core/load-fragment.c	config_parse_unit_slice	35	tested	sd_unit_file::settings::Loader::unit_slice	settings_differential
 src/core/load-fragment.c	config_parse_unit_string_printf	24	tested	sd_unit_file::settings::Loader::string	settings_differential
 src/core/load-fragment.c	config_parse_unit_strv_printf	24	not-started
@@ -5229,7 +5229,7 @@ src/core/socket.c	socket_acquire_peer	41	not-started
 src/core/socket.c	socket_active_state	4	not-started
 src/core/socket.c	socket_add_default_dependencies	15	not-started
 src/core/socket.c	socket_add_device_dependencies	8	not-started
-src/core/socket.c	socket_add_extras	45	not-started
+src/core/socket.c	socket_add_extras	45	partial	sd_unit_file::settings::Loader::socket_loaded
 src/core/socket.c	socket_add_mount_dependencies	17	not-started
 src/core/socket.c	socket_address_listen_do	32	not-started
 src/core/socket.c	socket_address_listen_in_cgroup	83	not-started
@@ -5310,7 +5310,7 @@ src/core/socket.c	socket_timestamping_to_string	1	not-started
 src/core/socket.c	socket_trigger_notify	20	not-started
 src/core/socket.c	socket_unwatch_control_pid	4	not-started
 src/core/socket.c	socket_unwatch_fds	11	not-started
-src/core/socket.c	socket_verify	17	not-started
+src/core/socket.c	socket_verify	17	partial	sd_unit_file::settings::Loader::socket_loaded
 src/core/socket.c	socket_watch_fds	26	not-started
 src/core/socket.c	special_address_create	13	not-started
 src/core/socket.c	state_to_kill_operation	8	not-started

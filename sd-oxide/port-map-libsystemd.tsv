@@ -1851,7 +1851,7 @@ src/basic/socket-util.c	socket_get_family	7	not-started
 src/basic/socket-util.c	socket_get_mtu	25	not-started
 src/basic/socket-util.c	socket_ioctl_fd	9	not-started
 src/basic/socket-util.c	socket_ipv6_is_enabled	17	not-started
-src/basic/socket-util.c	socket_ipv6_is_supported	14	not-started
+src/basic/socket-util.c	socket_ipv6_is_supported	14	tested	sd_unit_file::settings::socket_ipv6_supported	settings_differential
 src/basic/socket-util.c	socket_set_option	15	not-started
 src/basic/socket-util.c	socket_set_recvpktinfo	19	not-started
 src/basic/socket-util.c	socket_set_unicast_if	16	not-started
