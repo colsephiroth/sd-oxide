@@ -58,7 +58,8 @@ impl Drop for Dir {
 }
 
 fn spec(s: &str) -> CalendarSpec {
-    from_string(s.as_bytes(), &LocalZone::utc()).unwrap()
+    // These expressions hold no `@TIMESTAMP`, so parsing needs no live zone.
+    from_string(s.as_bytes(), &LocalZone::utc(), &mut sd_verified::tz::tz_new()).unwrap()
 }
 
 #[test]

@@ -1448,11 +1448,11 @@ struct Date {
 /// `parse_date()`
 // port: src/shared/calendarspec.c parse_date tested=calendar_differential
 // port: src/shared/calendarspec.c calendarspec_from_time_t tested=calendar_differential
-fn parse_date(s: &[u8], p: usize) -> (r: Result<Date, i32>)
+fn parse_date<C: CTime>(s: &[u8], p: usize, z: &mut C) -> (r: Result<Date, i32>)
     requires
         p <= s.len(),
     ensures
-        r matches Ok(d) ==> p <= d.p <= s.len() && (d.at matches Some(t) ==> tm_normal(t)),
+        r matches Ok(d) ==> p <= d.p <= s.len() && (d.at matches Some(t) ==> tm_written(t)),
 {
     let none = Date {
         p,
@@ -1481,13 +1481,16 @@ fn parse_date(s: &[u8], p: usize) -> (r: Result<Date, i32>)
         } else {
             n.value
         };
-        // calendarspec_from_time_t()
+        // calendarspec_from_time_t(): the broken-down time comes from
+        // localtime_or_gmtime_usec() with utc set, so a zone with leap
+        // seconds shifts it, exactly as upstream, rather than the plain
+        // gmtime() of civil time.
         if value > u64::MAX / 1000000 {
             return Err(ERANGE);
         }
-        let tm = match gmtime(value) {
-            Some(t) => t,
-            None => return Err(ERANGE),
+        let tm = match localtime_or_gmtime_usec(value * 1000000, true, z) {
+            Ok(t) => t,
+            Err(e) => return Err(e),
         };
         // finito, don't parse H:M:S after that
         return Ok(
@@ -1729,7 +1732,7 @@ fn keyword(s: &[u8]) -> (r: Option<CalendarSpec>) {
 /// the word [`last_word`] points at is a time zone of the system; it is
 /// looked at only where upstream asks `timezone_is_valid()`.
 // port: src/shared/calendarspec.c calendar_spec_from_string_full tested=calendar_differential
-pub fn calendar_spec_from_string(p: &[u8], zone: &LocalZone, last_word_is_zone: bool) -> (r: Result<
+pub fn calendar_spec_from_string<C: CTime>(p: &[u8], zone: &LocalZone, last_word_is_zone: bool, z: &mut C) -> (r: Result<
     CalendarSpec,
     i32,
 >)
@@ -1825,7 +1828,7 @@ pub fn calendar_spec_from_string(p: &[u8], zone: &LocalZone, last_word_is_zone: 
                 Ok(x) => x,
                 Err(x) => return Err(x),
             };
-            let date = match parse_date(s, q) {
+            let date = match parse_date(s, q, z) {
                 Ok(x) => x,
                 Err(x) => return Err(x),
             };
@@ -2764,9 +2767,9 @@ pub fn timezone_is_valid(name: &[u8]) -> bool {
 
 /// `calendar_spec_from_string()`, with the look at the system's time
 /// zones that it needs.
-pub fn from_string(p: &[u8], zone: &LocalZone) -> Result<CalendarSpec, i32> {
+pub fn from_string<C: CTime>(p: &[u8], zone: &LocalZone, z: &mut C) -> Result<CalendarSpec, i32> {
     let is_zone = last_word(p).and_then(|i| p.get(i..)).is_some_and(timezone_is_valid);
-    calendar_spec_from_string(p, zone, is_zone)
+    calendar_spec_from_string(p, zone, is_zone, z)
 }
 
 #[cfg(test)]
@@ -2776,7 +2779,8 @@ mod tests {
 
     fn normalized(s: &str) -> Result<String, i32> {
         let zone = LocalZone::utc();
-        from_string(s.as_bytes(), &zone)
+        let mut z = sd_verified::tz::tz_new();
+        from_string(s.as_bytes(), &zone, &mut z)
             .map(|c| String::from_utf8_lossy(&calendar_spec_to_string(&c, &zone)).into_owned())
     }
 
@@ -2832,11 +2836,11 @@ mod tests {
     #[test]
     fn next_elapse() {
         let zone = LocalZone::utc();
-        let spec = from_string(b"Mon..Fri *-*~3/2 12:00", &zone).unwrap();
-        // 2026-01-01 00:00:00 UTC, then Thu 2026-01-29 12:00:00 UTC.
         let mut z = sd_verified::tz::tz_new();
+        let spec = from_string(b"Mon..Fri *-*~3/2 12:00", &zone, &mut z).unwrap();
+        // 2026-01-01 00:00:00 UTC, then Thu 2026-01-29 12:00:00 UTC.
         assert_eq!(calendar_spec_next_usec_impl(&spec, 1_767_225_600_000_000, &mut z), Ok(1_769_688_000_000_000));
-        let never = from_string(b"@1234", &zone).unwrap();
+        let never = from_string(b"@1234", &zone, &mut z).unwrap();
         assert_eq!(calendar_spec_next_usec_impl(&never, 1_767_225_600_000_000, &mut z), Err(ENOENT));
     }
 }

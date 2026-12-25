@@ -6,7 +6,10 @@
 //!
 //! The cases are dealt out to the values of `TZ` in [`TZS`], one oracle
 //! process for each: UTC, zones with and without daylight saving time,
-//! and `TZ` strings. Our side keeps a [`Clock`] per process and gives it
+//! and `TZ` strings, plus a few generated leap-second zone files
+//! (`common::leap_zone_files`), which the system does not ship and which
+//! both the oracle and our side read from the same path, to exercise the
+//! leap-second branch of the conversions. Our side keeps a [`Clock`] per process and gives it
 //! every call in the oracle's order, so that the state the C library
 //! carries from one call to the next (the offset `mktime()` starts its
 //! search from, `tzname[]`) is compared too.
@@ -513,12 +516,20 @@ fn time_matches_upstream() {
     let seed = std::env::var("SD_ORACLE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0x5d0c_1de5);
     let cases = cases(n, seed);
 
+    // The system ships no zone with leap seconds, so a few generated
+    // leap-second zone files are added to [`TZS`]: both the oracle process
+    // and our [`Clock`] for one read it from the same path, so the cases
+    // dealt to it exercise the leap-second branch of the conversions.
+    let (leap_dir, leaps) = common::leap_zone_files(seed, 4);
+    let tzs: Vec<String> = TZS.iter().map(|s| (*s).to_owned()).chain(leaps.iter().cloned()).collect();
+    let leap_cases = (0..cases.len()).filter(|i| i % tzs.len() >= TZS.len()).count();
+
     // One oracle process per value of TZ, with every case whose number
     // falls to it: its answers, and the clock before and after.
     let mut theirs: Vec<String> = vec![String::new(); cases.len()];
     let mut clock_of = Vec::new();
-    for (j, tz) in TZS.iter().enumerate() {
-        let mine: Vec<usize> = (0..cases.len()).filter(|i| i % TZS.len() == j).collect();
+    for (j, tz) in tzs.iter().enumerate() {
+        let mine: Vec<usize> = (0..cases.len()).filter(|i| i % tzs.len() == j).collect();
         let input: String = mine.iter().map(|&i| cases[i].line()).collect();
         let before = clock();
         let mut child = Command::new(oracle.as_ref())
@@ -541,7 +552,7 @@ fn time_matches_upstream() {
         }
         clock_of.push((before, after));
     }
-    let mut clocks: Vec<(Clock, Clock)> = TZS
+    let mut clocks: Vec<(Clock, Clock)> = tzs
         .iter()
         .map(|tz| (Clock::new(Some(tz.as_bytes()), None), Clock::new(Some(tz.as_bytes()), None)))
         .collect();
@@ -552,8 +563,8 @@ fn time_matches_upstream() {
     let mut planted = [0usize; BUGS];
     let mut noticed = [0usize; BUGS];
     for (i, (case, theirs)) in cases.iter().zip(&theirs).enumerate() {
-        let (before, after) = clock_of[i % TZS.len()];
-        let clocks = &mut clocks[i % TZS.len()];
+        let (before, after) = clock_of[i % tzs.len()];
+        let clocks = &mut clocks[i % tzs.len()];
         // A planted bug starts from the state this case starts from.
         let start = clocks.clone();
         let ours = case.ours(clocks, before, after, None).unwrap();
@@ -580,7 +591,7 @@ fn time_matches_upstream() {
         if !agrees(theirs, &ours) {
             failures.push(format!(
                 "TZ={:?} {}\n    upstream: {theirs}\n    ours:     {} .. {}",
-                TZS[i % TZS.len()],
+                tzs[i % tzs.len()],
                 case.show(),
                 ours.0,
                 ours.1
@@ -597,6 +608,8 @@ fn time_matches_upstream() {
             }
         }
     }
+    let _ = std::fs::remove_dir_all(&leap_dir);
+    eprintln!("{leap_cases} of {} cases ran under a generated leap-second zone", cases.len());
     eprintln!(
         "{} time spans printed, {} parsed, {} timestamps printed, {} relative, {} parsed: {} accepted, {} that depend on the clock; {} cases in a state of the time zone code that glibc leaves undefined (not compared)",
         counts[0], counts[1], counts[2], counts[3], counts[4], accepted, clock_bound, unsupported
