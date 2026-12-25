@@ -31,8 +31,10 @@
 //! `unit_file_load` diagnostics it logs while reading the unit files
 //! (`is_parse_warning`) are compared too, against the install path's
 //! warning channel, and so are the symlink-resolution warnings
-//! (`is_symlink_warning`, #421). The remaining lines it logs, the
-//! chase/rm_rf warnings (#422), are still only counted. The lines are
+//! (`is_symlink_warning`, #421) and the chase/`rm_rf` warnings
+//! (`is_chase_warning`, #422). The remaining lines it logs, such as the
+//! world-writability notices under a permissive umask, are only counted.
+//! The lines are
 //! compared as a set: the order of removals is the order in which the
 //! file system lists a directory. `changes_under_other_umasks` runs that
 //! test again with umasks other than the one it was started with, and
@@ -82,9 +84,10 @@ fn systemctl() -> Option<OsString> {
 /// the warnings and errors raised in `src/shared/conf-parser.c` and in
 /// `unit_file_load()` / `config_parse_alias()` /
 /// `config_parse_default_instance()` of `src/shared/install.c`. The
-/// symlink-resolution (#421) and chase/rm_rf (#422) families stay counted,
-/// not compared. The line is already root-neutralized; only its message
-/// tail is matched, which is root-independent.
+/// symlink-resolution (#421) and chase/`rm_rf` (#422) families are matched
+/// by `is_symlink_warning` and `is_chase_warning`. The line is already
+/// root-neutralized; only its message tail is matched here, which is
+/// root-independent.
 fn is_parse_warning(l: &str) -> bool {
     l.ends_with(" cannot be templated, ignoring.")
         || (l.contains(": Unknown section '") && l.ends_with("'. Ignoring."))
@@ -106,10 +109,9 @@ fn is_parse_warning(l: &str) -> bool {
 /// compares (U6.12b, issue #421): the diagnostics
 /// `unit_file_resolve_symlink()` and `unit_validate_alias_symlink_or_warn()`
 /// log in `src/shared/unit-file.c`. The chase/`rm_rf` family (#422) — the
-/// "Failed to determine whether ... is the root file system", "Attempted to
-/// remove entire root file system" and "Failed to canonicalize path"
-/// lines — stays counted, not compared. The line is already
-/// root-neutralized.
+/// "Failed to determine whether ... is the root file system" and "Attempted
+/// to remove entire root file system" lines of `src/shared/rm-rf.c` — is
+/// matched by `is_chase_warning`. The line is already root-neutralized.
 fn is_symlink_warning(l: &str) -> bool {
     (l.contains(": symlink target name type \"") && l.ends_with(" does not match source, rejecting."))
         || (l.contains(": symlink target \"") && l.ends_with(" has incompatible suffix, rejecting."))
@@ -120,6 +122,18 @@ fn is_symlink_warning(l: &str) -> bool {
         || (l.contains(" points to \"") && l.contains("\" which is not a valid unit name: "))
         || (l.starts_with("Suspicious symlink ") && l.ends_with(", treating as alias."))
         || (l.starts_with("Failed to resolve symlink ") && l.contains(" pointing to "))
+}
+
+/// Whether a line is one of the chase / `rm_rf` warnings this test now
+/// compares (U6.12c, issue #422): the two diagnostics `rm_rf_at()` logs in
+/// `src/shared/rm-rf.c` when it reaches, and refuses to remove, the root
+/// file system (through the symlink chase of `path_is_root_at()`). They
+/// surface while `systemctl revert` removes unit-file symlinks and drop-in
+/// directories. The line is already root-neutralized; the path in the first
+/// is inside the message and root-independent after that.
+fn is_chase_warning(l: &str) -> bool {
+    (l.starts_with("Failed to determine whether '") && l.contains("' is the root file system: "))
+        || l == "Attempted to remove entire root file system, and we can't allow that."
 }
 
 struct Scratch {
@@ -1076,9 +1090,10 @@ impl World {
         let out = cmd.arg(op.verb).arg("--").args(&op.names).output().expect("systemctl does not run");
         let stderr = String::from_utf8_lossy(&out.stderr).replace(NOTICE_TEXT, &format!("{NOTICE}\n"));
         // What `install_changes_dump()` and the notice say is compared, and
-        // so are the config-parse / `unit_file_load` diagnostics (U6.12a)
-        // and the symlink-resolution warnings (U6.12b, #421). The chase/
-        // rm_rf warnings (#422) `systemctl` logs are only counted.
+        // so are the config-parse / `unit_file_load` diagnostics (U6.12a),
+        // the symlink-resolution warnings (U6.12b, #421) and the chase/
+        // `rm_rf` warnings (U6.12c, #422). The lines left, such as the
+        // world-writability notices under a permissive umask, are counted.
         let failed = format!("Failed to {} unit", dump_verb(op.verb));
         let ours = |l: &str| {
             [
@@ -1100,7 +1115,7 @@ impl World {
         let mut other = 0usize;
         for raw in stderr.lines() {
             let line = self.neutral(raw);
-            if ours(raw) || is_parse_warning(&line) || is_symlink_warning(&line) {
+            if ours(raw) || is_parse_warning(&line) || is_symlink_warning(&line) || is_chase_warning(&line) {
                 lines.push(line);
             } else {
                 other += 1;
@@ -1144,7 +1159,7 @@ impl World {
                 install::set_default(&paths, flags, &names[0], &getenv, &mut changes, &mut warnings)
             }
             "get-default" => Ok(()),
-            "revert" => install::revert(&paths, &names, &mut changes),
+            "revert" => install::revert(&paths, &names, &mut changes, &mut warnings),
             other => panic!("unknown verb {other}"),
         };
         if mutation == Some("silent") {

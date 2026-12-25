@@ -41,15 +41,24 @@
 //!   two are compared and a directory that is not the same is left alone.
 //! - The names in a directory are read before the first is removed, so what
 //!   is added meanwhile is not removed with the rest.
-//! - Nothing is logged. Where the path is a symlink to `/`, or one that
-//!   cannot be followed, such as a loop, upstream logs a line about the root
-//!   file system before it returns the error, and `systemctl revert` prints
-//!   that above its own. The error is the same.
+//!
+//! The two diagnostics `rm_rf_at()` logs before it returns, about the root
+//! file system, are surfaced through the warning channel (the same `Warnings`
+//! the install path uses), exactly as `systemctl revert` prints them above
+//! its own output:
+//!
+//! - `Failed to determine whether '<X>' is the root file system: <errno>`,
+//!   when the path, which is `<X>`, is a symlink that cannot be followed —
+//!   a loop for instance — or otherwise fails the check for a reason other
+//!   than a missing target. `<X>` is the path verbatim, unsimplified.
+//! - `Attempted to remove entire root file system, and we can't allow that.`,
+//!   when the path is, or leads to, the root directory. The error stays the
+//!   same in both cases.
 //!
 //! Errors are `errno` values.
 
 use crate::dir_fd::{same_inode, DirFd};
-use crate::install::errno;
+use crate::install::{errno, strerror, Warnings};
 use crate::lookup::to_path;
 use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
@@ -173,24 +182,42 @@ fn is_root(path: &Path, root: &Metadata) -> Result<bool, i32> {
 }
 
 /// `rm_rf()` with `REMOVE_ROOT|REMOVE_PHYSICAL`: remove a file, a symlink
-/// or a directory with all it holds; see the head of this file.
+/// or a directory with all it holds; see the head of this file. The two
+/// diagnostics about the root file system are pushed to `warnings`, as
+/// `rm_rf_at()` logs them before it returns the error.
 // port: src/shared/rm-rf.c rm_rf_at partial
-pub(crate) fn remove_tree(path: &[u8]) -> Result<(), i32> {
-    let path = to_path(path);
+pub(crate) fn remove_tree(path: &[u8], warnings: &mut Warnings) -> Result<(), i32> {
+    let p = to_path(path);
     let root = fs::metadata("/").map_err(|e| errno(&e))?;
-    if is_root(path, &root)? {
-        return Err(EPERM);
+    match is_root(p, &root) {
+        // `log_full_errno()` at `LOG_ERR`: `is_root()` never answers with
+        // `ENOENT` (a missing or non-directory path is not the root
+        // directory), the level upstream would log at debug and that does
+        // not surface, so every error here is one `systemctl` shows.
+        Err(e) => {
+            warnings.push(
+                format!("Failed to determine whether '{}' is the root file system: {}", String::from_utf8_lossy(path), strerror(e))
+                    .into_bytes(),
+            );
+            return Err(e);
+        }
+        // `log_error_errno(SYNTHETIC_ERRNO(EPERM), ...)`.
+        Ok(true) => {
+            warnings.push(b"Attempted to remove entire root file system, and we can't allow that.".to_vec());
+            return Err(EPERM);
+        }
+        Ok(false) => {}
     }
     // An empty directory can go without being opened.
-    if fs::remove_dir(path).is_ok() {
+    if fs::remove_dir(p).is_ok() {
         return Ok(());
     }
-    let meta = fs::symlink_metadata(path).map_err(|e| errno(&e))?;
+    let meta = fs::symlink_metadata(p).map_err(|e| errno(&e))?;
     if !meta.is_dir() {
-        return fs::remove_file(path).map_err(|e| errno(&e));
+        return fs::remove_file(p).map_err(|e| errno(&e));
     }
-    let emptied = remove_children(OpenDir::open(path, &meta)?, &root);
-    let removed = fs::remove_dir(path).map_err(|e| errno(&e));
+    let emptied = remove_children(OpenDir::open(p, &meta)?, &root);
+    let removed = fs::remove_dir(p).map_err(|e| errno(&e));
     emptied.and(removed)
 }
 
@@ -236,7 +263,7 @@ mod tests {
         }
 
         fn remove(&self, name: &str) -> Result<(), i32> {
-            remove_tree(self.0.join(name).as_os_str().as_bytes())
+            remove_tree(self.0.join(name).as_os_str().as_bytes(), &mut Warnings::new())
         }
 
         fn has(&self, name: &str) -> bool {
@@ -334,6 +361,31 @@ mod tests {
         fs::rename(s.0.join("b"), s.0.join("a")).unwrap();
         assert_eq!(dir.remove_entry(OsStr::new("file"), &fs::metadata("/").unwrap()).map(|d| d.is_some()), Ok(false));
         assert!(s.has("a/file") && !s.has("c/file"));
+    }
+
+    /// The two diagnostics about the root file system reach the warning
+    /// channel, worded as `rm_rf_at()` logs them, with the path verbatim.
+    #[test]
+    fn the_root_file_system_warnings_are_surfaced() {
+        let s = Scratch::new("warn");
+        // A symlink that cannot be followed: the error line, path verbatim.
+        symlink("circle", s.0.join("circle")).unwrap();
+        let mut w = Warnings::new();
+        let circle = s.0.join("circle");
+        assert_eq!(remove_tree(circle.as_os_str().as_bytes(), &mut w), Err(ELOOP));
+        assert_eq!(
+            w,
+            vec![format!("Failed to determine whether '{}' is the root file system: Too many levels of symbolic links", circle.display())
+                .into_bytes()]
+        );
+        assert!(s.has("circle"));
+
+        // A symlink that leads to the root directory: the EPERM line.
+        symlink("/", s.0.join("to-root")).unwrap();
+        let mut w = Warnings::new();
+        assert_eq!(remove_tree(s.0.join("to-root").as_os_str().as_bytes(), &mut w), Err(EPERM));
+        assert_eq!(w, vec![b"Attempted to remove entire root file system, and we can't allow that.".to_vec()]);
+        assert!(s.has("to-root"));
     }
 
     #[test]
