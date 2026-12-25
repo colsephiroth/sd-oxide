@@ -19,15 +19,16 @@
 //! - parsing what was formatted gives the ID back, from both forms
 //!   (`lemma_roundtrip`);
 //! - [`make_v4_uuid`] sets the version to 4 and the variant to 10 and
-//!   leaves the other 122 bits alone; [`app_specific`] returns such an ID;
+//!   leaves the other 122 bits alone; [`app_specific`] returns the first
+//!   16 bytes of HMAC-SHA256 keyed by the base ID over the application ID
+//!   (`crate::hmac::spec_hmac_sha256`), made such an ID
+//!   (`app_specific_spec`);
 //! - [`read_contents`], the decision of `id128_read_fd()` on what a file
 //!   held: an ID it returns is the file's text without one optional final
 //!   newline, parsed by `parse_spec()`, in a form the caller allowed, and
 //!   not all zeros when the caller refuses that (`lemma_read`).
 //!
-//! Not proved: which errno value a refused file gives (tested), and the
-//! value of [`app_specific`] beyond its version and variant bits: it is an
-//! HMAC-SHA256, which has no specification here (see [`crate::hmac`]).
+//! Not proved: which errno value a refused file gives (tested).
 //!
 //! [`from_string`] is written from the grammar, not as upstream's loop;
 //! that the two accept the same strings is what the differential test
@@ -57,6 +58,8 @@ use crate::hex::{hexchar, unhexchar};
 #[cfg(verus_keep_ghost)]
 use crate::hex::{hexchar_spec, lemma_hex_roundtrip, lemma_nibbles, unhexchar_spec};
 use crate::hmac::hmac_sha256;
+#[cfg(verus_keep_ghost)]
+use crate::hmac::spec_hmac_sha256;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
@@ -498,12 +501,35 @@ pub fn make_v4_uuid(id: [u8; 16]) -> (r: [u8; 16])
     r
 }
 
-/// The value of `sd_id128_get_app_specific()`: the first half of
+/// The 16 bytes `id128_make_v4_uuid()` produces from a 16-byte input:
+/// version 4 in byte 6, variant 10 in byte 8, the other 122 bits kept.
+pub open spec fn v4_of(id: Seq<u8>) -> Seq<u8> {
+    Seq::new(
+        16,
+        |i: int|
+            if i == 6 {
+                ((id[6] & 0x0f) | 0x40) as u8
+            } else if i == 8 {
+                ((id[8] & 0x3f) | 0x80) as u8
+            } else {
+                id[i]
+            },
+    )
+}
+
+/// The value of `sd_id128_get_app_specific()`: the first 16 bytes of the
+/// HMAC-SHA256 keyed with `base` over `app`, made a version-4 UUID.
+pub open spec fn app_specific_spec(base: Seq<u8>, app: Seq<u8>) -> Seq<u8> {
+    v4_of(spec_hmac_sha256(base, app).subrange(0, 16))
+}
+
+/// The value of `sd_id128_get_app_specific()`: the first 16 bytes of
 /// HMAC-SHA256 keyed with `base` over `app`, made a v4 UUID.
 // port: src/libsystemd/sd-id128/sd-id128.c sd_id128_get_app_specific tested=id128_differential
 pub fn app_specific(base: &[u8; 16], app: &[u8; 16]) -> (r: [u8; 16])
     ensures
         is_v4(r@),
+        r@ == app_specific_spec(base@, app@),
 {
     let mac = hmac_sha256(base, app);
     let mut half: [u8; 16] = [0u8; 16];
@@ -511,12 +537,34 @@ pub fn app_specific(base: &[u8; 16], app: &[u8; 16]) -> (r: [u8; 16])
     while i < 16
         invariant
             i <= 16,
+            mac@ == spec_hmac_sha256(base@, app@),
+            forall|j: int| 0 <= j < i ==> half@[j] == mac@[j],
         decreases 16 - i,
     {
         half[i] = mac[i];
         i += 1;
     }
-    make_v4_uuid(half)
+    let r = make_v4_uuid(half);
+    proof {
+        assert(half@ =~= mac@.subrange(0, 16));
+        assert(mac@.subrange(0, 16) == spec_hmac_sha256(base@, app@).subrange(0, 16));
+        let r6 = r@[6];
+        let h6 = half@[6];
+        let r8 = r@[8];
+        let h8 = half@[8];
+        assert(r6 == ((h6 & 0x0f) | 0x40) as u8) by (bit_vector)
+            requires
+                r6 >> 4 == 4,
+                r6 & 0x0f == h6 & 0x0f,
+        ;
+        assert(r8 == ((h8 & 0x3f) | 0x80) as u8) by (bit_vector)
+            requires
+                r8 >> 6 == 2,
+                r8 & 0x3f == h8 & 0x3f,
+        ;
+        assert(r@ =~= app_specific_spec(base@, app@));
+    }
+    r
 }
 
 /// The formats a caller of `id128_read_fd()` allows: `ID128_FORMAT_PLAIN`,
