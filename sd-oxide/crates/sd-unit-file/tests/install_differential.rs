@@ -63,6 +63,7 @@ use sd_unit_file::resolve::Scope;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt::Write as _;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
@@ -163,6 +164,11 @@ struct World {
     /// What `--root=` and our port are given for it.
     given: PathBuf,
     scope: Scope,
+    /// For `Scope::User`: the environment `systemctl --user` and our port
+    /// read the home and runtime directories from, so the whole user search
+    /// path lies below the sandbox. Empty for the system and `--global`
+    /// scopes, which `--root=` sandboxes instead.
+    env: Vec<(OsString, OsString)>,
     /// Lines of `systemctl` that were not compared.
     other_lines: std::sync::atomic::AtomicUsize,
 }
@@ -193,10 +199,45 @@ const GLOBAL_DIRS: &[&str] = &[
     "/etc/xdg/systemd/user",
 ];
 
+/// The sandboxable directories of one user's manager (`--user`), all below
+/// the sandbox once `$HOME` and `$XDG_RUNTIME_DIR` point into it: the
+/// persistent config (where enabling writes), the runtime config, the data
+/// directory, the control directory, and the generator and transient
+/// directories. The hard-coded system-wide user directories (`/etc/systemd/
+/// user`, `/usr/lib/systemd/user`, …) are read by `systemctl` and by our
+/// port alike and stay off this list, since nothing is written to them. The
+/// indices carry the roles `gen_world` gives them: 0 is the config directory
+/// and 3 the "vendor" slot (here a plain search directory, since a user
+/// manager has no vendor directory).
+const USER_DIRS: &[&str] = &[
+    "/home/.config/systemd/user",
+    "/home/.config/systemd/user",
+    "/run/systemd/user",
+    "/home/.local/share/systemd/user",
+    "/home/.local/share/systemd/user",
+    "/home/.config/systemd/user.control",
+    "/run/systemd/generator",
+    "/run/systemd/transient",
+];
+
+/// The environment that puts a user manager's search path below `root`:
+/// `$HOME` at `root/home`, `$XDG_RUNTIME_DIR` at `root/run`. `$XDG_CONFIG_HOME`
+/// and `$XDG_DATA_HOME` are left unset, so they default to `$HOME/.config`
+/// and `$HOME/.local/share`, which is what `USER_DIRS` assumes.
+fn user_env(root: &Path) -> Vec<(OsString, OsString)> {
+    vec![
+        (OsString::from("HOME"), root.join("home").into_os_string()),
+        (OsString::from("XDG_RUNTIME_DIR"), root.join("run").into_os_string()),
+    ]
+}
+
 impl World {
     fn new(root: PathBuf, scope: Scope) -> World {
         std::fs::create_dir_all(&root).unwrap();
-        World { given: root.clone(), root, scope, other_lines: Default::default() }
+        // A user manager has no root directory; its search path is placed
+        // below the sandbox through the environment instead.
+        let env = if scope == Scope::User { user_env(&root) } else { Vec::new() };
+        World { given: root.clone(), root, scope, env, other_lines: Default::default() }
     }
 
     /// The same tree, and `--root=` names it by another path in every
@@ -231,14 +272,14 @@ impl World {
 
     /// This machine as it is.
     fn host(scope: Scope) -> World {
-        World { root: PathBuf::new(), given: PathBuf::new(), scope, other_lines: Default::default() }
+        World { root: PathBuf::new(), given: PathBuf::new(), scope, env: Vec::new(), other_lines: Default::default() }
     }
 
     fn dirs(&self) -> &'static [&'static str] {
-        if self.scope == Scope::System {
-            SYSTEM_DIRS
-        } else {
-            GLOBAL_DIRS
+        match self.scope {
+            Scope::System => SYSTEM_DIRS,
+            Scope::Global => GLOBAL_DIRS,
+            Scope::User => USER_DIRS,
         }
     }
 
@@ -332,16 +373,45 @@ impl World {
         self.symlink(path, &format!("{}{}", "../".repeat(above), target.trim_start_matches('/')));
     }
 
+    /// Set the scope flag and the sandboxing on a `systemctl` command whose
+    /// environment was cleared: `--root=` for the system and `--global`
+    /// scopes, or `--user` with the home and runtime environment for a user
+    /// manager, which `--root=` cannot sandbox (upstream refuses the two
+    /// together).
+    fn configure(&self, cmd: &mut Command) {
+        match self.scope {
+            Scope::System => {}
+            Scope::Global => {
+                cmd.arg("--global");
+            }
+            Scope::User => {
+                cmd.arg("--user");
+                cmd.envs(self.env.iter().map(|(k, v)| (k, v)));
+                return;
+            }
+        }
+        if !self.root.as_os_str().is_empty() {
+            cmd.arg("--root").arg(&self.given);
+        }
+    }
+
+    /// The environment our port reads, matching what [`World::configure`]
+    /// gives `systemctl`.
+    fn getenv(&self) -> impl Fn(&str) -> Option<Vec<u8>> + '_ {
+        move |name: &str| self.env.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_os_str().as_bytes().to_vec())
+    }
+
+    /// What our port is given for the root directory: none for a user
+    /// manager (its search path comes from the environment instead).
+    fn root_arg(&self) -> Option<&Path> {
+        (self.scope != Scope::User).then_some(self.given.as_path())
+    }
+
     /// What v263 says of `name`.
     fn upstream(&self, systemctl: &OsString, name: &str) -> String {
         let mut cmd = Command::new(systemctl);
         cmd.env_clear();
-        if !self.root.as_os_str().is_empty() {
-            cmd.arg("--root").arg(&self.given);
-        }
-        if self.scope == Scope::Global {
-            cmd.arg("--global");
-        }
+        self.configure(&mut cmd);
         let out = cmd.arg("is-enabled").arg("--").arg(name).output().expect("systemctl does not run");
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stdout = stdout.trim();
@@ -358,8 +428,8 @@ impl World {
 
     /// What we say of `name`.
     fn ours(&self, name: &str) -> String {
-        let getenv = |_: &str| None;
-        let input = LookupPaths::input_with(self.scope, Some(&self.given), getenv).unwrap();
+        let getenv = self.getenv();
+        let input = LookupPaths::input_with(self.scope, self.root_arg(), &getenv).unwrap();
         let paths = InstallPaths::new(&input).unwrap();
         match unit_file_state(&paths, name.as_bytes(), &getenv) {
             Ok(state) => state.as_str().to_owned(),
@@ -709,20 +779,37 @@ fn compare(systemctl: &OsString, world: &World, mutation: Option<&str>) -> Tally
             tally.failures.push(format!(
                 "{} {}{name}: upstream {theirs:?}, ours {ours:?}",
                 world.given.display(),
-                if world.scope == Scope::Global { "--global " } else { "" }
+                match world.scope {
+                    Scope::Global => "--global ",
+                    Scope::User => "--user ",
+                    Scope::System => "",
+                }
             ));
         }
     }
     tally
 }
 
-fn run(systemctl: &OsString, dir: &Path, seed: u64, worlds: usize, mutation: Option<&str>) -> Tally {
+/// The scope of world `w`: with `user`, every world is a user manager;
+/// otherwise the worlds alternate between the system and `--global` scopes.
+fn scope_of(w: usize, user: bool) -> Scope {
+    if user {
+        Scope::User
+    } else if w % 2 == 0 {
+        Scope::System
+    } else {
+        Scope::Global
+    }
+}
+
+fn run(systemctl: &OsString, dir: &Path, seed: u64, worlds: usize, mutation: Option<&str>, user: bool) -> Tally {
     let work: Vec<usize> = (0..worlds).collect();
     let total = std::sync::Mutex::new(Tally::default());
     common::parallel(&work, |&w| {
         let mut rng = Rng(seed ^ (w as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-        let scope = if w % 2 == 0 { Scope::System } else { Scope::Global };
-        let world = World::new(dir.join(format!("w{w}")), scope).named_otherwise(w);
+        let world = World::new(dir.join(format!("w{w}")), scope_of(w, user));
+        // A user manager has no root directory to name otherwise.
+        let world = if user { world } else { world.named_otherwise(w) };
         gen_world(&mut rng, &world, true);
         let tally = compare(systemctl, &world, mutation);
         if tally.failures.is_empty() && std::env::var_os("SD_INSTALL_KEEP").is_none() {
@@ -742,7 +829,7 @@ fn matches_upstream_on_generated_trees() {
     let cases: usize = std::env::var("SD_ORACLE_CASES").ok().and_then(|s| s.parse().ok()).unwrap_or(12000);
     let seed: u64 = std::env::var("SD_ORACLE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0x1257_a11e);
     let scratch = Scratch::new("gen");
-    let total = run(&systemctl, &scratch.dir, seed, cases.div_ceil(NAMES.len()).max(1), None);
+    let total = run(&systemctl, &scratch.dir, seed, cases.div_ceil(NAMES.len()).max(1), None, false);
     eprintln!("unit file states: {:?}", total.answers);
     if std::env::var_os("SD_ORACLE_CASES").is_none() {
         for state in [
@@ -763,6 +850,34 @@ fn matches_upstream_on_generated_trees() {
             assert!(total.answers.get(state).copied().unwrap_or(0) > 0, "no name that upstream calls {state}");
         }
         assert!(total.answers.keys().any(|k| k.starts_with("error: ")), "no name that upstream fails on");
+    }
+    assert!(!total.answers.keys().any(|k| k.starts_with("unexpected: ")), "systemctl said something else: {:?}", total.answers);
+    report("cases", total.names, &total.failures, "systemd 263");
+}
+
+/// The same generated trees for one user's manager (`--user`), issue #423.
+/// `$HOME` and `$XDG_RUNTIME_DIR` are placed in the sandbox so the whole
+/// user search path lies below it, and the state of each name is compared
+/// against v263's `systemctl --user is-enabled`. The system-wide user
+/// directories (`/etc/systemd/user`, `/usr/lib/systemd/user`, …) are not
+/// sandboxable; `systemctl` and our port read them identically, so they
+/// cannot make the two disagree.
+#[test]
+fn matches_upstream_on_user_scope_states() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    let cases: usize = std::env::var("SD_ORACLE_CASES").ok().and_then(|s| s.parse().ok()).unwrap_or(6000);
+    let seed: u64 = std::env::var("SD_ORACLE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0x05e5_a11e);
+    let scratch = Scratch::new("user-gen");
+    let total = run(&systemctl, &scratch.dir, seed, cases.div_ceil(NAMES.len()).max(1), None, true);
+    eprintln!("user-scope unit file states: {:?}", total.answers);
+    if std::env::var_os("SD_ORACLE_CASES").is_none() {
+        // The states the sandboxed user directories can produce. Vendor
+        // states need /usr, which cannot be sandboxed for a user manager.
+        for state in ["enabled", "enabled-runtime", "alias", "masked", "masked-runtime", "static", "disabled", "indirect", "not-found"] {
+            assert!(total.answers.get(state).copied().unwrap_or(0) > 0, "no user-scope name that upstream calls {state}");
+        }
     }
     assert!(!total.answers.keys().any(|k| k.starts_with("unexpected: ")), "systemctl said something else: {:?}", total.answers);
     report("cases", total.names, &total.failures, "systemd 263");
@@ -906,7 +1021,7 @@ fn planted_bugs_are_noticed() {
     let scratch = Scratch::new("mut");
     let mut noticed = BTreeMap::new();
     for m in MUTATIONS {
-        let tally = run(&systemctl, &scratch.dir.join(m), 0x00C0_FFEE, 120, Some(m));
+        let tally = run(&systemctl, &scratch.dir.join(m), 0x00C0_FFEE, 120, Some(m), false);
         noticed.insert(*m, tally.failures.len());
     }
     eprintln!("planted bugs: differences per mutation: {noticed:?}");
@@ -1077,10 +1192,8 @@ impl World {
 
     fn upstream_change(&self, systemctl: &OsString, op: &Operation) -> (Vec<String>, bool) {
         let mut cmd = Command::new(systemctl);
-        cmd.env_clear().arg("--root").arg(&self.given);
-        if self.scope == Scope::Global {
-            cmd.arg("--global");
-        }
+        cmd.env_clear();
+        self.configure(&mut cmd);
         if op.runtime {
             cmd.arg("--runtime");
         }
@@ -1128,8 +1241,8 @@ impl World {
     }
 
     fn our_change(&self, op: &Operation, mutation: Option<&str>) -> (Vec<String>, bool) {
-        let getenv = |_: &str| None;
-        let input = LookupPaths::input_with(self.scope, Some(&self.given), getenv).unwrap();
+        let getenv = self.getenv();
+        let input = LookupPaths::input_with(self.scope, self.root_arg(), &getenv).unwrap();
         let paths = InstallPaths::new(&input).unwrap();
         let flags = Flags {
             runtime: op.runtime && mutation != Some("flag-runtime"),
@@ -1185,6 +1298,40 @@ impl World {
         if notice && result.is_ok() && mutation != Some("no-notice") {
             lines.push(NOTICE.to_owned());
         }
+        // `systemctl` runs a post-check only after a `--user` `disable`
+        // (`verb_enable()` in `src/systemctl/systemctl-enable.c`): for each
+        // name it reads the unit's state again in the user scope, and, if it
+        // is still enabled, in the global scope, to warn that disabling in
+        // user scope leaves a globally enabled unit running. The install
+        // library does not do this — it is `systemctl`'s own UI — so the
+        // test models it here. The extra `unit_file_get_state` reads are why
+        // `systemctl` logs a unit's config-parse warnings a second time.
+        if self.scope == Scope::User && op.verb == "disable" && result.is_ok() {
+            let global_input = LookupPaths::input_with(Scope::Global, None, &getenv).unwrap();
+            let global_paths = InstallPaths::new(&global_input).unwrap();
+            let enabled = |s: &str| s == "enabled" || s == "enabled-runtime";
+            for name in &names {
+                match install::unit_file_state_warn(&paths, name, &getenv, &mut warnings) {
+                    // ENOENT: the unit is gone, nothing to warn about.
+                    Err(2) => {}
+                    Err(e) => {
+                        result = Err(e);
+                        break;
+                    }
+                    Ok(state) if enabled(state.as_str()) => {
+                        // Still enabled in user scope: is it also enabled globally?
+                        match install::unit_file_state_warn(&global_paths, name, &getenv, &mut warnings) {
+                            Err(2) | Ok(_) => {}
+                            Err(e) => {
+                                result = Err(e);
+                                break;
+                            }
+                        }
+                    }
+                    Ok(_) => {}
+                }
+            }
+        }
         // The diagnostics the install path logged while reading unit files,
         // compared against the matching warning lines of `systemctl`.
         if mutation != Some("drop-warnings") {
@@ -1217,11 +1364,12 @@ struct Changes {
     failures: Vec<String>,
 }
 
-fn compare_changes(systemctl: &OsString, dir: &Path, seed: u64, w: usize, mutation: Option<&str>) -> Changes {
-    let scope = if w % 2 == 0 { Scope::System } else { Scope::Global };
+fn compare_changes(systemctl: &OsString, dir: &Path, seed: u64, w: usize, mutation: Option<&str>, user: bool) -> Changes {
     let make = |which: &str| {
         let mut rng = Rng(seed ^ (w as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-        let world = World::new(dir.join(format!("w{w}{which}")), scope).named_otherwise(w);
+        let world = World::new(dir.join(format!("w{w}{which}")), scope_of(w, user));
+        // A user manager has no root directory to name otherwise.
+        let world = if user { world } else { world.named_otherwise(w) };
         gen_world(&mut rng, &world, false);
         gen_fixtures(&world);
         (world, rng)
@@ -1273,11 +1421,11 @@ fn compare_changes(systemctl: &OsString, dir: &Path, seed: u64, w: usize, mutati
     tally
 }
 
-fn run_changes(systemctl: &OsString, dir: &Path, seed: u64, worlds: usize, mutation: Option<&str>) -> Changes {
+fn run_changes(systemctl: &OsString, dir: &Path, seed: u64, worlds: usize, mutation: Option<&str>, user: bool) -> Changes {
     let work: Vec<usize> = (0..worlds).collect();
     let total = std::sync::Mutex::new(Changes::default());
     common::parallel(&work, |&w| {
-        let tally = compare_changes(systemctl, dir, seed, w, mutation);
+        let tally = compare_changes(systemctl, dir, seed, w, mutation, user);
         let mut total = total.lock().unwrap();
         total.operations += tally.operations;
         total.lines += tally.lines;
@@ -1299,11 +1447,35 @@ fn matches_upstream_on_changes() {
     let cases: usize = std::env::var("SD_ORACLE_CASES").ok().and_then(|s| s.parse().ok()).unwrap_or(4000);
     let seed: u64 = std::env::var("SD_ORACLE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0x1257_a11e);
     let scratch = Scratch::new("chg");
-    let total = run_changes(&systemctl, &scratch.dir, seed, cases.div_ceil(5).max(1), None);
+    let total = run_changes(&systemctl, &scratch.dir, seed, cases.div_ceil(5).max(1), None, false);
     eprintln!("changes: {:?}, {} lines compared, {} other lines of systemctl not compared", total.outcomes, total.lines, total.other_lines);
     if std::env::var_os("SD_ORACLE_CASES").is_none() {
         for outcome in ["mask ok", "mask failed", "unmask ok", "link ok", "link failed", "disable ok", "disable failed", "enable ok", "enable failed", "reenable ok", "reenable failed", "add-wants ok", "add-wants failed", "add-requires ok", "set-default ok", "set-default failed", "get-default ok", "get-default failed", "revert ok"] {
             assert!(total.outcomes.get(outcome).copied().unwrap_or(0) > 0, "no operation with the outcome {outcome:?}");
+        }
+    }
+    report("cases", total.operations, &total.failures, "systemd 263");
+}
+
+/// The same change operations for one user's manager (`--user`), issue #423:
+/// `enable`, `disable`, `reenable`, `mask`, `unmask`, `link`, `add-wants`,
+/// `add-requires`, `set-default`, `get-default` and `revert`, run below a
+/// sandboxed `$HOME`/`$XDG_RUNTIME_DIR` and compared with v263's
+/// `systemctl --user`. The changes `systemctl` reports, whether it failed,
+/// and the resulting trees must match.
+#[test]
+fn matches_upstream_on_user_scope_changes() {
+    let Some(systemctl) = systemctl() else {
+        return;
+    };
+    let cases: usize = std::env::var("SD_ORACLE_CASES").ok().and_then(|s| s.parse().ok()).unwrap_or(2000);
+    let seed: u64 = std::env::var("SD_ORACLE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0x05e5_c4a6);
+    let scratch = Scratch::new("user-chg");
+    let total = run_changes(&systemctl, &scratch.dir, seed, cases.div_ceil(5).max(1), None, true);
+    eprintln!("user-scope changes: {:?}, {} lines compared, {} other lines of systemctl not compared", total.outcomes, total.lines, total.other_lines);
+    if std::env::var_os("SD_ORACLE_CASES").is_none() {
+        for outcome in ["mask ok", "unmask ok", "disable ok", "enable ok", "enable failed", "reenable ok", "add-wants ok", "set-default ok", "set-default failed", "get-default ok", "revert ok"] {
+            assert!(total.outcomes.get(outcome).copied().unwrap_or(0) > 0, "no user-scope operation with the outcome {outcome:?}");
         }
     }
     report("cases", total.operations, &total.failures, "systemd 263");
@@ -1606,7 +1778,7 @@ fn child_makes_directories() {
         let op = Operation { verb, runtime: *runtime, force: false, names: names.iter().map(|n| n.to_string()).collect() };
         let world = |side: &str| {
             let root = Path::new(&dir).join(format!("{side}{n}"));
-            World { given: root.clone(), root, scope: Scope::System, other_lines: Default::default() }
+            World { given: root.clone(), root, scope: Scope::System, env: Vec::new(), other_lines: Default::default() }
         };
         let theirs = world("u").upstream_change(&systemctl, &op);
         assert!(theirs.1, "{op:?}: {:?}", theirs.0);
@@ -1666,7 +1838,7 @@ fn planted_bugs_in_changes_are_noticed() {
     let scratch = Scratch::new("chm");
     let mut noticed = BTreeMap::new();
     for m in CHANGE_MUTATIONS {
-        let tally = run_changes(&systemctl, &scratch.dir.join(m), 0x00C0_FFEE, 400, Some(m));
+        let tally = run_changes(&systemctl, &scratch.dir.join(m), 0x00C0_FFEE, 400, Some(m), false);
         noticed.insert(*m, tally.failures.len());
     }
     eprintln!("planted bugs in changes: differences per mutation: {noticed:?}");

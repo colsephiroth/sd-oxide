@@ -5127,7 +5127,7 @@ src/libsystemd/sd-network/sd-network.c	sd_network_monitor_get_timeout	6	not-star
 src/libsystemd/sd-network/sd-network.c	sd_network_monitor_new	19	not-started
 src/libsystemd/sd-network/sd-network.c	sd_network_monitor_unref	5	not-started
 src/libsystemd/sd-path/path-lookup.c	acquire_generator_dirs	39	partial	sd_unit_file::install::InstallPaths::new
-src/libsystemd/sd-path/path-lookup.c	acquire_lookup_dirs	60	partial	sd_unit_file::install::InstallPaths::new
+src/libsystemd/sd-path/path-lookup.c	acquire_lookup_dirs	60	partial	sd_unit_file::install::InstallPaths::new,sd_unit_file::resolve::user_dirs
 src/libsystemd/sd-path/path-lookup.c	acquire_transient_dir	17	partial	sd_unit_file::install::InstallPaths::new
 src/libsystemd/sd-path/path-lookup.c	config_directory_generic	16	not-started
 src/libsystemd/sd-path/path-lookup.c	generator_binary_paths_internal	34	tested	sd_unit_file::resolve::generator_paths	path_differential
