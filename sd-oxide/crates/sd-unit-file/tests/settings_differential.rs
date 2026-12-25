@@ -1133,6 +1133,70 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
             rng,
             &["/run", "/run:size=10%", "/tmp:mode=0700,size=16M", "%t/x:ro", "/a/../b", "rel", "/c:", "/d:nr,size=1M", "/e:x:y", "%z/p"],
         ),
+        // RootHash=: inline hex (long enough, too short, invalid), or an
+        // absolute path (stored verbatim), with whitespace and specifiers.
+        "config_parse_exec_root_hash" => pick(
+            rng,
+            &[
+                "0123456789abcdef0123456789abcdef", "00112233445566778899aabbccddeeff00112233",
+                "00112233445566778899aabbccddee", "abcdef", "zz112233445566778899aabbccddeeff",
+                "/abs/path.roothash", "/run/%n.roothash", "relative", "", "0x1234",
+                "  00112233445566778899aabbccddeeff  ", "ABCDEF0123456789ABCDEF0123456789",
+            ],
+        )
+        .to_owned(),
+        // RootHashSignature=: "base64:…", an absolute path, or neither.
+        "config_parse_exec_root_hash_sig" => pick(
+            rng,
+            &["base64:SGVsbG8gd29ybGQh", "base64:QUJDRA==", "base64:", "base64:!!!", "/abs/sig.p7s", "/run/%n.p7s",
+              "notbase64", "", "relative"],
+        )
+        .to_owned(),
+        // RootImageOptions=: a space-separated list of "partition:options"
+        // (or bare options for root), with an unknown partition, a too-long
+        // group (which drops the whole setting), and an empty reset.
+        "config_parse_root_image_options" => pick(
+            rng,
+            &["ro", "root:ro", "root:ro usr:noexec,nodev", "home:x srv:y", "boguspart:ro", "root:ro:extra", "a:b:c:d",
+              "", "root:", ":opts", "usr:nodev home:ro var:%t", "tmp:ro root:rw"],
+        )
+        .to_owned(),
+        // MountImages=: "[-]source:dest[:partition:options…]" tuples, with a
+        // missing destination, /dev (allowed) and /proc (refused) sources,
+        // an unknown partition, and an empty reset.
+        "config_parse_mount_images" => pick(
+            rng,
+            &["/a.img:/dest", "/a.img:/dest:root:ro", "/a.img:/dest:root:ro:usr:noexec", "-/b.img:/dest2",
+              "/a.img", "/dev/x:/dest", "/proc/x:/dest", "/a.img:/dest:badpart:ro", "", "/a.img:/d /b.img:/e:root:ro",
+              "relative:/dest", "/a.img:relative", "/c.img:/dest:onlyopts", "%t/x.img:/mnt"],
+        )
+        .to_owned(),
+        // ExtensionImages=: like MountImages= but with no destination and no
+        // /dev exception.
+        "config_parse_extension_images" => pick(
+            rng,
+            &["/e.img", "/e.img:root:ro", "-/e2.img", "/dev/x", "/proc/x", "/e.img:badpart:ro", "",
+              "/e.img /f.img:root:nosuid", "relative", "/g.img:onlyopts", "%t/e.img"],
+        )
+        .to_owned(),
+        // RootImagePolicy=/MountImagePolicy=/ExtensionImagePolicy=: a policy
+        // string. Mostly valid round-trips, with the symbolic forms, an
+        // unknown designator/flag (skipped), and now and then an input that
+        // fails the whole unit (a duplicate rule or a missing '=').
+        "config_parse_image_policy" => {
+            if rng.below(12) == 0 {
+                pick(rng, &["root=verity:root=signed", "root", "root=verity:usr", "a=b:a=c"]).to_owned()
+            } else {
+                pick(
+                    rng,
+                    &["-", "*", "~", "root=verity+signed", "root=verity+signed:usr=verity", "root=open", "root=ignore",
+                      "swap=encrypted", "home=encrypted:=unused+absent", "=verity", "root=read-only-on+growfs-off+verity",
+                      "usr-verity=verity", "root=verity:usr=signed", "rootx=verity", "root=bogusflag+verity", "",
+                      "root=encrypted+squashfs:usr=verity+signed", "tmp=absent:var=unprotected", "=open", "root=unused+absent"],
+                )
+                .to_owned()
+            }
+        }
         // IPAddressAllow=/IPAddressDeny=: a whitespace-separated list of IPv4
         // and IPv6 prefixes (with and without a /len), the named shortcuts
         // (any/localhost/link-local/multicast), addresses that mask to the
@@ -2286,6 +2350,83 @@ fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
           BindNetworkInterface=%n\nNFTSet=cgroup:inet:filter:sl\n",
     );
     for n in ["ncraft1.service", "ncraft2.service", "ncraft3.slice"] {
+        names.push(n.as_bytes().to_vec());
+    }
+    // The [Service] disk-image keys of U1.7 (#225). Crafted corners:
+    // inline-hex and path forms of RootHash=/RootHashSignature=, the
+    // multi-partition and bare-options forms of RootImageOptions=, the
+    // permissive (-), per-partition-options and /dev forms of MountImages=,
+    // the destination-less ExtensionImages=, the empty resets, the
+    // too-short/invalid-hex and refused-path cases that are ignored, and the
+    // image-policy DSL: symbolic forms, the open/ignore shortcuts, a
+    // verity designator, an unknown designator/flag skipped, and a
+    // duplicate rule that fails the unit.
+    world.write(
+        "imcraft1.service",
+        b"[Service]\nExecStart=/bin/true\n\
+          RootHash=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n\
+          RootHashSignature=base64:SGVsbG8gd29ybGQh\n\
+          RootImageOptions=root:ro usr:noexec,nodev\n\
+          RootImagePolicy=root=verity+signed:usr=verity\n",
+    );
+    world.write(
+        "imcraft2.service",
+        b"[Service]\nExecStart=/bin/true\n\
+          RootHash=/run/%n.roothash\n\
+          RootHashSignature=/run/%n.roothash.p7s\n\
+          MountImages=/images/a.raw:/dest1 -/images/b.raw:/dest2:root:ro:usr:noexec\n\
+          ExtensionImages=/images/e1.raw -/images/e2.raw:root:nosuid\n\
+          MountImagePolicy=swap=encrypted\nExtensionImagePolicy=root=signed\n",
+    );
+    world.write(
+        "imcraft3.service",
+        b"[Service]\nExecStart=/bin/true\n\
+          RootHash=0011223344556677889900112233445566778899001122334455667788990011\nRootHash=\n\
+          RootImageOptions=root:ro\nRootImageOptions=\n\
+          MountImages=/images/a.raw:/dest\nMountImages=\n\
+          ExtensionImages=/images/e.raw\nExtensionImages=\n\
+          RootImagePolicy=root=verity\nRootImagePolicy=\n",
+    );
+    world.write(
+        "imcraft4.service",
+        b"[Service]\nExecStart=/bin/true\n\
+          RootHash=00112233445566778899aabbccddee\nRootHash=zzqq\n\
+          RootHashSignature=notbase64\n\
+          RootImageOptions=boguspart:ro\nRootImageOptions=root:a:b:c\n\
+          MountImages=/images/a.raw\nMountImages=/proc/x:/dest\nMountImages=/images/c.raw:/dest:badpart:ro\n\
+          ExtensionImages=/proc/x\nExtensionImages=/images/e.raw:badpart:ro\n",
+    );
+    // A duplicate rule fails the whole unit (LoadState=error), leaving every
+    // image-policy property at its default.
+    world.write("imcraft5.service", b"[Service]\nExecStart=/bin/true\nRootImagePolicy=root=verity:root=signed\n");
+    world.write(
+        "imcraft6.service",
+        b"[Service]\nExecStart=/bin/true\n\
+          RootImagePolicy=*\nMountImagePolicy=-\nExtensionImagePolicy=~\n\
+          RootHash=/dev/disk/by-partlabel/hash\n",
+    );
+    world.write(
+        "imcraft7.service",
+        b"[Service]\nExecStart=/bin/true\n\
+          RootImagePolicy=root=open\nMountImagePolicy=root=ignore\n\
+          ExtensionImagePolicy=usr-verity=verity:root=encrypted+squashfs\n\
+          MountImages=/dev/loop0:/dest:root:rw\n\
+          RootImageOptions=ro\n",
+    );
+    // MountImages= with a device policy: unit_patch_contexts() adds the
+    // image devices (loop/mapper) to DeviceAllow, like RootImage= does.
+    world.write(
+        "imcraft8.service",
+        b"[Service]\nExecStart=/bin/true\nMountImages=/images/a.raw:/dest\nDevicePolicy=closed\n",
+    );
+    world.write(
+        "imcraft9.service",
+        b"[Service]\nExecStart=/bin/true\nMountImages=/images/a.raw:/dest\nDeviceAllow=/dev/null rw\n",
+    );
+    for n in [
+        "imcraft1.service", "imcraft2.service", "imcraft3.service", "imcraft4.service", "imcraft5.service",
+        "imcraft6.service", "imcraft7.service", "imcraft8.service", "imcraft9.service",
+    ] {
         names.push(n.as_bytes().to_vec());
     }
     names

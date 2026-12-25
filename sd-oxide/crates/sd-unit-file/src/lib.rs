@@ -17,6 +17,7 @@ pub mod env;
 pub mod env_file;
 pub mod escape;
 pub mod facts;
+mod image_policy;
 pub mod install;
 pub mod install_rules;
 pub mod lexer;
