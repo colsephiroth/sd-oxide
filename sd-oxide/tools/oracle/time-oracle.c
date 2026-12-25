@@ -16,6 +16,10 @@
  *                            minus (SIGN "-") DELTA
  *     T STRING               parse_timestamp()
  *     N                      now(CLOCK_REALTIME)
+ *     W                      get_timezones(): "ok" then each zone in hex
+ *     C                      get_timezone()
+ *     V                      get_timezone_prefer_env()
+ *     E                      etc_localtime()
  *     Z STRING               setenv("TZ", STRING) and tzset(); "!" for
  *                            unsetenv()
  *     L SECONDS              localtime_r()
@@ -38,7 +42,9 @@
 #include <string.h>
 #include <time.h>
 
+#include "alloc-util.h"
 #include "log.h"
+#include "strv.h"
 #include "time-util.h"
 
 static char *unhex(const char *s) {
@@ -170,6 +176,50 @@ int main(void) {
                                 printf("ok %lld", (long long) tt);
                                 put_tm(&tm);
                         }
+
+                } else if (strcmp(line, "W") == 0) {
+                        /* get_timezones(): the sorted, de-duplicated zone
+                         * names, each in hex after "ok", or "err ERRNO". */
+                        _cleanup_strv_free_ char **l = NULL;
+                        r = get_timezones(&l);
+                        if (r < 0)
+                                printf("err %i\n", -r);
+                        else {
+                                printf("ok");
+                                STRV_FOREACH(z, l)
+                                        put_hex(*z);
+                                putchar('\n');
+                        }
+
+                } else if (strcmp(line, "C") == 0) {
+                        /* get_timezone() */
+                        _cleanup_free_ char *tz = NULL;
+                        r = get_timezone(&tz);
+                        if (r < 0)
+                                printf("err %i\n", -r);
+                        else {
+                                printf("ok");
+                                put_hex(tz);
+                                putchar('\n');
+                        }
+
+                } else if (strcmp(line, "V") == 0) {
+                        /* get_timezone_prefer_env() */
+                        _cleanup_free_ char *tz = NULL;
+                        r = get_timezone_prefer_env(&tz);
+                        if (r < 0)
+                                printf("err %i\n", -r);
+                        else {
+                                printf("ok");
+                                put_hex(tz);
+                                putchar('\n');
+                        }
+
+                } else if (strcmp(line, "E") == 0) {
+                        /* etc_localtime() */
+                        printf("ok");
+                        put_hex(etc_localtime());
+                        putchar('\n');
 
                 } else if (strcmp(line, "N") == 0)
                         printf("ok %llu\n", (unsigned long long) now(CLOCK_REALTIME));
