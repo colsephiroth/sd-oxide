@@ -53,6 +53,8 @@ use std::fmt;
 use std::ops::BitOr;
 use sd_verified::utf8::{push_utf8, unichar_is_valid};
 #[cfg(verus_keep_ghost)]
+use sd_verified::json::has_no_nul;
+#[cfg(verus_keep_ghost)]
 use sd_verified::utf8::{unichar_valid_spec, utf8_spec};
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
@@ -705,6 +707,276 @@ proof fn lemma_skip_moves(s: Seq<u8>, seps: Seq<u8>, o: Opts, i: int)
         } else {
             lemma_word(s, seps, o, i + 1, 0, false, Seq::empty().push(c));
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Theorems: a word never holds a NUL byte.
+//
+// `extract_first_word()` reads up to the NUL that ends a C string, so a word
+// never holds one of its own. The only bytes it can add that are not copied
+// from the input one by one come from `cunescape_one()`, and v263 refuses an
+// escape that would stand for NUL (`\x00`, `\000`, `\u0000`, `\U00000000`):
+// `cunescape_spec()` returns `None` for each. So whatever the flags, a word
+// `extract_spec()` returns holds no NUL. See `command.rs`, which needs it for
+// the arguments it builds from these words.
+// ---------------------------------------------------------------------------
+
+/// The UTF-8 of a code point that is not NUL holds no NUL byte: a one-byte
+/// encoding keeps the (nonzero) low bits, and every lead and continuation
+/// byte of a longer one has its high bit set.
+pub proof fn lemma_utf8_spec_no_nul(g: u32)
+    requires
+        g != 0,
+    ensures
+        has_no_nul(utf8_spec(g)),
+{
+    let e = utf8_spec(g);
+    if g < 0x80 {
+        assert((g & 0x7f) as u8 != 0) by (bit_vector)
+            requires
+                g != 0,
+                g < 0x80,
+        ;
+    } else if g < 0x800 {
+        assert((0xc0u32 | ((g >> 6) & 0x1f)) as u8 != 0) by (bit_vector);
+        assert((0x80u32 | (g & 0x3f)) as u8 != 0) by (bit_vector);
+    } else if g < 0x1_0000 {
+        assert((0xe0u32 | ((g >> 12) & 0x0f)) as u8 != 0) by (bit_vector);
+        assert((0x80u32 | ((g >> 6) & 0x3f)) as u8 != 0) by (bit_vector);
+        assert((0x80u32 | (g & 0x3f)) as u8 != 0) by (bit_vector);
+    } else if g < 0x20_0000 {
+        assert((0xf0u32 | ((g >> 18) & 0x07)) as u8 != 0) by (bit_vector);
+        assert((0x80u32 | ((g >> 12) & 0x3f)) as u8 != 0) by (bit_vector);
+        assert((0x80u32 | ((g >> 6) & 0x3f)) as u8 != 0) by (bit_vector);
+        assert((0x80u32 | (g & 0x3f)) as u8 != 0) by (bit_vector);
+    }
+    assert(has_no_nul(e));
+}
+
+/// Appending a nonzero byte to a NUL-free word keeps it NUL-free.
+proof fn lemma_push_no_nul(word: Seq<u8>, c: u8)
+    requires
+        has_no_nul(word),
+        c != 0,
+    ensures
+        has_no_nul(word.push(c)),
+{
+    assert forall|k: int| 0 <= k < word.push(c).len() implies #[trigger] word.push(c)[k] != 0 by {
+        if k < word.len() {
+            assert(word.push(c)[k] == word[k]);
+        } else {
+            assert(word.push(c)[k] == c);
+        }
+    }
+}
+
+/// Concatenating two NUL-free words gives a NUL-free word.
+proof fn lemma_concat_no_nul(a: Seq<u8>, b: Seq<u8>)
+    requires
+        has_no_nul(a),
+        has_no_nul(b),
+    ensures
+        has_no_nul(a + b),
+{
+    assert forall|k: int| 0 <= k < (a + b).len() implies #[trigger] (a + b)[k] != 0 by {
+        if k < a.len() {
+            assert((a + b)[k] == a[k]);
+        } else {
+            assert((a + b)[k] == b[k - a.len()]);
+        }
+    }
+}
+
+/// A simple escape never stands for NUL.
+pub proof fn lemma_simple_escape_no_nul(c: u8)
+    ensures
+        simple_escape_spec(c) is Some ==> simple_escape_spec(c)->0 != 0,
+{
+}
+
+/// A hex digit is worth at most 15.
+proof fn lemma_hex_digit_bound(c: u8)
+    ensures
+        hex_spec(c) is Some ==> hex_spec(c)->0 <= 15,
+{
+}
+
+/// Two hex digits are worth at most 255.
+proof fn lemma_hex2_bound(s: Seq<u8>, i: int)
+    ensures
+        hex2_spec(s, i) is Some ==> hex2_spec(s, i)->0 <= 255,
+{
+    if hex2_spec(s, i) is Some {
+        let a = hex_spec(at(s, i))->0;
+        let b = hex_spec(at(s, i + 1))->0;
+        lemma_hex_digit_bound(at(s, i));
+        lemma_hex_digit_bound(at(s, i + 1));
+        assert((a << 4 | b) <= 255) by (bit_vector)
+            requires
+                a <= 15,
+                b <= 15,
+        ;
+    }
+}
+
+/// The bytes an escape stands for hold no NUL: `cunescape_spec()` gives a
+/// nonzero `value`, and for an eight-bit escape one in `1..=255`.
+pub proof fn lemma_cunescape_no_nul(s: Seq<u8>, i: int)
+    requires
+        cunescape_spec(s, i) is Some,
+    ensures
+        has_no_nul(unescaped_bytes(cunescape_spec(s, i)->0)),
+{
+    let u = cunescape_spec(s, i)->0;
+    let c = at(s, i);
+    let v = u.value;
+    if simple_escape_spec(c) is Some {
+        lemma_simple_escape_no_nul(c);
+        lemma_utf8_spec_no_nul(v);
+    } else if c == b'x' {
+        // `\xHH`: a byte in `1..=255`.
+        lemma_hex2_bound(s, i + 1);
+        assert(v != 0 && v <= 255);
+        assert((v & 0xff) as u8 != 0) by (bit_vector)
+            requires
+                v != 0,
+                v <= 255,
+        ;
+        assert(unescaped_bytes(u) =~= seq![(v & 0xff) as u8]);
+    } else if c == b'u' {
+        // `\uHHHH`: a nonzero code point.
+        lemma_utf8_spec_no_nul(v);
+    } else if c == b'U' {
+        // `\UHHHHHHHH`: a nonzero code point.
+        lemma_utf8_spec_no_nul(v);
+    } else {
+        // `\OOO`: an octal byte in `1..=255`.
+        assert(v != 0 && v <= 255);
+        assert((v & 0xff) as u8 != 0) by (bit_vector)
+            requires
+                v != 0,
+                v <= 255,
+        ;
+        assert(unescaped_bytes(u) =~= seq![(v & 0xff) as u8]);
+    }
+}
+
+/// `after_spec()` only carries `word` along, so it keeps it NUL-free.
+proof fn lemma_after_no_nul(s: Seq<u8>, seps: Seq<u8>, i: int, word: Seq<u8>)
+    requires
+        0 <= i <= s.len(),
+        has_no_nul(word),
+    ensures
+        after_spec(s, seps, i, word) matches Step::Done { word: Some(w), .. } ==> has_no_nul(w),
+    decreases s.len() - i,
+{
+    let c = at(s, i);
+    if c != 0 && is_sep_spec(seps, c) {
+        lemma_after_no_nul(s, seps, i + 1, word);
+    }
+}
+
+/// Every byte `word_spec()` adds is nonzero: a copied byte is past the NUL
+/// check, a backslash or quote is `\\`, `'` or `"`, and an escape is
+/// `lemma_cunescape_no_nul`. So a word it returns is NUL-free.
+proof fn lemma_word_no_nul(s: Seq<u8>, seps: Seq<u8>, o: Opts, i: int, quote: u8, backslash: bool, word: Seq<u8>)
+    requires
+        0 <= i <= s.len(),
+        has_no_nul(word),
+    ensures
+        word_spec(s, seps, o, i, quote, backslash, word) matches Step::Done { word: Some(w), .. } ==> has_no_nul(w),
+    decreases s.len() - i,
+{
+    let c = at(s, i);
+    if c != 0 {
+        if backslash {
+            if o.cunescape || o.unescape_separators || o.unescape_relax {
+                if o.cunescape && cunescape_spec(s, i) is Some {
+                    let u = cunescape_spec(s, i)->0;
+                    lemma_cunescape_len(s, i);
+                    lemma_cunescape_no_nul(s, i);
+                    lemma_concat_no_nul(word, unescaped_bytes(u));
+                    lemma_word_no_nul(s, seps, o, i + u.len, quote, false, word + unescaped_bytes(u));
+                } else if o.unescape_separators && (is_sep_spec(seps, c) || c == b'\\') {
+                    lemma_push_no_nul(word, c);
+                    lemma_word_no_nul(s, seps, o, i + 1, quote, false, word.push(c));
+                } else if o.unescape_relax {
+                    lemma_push_no_nul(word, b'\\');
+                    lemma_push_no_nul(word.push(b'\\'), c);
+                    lemma_word_no_nul(s, seps, o, i + 1, quote, false, word.push(b'\\').push(c));
+                }
+            } else {
+                lemma_push_no_nul(word, c);
+                lemma_word_no_nul(s, seps, o, i + 1, quote, false, word.push(c));
+            }
+        } else if quote != 0 {
+            if c == quote {
+                if !o.unquote {
+                    lemma_push_no_nul(word, c);
+                }
+                lemma_word_no_nul(s, seps, o, i + 1, 0, false, if o.unquote { word } else { word.push(c) });
+            } else if c == b'\\' && !o.retain_escape {
+                lemma_word_no_nul(s, seps, o, i + 1, quote, true, word);
+            } else {
+                lemma_push_no_nul(word, c);
+                lemma_word_no_nul(s, seps, o, i + 1, quote, false, word.push(c));
+            }
+        } else {
+            if (c == b'\'' || c == b'"') && (o.keep_quote || o.unquote) {
+                if !o.unquote {
+                    lemma_push_no_nul(word, c);
+                }
+                lemma_word_no_nul(s, seps, o, i + 1, c, false, if o.unquote { word } else { word.push(c) });
+            } else if c == b'\\' && !o.retain_escape {
+                lemma_word_no_nul(s, seps, o, i + 1, 0, true, word);
+            } else if is_sep_spec(seps, c) {
+                if !o.dont_coalesce_separators && !o.retain_separators {
+                    lemma_after_no_nul(s, seps, i, word);
+                }
+            } else {
+                lemma_push_no_nul(word, c);
+                lemma_word_no_nul(s, seps, o, i + 1, 0, false, word.push(c));
+            }
+        }
+    } else {
+        // The input ended. A relaxed trailing backslash keeps the `\\`.
+        if backslash && o.unescape_relax && (quote == 0 || o.relax) {
+            lemma_push_no_nul(word, b'\\');
+        }
+    }
+}
+
+/// The first loop only skips separators, so the word it hands to the second
+/// one starts empty and stays NUL-free.
+proof fn lemma_skip_no_nul(s: Seq<u8>, seps: Seq<u8>, o: Opts, i: int)
+    requires
+        0 <= i <= s.len(),
+    ensures
+        skip_spec(s, seps, o, i) matches Step::Done { word: Some(w), .. } ==> has_no_nul(w),
+    decreases s.len() - i,
+{
+    let c = at(s, i);
+    if c != 0 {
+        if is_sep_spec(seps, c) {
+            if !o.dont_coalesce_separators {
+                lemma_skip_no_nul(s, seps, o, i + 1);
+            }
+        } else {
+            assert(has_no_nul(Seq::<u8>::empty()));
+            lemma_word_no_nul(s, seps, o, i, 0, false, Seq::empty());
+        }
+    }
+}
+
+/// A word `extract_first_word()` returns holds no NUL byte, whatever the
+/// separators and the flags.
+pub proof fn lemma_extract_no_nul(s: Seq<u8>, seps: Seq<u8>, o: Opts)
+    ensures
+        extract_spec(s, seps, o) matches Step::Done { word: Some(w), .. } ==> has_no_nul(w),
+{
+    if !(o.keep_quote && o.unquote) {
+        lemma_skip_no_nul(s, seps, o, 0);
     }
 }
 
