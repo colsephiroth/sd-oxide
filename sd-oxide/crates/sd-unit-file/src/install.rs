@@ -33,7 +33,7 @@
 use crate::dir_fd::DirFd;
 use crate::facts::{self, Getenv};
 use crate::install_rules::{self, DirFindings, InstallMode, UnitFileState};
-use crate::lexer::{lex, Sections};
+use crate::lexer::{lex, DiagnosticKind, Sections};
 use crate::lookup::{chase, conf_files, list, null_or_empty, to_path, ChaseFlags, LookupError, LookupPaths};
 use crate::name;
 use crate::path;
@@ -250,6 +250,52 @@ struct Search {
     follow_config_symlinks: bool,
     /// `SEARCH_DROPIN`: the file is a drop-in.
     dropin: bool,
+}
+
+/// The diagnostics `systemctl` logs to stderr while reading unit files:
+/// the warnings and errors of `config_parse()` and `unit_file_load()`. The
+/// install path has no return value for them, so it appends them here, one
+/// line per entry without the trailing newline, each formatted as
+/// upstream's logger renders it. Every context writes to the one sink the
+/// caller passes, the scratch contexts included, so a warning raised
+/// anywhere surfaces. `systemctl` logs them globally to stderr.
+pub type Warnings = Vec<Vec<u8>>;
+
+/// `log_syntax()`: a diagnostic about one line of a file, logged as
+/// `PATH:LINE: MESSAGE`. The path is simplified, as upstream's search
+/// directories are (`path_simplify()` in `lookup_paths_init()`).
+fn warn_syntax(warnings: &mut Warnings, path: &[u8], line: u32, message: &str) {
+    let mut out = path::simplify(path);
+    out.extend_from_slice(format!(":{line}: {message}").as_bytes());
+    warnings.push(out);
+}
+
+/// A plain `log_error()`/`log_warning()` whose message begins with the
+/// path, logged as `PATH: MESSAGE`.
+fn warn_plain(warnings: &mut Warnings, path: &[u8], message: &str) {
+    let mut out = path::simplify(path);
+    out.extend_from_slice(b": ");
+    out.extend_from_slice(message.as_bytes());
+    warnings.push(out);
+}
+
+/// `unit_type_to_string()` for a parsed name's type, as the warnings name
+/// it.
+// port: src/basic/unit-def.c unit_type_to_string tested=install_differential
+fn type_to_string(t: resolve::Ty) -> &'static str {
+    match t {
+        resolve::Ty::Service => "service",
+        resolve::Ty::Mount => "mount",
+        resolve::Ty::Swap => "swap",
+        resolve::Ty::Socket => "socket",
+        resolve::Ty::Target => "target",
+        resolve::Ty::Device => "device",
+        resolve::Ty::Automount => "automount",
+        resolve::Ty::Timer => "timer",
+        resolve::Ty::Path => "path",
+        resolve::Ty::Slice => "slice",
+        resolve::Ty::Scope => "scope",
+    }
 }
 
 /// `InstallContext`: the unit files looked at so far, in the order they
@@ -530,11 +576,13 @@ impl<'a> Context<'a> {
     // port: src/shared/install.c config_parse_alias tested=install_differential
     // port: src/shared/install.c config_parse_also tested=install_differential
     // port: src/shared/install.c config_parse_default_instance tested=install_differential
-    fn load(&mut self, i: usize, path: &[u8], flags: Search) -> Result<(), i32> {
+    // port: src/shared/conf-parser.c next_assignment partial
+    fn load(&mut self, i: usize, path: &[u8], flags: Search, warnings: &mut Warnings) -> Result<(), i32> {
         let name = self.infos.get(i).map(|info| info.name.clone()).ok_or(EINVAL)?;
         let parts = resolve::parse(&name).ok_or(EINVAL)?;
         let meta = if !flags.dropin {
             if parts.at.is_some() && !resolve::may_template(parts.ty) {
+                warn_plain(warnings, path, &format!("unit type {} cannot be templated, ignoring.", type_to_string(parts.ty)));
                 return Err(EINVAL);
             }
             let meta = fs::symlink_metadata(to_path(path)).map_err(|e| errno(&e))?;
@@ -593,6 +641,11 @@ impl<'a> Context<'a> {
         .map_err(|e| errno(&e))?;
 
         let lexed = lex(&data, Sections::Known(SECTIONS));
+        // The section and line diagnostics `config_parse()` logs as it
+        // reads, each at its own line, in file order.
+        for d in &lexed.diagnostics {
+            warn_syntax(warnings, path, d.line, &d.to_string());
+        }
         // An assignment is applied before a later line is looked at, so
         // what stops the parser counts only if it comes first.
         let fatal_line = lexed.fatal.as_ref().map(|d| d.line);
@@ -603,11 +656,19 @@ impl<'a> Context<'a> {
             let value = e.value.as_bytes();
             match e.key.as_str() {
                 "Alias" => {
-                    // "Alias= is not allowed for ... units, ignoring."
+                    // config_parse_alias(): one warning per Alias= line for a
+                    // type that may not be aliased, nothing stored.
                     if resolve::may_alias(parts.ty) {
                         if let Some(info) = self.infos.get_mut(i) {
                             Context::strv(&mut info.aliases, value);
                         }
+                    } else {
+                        warn_syntax(
+                            warnings,
+                            path,
+                            e.line,
+                            &format!("Alias= is not allowed for {} units, ignoring.", type_to_string(parts.ty)),
+                        );
                     }
                 }
                 "WantedBy" | "RequiredBy" | "UpheldBy" => {
@@ -621,15 +682,33 @@ impl<'a> Context<'a> {
                     }
                 }
                 "DefaultInstance" => {
-                    // Quietly nothing for an instance, which may be using
-                    // a template's unit file; a warning for a plain unit.
-                    if parts.at.is_none() || parts.is_instance() {
+                    // config_parse_default_instance(): quietly nothing for an
+                    // instance, which may be using a template's unit file.
+                    if parts.is_instance() {
+                        continue;
+                    }
+                    // A warning for a plain unit, which is neither template
+                    // nor instance.
+                    if parts.at.is_none() {
+                        warn_syntax(warnings, path, e.line, "DefaultInstance= only makes sense for template units, ignoring.");
                         continue;
                     }
                     let current = self.infos.get(i).and_then(|info| info.default_instance.clone());
-                    let printed = self.name_printf(&name, current.as_deref(), value)?;
+                    let printed = match self.name_printf(&name, current.as_deref(), value) {
+                        Ok(p) => p,
+                        Err(err) => {
+                            warn_syntax(
+                                warnings,
+                                path,
+                                e.line,
+                                &format!("Failed to resolve instance name in DefaultInstance=\"{}\": {}", e.value, strerror(err)),
+                            );
+                            return Err(err);
+                        }
+                    };
                     let printed = Some(printed).filter(|p| !p.is_empty());
-                    if printed.as_ref().is_some_and(|p| !name::instance_is_valid_bytes(p)) {
+                    if let Some(p) = printed.as_ref().filter(|p| !name::instance_is_valid_bytes(p)) {
+                        warn_syntax(warnings, path, e.line, &format!("Invalid DefaultInstance= value \"{}\".", show(p)));
                         return Err(EINVAL);
                     }
                     if let Some(info) = self.infos.get_mut(i) {
@@ -645,18 +724,41 @@ impl<'a> Context<'a> {
                             Err(_) => return Err(EINVAL),
                         };
                         let current = self.infos.get(i).and_then(|info| info.default_instance.clone());
-                        let printed = self.name_printf(&name, current.as_deref(), &word)?;
+                        let printed = match self.name_printf(&name, current.as_deref(), &word) {
+                            Ok(pr) => pr,
+                            Err(err) => {
+                                warn_syntax(
+                                    warnings,
+                                    path,
+                                    e.line,
+                                    &format!("Failed to resolve unit name in Also=\"{}\": {}", show(&word), strerror(err)),
+                                );
+                                return Err(err);
+                            }
+                        };
                         self.add(Some(&printed), None, true)?;
                         if let Some(info) = self.infos.get_mut(i) {
                             info.also.push(printed);
                         }
                     }
                 }
-                // "Unknown key ..., ignoring."
-                _ => {}
+                // next_assignment(): "Unknown key '...' in section
+                // [Install], ignoring." for a key that is no known setting
+                // and no extension field.
+                _ => {
+                    if !e.key.starts_with("X-") {
+                        warn_syntax(warnings, path, e.line, &format!("Unknown key '{}' in section [Install], ignoring.", e.key));
+                    }
+                }
             }
         }
-        if lexed.fatal.is_some() {
+        if let Some(d) = &lexed.fatal {
+            // The fatal diagnostic that stops `config_parse()` is logged
+            // too, save for `read_line()`'s length errors, which upstream
+            // does not log without `CONFIG_PARSE_WARN`.
+            if !matches!(d.kind, DiagnosticKind::LineTooLong | DiagnosticKind::ContinuationTooLong) {
+                warn_syntax(warnings, path, d.line, &d.to_string());
+            }
             return Err(EBADMSG);
         }
         if !flags.dropin {
@@ -671,8 +773,8 @@ impl<'a> Context<'a> {
     /// it is a mask, an alias of a unit in the search path, or a unit file
     /// linked in from elsewhere.
     // port: src/shared/install.c unit_file_load_or_readlink tested=install_differential
-    fn load_or_readlink(&mut self, i: usize, path: &[u8], flags: Search) -> Result<(), i32> {
-        match self.load(i, path, flags) {
+    fn load_or_readlink(&mut self, i: usize, path: &[u8], flags: Search, warnings: &mut Warnings) -> Result<(), i32> {
+        match self.load(i, path, flags, warnings) {
             Err(ELOOP) if !flags.dropin => {}
             other => return other,
         }
@@ -710,7 +812,7 @@ impl<'a> Context<'a> {
     /// path, the template's for an instance without one of its own, and
     /// read its drop-ins.
     // port: src/shared/install.c unit_file_search tested=install_differential
-    fn search(&mut self, i: usize, flags: Search) -> Result<(), i32> {
+    fn search(&mut self, i: usize, flags: Search, warnings: &mut Warnings) -> Result<(), i32> {
         let Some(info) = self.infos.get(i) else {
             return Err(EINVAL);
         };
@@ -718,7 +820,7 @@ impl<'a> Context<'a> {
             return Ok(());
         }
         if let Some(path) = info.path.clone() {
-            return self.load_or_readlink(i, &path, flags);
+            return self.load_or_readlink(i, &path, flags, warnings);
         }
         let name = info.name.clone();
         let template =
@@ -728,7 +830,7 @@ impl<'a> Context<'a> {
         for candidate in std::iter::once(&name).chain(template.as_ref()) {
             for dir in &self.paths.lookup.search_path.clone() {
                 let path = join(dir, candidate);
-                match self.load_or_readlink(i, &path, flags) {
+                match self.load_or_readlink(i, &path, flags, warnings) {
                     Ok(()) => {
                         if let Some(info) = self.infos.get_mut(i) {
                             info.path = Some(path);
@@ -761,7 +863,7 @@ impl<'a> Context<'a> {
         // that is named by a symlink or with "..", they do not start with
         // its name, and reading the first one fails with `ECHRNG`.
         for file in conf_files(&dirs, resolve::dropin_file_ok) {
-            self.load_or_readlink(i, &file, Search { dropin: true, ..flags })?;
+            self.load_or_readlink(i, &file, Search { dropin: true, ..flags }, warnings)?;
         }
         Ok(())
     }
@@ -769,7 +871,7 @@ impl<'a> Context<'a> {
     /// `install_info_follow()`: go on with the target of the symlink that
     /// entry `i` is, under the same name.
     // port: src/shared/install.c install_info_follow tested=install_differential
-    fn follow(&mut self, i: usize, flags: Search, ignore_different_name: bool) -> Result<(), i32> {
+    fn follow(&mut self, i: usize, flags: Search, ignore_different_name: bool, warnings: &mut Warnings) -> Result<(), i32> {
         let Some(info) = self.infos.get_mut(i) else {
             return Err(EINVAL);
         };
@@ -785,15 +887,15 @@ impl<'a> Context<'a> {
         info.path = Some(target.clone());
         info.symlink_target = None;
         info.mode = None;
-        self.load_or_readlink(i, &target, flags)
+        self.load_or_readlink(i, &target, flags, warnings)
     }
 
     /// `install_info_traverse()`: find the unit file of entry `start` and
     /// follow symlinks from it, to another name if they lead to one. The
     /// entry that is a unit file or a mask.
     // port: src/shared/install.c install_info_traverse tested=install_differential
-    fn traverse(&mut self, start: usize, flags: Search) -> Result<usize, i32> {
-        self.search(start, flags)?;
+    fn traverse(&mut self, start: usize, flags: Search, warnings: &mut Warnings) -> Result<usize, i32> {
+        self.search(start, flags, warnings)?;
         let mut i = start;
         let mut hops = 0;
         loop {
@@ -818,7 +920,7 @@ impl<'a> Context<'a> {
             }
             let name = info.name.clone();
             // A linked unit file keeps its name whatever the target is called.
-            match self.follow(i, flags, linked) {
+            match self.follow(i, flags, linked, warnings) {
                 Err(EXDEV) => {}
                 other => {
                     other?;
@@ -842,7 +944,7 @@ impl<'a> Context<'a> {
                     if instantiated == name {
                         // With the instance filled in the name is the
                         // same: the link is taken as it is.
-                        self.follow(i, flags, true)?;
+                        self.follow(i, flags, true, warnings)?;
                         continue;
                     }
                     instantiated
@@ -850,7 +952,7 @@ impl<'a> Context<'a> {
                 _ => target_name.to_vec(),
             };
             i = self.add(Some(&next), None, false)?;
-            match self.search(i, flags) {
+            match self.search(i, flags, warnings) {
                 Err(ENOENT) => return Err(ENOLINK),
                 other => other?,
             }
@@ -860,9 +962,9 @@ impl<'a> Context<'a> {
     /// `install_info_discover()` for a unit name.
     // port: src/shared/install.c install_info_discover partial
     // port: src/shared/install.c install_info_add_auto partial
-    fn discover(&mut self, name: &[u8], flags: Search) -> Result<usize, i32> {
+    fn discover(&mut self, name: &[u8], flags: Search, warnings: &mut Warnings) -> Result<usize, i32> {
         let i = self.add(Some(name), None, false)?;
-        self.traverse(i, flags)
+        self.traverse(i, flags, warnings)
     }
 
     /// Whether one of these unit names, with specifiers expanded for the
@@ -1023,7 +1125,10 @@ pub fn unit_file_state(paths: &InstallPaths, name: &[u8], getenv: Getenv) -> Res
         return Err(EINVAL);
     }
     let mut ctx = Context { paths, getenv, infos: Vec::new() };
-    let i = ctx.discover(name, Search { load: true, follow_config_symlinks: true, dropin: false })?;
+    // `is-enabled` logs these warnings to stderr; nothing here compares
+    // them, so they are discarded.
+    let mut warnings = Warnings::new();
+    let i = ctx.discover(name, Search { load: true, follow_config_symlinks: true, dropin: false }, &mut warnings)?;
     let info = ctx.infos.get(i).ok_or(EINVAL)?;
     let path = info.path.as_deref().ok_or(EINVAL)?;
     match info.mode {
@@ -1634,7 +1739,7 @@ pub fn mask(paths: &InstallPaths, flags: Flags, names: &[Vec<u8>], changes: &mut
 /// `unit_file_unmask()`: remove the masks of these names, and the
 /// symlinks that led to them.
 // port: src/shared/install.c unit_file_unmask tested=install_differential
-pub fn unmask(paths: &InstallPaths, flags: Flags, names: &[Vec<u8>], changes: &mut Vec<Change>) -> Result<(), i32> {
+pub fn unmask(paths: &InstallPaths, flags: Flags, names: &[Vec<u8>], changes: &mut Vec<Change>, warnings: &mut Warnings) -> Result<(), i32> {
     let config_path = paths.config_path(flags);
     let mut todo: Vec<&[u8]> = Vec::new();
     for name in names {
@@ -1647,7 +1752,7 @@ pub fn unmask(paths: &InstallPaths, flags: Flags, names: &[Vec<u8>], changes: &m
             let mut ctx = Context { paths, getenv: &getenv, infos: Vec::new() };
             let found = ctx
                 .add(Some(name), None, false)
-                .and_then(|i| ctx.search(i, Search { load: false, follow_config_symlinks: false, dropin: false }).map(|()| i));
+                .and_then(|i| ctx.search(i, Search { load: false, follow_config_symlinks: false, dropin: false }, warnings).map(|()| i));
             if let Some(info) = found.ok().and_then(|i| ctx.infos.get(i)) {
                 if let (Some(InstallMode::Masked), Some(path)) = (info.mode, info.path.as_deref()) {
                     if paths.is_generator(path).unwrap_or(true) {
@@ -1795,13 +1900,13 @@ impl<'a> Context<'a> {
     /// about and those their `Also=` names, and mark the names whose
     /// symlinks are to go.
     // port: src/shared/install.c install_context_mark_for_removal partial
-    fn mark_for_removal(&mut self, marked: &mut PathSet, changes: &mut Vec<Change>) -> Result<(), i32> {
+    fn mark_for_removal(&mut self, marked: &mut PathSet, changes: &mut Vec<Change>, warnings: &mut Warnings) -> Result<(), i32> {
         let flags = Search { load: true, follow_config_symlinks: true, dropin: false };
         while let Some(i) = self.infos.iter().position(|info| !info.processed) {
             if let Some(info) = self.infos.get_mut(i) {
                 info.processed = true;
             }
-            let r = self.traverse(i, flags);
+            let r = self.traverse(i, flags, warnings);
             let Some(info) = self.infos.get(i) else {
                 return Err(EINVAL);
             };
@@ -1917,6 +2022,7 @@ pub fn disable(
     names: &[Vec<u8>],
     getenv: Getenv,
     changes: &mut Vec<Change>,
+    warnings: &mut Warnings,
 ) -> Result<bool, i32> {
     let config_path = paths.config_path(flags);
     let mut ctx = Context { paths, getenv, infos: Vec::new() };
@@ -1927,7 +2033,7 @@ pub fn disable(
             return Err(failure(changes, EUCLEAN, name, None));
         }
         let i = ctx.add(Some(name), None, false);
-        if let Err(e) = i.and_then(|i| ctx.traverse(i, search)) {
+        if let Err(e) = i.and_then(|i| ctx.traverse(i, search, warnings)) {
             failure(changes, e, name, None);
             // A leftover symlink of a unit that is gone is still removed.
             if e != ENOENT {
@@ -1939,7 +2045,7 @@ pub fn disable(
         }
     }
     let mut marked = PathSet::default();
-    ctx.mark_for_removal(&mut marked, changes)?;
+    ctx.mark_for_removal(&mut marked, changes, warnings)?;
     paths.remove_marked(&mut marked, config_path, flags.dry_run, changes)?;
     ctx.mask_dependencies(config_path, flags.dry_run, changes)?;
     Ok(changes.iter().any(|c| c.kind.is_modification()) || has_install_info)
@@ -2017,7 +2123,7 @@ impl<'a> Context<'a> {
     // port: src/shared/install.c install_info_discover_and_check tested=install_differential
     // port: src/shared/install.c install_info_may_process tested=install_differential
     // port: src/shared/install.c install_info_add_auto tested=install_differential
-    fn discover_and_check(&mut self, name_or_path: &[u8], flags: Search, changes: &mut Vec<Change>) -> Result<usize, i32> {
+    fn discover_and_check(&mut self, name_or_path: &[u8], flags: Search, changes: &mut Vec<Change>, warnings: &mut Warnings) -> Result<usize, i32> {
         let added = if name_or_path.first() == Some(&b'/') {
             let full = match self.root() {
                 Some(root) => join(root, name_or_path),
@@ -2027,7 +2133,7 @@ impl<'a> Context<'a> {
         } else {
             self.add(Some(name_or_path), None, false)
         };
-        let i = match added.and_then(|i| self.traverse(i, flags)) {
+        let i = match added.and_then(|i| self.traverse(i, flags, warnings)) {
             Ok(i) => i,
             Err(e) => return Err(failure(changes, e, name_or_path, None)),
         };
@@ -2110,6 +2216,7 @@ impl<'a> Context<'a> {
         list: &[Vec<u8>],
         suffix: &[u8],
         changes: &mut Vec<Change>,
+        warnings: &mut Warnings,
     ) -> Result<i32, i32> {
         if list.is_empty() {
             return Ok(0);
@@ -2125,7 +2232,7 @@ impl<'a> Context<'a> {
             let name = name::replace_instance_bytes(&info.name, default_instance, false).map_err(|_| EINVAL)?;
             let mut scratch = Context { paths: self.paths, getenv: self.getenv, infos: Vec::new() };
             let i = scratch.add(Some(&name), None, false)?;
-            scratch.search(i, Search { load: false, follow_config_symlinks: true, dropin: false })?;
+            scratch.search(i, Search { load: false, follow_config_symlinks: true, dropin: false }, warnings)?;
             if let Some(instance) = scratch.infos.get(i) {
                 if instance.mode == Some(InstallMode::Masked) {
                     return Err(failure(changes, ERFKILL, instance.path.as_deref().unwrap_or_default(), None));
@@ -2164,7 +2271,7 @@ impl<'a> Context<'a> {
             take_count(&mut r, q);
             // unit_file_exists(): only a unit that is not found is told.
             let mut scratch = Context { paths: self.paths, getenv: self.getenv, infos: Vec::new() };
-            let found = scratch.discover(&dst, Search { load: false, follow_config_symlinks: false, dropin: false });
+            let found = scratch.discover(&dst, Search { load: false, follow_config_symlinks: false, dropin: false }, warnings);
             if found == Err(ENOENT) {
                 change(changes, ChangeKind::DestinationNotPresent, &dst, Some(path));
             }
@@ -2175,7 +2282,7 @@ impl<'a> Context<'a> {
     /// `install_info_apply()`: the symlinks that enable one unit. The
     /// number is 0 when its `[Install]` section asks for none.
     // port: src/shared/install.c install_info_apply tested=install_differential
-    fn apply_info(&self, info: &InstallInfo, config_path: &[u8], force: bool, changes: &mut Vec<Change>) -> Result<i32, i32> {
+    fn apply_info(&self, info: &InstallInfo, config_path: &[u8], force: bool, changes: &mut Vec<Change>, warnings: &mut Warnings) -> Result<i32, i32> {
         // Without the unit file linked in, the other symlinks would lead
         // to nothing or to the wrong unit.
         self.symlink_link(info, config_path, force, changes)?;
@@ -2185,7 +2292,7 @@ impl<'a> Context<'a> {
             (&info.required_by, b".requires/".as_slice()),
             (&info.upheld_by, b".upholds/".as_slice()),
         ] {
-            let q = self.symlink_wants(info, config_path, list, suffix, changes);
+            let q = self.symlink_wants(info, config_path, list, suffix, changes, warnings);
             take_count(&mut r, q);
         }
         r
@@ -2195,13 +2302,13 @@ impl<'a> Context<'a> {
     /// their `Also=` names. The number of units that had something to
     /// enable.
     // port: src/shared/install.c install_context_apply tested=install_differential
-    fn apply(&mut self, config_path: &[u8], force: bool, flags: Search, changes: &mut Vec<Change>) -> Result<i32, i32> {
+    fn apply(&mut self, config_path: &[u8], force: bool, flags: Search, changes: &mut Vec<Change>, warnings: &mut Warnings) -> Result<i32, i32> {
         let mut r: Result<i32, i32> = Ok(0);
         while let Some(i) = self.infos.iter().position(|info| !info.processed) {
             if let Some(info) = self.infos.get_mut(i) {
                 info.processed = true;
             }
-            let q = self.traverse(i, flags);
+            let q = self.traverse(i, flags, warnings);
             let Some(info) = self.infos.get(i) else {
                 return Err(EINVAL);
             };
@@ -2223,7 +2330,7 @@ impl<'a> Context<'a> {
                 Some(InstallMode::Regular) => {}
                 _ => continue,
             }
-            let q = self.apply_info(info, config_path, force, changes);
+            let q = self.apply_info(info, config_path, force, changes, warnings);
             r = match (r, q) {
                 (Ok(n), Ok(m)) => Ok(n + m),
                 (Ok(_), Err(e)) => Err(e),
@@ -2290,16 +2397,17 @@ fn do_enable(
     names_or_paths: &[Vec<u8>],
     getenv: Getenv,
     changes: &mut Vec<Change>,
+    warnings: &mut Warnings,
 ) -> Result<bool, i32> {
     let config_path = paths.config_path(flags);
     let mut ctx = Context { paths, getenv, infos: Vec::new() };
     let search = Search { load: true, follow_config_symlinks: true, dropin: false };
     for name in names_or_paths {
-        ctx.discover_and_check(name, search, changes)?;
+        ctx.discover_and_check(name, search, changes, warnings)?;
     }
     // The number of symlinks that were to be made, not of those made:
     // whether the units had anything to install at all.
-    let n = ctx.apply(config_path, flags.force, Search { load: true, follow_config_symlinks: false, dropin: false }, changes)?;
+    let n = ctx.apply(config_path, flags.force, Search { load: true, follow_config_symlinks: false, dropin: false }, changes, warnings)?;
     ctx.unmask_dependencies(config_path, changes)?;
     Ok(n > 0)
 }
@@ -2316,8 +2424,9 @@ pub fn enable(
     names_or_paths: &[Vec<u8>],
     getenv: Getenv,
     changes: &mut Vec<Change>,
+    warnings: &mut Warnings,
 ) -> Result<bool, i32> {
-    do_enable(paths, flags, names_or_paths, getenv, changes)
+    do_enable(paths, flags, names_or_paths, getenv, changes, warnings)
 }
 
 /// `unit_file_reenable()`: disable, then enable from the unit file each
@@ -2330,6 +2439,7 @@ pub fn reenable(
     names_or_paths: &[Vec<u8>],
     getenv: Getenv,
     changes: &mut Vec<Change>,
+    warnings: &mut Warnings,
 ) -> Result<bool, i32> {
     let mut names = Vec::new();
     let mut files = Vec::new();
@@ -2344,7 +2454,7 @@ pub fn reenable(
         if !is_path && !resolve::parse(a).is_some_and(|p| p.is_instance()) {
             let mut ctx = Context { paths, getenv, infos: Vec::new() };
             let search = Search { load: true, follow_config_symlinks: true, dropin: false };
-            if let Ok(i) = ctx.discover(&n, search) {
+            if let Ok(i) = ctx.discover(&n, search, warnings) {
                 // With a root directory the path below it; without one
                 // the name is kept.
                 if let (Some(root), Some(path)) = (paths.root(), ctx.infos.get(i).and_then(|info| info.path.as_deref())) {
@@ -2355,8 +2465,8 @@ pub fn reenable(
         names.push(n);
         files.push(file.unwrap_or_else(|| a.clone()));
     }
-    disable(paths, flags, &names, getenv, changes)?;
-    do_enable(paths, flags, &files, getenv, changes)
+    disable(paths, flags, &names, getenv, changes, warnings)?;
+    do_enable(paths, flags, &files, getenv, changes, warnings)
 }
 
 // ---------------------------------------------------------------------------
@@ -2375,6 +2485,9 @@ pub enum Dependency {
 /// these units, with a symlink in its dependency directory, whatever
 /// their `[Install]` sections say.
 // port: src/shared/install.c unit_file_add_dependency partial
+// The install inputs plus both output sinks (changes and warnings) make
+// one argument over clippy's default; the shape mirrors the other verbs.
+#[allow(clippy::too_many_arguments)]
 pub fn add_dependency(
     paths: &InstallPaths,
     flags: Flags,
@@ -2383,6 +2496,7 @@ pub fn add_dependency(
     dependency: Dependency,
     getenv: Getenv,
     changes: &mut Vec<Change>,
+    warnings: &mut Warnings,
 ) -> Result<(), i32> {
     if resolve::parse(target).is_none() {
         return Err(failure(changes, EUCLEAN, target, None));
@@ -2391,10 +2505,10 @@ pub fn add_dependency(
     let mut ctx = Context { paths, getenv, infos: Vec::new() };
     // Nothing is read from the unit files.
     let search = Search { load: false, follow_config_symlinks: true, dropin: false };
-    let t = ctx.discover_and_check(target, search, changes)?;
+    let t = ctx.discover_and_check(target, search, changes, warnings)?;
     let target_name = ctx.infos.get(t).map(|info| info.name.clone()).ok_or(EINVAL)?;
     for name in names {
-        let i = ctx.discover_and_check(name, search, changes)?;
+        let i = ctx.discover_and_check(name, search, changes, warnings)?;
         let info = ctx.infos.get_mut(i).ok_or(EINVAL)?;
         let list = match dependency {
             Dependency::Wants => &mut info.wanted_by,
@@ -2403,7 +2517,7 @@ pub fn add_dependency(
         };
         *list = vec![target_name.clone()];
     }
-    ctx.apply(config_path, flags.force, search, changes).map(|_| ())
+    ctx.apply(config_path, flags.force, search, changes, warnings).map(|_| ())
 }
 
 /// `SPECIAL_DEFAULT_TARGET`
@@ -2412,12 +2526,12 @@ const DEFAULT_TARGET: &[u8] = b"default.target";
 /// `unit_file_set_default()`: make `default.target` in the configuration
 /// directory a symlink to this target.
 // port: src/shared/install.c unit_file_set_default partial
-pub fn set_default(paths: &InstallPaths, flags: Flags, name: &[u8], getenv: Getenv, changes: &mut Vec<Change>) -> Result<(), i32> {
+pub fn set_default(paths: &InstallPaths, flags: Flags, name: &[u8], getenv: Getenv, changes: &mut Vec<Change>, warnings: &mut Warnings) -> Result<(), i32> {
     if resolve::parse(name).is_none() || !name.ends_with(b".target") || name == DEFAULT_TARGET {
         return Err(EINVAL);
     }
     let mut ctx = Context { paths, getenv, infos: Vec::new() };
-    let i = ctx.discover_and_check(name, Search { load: false, follow_config_symlinks: false, dropin: false }, changes)?;
+    let i = ctx.discover_and_check(name, Search { load: false, follow_config_symlinks: false, dropin: false }, changes, warnings)?;
     let path = ctx.infos.get(i).and_then(|info| info.path.clone()).ok_or(EINVAL)?;
     // In the persistent directory, with --runtime too.
     let persistent = paths.config_path(Flags { runtime: false, ..flags });
@@ -2429,7 +2543,9 @@ pub fn set_default(paths: &InstallPaths, flags: Flags, name: &[u8], getenv: Gete
 // port: src/shared/install.c unit_file_get_default tested=install_differential
 pub fn get_default(paths: &InstallPaths, getenv: Getenv) -> Result<Vec<u8>, i32> {
     let mut ctx = Context { paths, getenv, infos: Vec::new() };
-    let i = ctx.discover(DEFAULT_TARGET, Search { load: false, follow_config_symlinks: true, dropin: false })?;
+    // `get-default` reads no `[Install]` section, so no diagnostics arise.
+    let mut warnings = Warnings::new();
+    let i = ctx.discover(DEFAULT_TARGET, Search { load: false, follow_config_symlinks: true, dropin: false }, &mut warnings)?;
     ctx.infos.get(i).map(|info| info.name.clone()).ok_or(EINVAL)
 }
 

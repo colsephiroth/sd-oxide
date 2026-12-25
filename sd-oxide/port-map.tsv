@@ -2663,7 +2663,7 @@ src/basic/unit-def.c	unit_marker_to_string	1	not-started
 src/basic/unit-def.c	unit_name_from_dbus_path	13	not-started
 src/basic/unit-def.c	unit_type_from_string	1	tested	sd_unit_file::unit_type::UnitType::from_name	name_differential
 src/basic/unit-def.c	unit_type_to_capitalized_string	6	not-started
-src/basic/unit-def.c	unit_type_to_string	1	ported	sd_unit_file::unit_type::UnitType::as_str
+src/basic/unit-def.c	unit_type_to_string	1	tested	sd_unit_file::install::type_to_string,sd_unit_file::unit_type::UnitType::as_str	install_differential
 src/basic/unit-def.c	unit_types_list	3	not-started
 src/basic/unit-name.c	do_escape	17	tested	sd_unit_file::escape::escape	escape_differential
 src/basic/unit-name.c	do_escape_char	8	tested	sd_unit_file::escape::escape	escape_differential
@@ -9404,7 +9404,7 @@ src/shared/conf-parser.c	config_section_parse	22	not-started
 src/shared/conf-parser.c	dropins_get_stats_by_path	39	not-started
 src/shared/conf-parser.c	hashmap_by_section_find_unused_line	6	not-started
 src/shared/conf-parser.c	hashmap_put_stats_by_path	21	not-started
-src/shared/conf-parser.c	next_assignment	39	not-started
+src/shared/conf-parser.c	next_assignment	39	partial	sd_unit_file::install::Context::load
 src/shared/conf-parser.c	normalize_root_fd	18	not-started
 src/shared/conf-parser.c	ordered_hashmap_by_section_find_unused_line	6	not-started
 src/shared/conf-parser.c	parse_line	87	partial	sd_unit_file::lexer::parse_line
