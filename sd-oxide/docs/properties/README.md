@@ -127,8 +127,8 @@ when it no longer matches the tables.
 | [extract_word](extract_word.md) | 1 | 0 | 1 | 0 | 0 |
 | [fnmatch](fnmatch.md) | 0 | 0 | 2 | 0 | 0 |
 | [hex](hex.md) | 2 | 0 | 0 | 0 | 0 |
-| [hmac](hmac.md) | 0 | 0 | 1 | 0 | 0 |
-| [id128](id128.md) | 6 | 0 | 1 | 1 | 0 |
+| [hmac](hmac.md) | 1 | 0 | 0 | 0 | 0 |
+| [id128](id128.md) | 7 | 0 | 0 | 1 | 0 |
 | [install_rules](install_rules.md) | 6 | 0 | 1 | 0 | 0 |
 | [journal_send](journal_send.md) | 5 | 0 | 0 | 0 | 0 |
 | [json](json.md) | 10 | 0 | 1 | 3 | 0 |
@@ -151,5 +151,5 @@ when it no longer matches the tables.
 | [utf8](utf8.md) | 3 | 0 | 1 | 0 | 0 |
 | [vercmp](vercmp.md) | 1 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 4 | 0 | 5 | 1 | 0 |
-| all | 243 | 0 | 90 | 26 | 18 |
+| all | 245 | 0 | 88 | 26 | 18 |
 <!-- end of index -->
