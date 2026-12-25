@@ -25,6 +25,7 @@ pub mod lookup;
 pub mod resolve;
 mod rm_rf;
 pub mod settings;
+mod socket_address;
 pub mod settings_table;
 pub mod builtin_units;
 pub mod specifier;

@@ -1191,6 +1191,41 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
         )
         .to_owned(),
         "config_parse_timer" => pick(rng, SECS).to_owned(),
+        // One Listen*= port. The value depends on the key: an address family
+        // for Netlink, a file-system path for the FIFO/Special/MessageQueue/
+        // USBFunction keys, and a socket address (AF_UNIX path or abstract,
+        // AF_VSOCK, a bare port, an IP host:port, or garbage) for the three
+        // socket keys. IPv6 forms are dropped where the host has no IPv6.
+        "config_parse_socket_listen" if key == "ListenNetlink" => pick(
+            rng,
+            &["route 1361", "audit 1", "kobject-uevent 1", "kobject-uevent", "generic 0", "xfrm 2", "42 7", "bogus 1", "route", ""],
+        )
+        .to_owned(),
+        "config_parse_socket_listen" if matches!(key, "ListenFIFO" | "ListenSpecial" | "ListenMessageQueue" | "ListenUSBFunction") => {
+            pick(rng, &["/run/x", "/run/sub/y", "/var/run/z", "/dev/rfkill", "rel/ative", "/proc/foo", "/sys/kernel/x", ""]).to_owned()
+        }
+        "config_parse_socket_listen" => pick(
+            rng,
+            &[
+                "/run/foo.sock", "/var/run/bar.sock", "@abstract", "@/org/kernel/x", "80", "3306", "1.2.3.4:1234",
+                "0.0.0.0:53", "127.0.0.1:80", "[::1]:53", "[::]:111", "vsock:2:1234", "vsock::1234", "relative",
+                "1.2.3.999:80", "foo#bar", "99999", "@%I", "",
+            ],
+        )
+        .to_owned(),
+        // Symlinks=: a list of absolute paths, with relative ones that warn
+        // and stop the line, and an empty reset.
+        "config_parse_unit_path_strv_printf" => {
+            pick(rng, &["/run/link", "/a /b", "/sym1 /sym2 /sym3", "rel1 rel2", "/ok rel", "/x", ""]).to_owned()
+        }
+        // FileDescriptorName=: a valid fd name, some the validator drops (a
+        // colon, a bad specifier) and the empty reset.
+        "config_parse_fdname" => pick(rng, &["name", "my-fd", "sock_1", "with space", "conn:bad", "%n", "%z", ""]).to_owned(),
+        // Service=: a service name, with a few config_parse_socket_service
+        // warns about (a non-service suffix, a template, an invalid name).
+        "config_parse_socket_service" => {
+            pick(rng, &["custom.service", "x.service", "%n", "foo.timer", "bad name.service", "notservice", "foo@.service"]).to_owned()
+        }
         // Tags= of [Unit]: words that are valid object tags (bare or an
         // assignment), with a few the validator rejects.
         "config_parse_tags" => several(
@@ -1565,6 +1600,8 @@ fn gen_file(rng: &mut Rng, name: &str, dropin: bool) -> String {
         &["Unit", "Path", "Install"]
     } else if name.ends_with(".timer") {
         &["Unit", "Timer", "Install"]
+    } else if name.ends_with(".socket") {
+        &["Unit", "Socket", "Install"]
     } else {
         &["Unit", "Install"]
     };
@@ -1574,6 +1611,7 @@ fn gen_file(rng: &mut Rng, name: &str, dropin: bool) -> String {
             "Service" | "Slice" => rng.below(if dropin { 5 } else { 10 }),
             "Path" => rng.below(if dropin { 4 } else { 7 }),
             "Timer" => rng.below(if dropin { 5 } else { 9 }),
+            "Socket" => rng.below(if dropin { 5 } else { 9 }),
             _ => rng.below(3),
         };
         if n == 0 && rng.below(2) == 0 {
@@ -1997,6 +2035,62 @@ fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
           IOWriteBandwidthMax=/dev/x 3M\nIOWriteBandwidthMax=\n",
     );
     for n in ["dcraft1.service", "dcraft2.service", "dcraft3.service", "dcraft4.slice", "dcraft5.slice"] {
+        names.push(n.as_bytes().to_vec());
+    }
+    // Socket units of U2.6 (#237), last so the units above keep their files.
+    // Each gets random [Socket] assignments, sometimes a drop-in and a
+    // dependency directory, plus crafted ones that pin down each Listen*
+    // family, the empty reset, the Symlinks= node count, the var/run patch,
+    // the FileDescriptorName default and the Service= corners.
+    for n in 0..6 {
+        let (file, name) = match n {
+            0 => (format!("so{n}@.socket"), format!("so{n}@inst.socket")),
+            _ => (format!("so{n}.socket"), format!("so{n}.socket")),
+        };
+        match rng.below(12) {
+            0 => world.write(&file, b""),
+            1 => {} // No unit file: not-found.
+            _ => world.write(&file, gen_file(rng, &file, false).as_bytes()),
+        }
+        for d in 0..rng.below(3).saturating_sub(rng.below(2)) {
+            let dir = if rng.below(4) == 0 { format!("{file}.d") } else { format!("{name}.d") };
+            world.write(&format!("{dir}/{}0-x.conf", 5 - d), gen_file(rng, &file, true).as_bytes());
+        }
+        for _ in 0..rng.below(3).saturating_sub(1) {
+            gen_dependency_entry(rng, world, &file, &name);
+        }
+        names.push(name.into_bytes());
+    }
+    // Crafted corners: every family at once; the bare port, abstract,
+    // explicit Service= and FileDescriptorName=; the empty assignment that
+    // clears the whole list; one file-system node with a symlink (loads);
+    // two nodes with a symlink and a symlink with no node (both refused);
+    // an IPv6 address dropped without a warning, a SOCK_SEQPACKET IP address
+    // refused, an AF_VSOCK address, a below-API-VFS USBFunction dropped and a
+    // message queue; the /var/run patch, a relative symlink and an invalid
+    // fd name; and a socket with no [Socket] at all (refused).
+    world.write(
+        "sockcraft1.socket",
+        b"[Socket]\nListenStream=/run/a\nListenDatagram=1.2.3.4:99\nListenFIFO=/run/fifo\nListenSpecial=/dev/rfkill\nListenNetlink=audit 1\n",
+    );
+    world.write("sockcraft2.socket", b"[Socket]\nListenStream=80\nListenStream=@abs\nFileDescriptorName=myfd\nService=other.service\n");
+    world.write("sockcraft3.socket", b"[Socket]\nListenStream=/run/a\nListenStream=/run/b\nListenFIFO=\nListenStream=/run/c\n");
+    world.write("sockcraft4.socket", b"[Socket]\nListenStream=/run/x\nSymlinks=/link\n");
+    world.write("sockcraft5.socket", b"[Socket]\nListenDatagram=/run/x\nListenStream=/run/y\nSymlinks=/link\n");
+    world.write("sockcraft6.socket", b"[Socket]\nSymlinks=/link\n");
+    world.write(
+        "sockcraft7.socket",
+        b"[Socket]\nListenStream=[::1]:53\nListenSequentialPacket=1.2.3.4:5\nListenStream=vsock:2:9\nListenUSBFunction=/sys/x\nListenMessageQueue=/mq\n",
+    );
+    world.write(
+        "sockcraft8.socket",
+        b"[Socket]\nListenStream=/var/run/foo\nListenFIFO=/var/run/bar\nSymlinks=rel /ok\nFileDescriptorName=has:colon\n",
+    );
+    world.write("sockcraft9.socket", b"[Unit]\nDescription=s\n");
+    for n in [
+        "sockcraft1.socket", "sockcraft2.socket", "sockcraft3.socket", "sockcraft4.socket", "sockcraft5.socket",
+        "sockcraft6.socket", "sockcraft7.socket", "sockcraft8.socket", "sockcraft9.socket",
+    ] {
         names.push(n.as_bytes().to_vec());
     }
     names

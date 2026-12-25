@@ -3,7 +3,7 @@
 //! unit file and its drop-ins. A port of the `config_parse_*()` functions
 //! of systemd v263's `src/core/load-fragment.c` and
 //! `src/shared/conf-parser.c` for `[Unit]`, `[Install]`, `[Service]`,
-//! `[Path]` and `[Timer]`,
+//! `[Path]`, `[Timer]` and, in part, `[Socket]`,
 //! of the loading around them (`unit_load_fragment()`,
 //! `unit_load_dropin()` in `src/core/load-dropin.c`, `unit_load()` in
 //! `src/core/unit.c`, with the `.wants`, `.requires` and `.upholds`
@@ -17,7 +17,11 @@
 //! ported; an assignment of any other key is kept out of the result and
 //! out of the diagnostics. Ported are all of `[Unit]`, all of
 //! `[Install]`, all 10 keys of `[Path]`, all 17 keys of `[Timer]`, 275 of
-//! the 304 keys of `[Service]` and 70 of the 80 of `[Slice]`. Not ported, in the
+//! the 304 keys of `[Service]` and 70 of the 80 of `[Slice]`. Of `[Socket]`
+//! only the eight `Listen*=` keys, `Symlinks=`, `FileDescriptorName=`,
+//! `Service=` and `Accept=` (which `FileDescriptorName=` needs) are read so
+//! far; the rest of the section, and the sections of the other unit types,
+//! are not read at all. Not ported of the covered sections, in the
 //! order of how often distributions use them: `SystemCallFilter=`,
 //! `SystemCallArchitectures=`,
 //! `SystemCallErrorNumber=`, `IPAddressAllow=` and
@@ -25,7 +29,7 @@
 //! `LogFilterPatterns=`, the images
 //! and their policies, and the rest of the
 //! cgroup BPF
-//! settings. The sections of the other unit types are not read at all.
+//! settings.
 //!
 //! The values of single settings are parsed by `parse.rs`, `percent.rs`,
 //! `context.rs` and `cpu_set.rs`, command lines
@@ -67,6 +71,7 @@ use crate::context::{self, ExecQuota, OomRules, Refused};
 use crate::localtime;
 use crate::cpu_set::{self, CpuSet, ParsedCpuSet, Problem};
 use crate::dropin::{cescape_char, xescape};
+use crate::socket_address::{self, SocketError};
 use crate::env::{self, ARG_MAX};
 use crate::escape;
 use crate::facts::{self, FactsError, Getenv, UnitInput};
@@ -243,6 +248,21 @@ pub struct Install {
     pub default_instance: Option<Vec<u8>>,
 }
 
+/// One `Listen*=` port of a `.socket` unit, rendered the way `systemctl
+/// show` prints it as a `Listen=` entry (`<address> (<Type>)`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SocketPort {
+    /// The `socket_port_type_to_string()` name: `Stream`, `Datagram`,
+    /// `SequentialPacket`, `Netlink`, `Special`, `MessageQueue`, `FIFO` or
+    /// `USBFunction`.
+    pub type_name: &'static str,
+    /// The rendered address (`socket_port_to_address()`).
+    pub address: Vec<u8>,
+    /// `socket_find_symlink_target()`: the file-system node this port is, for
+    /// a `FIFO` or an `AF_UNIX` file-system socket; `None` otherwise.
+    pub fs_path: Option<Vec<u8>>,
+}
+
 /// A unit as loaded from its files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unit {
@@ -264,6 +284,15 @@ pub struct Unit {
     /// (`PathExists` and its like, path). `systemctl show` prints them
     /// newest first (`config_parse_path_spec()` prepends).
     pub path_specs: Vec<(&'static str, Vec<u8>)>,
+    /// A `.socket` unit's `Listen*=` ports, in the order the file gives them
+    /// (`LIST_APPEND`), which is also how `systemctl show` prints `Listen=`
+    /// (`property_get_listen()`). An empty assignment of any `Listen*=` key
+    /// clears the whole list (`socket_free_ports()`).
+    pub socket_ports: Vec<SocketPort>,
+    /// A `.socket` unit's `FileDescriptorName=`: `None` until set, an empty
+    /// assignment clears it. `systemctl show` prints it, defaulting to the
+    /// unit's own name when unset (`socket_fdname()`, with `Accept=no`).
+    pub socket_fdname: Option<Vec<u8>>,
     /// A `.timer` unit's monotonic timer values, in the order the file gives
     /// them, as (the `…USec` base name `systemctl show` prints,
     /// e.g. `OnActiveUSec`, the value in µs). `systemctl show` prints them
@@ -572,8 +601,25 @@ const PORTED: &[&str] = &[
 /// key upstream does not have.
 pub fn covers(section: &str, key: &str) -> Option<bool> {
     let item = find_item(section, key)?;
-    Some(matches!(section, "Unit" | "Install" | "Service" | "Slice" | "Path" | "Timer") && PORTED.contains(&item.parser))
+    let ported = matches!(section, "Unit" | "Install" | "Service" | "Slice" | "Path" | "Timer") && PORTED.contains(&item.parser);
+    // The `[Socket]` section is partial: only the `Listen*=` keys,
+    // `Symlinks=`, `FileDescriptorName=` and `Service=` are read so far,
+    // so it has its own, narrower set rather than all of `PORTED`. `Accept=`
+    // is read too, since `FileDescriptorName=` defaults to `connection`
+    // under it (`socket_fdname()`), but nothing else of its `config_parse_bool`.
+    let socket = section == "Socket" && (SOCKET_PORTED.contains(&item.parser) || key == "Accept");
+    Some(ported || socket)
 }
+
+/// The `config_parse_*()` functions of the `[Socket]` section that are
+/// ported. None of these is used by any other covered section, so they are
+/// kept apart from [`PORTED`] to keep `[Socket]` partial.
+const SOCKET_PORTED: &[&str] = &[
+    "config_parse_socket_listen",
+    "config_parse_unit_path_strv_printf",
+    "config_parse_fdname",
+    "config_parse_socket_service",
+];
 
 // ---------------------------------------------------------------------------
 // The names of things.
@@ -965,6 +1011,13 @@ fn valid_user_group_name(u: &[u8]) -> bool {
 // port: src/basic/fd-util.c fdname_is_valid tested=settings_differential
 fn fdname_is_valid(s: &[u8]) -> bool {
     s.len() <= specifier::FDNAME_MAX && s.iter().all(|&c| (32..127).contains(&c) && c != b':')
+}
+
+/// `socket_ipv6_is_supported()`: whether `/proc/net/if_inet6` exists. An
+/// IPv6 `Listen*=` address is dropped where it does not.
+// port: src/basic/socket-util.c socket_ipv6_is_supported tested=settings_differential
+fn socket_ipv6_supported() -> bool {
+    std::path::Path::new("/proc/net/if_inet6").exists()
 }
 
 /// What one escape of [`cunescape`] decoded.
@@ -1724,6 +1777,8 @@ impl<'a> Loader<'a> {
                 commands: BTreeMap::new(),
                 environment_files: Vec::new(),
                 path_specs: Vec::new(),
+                socket_ports: Vec::new(),
+                socket_fdname: None,
                 timer_monotonic: Vec::new(),
                 timer_calendar: Vec::new(),
                 log_extra_fields: Vec::new(),
@@ -2179,6 +2234,196 @@ impl Loader<'_> {
         if let Some((_, name)) = self.unit.dependencies.iter().rev().find(|(k, _)| *k == "Triggers") {
             self.unit.values.insert("Unit", Value::Str(name.clone()));
         }
+        Flow::Continue
+    }
+
+    /// `patch_var_run()`: rewrite a path below the legacy `/var/run/` to
+    /// `/run/`. Logs a notice, which the differential test treats as a
+    /// diagnostic on the line, like upstream's `log_syntax(LOG_NOTICE)`.
+    fn patch_var_run(&mut self, key: &str, path: &mut Vec<u8>) {
+        if let Some(rest) = path::startswith(path, b"/var/run/") {
+            let mut z = b"/run/".to_vec();
+            z.extend_from_slice(rest);
+            self.log(
+                Severity::Warning,
+                format!(
+                    "{key}= references a path below legacy directory /var/run/, updating {} → {}; please update the unit file accordingly.",
+                    String::from_utf8_lossy(path),
+                    String::from_utf8_lossy(&z),
+                ),
+            );
+            *path = z;
+        }
+    }
+
+    /// `config_parse_socket_listen()`: one `Listen*=` port, selected by the
+    /// `SocketType` the table gives as `ltype`. An empty value clears the
+    /// whole list (`socket_free_ports()`). `LIST_APPEND` keeps the file's
+    /// order, which `systemctl show` prints as `Listen=` entries.
+    // port: src/core/load-fragment.c config_parse_socket_listen tested=settings_differential
+    fn socket_listen(&mut self, ltype: &str, key: &str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.socket_ports.clear();
+            return Flow::Continue;
+        }
+        match ltype {
+            "SOCKET_FIFO" | "SOCKET_SPECIAL" | "SOCKET_MQUEUE" | "SOCKET_USB_FUNCTION" => {
+                // A file-system node: unit_path_printf(), then
+                // path_simplify_and_warn() with PATH_CHECK_ABSOLUTE (and
+                // PATH_CHECK_NON_API_VFS for all but ListenSpecial).
+                let k = match self.path(value) {
+                    Ok(k) => k,
+                    Err(e) => return self.unresolved(value, e),
+                };
+                let non_api = ltype != "SOCKET_SPECIAL";
+                let Some(mut s) = self.simplify_path(&k, key, false, non_api) else {
+                    return Flow::Continue;
+                };
+                if ltype == "SOCKET_FIFO" {
+                    self.patch_var_run(key, &mut s);
+                }
+                let (type_name, fs_path) = match ltype {
+                    "SOCKET_FIFO" => ("FIFO", Some(s.clone())),
+                    "SOCKET_SPECIAL" => ("Special", None),
+                    "SOCKET_MQUEUE" => ("MessageQueue", None),
+                    _ => ("USBFunction", None),
+                };
+                self.unit.socket_ports.push(SocketPort { type_name, address: s, fs_path });
+                Flow::Continue
+            }
+            _ if key == "ListenNetlink" => {
+                let k = match self.path(value) {
+                    Ok(k) => k,
+                    Err(e) => return self.unresolved(value, e),
+                };
+                match socket_address::parse_netlink(&k) {
+                    Some(address) => {
+                        self.unit.socket_ports.push(SocketPort { type_name: "Netlink", address, fs_path: None });
+                        Flow::Continue
+                    }
+                    None => self.warn(format!("Failed to parse address value in '{}', ignoring: Invalid argument", String::from_utf8_lossy(&k))),
+                }
+            }
+            _ => {
+                // ListenStream=/ListenDatagram=/ListenSequentialPacket=: an
+                // AF_UNIX, AF_VSOCK or IP address. unit_path_printf(), then
+                // patch_var_run() for an absolute path.
+                let mut k = match self.path(value) {
+                    Ok(k) => k,
+                    Err(e) => return self.unresolved(value, e),
+                };
+                if k.first() == Some(&b'/') {
+                    self.patch_var_run(key, &mut k);
+                }
+                let type_name = match key {
+                    "ListenDatagram" => "Datagram",
+                    "ListenSequentialPacket" => "SequentialPacket",
+                    _ => "Stream",
+                };
+                match socket_address::parse_socket(&k, socket_ipv6_supported()) {
+                    Ok(parsed) => {
+                        // socket.c: a SOCK_SEQPACKET address that is not
+                        // AF_UNIX is refused.
+                        if key == "ListenSequentialPacket" && parsed.family != socket_address::Family::Unix {
+                            return self.warn(format!("Address family not supported, ignoring: {}", String::from_utf8_lossy(value)));
+                        }
+                        self.unit.socket_ports.push(SocketPort { type_name, address: parsed.address, fs_path: parsed.fs_path });
+                        Flow::Continue
+                    }
+                    // -EAFNOSUPPORT (no IPv6 on this host): dropped silently.
+                    Err(SocketError::Unsupported) => Flow::Continue,
+                    Err(SocketError::Invalid) => {
+                        self.warn(format!("Failed to parse address value in '{}', ignoring: Invalid argument", String::from_utf8_lossy(&k)))
+                    }
+                }
+            }
+        }
+    }
+
+    /// `config_parse_unit_path_strv_printf()` for `Symlinks=`: a list of
+    /// absolute paths (unit_path_printf() then path_simplify_and_warn() with
+    /// PATH_CHECK_ABSOLUTE). An empty value clears the list; a bad word warns
+    /// and stops the line.
+    // port: src/core/load-fragment.c config_parse_unit_path_strv_printf tested=settings_differential
+    fn socket_symlinks(&mut self, key: &str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.values.remove("Symlinks");
+            return Flow::Continue;
+        }
+        let mut list: Vec<Vec<u8>> = match self.unit.values.get("Symlinks") {
+            Some(Value::Strv(l)) => l.clone(),
+            _ => Vec::new(),
+        };
+        let mut cursor = Some(value);
+        // Each word that passes is stored before the next is read
+        // (`strv_consume`), so a later failure keeps the earlier words. Here
+        // the whole accumulated list is committed before any early return.
+        loop {
+            let word = match extract_first_word(&mut cursor, None, ExtractFlags::UNQUOTE) {
+                Ok(Some(w)) => w,
+                Ok(None) => break,
+                Err(_) => {
+                    self.set("Symlinks", Value::Strv(list));
+                    return self.warn(format!("Invalid syntax, ignoring: {}", String::from_utf8_lossy(value)));
+                }
+            };
+            let k = match self.path(&word) {
+                Ok(k) => k,
+                Err(e) => {
+                    self.set("Symlinks", Value::Strv(list));
+                    return self.unresolved(&word, e);
+                }
+            };
+            let Some(s) = self.simplify_path(&k, key, false, false) else {
+                break;
+            };
+            list.push(s);
+        }
+        self.set("Symlinks", Value::Strv(list))
+    }
+
+    /// `config_parse_fdname()` for `FileDescriptorName=`: unit_fd_printf()
+    /// then fdname_is_valid(). An empty value clears it.
+    // port: src/core/load-fragment.c config_parse_fdname tested=settings_differential
+    fn fdname(&mut self, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.socket_fdname = None;
+            return Flow::Continue;
+        }
+        let p = match self.printf(value, specifier::FDNAME_MAX, Table::UnitFull) {
+            Ok(p) => p,
+            Err(e) => return self.unresolved(value, e),
+        };
+        if !fdname_is_valid(&p) {
+            return self.warn(format!("Invalid file descriptor name, ignoring: {}", String::from_utf8_lossy(&p)));
+        }
+        self.unit.socket_fdname = Some(p);
+        Flow::Continue
+    }
+
+    /// `config_parse_socket_service()` for `Service=`: unit_name_printf(), a
+    /// `.service` suffix, then manager_load_unit() (a valid unit name). The
+    /// reference it sets is neither a file dependency nor shown, so only its
+    /// warnings are reproduced.
+    // port: src/core/load-fragment.c config_parse_socket_service tested=settings_differential
+    fn socket_service(&mut self, value: &[u8]) -> Flow {
+        let p = match self.printf(value, specifier::UNIT_NAME_MAX, Table::UnitName) {
+            Ok(p) => p,
+            Err(e) => {
+                return self.warn(format!("Failed to resolve unit specifiers in {}, ignoring: {e}", String::from_utf8_lossy(value)));
+            }
+        };
+        if !p.ends_with(b".service") {
+            return self.warn(format!("Unit must be of type service, ignoring: {}", String::from_utf8_lossy(value)));
+        }
+        // manager_load_unit() fails only for a name that is not a valid unit
+        // name.
+        if !name::is_valid_bytes(&p, name::NameFlags::PLAIN | name::NameFlags::INSTANCE) {
+            return self.warn(format!("Failed to load unit {}, ignoring", String::from_utf8_lossy(value)));
+        }
+        // The reference to the service is set, but it is not shown and the
+        // trigger dependency it adds is UNIT_DEPENDENCY_IMPLICIT, so the
+        // differential test compares nothing about it.
         Flow::Continue
     }
 
@@ -3518,6 +3763,10 @@ impl Loader<'_> {
             "config_parse_open_file" => self.open_file(key, value),
             "config_parse_nsec" => self.nsec(key, value),
             "config_parse_timer" => self.timer(item.ltype, value),
+            "config_parse_socket_listen" => self.socket_listen(item.ltype, key, value),
+            "config_parse_unit_path_strv_printf" => self.socket_symlinks(key, value),
+            "config_parse_fdname" => self.fdname(value),
+            "config_parse_socket_service" => self.socket_service(value),
             "config_parse_trigger_unit" => self.trigger_unit(value),
             "config_parse_unit_condition_path" | "config_parse_unit_condition_string" => {
                 match condition_name(item.ltype) {
@@ -5049,6 +5298,34 @@ impl Loader<'_> {
         }
     }
 
+    /// `socket_verify()`, run once a `.socket`'s files have been read. A
+    /// socket with no `Listen*=` port is refused, as is one with `Symlinks=`
+    /// set but not exactly one file-system node to point at
+    /// (`socket_find_symlink_target()`). The other refusals need
+    /// `Accept=yes`, which this port does not cover, so they cannot trigger.
+    /// `socket_add_extras()` adds the implicit `<name>.service`, the default
+    /// dependencies and the mount dependencies, none of which the
+    /// differential test compares (implicit, default or implied origins).
+    // port: src/core/socket.c socket_verify partial
+    // port: src/core/socket.c socket_add_extras partial
+    fn socket_loaded(&mut self) {
+        if self.unit.socket_ports.is_empty() {
+            self.unit.load_state = LoadState::BadSetting;
+            self.unit.load_error = ENOEXEC;
+            return;
+        }
+        // socket_find_symlink_target(): the one FIFO or AF_UNIX file-system
+        // node among the ports, or none when there is not exactly one.
+        let symlinks_set = matches!(self.unit.values.get("Symlinks"), Some(Value::Strv(l)) if !l.is_empty());
+        if symlinks_set {
+            let nodes = self.unit.socket_ports.iter().filter(|p| p.fs_path.is_some()).count();
+            if nodes != 1 {
+                self.unit.load_state = LoadState::BadSetting;
+                self.unit.load_error = ENOEXEC;
+            }
+        }
+    }
+
     fn flag(&self, prop: &str) -> bool {
         matches!(self.unit.values.get(prop), Some(Value::Bool(true)))
     }
@@ -5671,6 +5948,9 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
     if suffix == "timer" {
         l.timer_loaded();
     }
+    if suffix == "socket" {
+        l.socket_loaded();
+    }
     if suffix == "slice" && l.unit.load_state == LoadState::Loaded && !name::slice_name_is_valid_bytes(&l.unit.name) {
         // slice_load(): slice_add_parent_slice() cannot name the parent
         // of such a slice (slice_build_parent_slice(), -EINVAL), and
@@ -6100,6 +6380,29 @@ impl Unit {
                 }
             }
         }
+        if self.name.ends_with(b".socket") {
+            // bus_socket_vtable. Listen= (property_get_listen(), "a(ss)")
+            // prints one `address (Type)` line per port in file order, the
+            // way systemctl-show.c renders it. Symlinks= is a plain string
+            // array.
+            for port in &self.socket_ports {
+                let mut v = port.address.clone();
+                v.extend_from_slice(format!(" ({})", port.type_name).as_bytes());
+                line("Listen", v);
+            }
+            if let Some(text) = self.values.get("Symlinks").and_then(|v| format_value("Symlinks", v)) {
+                line("Symlinks", text);
+            }
+            // FileDescriptorName (property_get_fdname()): the name, or, when
+            // unset, "connection" for an Accept=yes socket and the unit's own
+            // name otherwise.
+            let accept = matches!(self.values.get("Accept"), Some(Value::Bool(true)));
+            let fdname = self
+                .socket_fdname
+                .clone()
+                .unwrap_or_else(|| if accept { b"connection".to_vec() } else { self.name.clone() });
+            line("FileDescriptorName", fdname);
+        }
         // The cgroup device and I/O device settings, shown for both services
         // and slices. Each entry is its own `Name=value` line
         // (systemctl-show.c, one `bus_print_property_valuef()` per array
@@ -6393,6 +6696,11 @@ impl Unit {
                 "AccuracyUSec", "RandomizedDelayUSec", "RandomizedOffsetUSec", "FixedRandomDelay", "Persistent",
                 "WakeSystem", "RemainAfterElapse", "DeferReactivation",
             ] {
+                names.push(n.to_owned());
+            }
+        }
+        if name.ends_with(b".socket") {
+            for n in ["Listen", "Symlinks", "FileDescriptorName"] {
                 names.push(n.to_owned());
             }
         }
