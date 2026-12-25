@@ -27,13 +27,16 @@
 
 use crate::parse::{safe_atou, AtoFlags, EINVAL, ERANGE};
 #[cfg(verus_keep_ghost)]
-use crate::parse::plain_decimal;
+use crate::parse::{plain_decimal, spaces_then_digits};
 use sd_verified::bytes::{ends_with, find_first};
 #[cfg(verus_keep_ghost)]
-use sd_verified::bytes::{index, lemma_index};
+use sd_verified::bytes::{index, lemma_index, opt_int};
+#[cfg(verus_keep_ghost)]
+use sd_verified::ascii::skip_space;
 use sd_verified::num::push_number;
 #[cfg(verus_keep_ghost)]
-use sd_verified::num::{digits_spec, digits_value, lemma_digits_value_nonneg};
+use sd_verified::num::{digits_end, digits_spec, digits_value, lemma_digits_end_run, lemma_digits_value_nonneg,
+    lemma_skip_space_run};
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
@@ -63,6 +66,7 @@ fn parse_parts_integer(n: &[u8]) -> (r: Result<u64, i32>)
     ensures
         r matches Ok(v) ==> v <= INT_MAX,
         plain_decimal(n@) ==> r == parts_spec(spelled(n@)),
+        r is Ok ==> spaces_then_digits(n@),
 {
     let flags = AtoFlags { refuse_plus_minus: true, refuse_leading_zero: true, refuse_leading_whitespace: false };
     safe_atou(n, 10, &flags, INT_MAX)
@@ -107,6 +111,38 @@ pub open spec fn is_digit(c: u8) -> bool {
     b'0' <= c && c <= b'9'
 }
 
+/// The body before a percent sign, as [`parse_parts_with_places`] takes it:
+/// a [`spaces_then_digits`] whole part, then — on the first dot — one more
+/// digit, or two when `allow_two` (the hundredths place, `%` only).
+pub open spec fn parts_shape(body: Seq<u8>, allow_two: bool) -> bool {
+    let dot = index(body, b'.');
+    if dot < 0 {
+        spaces_then_digits(body)
+    } else {
+        &&& spaces_then_digits(body.subrange(0, dot))
+        &&& dot + 1 < body.len()
+        &&& body.len() - (dot + 1) <= (if allow_two {
+            2int
+        } else {
+            1
+        })
+        &&& (forall|k: int| dot + 1 <= k < body.len() ==> is_digit(#[trigger] body[k]))
+    }
+}
+
+/// What [`parse_permyriad_unbounded`] takes — the `percent.md` row: optional
+/// leading ASCII white space, then one or more decimal digits, then an
+/// optional dot with one or two more digits (two only before `%`), then one
+/// of the three signs `%`, `‰` (0xe2 0x80 0xb0) or `‱` (0xe2 0x80 0xb1). A
+/// `‱` takes no dot, and a `‰` takes at most one digit after it.
+pub open spec fn percent_shape(p: Seq<u8>) -> bool {
+    ||| (p.len() >= 1 && p[p.len() - 1] == b'%' && parts_shape(p.subrange(0, p.len() - 1), true))
+    ||| (p.len() >= 3 && p.subrange(p.len() - 3, p.len() as int) == seq![0xe2u8, 0x80u8, 0xb0u8]
+        && parts_shape(p.subrange(0, p.len() - 3), false))
+    ||| (p.len() >= 3 && p.subrange(p.len() - 3, p.len() as int) == seq![0xe2u8, 0x80u8, 0xb1u8]
+        && spaces_then_digits(p.subrange(0, p.len() - 3)))
+}
+
 /// Where the dot of `n.de` is found.
 proof fn lemma_hundredths(body: Seq<u8>, n: Seq<u8>, d: u8, e: u8)
     requires
@@ -144,6 +180,7 @@ fn parse_parts_with_places(body: &[u8], factor: u64) -> (r: Result<u64, i32>)
                 d,
                 e,
             ) ==> r == parts_spec(spelled(w) * 100 + (d - b'0') * 10 + (e - b'0')),
+        r is Ok ==> parts_shape(body@, factor == 100),
 {
     let n = body.len();
     let dot = find_first(body, n, b'.');
@@ -207,6 +244,23 @@ fn parse_parts_with_places(body: &[u8], factor: u64) -> (r: Result<u64, i32>)
     if v > (INT_MAX - q) / factor {
         return Err(ERANGE);
     }
+    proof {
+        // `find_first` returns the first dot, which is `index(body@, '.')`.
+        assert(opt_int(dot) == index(body@, b'.'));
+        match dot {
+            None => {
+                assert(whole@ == body@);
+            },
+            Some(at) => {
+                // `whole` is the part before the first dot; `parse_parts_integer`
+                // gave `spaces_then_digits(whole@)`, and the one or two bytes
+                // after the dot are digits (`decimal_digit` returned `Some`).
+                assert(whole@ =~= body@.subrange(0, at as int));
+                assert(at + 1 < n);
+                assert forall|k: int| at + 1 <= k < n implies is_digit(#[trigger] body@[k]) by {}
+            },
+        }
+    }
     Ok(v * factor + q)
 }
 
@@ -224,6 +278,7 @@ pub fn parse_permyriad_unbounded(p: &[u8]) -> (r: Result<u64, i32>)
             plain_decimal(n) && is_digit(d) && is_digit(e) && p@ == #[trigger] percent_text(
                 hundredths_text(n, d, e),
             ) ==> r == parts_spec(spelled(n) * 100 + (d - b'0') * 10 + (e - b'0')),
+        r is Ok ==> percent_shape(p@),
 {
     let ghost len = p@.len();
     proof {
@@ -260,15 +315,41 @@ pub fn parse_permyriad_unbounded(p: &[u8]) -> (r: Result<u64, i32>)
     assert(permille@ =~= seq![0xe2u8, 0x80u8, 0xb0u8]);
     let n = p.len();
     if ends_with(p, &permyriad) {
-        return parse_parts_integer(slice_subrange(p, 0, n - 3));
+        let whole = slice_subrange(p, 0, n - 3);
+        let r = parse_parts_integer(whole);
+        proof {
+            if r is Ok {
+                assert(p@.subrange(len - 3, len as int) =~= seq![0xe2u8, 0x80u8, 0xb1u8]);
+                assert(whole@ =~= p@.subrange(0, len - 3));
+                assert(percent_shape(p@));
+            }
+        }
+        return r;
     }
     if ends_with(p, &permille) {
-        return parse_parts_with_places(slice_subrange(p, 0, n - 3), 10);
+        let whole = slice_subrange(p, 0, n - 3);
+        let r = parse_parts_with_places(whole, 10);
+        proof {
+            if r is Ok {
+                assert(p@.subrange(len - 3, len as int) =~= seq![0xe2u8, 0x80u8, 0xb0u8]);
+                assert(whole@ =~= p@.subrange(0, len - 3));
+                assert(percent_shape(p@));
+            }
+        }
+        return r;
     }
     if n == 0 || p[n - 1] != b'%' {
         return Err(EINVAL);
     }
-    parse_parts_with_places(slice_subrange(p, 0, n - 1), 100)
+    let whole = slice_subrange(p, 0, n - 1);
+    let r = parse_parts_with_places(whole, 100);
+    proof {
+        if r is Ok {
+            assert(whole@ =~= p@.subrange(0, len - 1));
+            assert(percent_shape(p@));
+        }
+    }
+    r
 }
 
 /// `parse_permyriad()`: parts of ten thousand, and no more than the whole.

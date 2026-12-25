@@ -53,6 +53,8 @@
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::ascii::skip_space;
+#[cfg(verus_keep_ghost)]
+use crate::ascii::space_spec;
 use crate::ascii::skip_spaces;
 
 verus! {
@@ -158,6 +160,85 @@ pub proof fn lemma_digits_end(s: Seq<u8>, i: int, k: int, base: int)
     if i < k {
         lemma_digits_end(s, i + 1, k, base);
     }
+}
+
+/// Every byte `skip_space` steps over is an `isspace()` byte, and it stops
+/// at the first byte that is not one.
+pub proof fn lemma_skip_space_run(s: Seq<u8>, from: int)
+    requires
+        0 <= from <= s.len(),
+    ensures
+        from <= skip_space(s, from) <= s.len(),
+        forall|k: int| from <= k < skip_space(s, from) ==> space_spec(#[trigger] s[k]),
+        skip_space(s, from) < s.len() ==> !space_spec(s[skip_space(s, from)]),
+    decreases s.len() - from,
+{
+    if from < s.len() && space_spec(s[from]) {
+        lemma_skip_space_run(s, from + 1);
+    }
+}
+
+/// Every byte in a digit run is a digit of the base, and the run ends inside
+/// the input, at or after where it began.
+pub proof fn lemma_digits_end_run(s: Seq<u8>, i: int, base: int)
+    requires
+        0 <= i <= s.len(),
+    ensures
+        i <= digits_end(s, i, base) <= s.len(),
+        forall|k: int| i <= k < digits_end(s, i, base) ==> digit_spec(#[trigger] s[k]) < base,
+    decreases s.len() - i,
+{
+    if 0 <= i < s.len() && digit_spec(s[i]) < base {
+        lemma_digits_end_run(s, i + 1, base);
+    }
+}
+
+/// What `strtoull()` reads before the digits — the `num.md` row. It skips
+/// ASCII white space, then at most one sign (`+` or `-`), then — only for
+/// base 0 or 16, and only when `0x`/`0X` stands before a hex digit — a `0x`
+/// prefix. C23's `0b`/`0B` and the legacy `0o`/`0O` are never a prefix: the
+/// digit run begins at the leading `0`. That is glibc's reading of the
+/// prefixes for systemd, which turns C23's `0b` off
+/// (`src/include/glibc/stdlib.h`).
+pub proof fn lemma_scan_prefix(s: Seq<u8>, from: int, base: int)
+    requires
+        0 <= from <= s.len(),
+        base == 0 || base == 2 || base == 8 || base == 10 || base == 16,
+    ensures
+        ({
+            let i = skip_space(s, from);
+            let signed = i < s.len() && (s[i] == b'-' || s[i] == b'+');
+            let j = if signed {
+                i + 1
+            } else {
+                i
+            };
+            let (d, b, neg) = scan_spec(s, from, base);
+            // white space is skipped first, and only white space
+            &&& from <= i <= j <= d <= s.len()
+            &&& (forall|k: int| from <= k < i ==> space_spec(#[trigger] s[k]))
+            &&& (i < s.len() ==> !space_spec(s[i]))
+            // at most one sign, a minus exactly when the first non-space is '-'
+            &&& (j == i || (j == i + 1 && signed))
+            &&& (neg <==> (i < s.len() && s[i] == b'-'))
+            // a prefix moves the digit start by at most two, and only `0x`/`0X` does
+            &&& (d == j || d == j + 2)
+            &&& (d == j + 2 ==> (base == 0 || base == 16) && b == 16 && j + 2 < s.len() && s[j] == b'0' && (s[j + 1]
+                == b'x' || s[j + 1] == b'X') && digit_spec(s[j + 2]) < 16)
+            // `0b`/`0B` (C23) and `0o`/`0O` are never a prefix: the run starts at the `0`
+            &&& (j + 1 < s.len() && s[j] == b'0' && (s[j + 1] == b'b' || s[j + 1] == b'B' || s[j + 1] == b'o' || s[j
+                + 1] == b'O') ==> d == j)
+            // the base: `base` itself unless the caller left it open (0)
+            &&& (base != 0 && base != 16 ==> b == base && d == j)
+            &&& (base == 16 && d == j ==> b == 16)
+            &&& (base == 0 && d == j ==> (if j < s.len() && s[j] == b'0' {
+                b == 8
+            } else {
+                b == 10
+            }))
+        }),
+{
+    lemma_skip_space_run(s, from);
 }
 
 pub proof fn lemma_digits_value_nonneg(s: Seq<u8>, i: int, j: int, base: int)
