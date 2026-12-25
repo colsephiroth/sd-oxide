@@ -4256,7 +4256,7 @@ src/core/load-fragment.c	config_parse_bpf_delegate_attachments	1	not-started
 src/core/load-fragment.c	config_parse_bpf_delegate_commands	1	not-started
 src/core/load-fragment.c	config_parse_bpf_delegate_maps	1	not-started
 src/core/load-fragment.c	config_parse_bpf_delegate_programs	1	not-started
-src/core/load-fragment.c	config_parse_bpf_foreign_program	48	not-started
+src/core/load-fragment.c	config_parse_bpf_foreign_program	48	tested	sd_unit_file::settings::Loader::bpf_foreign_program	settings_differential
 src/core/load-fragment.c	config_parse_bus_name	28	tested	sd_unit_file::settings::Loader::bus_name	settings_differential
 src/core/load-fragment.c	config_parse_capability_set	24	tested	sd_unit_file::settings::Loader::capability_set	settings_differential
 src/core/load-fragment.c	config_parse_cg_cpu_weight	1	tested	sd_unit_file::settings::Loader::apply	settings_differential
@@ -4310,8 +4310,8 @@ src/core/load-fragment.c	config_parse_import_credential	48	partial	sd_unit_file:
 src/core/load-fragment.c	config_parse_io_device_latency	59	tested	sd_unit_file::settings::Loader::io_device_latency	settings_differential
 src/core/load-fragment.c	config_parse_io_device_weight	60	tested	sd_unit_file::settings::Loader::io_device_weight	settings_differential
 src/core/load-fragment.c	config_parse_io_limit	75	tested	sd_unit_file::settings::Loader::io_limit	settings_differential
-src/core/load-fragment.c	config_parse_io_uring_filter	58	not-started
-src/core/load-fragment.c	config_parse_ip_filter_bpf_progs	44	not-started
+src/core/load-fragment.c	config_parse_io_uring_filter	58	tested	sd_unit_file::settings::Loader::io_uring_filter	settings_differential
+src/core/load-fragment.c	config_parse_ip_filter_bpf_progs	44	tested	sd_unit_file::settings::Loader::ip_filter_bpf_progs	settings_differential
 src/core/load-fragment.c	config_parse_ip_tos	1	tested	sd_unit_file::settings::Loader::ip_tos	settings_differential
 src/core/load-fragment.c	config_parse_job_mode	1	tested	sd_unit_file::settings::Loader::enumeration	settings_differential
 src/core/load-fragment.c	config_parse_job_mode_isolate	23	tested	sd_unit_file::settings::Loader::apply	settings_differential
@@ -8824,8 +8824,8 @@ src/shared/bpf-link.c	bpf_ring_buffer_free	5	not-started
 src/shared/bpf-link.c	bpf_serialize_link	8	not-started
 src/shared/bpf-link.h	bpf_link_freep	1	not-started
 src/shared/bpf-link.h	bpf_ring_buffer_freep	1	not-started
-src/shared/bpf-program.c	bpf_cgroup_attach_type_from_string	1	not-started
-src/shared/bpf-program.c	bpf_cgroup_attach_type_to_string	1	not-started
+src/shared/bpf-program.c	bpf_cgroup_attach_type_from_string	1	tested	sd_unit_file::settings::BPF_CGROUP_ATTACH_TYPES	settings_differential
+src/shared/bpf-program.c	bpf_cgroup_attach_type_to_string	1	tested	sd_unit_file::settings::BPF_CGROUP_ATTACH_TYPES	settings_differential
 src/shared/bpf-program.c	bpf_map_lookup_element	8	not-started
 src/shared/bpf-program.c	bpf_map_new	19	not-started
 src/shared/bpf-program.c	bpf_map_update_element	8	not-started
@@ -10911,9 +10911,9 @@ src/shared/install.h	INSTALL_CHANGE_TYPE_VALID	3	not-started
 src/shared/install.h	install_changes_have_modification	10	tested	sd_unit_file::install::ChangeKind::is_modification	install_differential
 src/shared/install.h	unit_file_exists	3	not-started
 src/shared/io-uring-filter.c	io_uring_bpf_filter_supported	35	not-started
-src/shared/io-uring-filter.c	io_uring_op_from_string	1	not-started
+src/shared/io-uring-filter.c	io_uring_op_from_string	1	tested	sd_unit_file::settings::IO_URING_OPS	settings_differential
 src/shared/io-uring-filter.c	io_uring_op_syscalls_to_string	1	not-started
-src/shared/io-uring-filter.c	io_uring_op_to_string	1	not-started
+src/shared/io-uring-filter.c	io_uring_op_to_string	1	tested	sd_unit_file::settings::IO_URING_OPS	settings_differential
 src/shared/io-uring-filter.c	io_uring_restrict_address_families	24	not-started
 src/shared/io-uring-filter.c	io_uring_restrict_ops	24	not-started
 src/shared/io-uring-filter.c	io_uring_restrict_suid_sgid	18	not-started

@@ -431,6 +431,16 @@ pub struct Unit {
     /// key resets that one limit in every existing entry (it removes no
     /// entry).
     pub io_device_limits: Vec<(Vec<u8>, [u64; 4])>,
+    /// `BPFProgram=` of a cgroup context, as (attach-type name, path) in the
+    /// order `systemctl show` prints them, which is newest first
+    /// (`cgroup_context_add_bpf_foreign_program()` prepends with
+    /// `LIST_PREPEND`). The attach-type name is the canonical
+    /// `bpf_cgroup_attach_type_to_string()` string (e.g. `egress`); the path
+    /// is specifier-expanded and simplified, and absolute. `systemctl show`
+    /// renders one `BPFProgram=attach:path` line per entry
+    /// (`property_get_bpf_foreign_program()`, `a(ss)`). An empty assignment
+    /// clears the whole list.
+    pub bpf_foreign_programs: Vec<(Vec<u8>, Vec<u8>)>,
     /// `SetCredential=` and `SetCredentialEncrypted=` of a service's
     /// `ExecContext`, the stored (valid) credentials deduplicated by id with
     /// the last assignment of an id winning (`exec_context_put_set_credential`
@@ -543,6 +553,9 @@ fn find_item(section: &str, key: &str) -> Option<&'static Item> {
 /// The `config_parse_*()` functions that are ported. `NULL` is `[Install]`.
 const PORTED: &[&str] = &[
     "config_parse_address_families",
+    "config_parse_bpf_foreign_program",
+    "config_parse_ip_filter_bpf_progs",
+    "config_parse_io_uring_filter",
     "config_parse_unit_cpu_set",
     "config_parse_exec_cpu_affinity",
     "config_parse_numa_mask",
@@ -796,6 +809,9 @@ const DEVICE_IO_PROPERTIES: &[&str] = &[
     "IODeviceLatencyTargetUSec",
     "IPAddressAllow",
     "IPAddressDeny",
+    "IPIngressFilterPath",
+    "IPEgressFilterPath",
+    "BPFProgram",
     "SocketBindAllow",
     "SocketBindDeny",
     "RestrictNetworkInterfaces",
@@ -997,6 +1013,44 @@ fn ifname_valid_full(p: &[u8], alternative: bool) -> bool {
 /// `ifname_valid()`: `ifname_valid_full()` with no flags.
 fn ifname_valid(p: &[u8]) -> bool {
     ifname_valid_full(p, false)
+}
+
+/// `bpf_cgroup_attach_type_table`: the attach-type names `BPFProgram=`
+/// accepts. The lookup is an exact, case-sensitive string-table match, and
+/// `bpf_cgroup_attach_type_to_string()` renders the same name back, so a
+/// valid word is stored and shown verbatim.
+// port: src/shared/bpf-program.c bpf_cgroup_attach_type_from_string tested=settings_differential
+// port: src/shared/bpf-program.c bpf_cgroup_attach_type_to_string tested=settings_differential
+const BPF_CGROUP_ATTACH_TYPES: &[&[u8]] = &[
+    b"ingress", b"egress", b"sock_create", b"sock_ops", b"device", b"bind4", b"bind6", b"connect4", b"connect6",
+    b"post_bind4", b"post_bind6", b"sendmsg4", b"sendmsg6", b"sysctl", b"recvmsg4", b"recvmsg6", b"getsockopt",
+    b"setsockopt",
+];
+
+fn bpf_cgroup_attach_type_valid(name: &[u8]) -> bool {
+    BPF_CGROUP_ATTACH_TYPES.contains(&name)
+}
+
+/// `io_uring_op_table`: the io_uring operation names `IOUringFilter=`
+/// accepts. The lookup is an exact, case-sensitive string-table match
+/// (`DEFINE_STRING_TABLE_LOOKUP`), and `io_uring_op_to_string()` renders the
+/// same name back, so a valid word is stored and shown verbatim.
+// port: src/shared/io-uring-filter.c io_uring_op_from_string tested=settings_differential
+// port: src/shared/io-uring-filter.c io_uring_op_to_string tested=settings_differential
+const IO_URING_OPS: &[&[u8]] = &[
+    b"nop", b"readv", b"writev", b"fsync", b"read_fixed", b"write_fixed", b"poll_add", b"poll_remove",
+    b"sync_file_range", b"sendmsg", b"recvmsg", b"timeout", b"timeout_remove", b"accept", b"async_cancel",
+    b"link_timeout", b"connect", b"fallocate", b"openat", b"close", b"files_update", b"statx", b"read", b"write",
+    b"fadvise", b"madvise", b"send", b"recv", b"openat2", b"epoll_ctl", b"splice", b"provide_buffers",
+    b"remove_buffers", b"tee", b"shutdown", b"renameat", b"unlinkat", b"mkdirat", b"symlinkat", b"linkat",
+    b"msg_ring", b"fsetxattr", b"setxattr", b"fgetxattr", b"getxattr", b"socket", b"uring_cmd", b"send_zc",
+    b"sendmsg_zc", b"read_multishot", b"waitid", b"futex_wait", b"futex_wake", b"futex_waitv", b"fixed_fd_install",
+    b"ftruncate", b"bind", b"listen", b"recv_zc", b"epoll_wait", b"readv_fixed", b"writev_fixed", b"pipe", b"nop128",
+    b"uring_cmd128",
+];
+
+fn io_uring_op_valid(name: &[u8]) -> bool {
+    IO_URING_OPS.contains(&name)
 }
 
 // ---------------------------------------------------------------------------
@@ -2311,6 +2365,7 @@ impl<'a> Loader<'a> {
                 io_device_weights: Vec::new(),
                 io_device_latencies: Vec::new(),
                 io_device_limits: Vec::new(),
+                bpf_foreign_programs: Vec::new(),
                 set_credentials: Vec::new(),
                 stdin_data: Vec::new(),
                 install: Install::default(),
@@ -3215,6 +3270,183 @@ impl Loader<'_> {
             return self.warn(format!("Invalid interface name, ignoring: {}", String::from_utf8_lossy(&k)));
         }
         self.set("BindNetworkInterface", Value::Str(k))
+    }
+
+    /// `config_parse_bpf_foreign_program()` for `BPFProgram=`: an
+    /// `attach-type:path` pair. The attach type (before the first `:`) is
+    /// resolved by `bpf_cgroup_attach_type_from_string()`; the path (the
+    /// rest) is specifier-expanded (`unit_path_printf()`) and checked with
+    /// `path_simplify_and_warn(PATH_CHECK_ABSOLUTE)`. On success the pair is
+    /// prepended to the list (`cgroup_context_add_bpf_foreign_program()`,
+    /// `LIST_PREPEND`), so `systemctl show` prints it newest first. A missing
+    /// colon or empty path, an unknown attach type, an unresolved specifier
+    /// or a non-absolute path each warn and leave the list unchanged. An
+    /// empty assignment clears the whole list. The `a(ss)` property is
+    /// observable under this build (no libbpf is needed to render the stored
+    /// configuration).
+    // port: src/core/load-fragment.c config_parse_bpf_foreign_program tested=settings_differential
+    fn bpf_foreign_program(&mut self, value: &[u8]) -> Flow {
+        const KEY: &str = "BPFProgram";
+        if value.is_empty() {
+            self.unit.bpf_foreign_programs.clear();
+            return Flow::Continue;
+        }
+        // extract_first_word(&p, &word, ":", flags=0): the attach type, with
+        // the rest of the line left in `p`.
+        let mut p = Some(value);
+        let word = match extract_first_word(&mut p, Some(b":"), ExtractFlags::NONE) {
+            Ok(w) => w,
+            // flags=0 never unescapes, so this only happens on allocation
+            // failure upstream; treat it as a syntax error here.
+            Err(e) => return self.invalid_syntax_bpf(KEY, value, e),
+        };
+        let Some(word) = word else {
+            return self.warn(format!("Invalid syntax in {KEY}=, ignoring: {}", String::from_utf8_lossy(value)));
+        };
+        // r == 0 || isempty(p): nothing after the colon.
+        let path_part = match p {
+            Some(rest) if !rest.is_empty() => rest,
+            _ => return self.warn(format!("Invalid syntax in {KEY}=, ignoring: {}", String::from_utf8_lossy(value))),
+        };
+        if !bpf_cgroup_attach_type_valid(&word) {
+            return self.warn(format!(
+                "Unknown BPF attach type={}, ignoring: {}",
+                String::from_utf8_lossy(&word),
+                String::from_utf8_lossy(value)
+            ));
+        }
+        let resolved = match self.path(path_part) {
+            Ok(r) => r,
+            Err(e) => return self.unresolved(path_part, e),
+        };
+        let Some(simplified) = self.simplify_path(&resolved, KEY, false, false) else {
+            return Flow::Continue;
+        };
+        // cgroup_context_add_bpf_foreign_program() prepends (LIST_PREPEND).
+        self.unit.bpf_foreign_programs.insert(0, (word, simplified));
+        Flow::Continue
+    }
+
+    /// The "Invalid syntax" warning `config_parse_bpf_foreign_program()`
+    /// logs through `log_syntax_parse_error()` on an extraction failure.
+    fn invalid_syntax_bpf(&mut self, key: &str, value: &[u8], _e: ExtractError) -> Flow {
+        self.warn(format!("Invalid syntax in {key}=, ignoring: {}", String::from_utf8_lossy(value)))
+    }
+
+    /// `config_parse_ip_filter_bpf_progs()` for `IPIngressFilterPath=` and
+    /// `IPEgressFilterPath=`: one path per assignment, specifier-expanded
+    /// (`unit_path_printf()`) and checked with
+    /// `path_simplify_and_warn(PATH_CHECK_ABSOLUTE)`, appended to the key's
+    /// own list unless already present (`strv_contains()` dedup). An empty
+    /// assignment clears the list; an unresolved specifier or a non-absolute
+    /// path warns and leaves it unchanged. Upstream also warns once, for the
+    /// first unit, when the kernel does not support BPF/cgroup firewalling
+    /// (`bpf_program_supported()`); that run-time probe succeeds in the test
+    /// environment and `systemd-analyze verify` emits nothing for it, so it
+    /// is not reproduced here. The `as` property renders the stored paths and
+    /// is observable under this build.
+    // port: src/core/load-fragment.c config_parse_ip_filter_bpf_progs tested=settings_differential
+    fn ip_filter_bpf_progs(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.values.remove(key);
+            return Flow::Continue;
+        }
+        let resolved = match self.path(value) {
+            Ok(r) => r,
+            Err(e) => return self.unresolved(value, e),
+        };
+        let Some(simplified) = self.simplify_path(&resolved, key, false, false) else {
+            return Flow::Continue;
+        };
+        let mut list: Vec<Vec<u8>> = match self.unit.values.get(key) {
+            Some(Value::Strv(l)) => l.clone(),
+            _ => Vec::new(),
+        };
+        // strv_contains(): a path already stored is not added again.
+        if list.contains(&simplified) {
+            return Flow::Continue;
+        }
+        list.push(simplified);
+        self.set(key, Value::Strv(list))
+    }
+
+    /// `config_parse_io_uring_filter()` for `IOUringFilter=`: a
+    /// whitespace/comma-separated list of io_uring operation names, with an
+    /// optional leading `~` that makes it a deny list
+    /// (`io_uring_op_from_string()`). The set is "allocated" on the first
+    /// non-empty assignment, which fixes the allow/deny flag
+    /// (`allow_list = !invert`); later assignments keep the flag, and an
+    /// assignment of the other list type removes its operations rather than
+    /// adding them. An unknown operation warns and is skipped (the rest of
+    /// the line is still read); a trailing extraction error warns and stops
+    /// the line but keeps what was already stored (upstream mutates the set
+    /// in place). An empty assignment frees the set and resets the flag to a
+    /// deny list. `systemctl show` prints the line when the flag is an allow
+    /// list or the set is non-empty, with a `~` for a deny list and the
+    /// operation names sorted (`exec_context_get_io_uring_filter()`,
+    /// `strv_sort()`). The `(bas)` property renders the operation names and
+    /// is observable under this build (io_uring filter support is not
+    /// gated on libbpf).
+    ///
+    /// The state is kept in two values: `IOUringFilter`, the sorted
+    /// operation names (present, possibly empty, exactly when upstream's set
+    /// is allocated), and `IOUringFilterAllowList`, the `allow_list` flag.
+    // port: src/core/load-fragment.c config_parse_io_uring_filter tested=settings_differential
+    fn io_uring_filter(&mut self, value: &[u8]) -> Flow {
+        const KEY: &str = "IOUringFilter";
+        const ALLOW: &str = "IOUringFilterAllowList";
+        // isempty(rvalue): free the set, allow_list false.
+        if value.is_empty() {
+            self.unit.values.remove(KEY);
+            self.unit.values.remove(ALLOW);
+            return Flow::Continue;
+        }
+        // A leading '~' selects the deny list.
+        let (invert, rest) = match value.split_first() {
+            Some((b'~', tail)) => (true, tail),
+            _ => (false, value),
+        };
+        // `*filter` is allocated once the key is present (even if empty).
+        let allocated = self.unit.values.contains_key(KEY);
+        let (mut ops, allow_list) = if allocated {
+            let set = match self.unit.values.get(KEY) {
+                Some(Value::Strv(l)) => l.clone(),
+                _ => Vec::new(),
+            };
+            (set, matches!(self.unit.values.get(ALLOW), Some(Value::Bool(true))))
+        } else {
+            // set_new(): a fresh set, allow_list = !invert.
+            (Vec::new(), !invert)
+        };
+        let mut p = Some(rest);
+        loop {
+            match extract_first_word(&mut p, Some(b" \t\n\r,"), ExtractFlags::UNQUOTE) {
+                Ok(Some(word)) => {
+                    if !io_uring_op_valid(&word) {
+                        self.warn(format!("Unknown io_uring operation, ignoring: {}", String::from_utf8_lossy(&word)));
+                        continue;
+                    }
+                    // invert != allow_list: add the operation, else remove it.
+                    if invert != allow_list {
+                        if let Err(at) = ops.binary_search(&word) {
+                            ops.insert(at, word);
+                        }
+                    } else if let Ok(at) = ops.binary_search(&word) {
+                        ops.remove(at);
+                    }
+                }
+                Ok(None) => break,
+                // extract_first_word() < 0: upstream warns and returns, but
+                // the set it mutated in place stays as it is, so commit it.
+                Err(_) => {
+                    self.warn(format!("Invalid syntax, ignoring: {}", String::from_utf8_lossy(value)));
+                    break;
+                }
+            }
+        }
+        // The set is now allocated (non-NULL).
+        self.unit.values.insert(KEY, Value::Strv(ops));
+        self.set(ALLOW, Value::Bool(allow_list))
     }
 
     /// `config_parse_ip_tos()` for `IPTOS=` (`ip_tos_from_string()` with a
@@ -5062,6 +5294,9 @@ impl Loader<'_> {
             "config_parse_cgroup_socket_bind" => self.cgroup_socket_bind(key, value),
             "config_parse_restrict_network_interfaces" => self.restrict_network_interfaces(value),
             "config_parse_bind_network_interface" => self.bind_network_interface(value),
+            "config_parse_bpf_foreign_program" => self.bpf_foreign_program(value),
+            "config_parse_ip_filter_bpf_progs" => self.ip_filter_bpf_progs(key, value),
+            "config_parse_io_uring_filter" => self.io_uring_filter(value),
             "config_parse_socket_bindtodevice" => self.socket_bindtodevice(value),
             "config_parse_ip_tos" => self.ip_tos(key, value),
             "config_parse_socket_timestamping" => self.socket_timestamping(key, value),
@@ -7935,6 +8170,26 @@ impl Unit {
                     line("BindNetworkInterface", s.clone());
                 }
             }
+            // IPIngressFilterPath/IPEgressFilterPath ("as"): the stored paths
+            // joined by spaces on one line, printed only when the list is
+            // non-empty (the default string-list property printer, which the
+            // differential test exercises without `--all`).
+            for key in ["IPIngressFilterPath", "IPEgressFilterPath"] {
+                if let Some(Value::Strv(l)) = self.values.get(key) {
+                    if !l.is_empty() {
+                        line(key, l.join(&b' '));
+                    }
+                }
+            }
+            // BPFProgram ("a(ss)"): one `attach:path` line per entry, newest
+            // first (cgroup_context_add_bpf_foreign_program() prepends, and
+            // property_get_bpf_foreign_program() walks from the head).
+            for (attach, path) in &self.bpf_foreign_programs {
+                let mut v = attach.clone();
+                v.push(b':');
+                v.extend_from_slice(path);
+                line("BPFProgram", v);
+            }
         }
         if !service {
             return out;
@@ -7982,6 +8237,22 @@ impl Unit {
                 let mut v = if allow { Vec::new() } else { b"~".to_vec() };
                 v.extend_from_slice(&families.join(&b' '));
                 line("RestrictAddressFamilies", v);
+            }
+        }
+        // IOUringFilter ("(bas)", property_get_io_uring_filter(),
+        // systemctl-show.c): the line is printed only when the filter is an
+        // allow list or holds operations, with a leading `~` for a deny list
+        // and the operation names (already sorted) joined by spaces.
+        {
+            let allow = matches!(self.values.get("IOUringFilterAllowList"), Some(Value::Bool(true)));
+            let ops = match self.values.get("IOUringFilter") {
+                Some(Value::Strv(l)) => l.as_slice(),
+                _ => &[],
+            };
+            if allow || !ops.is_empty() {
+                let mut v = if allow { Vec::new() } else { b"~".to_vec() };
+                v.extend_from_slice(&ops.join(&b' '));
+                line("IOUringFilter", v);
             }
         }
         // exec_context_fdname()
@@ -8289,7 +8560,7 @@ impl Unit {
                 "Type", "OOMPolicy", "RestartKillSignal", "PrivateTmp", "PrivateTmpEx", "PrivateUsers", "PrivateUsersEx",
                 "ProtectControlGroups", "ProtectControlGroupsEx", "Nice", "OOMScoreAdjust", "IOSchedulingClass",
                 "IOSchedulingPriority", "FailureActionExitStatus", "SuccessActionExitStatus", "TasksMax",
-                "SyslogLevel", "SyslogFacility", "CoredumpFilter", "RestrictAddressFamilies",
+                "SyslogLevel", "SyslogFacility", "CoredumpFilter", "RestrictAddressFamilies", "IOUringFilter",
                 "SmackProcessLabel", "LogExtraFields", "LUOSession", "OpenFile", "TimerSlackNSec",
                 "BindPaths", "BindReadOnlyPaths", "TemporaryFileSystem", "StandardInputData",
                 // Disk images and their policies.
