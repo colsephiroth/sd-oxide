@@ -2467,17 +2467,17 @@ src/basic/time-util.c	dual_timestamp_from_boottime	12	not-started
 src/basic/time-util.c	dual_timestamp_from_monotonic	10	not-started
 src/basic/time-util.c	dual_timestamp_from_realtime	10	not-started
 src/basic/time-util.c	dual_timestamp_now	6	not-started
-src/basic/time-util.c	etc_localtime	6	not-started
+src/basic/time-util.c	etc_localtime	6	tested	sd_unit_file::localtime::etc_localtime	localtime_differential
 src/basic/time-util.c	extract_multiplier	47	tested	sd_unit_file::parse::multiplier	settings_differential
 src/basic/time-util.c	extract_nsec_multiplier	50	not-started
 src/basic/time-util.c	format_timespan	79	tested	sd_unit_file::timestamp::format_timespan_buf	time_differential
 src/basic/time-util.c	format_timestamp_relative_full	74	partial	sd_unit_file::timestamp::format_timestamp_relative
 src/basic/time-util.c	format_timestamp_style	76	tested	sd_unit_file::timestamp::format_timestamp_style	time_differential
-src/basic/time-util.c	get_timezone	16	not-started
-src/basic/time-util.c	get_timezone_prefer_env	7	not-started
-src/basic/time-util.c	get_timezones	20	not-started
-src/basic/time-util.c	get_timezones_from_tzdata_zi	35	not-started
-src/basic/time-util.c	get_timezones_from_zone1970_tab	30	not-started
+src/basic/time-util.c	get_timezone	16	tested	sd_unit_file::localtime::get_timezone	localtime_differential
+src/basic/time-util.c	get_timezone_prefer_env	7	tested	sd_unit_file::localtime::get_timezone_prefer_env	localtime_differential
+src/basic/time-util.c	get_timezones	20	tested	sd_unit_file::localtime::get_timezones	localtime_differential
+src/basic/time-util.c	get_timezones_from_tzdata_zi	35	tested	sd_unit_file::localtime::get_timezones_from_tzdata_zi	localtime_differential
+src/basic/time-util.c	get_timezones_from_zone1970_tab	30	tested	sd_unit_file::localtime::get_timezones_from_zone1970_tab	localtime_differential
 src/basic/time-util.c	get_tzname	5	tested	sd_unit_file::localtime::Clock::tzname	time_differential
 src/basic/time-util.c	in_utc_timezone	4	not-started
 src/basic/time-util.c	jiffies_to_usec	4	not-started

@@ -41,10 +41,10 @@
 #![forbid(unsafe_code)]
 
 use std::fs::File;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use sd_verified::civil::Tm;
 use sd_verified::tz::{self, CTime, LocalTm, Tz, Undefined};
@@ -347,6 +347,204 @@ impl CTime for Clock {
         self.tz.unsupported = Some(why);
     }
 }
+
+// The names of the system's time zones, from `src/basic/time-util.c`. These
+// are not part of [`Clock`]: they do not touch glibc's per-process zone
+// state, they read the files that describe the zones that are installed.
+
+/// `ENOENT`, the one errno the dispatch in [`get_timezones`] looks at.
+const ENOENT: i32 = 2;
+/// `EINVAL`
+const EINVAL: i32 = 22;
+
+/// The errno of an I/O error, `EIO` where the kernel gave none.
+fn errno_of(e: &std::io::Error) -> i32 {
+    e.raw_os_error().unwrap_or(5)
+}
+
+/// `etc_localtime()`: the file that is a symlink to the local time zone,
+/// `$SYSTEMD_ETC_LOCALTIME` where that is set, else `/etc/localtime`.
+///
+/// Upstream keeps the value in a `static` after the first call; here it is
+/// read each call. The two differ only if the variable changes within a
+/// process, which it does not in one that is running: the cache is an
+/// optimization with no behaviour of its own. `secure_getenv()`'s refusal
+/// to read the environment of a setuid program is not modelled, as in the
+/// rest of this module.
+// port: src/basic/time-util.c etc_localtime tested=localtime_differential
+pub fn etc_localtime() -> PathBuf {
+    etc_localtime_from(std::env::var_os("SYSTEMD_ETC_LOCALTIME").as_deref())
+}
+
+/// [`etc_localtime`] for a given `$SYSTEMD_ETC_LOCALTIME`: its value where
+/// set (`secure_getenv()` is not NULL), else `/etc/localtime`.
+pub fn etc_localtime_from(var: Option<&std::ffi::OsStr>) -> PathBuf {
+    match var {
+        Some(v) => PathBuf::from(v),
+        None => PathBuf::from(std::ffi::OsStr::from_bytes(TZDEFAULT)),
+    }
+}
+
+/// `get_timezone()`: the name of the local time zone, from the symlink
+/// [`etc_localtime`] points at.
+// port: src/basic/time-util.c get_timezone tested=localtime_differential
+pub fn get_timezone() -> Result<Vec<u8>, i32> {
+    get_timezone_at(&etc_localtime())
+}
+
+/// [`get_timezone`] for a given `/etc/localtime`. A link into
+/// `/usr/share/zoneinfo` (by an absolute path or by one relative with a
+/// leading `../`) names the zone; a missing file is `UTC`, as glibc
+/// assumes; anything else is `EINVAL`.
+pub fn get_timezone_at(localtime: &Path) -> Result<Vec<u8>, i32> {
+    let t = match std::fs::read_link(localtime) {
+        Ok(t) => t,
+        // If the symlink does not exist, assume "UTC", like glibc does.
+        Err(e) if errno_of(&e) == ENOENT => return Ok(b"UTC".to_vec()),
+        // EINVAL if not a symlink.
+        Err(e) => return Err(errno_of(&e)),
+    };
+    let t = t.as_os_str().as_bytes();
+    // PATH_STARTSWITH_SET(t, "/usr/share/zoneinfo/", "../usr/share/zoneinfo/")
+    let e = crate::path::startswith_at(t, b"/usr/share/zoneinfo/")
+        .or_else(|| crate::path::startswith_at(t, b"../usr/share/zoneinfo/"))
+        .and_then(|i| t.get(i..));
+    let Some(e) = e else {
+        return Err(EINVAL);
+    };
+    if !crate::calendar::timezone_is_valid(e) {
+        return Err(EINVAL);
+    }
+    Ok(e.to_vec())
+}
+
+/// `get_timezone_prefer_env()`: a `$TZ` of the form `:ZONE` that names a
+/// valid zone wins over the symlink; otherwise [`get_timezone`].
+// port: src/basic/time-util.c get_timezone_prefer_env tested=localtime_differential
+pub fn get_timezone_prefer_env() -> Result<Vec<u8>, i32> {
+    let tz = std::env::var_os("TZ").map(|v| v.as_bytes().to_vec());
+    get_timezone_prefer_env_with(tz.as_deref(), &etc_localtime())
+}
+
+/// [`get_timezone_prefer_env`] for given `$TZ` and `/etc/localtime`.
+pub fn get_timezone_prefer_env_with(tz: Option<&[u8]>, localtime: &Path) -> Result<Vec<u8>, i32> {
+    if let Some(e) = tz {
+        if let Some(rest) = e.strip_prefix(b":") {
+            if crate::calendar::timezone_is_valid(rest) {
+                return Ok(rest.to_vec());
+            }
+        }
+    }
+    get_timezone_at(localtime)
+}
+
+/// `get_timezones()`: the sorted, de-duplicated names of the installed time
+/// zones. They come from `/usr/share/zoneinfo/tzdata.zi`, or, where that is
+/// missing, from `/usr/share/zoneinfo/zone1970.tab`; `UTC` is always one of
+/// them.
+// port: src/basic/time-util.c get_timezones tested=localtime_differential
+pub fn get_timezones() -> Result<Vec<Vec<u8>>, i32> {
+    let mut zones = match get_timezones_from_tzdata_zi() {
+        Ok(z) => z,
+        Err(e) if e == ENOENT => match get_timezones_from_zone1970_tab() {
+            Ok(z) => z,
+            // Neither file: just UTC, added below.
+            Err(e) if e == ENOENT => Vec::new(),
+            Err(e) => return Err(e),
+        },
+        Err(e) => return Err(e),
+    };
+    // Always include UTC.
+    zones.push(b"UTC".to_vec());
+    // strv_sort_uniq(): a byte-order sort (strcmp) and drop of equal
+    // neighbours.
+    zones.sort();
+    zones.dedup();
+    Ok(zones)
+}
+
+/// `get_timezones_from_tzdata_zi()`: the `Zone` and `Link` lines of
+/// `tzdata.zi` name a zone in field 1 and field 2 respectively.
+// port: src/basic/time-util.c get_timezones_from_tzdata_zi tested=localtime_differential
+fn get_timezones_from_tzdata_zi() -> Result<Vec<Vec<u8>>, i32> {
+    read_timezone_file(b"/usr/share/zoneinfo/tzdata.zi", |words| {
+        let first = words.first()?.first()?;
+        match first {
+            // Zone lines have the timezone in field 1.
+            b'Z' | b'z' => words.get(1),
+            // Link lines have the timezone in field 2.
+            b'L' | b'l' => words.get(2),
+            // Not a line we care about.
+            _ => None,
+        }
+        .map(Vec::as_slice)
+    })
+}
+
+/// `get_timezones_from_zone1970_tab()`: a line that is not a comment names
+/// a zone in its third field (country codes, coordinates, timezone).
+// port: src/basic/time-util.c get_timezones_from_zone1970_tab tested=localtime_differential
+fn get_timezones_from_zone1970_tab() -> Result<Vec<Vec<u8>>, i32> {
+    read_timezone_file(b"/usr/share/zoneinfo/zone1970.tab", |words| {
+        // Lines that start with # are comments.
+        if words.first()?.first() == Some(&b'#') {
+            return None;
+        }
+        words.get(2).map(Vec::as_slice)
+    })
+}
+
+/// The shared body of the two readers above: open `path`, split each line
+/// into up to three words as upstream's `extract_many_words()` does, let
+/// `pick` choose the zone candidate, keep it when `timezone_is_valid()`.
+///
+/// A line that yields no candidate is skipped, which is also what upstream
+/// does once `timezone_is_valid()` rejects it; a line with no first word
+/// cannot occur in these files (upstream would dereference a NULL `type`
+/// or `cc` there) and is skipped.
+fn read_timezone_file(path: &[u8], pick: fn(&[Vec<u8>]) -> Option<&[u8]>) -> Result<Vec<Vec<u8>>, i32> {
+    use crate::words::{extract_many_words, ExtractFlags};
+
+    let f = File::open(std::ffi::OsStr::from_bytes(path)).map_err(|e| errno_of(&e))?;
+    let mut reader = BufReader::new(f);
+    let mut zones: Vec<Vec<u8>> = Vec::new();
+    let mut line: Vec<u8> = Vec::new();
+    loop {
+        line.clear();
+        let n = reader.read_until(b'\n', &mut line).map_err(|e| errno_of(&e))?;
+        if n == 0 {
+            break;
+        }
+        if line.last() == Some(&b'\n') {
+            line.pop();
+        }
+        let mut p: Option<&[u8]> = Some(&line);
+        // flags 0: plain whitespace splitting, no unquoting; this cannot
+        // fail, but a failure would skip the line as `r < 0` does upstream.
+        let Ok(words) = extract_many_words(&mut p, None, ExtractFlags::NONE, 3) else {
+            continue;
+        };
+        let Some(tz) = pick(&words) else {
+            continue;
+        };
+        if !crate::calendar::timezone_is_valid(tz) {
+            continue;
+        }
+        zones.push(tz.to_vec());
+    }
+    Ok(zones)
+}
+
+// `in_utc_timezone()` of `src/basic/time-util.c` is not ported. It does
+// `tzset()` and then reads glibc's `timezone` and `daylight` globals, which
+// `tzset()` leaves untouched for a zone that comes from a file: they hold
+// what the last `localtime()`/`gmtime()`/`mktime()` conversion computed for
+// the time it was given, so a zone whose offset or daylight flag varies over
+// the year (for example Africa/Casablanca) gives different answers depending
+// on that history. Those globals are not modelled in [`sd_verified::tz`]'s
+// `Tz`, and reaching the C ones needs `unsafe`, which this module forbids and
+// no safe accessor in `libsystemd::sys` exposes. #182 keeps the `(in UTC)`
+// line of `systemd-analyze` out until it exists.
 
 #[cfg(test)]
 mod tests {
