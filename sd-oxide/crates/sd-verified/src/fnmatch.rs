@@ -68,8 +68,44 @@ fn at(s: &[u8], i: usize) -> (c: u8)
     }
 }
 
+/// `FOLD()` as a specification: the value `fold` returns.
+pub open spec fn fold_spec(c: u8, casefold: bool) -> u8 {
+    if casefold && c >= 65 && c <= 90 {
+        (c + 32) as u8
+    } else {
+        c
+    }
+}
+
+/// A pattern of only ordinary bytes: none is a NUL, a `*`, a `?`, a `[` or
+/// a `\`. These are the patterns [`fct`] matches character by character,
+/// without a wildcard, a bracket expression, an escape or an early end at
+/// a NUL. Used only as a hypothesis in the proofs, not by the code.
+pub open spec fn plain(pat: Seq<u8>) -> bool {
+    forall|i: int|
+        0 <= i < pat.len() ==> {
+            let b = #[trigger] pat[i];
+            b != 0 && b != 42 && b != 63 && b != 91 && b != 92
+        }
+}
+
+/// No byte of `s` is a NUL. Used only as a hypothesis in the proofs.
+pub open spec fn no_nul(s: Seq<u8>) -> bool {
+    forall|i: int| 0 <= i < s.len() ==> #[trigger] s[i] != 0
+}
+
+/// The remaining pattern from `p0` is a single `*` at the very end, and
+/// `fct` is not stopping at the first `*`. Used only as a hypothesis in the
+/// proofs.
+pub open spec fn trailing_star(pat: Seq<u8>, p0: int, want_end: bool) -> bool {
+    !want_end && 0 <= p0 < pat.len() && pat[p0] == 42 && p0 + 1 == pat.len()
+}
+
 /// `FOLD()`: `tolower()` of the "C" locale under `FNM_CASEFOLD`.
-fn fold(c: u8, casefold: bool) -> u8 {
+fn fold(c: u8, casefold: bool) -> (r: u8)
+    ensures
+        r == fold_spec(c, casefold),
+{
     if casefold && c >= 65 && c <= 90 {
         c + 32
     } else {
@@ -520,6 +556,19 @@ fn fct(pat: &[u8], p0: usize, s: &[u8], n0: usize, casefold: bool, want_end: boo
             Outcome::Star { p, n } => p0 <= p && p < pat.len() && n <= s.len(),
             _ => true,
         },
+        // A plain pattern (no `*`, `?`, `[`, `\` or NUL) matches character
+        // by character: the match succeeds exactly when the remaining
+        // pattern and the remaining string have the same length and fold
+        // to each other byte for byte.
+        (plain(pat@) && !want_end) ==> ((r is Match) == (pat@.len() as int - p0 as int
+            == s@.len() as int - n0 as int && forall|k: int|
+            0 <= k < pat@.len() as int - p0 as int ==> fold_spec(
+                #[trigger] pat@[p0 as int + k],
+                casefold,
+            ) == fold_spec(s@[n0 as int + k], casefold))),
+        // A pattern whose remaining part is a single trailing `*` matches
+        // any string.
+        trailing_star(pat@, p0 as int, want_end) ==> r is Match,
     decreases pat.len() - p0,
 {
     let mut p = p0;
@@ -530,10 +579,56 @@ fn fct(pat: &[u8], p0: usize, s: &[u8], n0: usize, casefold: bool, want_end: boo
             s.len() <= MAX_LEN,
             p0 <= p <= pat.len(),
             n <= s.len(),
+            // Maintains the plain-pattern match: the prefix consumed so far
+            // advanced pattern and string together and folds equal.
+            (plain(pat@) && !want_end) ==> (n0 <= n && p as int - p0 as int == n as int
+                - n0 as int && forall|k: int|
+                0 <= k < p as int - p0 as int ==> fold_spec(
+                    #[trigger] pat@[p0 as int + k],
+                    casefold,
+                ) == fold_spec(s@[n0 as int + k], casefold)),
+            // A single trailing `*` returns before the loop advances.
+            trailing_star(pat@, p0 as int, want_end) ==> p == p0,
+        ensures
+            n <= s.len(),
+            // The loop breaks only when the pattern ran out. A plain pattern
+            // then consumed its whole remaining length folding equal to the
+            // string, so the match reduces to the lengths being equal.
+            (plain(pat@) && !want_end) ==> (p == pat@.len() && p as int - p0 as int == n as int
+                - n0 as int && forall|k: int|
+                0 <= k < pat@.len() as int - p0 as int ==> fold_spec(
+                    #[trigger] pat@[p0 as int + k],
+                    casefold,
+                ) == fold_spec(s@[n0 as int + k], casefold)),
+            // A single trailing `*` never breaks: it returns `Match` first.
+            !trailing_star(pat@, p0 as int, want_end),
         decreases pat.len() - p,
     {
         let c0 = at(pat, p);
         if c0 == 0 {
+            // The pattern ran out here. For a plain pattern that means the
+            // whole remaining pattern was consumed (`p == pat.len()`), so the
+            // carried prefix equality covers it all; a trailing `*` would not
+            // have reached a NUL at `p0`.
+            proof {
+                assert((plain(pat@) && !want_end) ==> p == pat@.len()) by {
+                    if plain(pat@) && !want_end && p < pat@.len() {
+                        assert(pat@[p as int] != 0);
+                    }
+                }
+                assert(!trailing_star(pat@, p0 as int, want_end)) by {
+                    if trailing_star(pat@, p0 as int, want_end) {
+                        assert(pat@[p0 as int] == 42);
+                    }
+                }
+                if plain(pat@) && !want_end {
+                    assert(forall|k: int|
+                        0 <= k < pat@.len() as int - p0 as int ==> fold_spec(
+                            #[trigger] pat@[p0 as int + k],
+                            casefold,
+                        ) == fold_spec(s@[n0 as int + k], casefold));
+                }
+            }
             break;
         }
         let start = p;
@@ -555,6 +650,12 @@ fn fct(pat: &[u8], p0: usize, s: &[u8], n0: usize, casefold: bool, want_end: boo
                 return Outcome::NoMatch;
             }
         } else if c == 42 {
+            // A `*` cannot appear in a plain pattern: this branch is dead
+            // under `plain`.
+            proof {
+                assert(c0 == pat@[start as int]);
+                assert(!plain(pat@));
+            }
             if want_end {
                 return Outcome::Star { p: start, n };
             }
@@ -567,6 +668,9 @@ fn fct(pat: &[u8], p0: usize, s: &[u8], n0: usize, casefold: bool, want_end: boo
                     start < p <= pat.len(),
                     n <= s.len(),
                     c == 0 || p < pat.len(),
+                    !plain(pat@),
+                    // A single trailing `*` makes the wildcard run empty.
+                    trailing_star(pat@, p0 as int, want_end) ==> c == 0,
                 decreases pat.len() - p,
             {
                 if c == 63 {
@@ -600,9 +704,13 @@ fn fct(pat: &[u8], p0: usize, s: &[u8], n0: usize, casefold: bool, want_end: boo
                     n <= s.len(),
                     !found,
                     end.is_none(),
+                    !plain(pat@),
+                    !trailing_star(pat@, p0 as int, want_end),
                 ensures
                     n <= s.len(),
                     p0 <= start < p < pat.len(),
+                    !plain(pat@),
+                    !trailing_star(pat@, p0 as int, want_end),
                     match end {
                         Some((ep, en)) => p <= ep && ep < pat.len() && en <= s.len(),
                         None => true,
@@ -641,6 +749,12 @@ fn fct(pat: &[u8], p0: usize, s: &[u8], n0: usize, casefold: bool, want_end: boo
                 },
             }
         } else if c == 91 {
+            // A `[` cannot appear in a plain pattern: this branch is dead
+            // under `plain`.
+            proof {
+                assert(c0 == pat@[start as int]);
+                assert(!plain(pat@));
+            }
             if n == s.len() {
                 return Outcome::NoMatch;
             }
@@ -659,11 +773,31 @@ fn fct(pat: &[u8], p0: usize, s: &[u8], n0: usize, casefold: bool, want_end: boo
             }
         } else {
             if n == s.len() || c != fold(s[n], casefold) {
+                // The ordinary-byte path: a plain pattern fails here exactly
+                // because the remaining lengths differ or this character
+                // (index `start - p0` of the remaining pattern) folds to a
+                // different byte than the string's.
+                proof {
+                    if plain(pat@) && !want_end {
+                        assert(c == fold_spec(pat@[start as int], casefold));
+                        let k0 = start as int - p0 as int;
+                        assert(pat@[p0 as int + k0] == pat@[start as int]);
+                        if n < s.len() {
+                            assert(s@[n0 as int + k0] == s@[n as int]);
+                            assert(fold_spec(pat@[p0 as int + k0], casefold) != fold_spec(
+                                s@[n0 as int + k0],
+                                casefold,
+                            ));
+                        }
+                    }
+                }
                 return Outcome::NoMatch;
             }
         }
         n = n + 1;
     }
+    // The loop's `ensures` has already reduced the plain case to a length
+    // comparison and ruled out a trailing `*`.
     if n == s.len() {
         Outcome::Match
     } else {
@@ -671,15 +805,19 @@ fn fct(pat: &[u8], p0: usize, s: &[u8], n0: usize, casefold: bool, want_end: boo
     }
 }
 
-/// The length of the C string in `s`.
+/// The length of the C string in `s`: the index of the first NUL, or the
+/// whole length when there is none.
 fn c_len(s: &[u8]) -> (r: usize)
     ensures
         r <= s.len(),
+        forall|j: int| 0 <= j < r ==> #[trigger] s[j] != 0,
+        r < s.len() ==> s[r as int] == 0,
 {
     let mut i: usize = 0;
     while i < s.len() && s[i] != 0
         invariant
             i <= s.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] s[j] != 0,
         decreases s.len() - i,
     {
         i = i + 1;
@@ -690,13 +828,47 @@ fn c_len(s: &[u8]) -> (r: usize)
 /// `fnmatch(pattern, string, casefold ? FNM_CASEFOLD : 0) == 0` in the "C"
 /// locale. glibc answers 0 or `FNM_NOMATCH` and nothing else for these
 /// flags in this locale.
-pub fn fnmatch(pattern: &[u8], string: &[u8], casefold: bool) -> bool {
+pub fn fnmatch(pattern: &[u8], string: &[u8], casefold: bool) -> (r: bool)
+    ensures
+        // `*` alone matches every string.
+        (pattern@ == seq![42u8] && string.len() <= MAX_LEN) ==> r,
+        // A pattern of only ordinary bytes (no `*`, `?`, `[`, `\` or NUL),
+        // matched against a NUL-free string, matches it exactly when the two
+        // are equal byte for byte after folding each (so, with folding off,
+        // exactly when the string equals the pattern itself).
+        (plain(pattern@) && no_nul(string@) && pattern.len() <= MAX_LEN && string.len()
+            <= MAX_LEN) ==> (r == (pattern@.len() == string@.len() && forall|k: int|
+            0 <= k < pattern@.len() ==> fold_spec(#[trigger] pattern@[k], casefold) == fold_spec(
+                string@[k],
+                casefold,
+            ))),
+{
     if pattern.len() > MAX_LEN || string.len() > MAX_LEN {
         return false;
     }
     let n = c_len(string);
     let s = vstd::slice::slice_subrange(string, 0, n);
-    match fct(pattern, 0, s, 0, casefold, false) {
+    proof {
+        // A NUL-free string is not cut short by `c_len`, so `s` is the whole
+        // string and the plain-pattern property of `fct` carries over.
+        assert(no_nul(string@) ==> s@ == string@) by {
+            if no_nul(string@) {
+                assert(n == string.len());
+                assert(s@ =~= string@);
+            }
+        }
+    }
+    let res = fct(pattern, 0, s, 0, casefold, false);
+    proof {
+        if plain(pattern@) && no_nul(string@) {
+            assert(forall|k: int|
+                0 <= k < pattern@.len() ==> #[trigger] pattern@[k] == pattern@[0 + k]);
+            assert((res is Match) == (pattern@.len() == string@.len() && forall|k: int|
+                0 <= k < pattern@.len() ==> fold_spec(#[trigger] pattern@[k], casefold)
+                    == fold_spec(string@[k], casefold)));
+        }
+    }
+    match res {
         Outcome::Match => true,
         Outcome::NoMatch | Outcome::Star { .. } => false,
     }
