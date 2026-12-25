@@ -132,7 +132,7 @@ when it no longer matches the tables.
 | [install_rules](install_rules.md) | 6 | 0 | 1 | 0 | 0 |
 | [journal_send](journal_send.md) | 5 | 0 | 0 | 0 | 0 |
 | [json](json.md) | 10 | 0 | 1 | 3 | 0 |
-| [lexer](lexer.md) | 3 | 0 | 2 | 1 | 0 |
+| [lexer](lexer.md) | 5 | 0 | 0 | 1 | 0 |
 | [login](login.md) | 14 | 0 | 2 | 0 | 0 |
 | [name](name.md) | 8 | 0 | 4 | 0 | 0 |
 | [num](num.md) | 3 | 0 | 1 | 0 | 0 |
@@ -151,5 +151,5 @@ when it no longer matches the tables.
 | [utf8](utf8.md) | 3 | 0 | 1 | 0 | 0 |
 | [vercmp](vercmp.md) | 1 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 4 | 0 | 5 | 1 | 0 |
-| all | 241 | 0 | 92 | 26 | 18 |
+| all | 243 | 0 | 90 | 26 | 18 |
 <!-- end of index -->
