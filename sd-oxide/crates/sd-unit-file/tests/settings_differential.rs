@@ -1887,6 +1887,10 @@ fn gen_file(rng: &mut Rng, name: &str, dropin: bool) -> String {
         &["Unit", "Socket", "Install"]
     } else if name.ends_with(".swap") {
         &["Unit", "Swap", "Install"]
+    } else if name.ends_with(".mount") {
+        &["Unit", "Mount", "Install"]
+    } else if name.ends_with(".automount") {
+        &["Unit", "Automount", "Install"]
     } else {
         &["Unit", "Install"]
     };
@@ -1898,6 +1902,8 @@ fn gen_file(rng: &mut Rng, name: &str, dropin: bool) -> String {
             "Timer" => rng.below(if dropin { 5 } else { 9 }),
             "Socket" => rng.below(if dropin { 5 } else { 9 }),
             "Swap" => rng.below(if dropin { 4 } else { 6 }),
+            "Mount" => rng.below(if dropin { 5 } else { 8 }),
+            "Automount" => rng.below(if dropin { 3 } else { 5 }),
             _ => rng.below(3),
         };
         if n == 0 && rng.below(2) == 0 {
@@ -2593,6 +2599,86 @@ fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
     for n in [
         "dev-sdcraft1.swap", "swapfilecraft.swap", "dev-swderived.swap", "dev-disk-by\\x2dlabel-craft.swap",
         "sys-devices-craft.swap", "mismatch-craft.swap", "dev-resetcraft.swap", "dev-prcraft.swap", "dev-emptycraft.swap",
+    ] {
+        names.push(n.as_bytes().to_vec());
+    }
+    // Mount units of U2.4 (#235), with random [Mount] assignments, sometimes a
+    // drop-in and a dependency directory. The names map to /mnt/… mount
+    // points (unit_name_to_path), so a chance Where= that matches lets the
+    // unit load and a mismatch leaves it bad-setting; either way the shown
+    // properties are the same, and a mount's device dependencies go in under
+    // UNIT_DEPENDENCY_MOUNT_FILE, which the oracle's deps command does not
+    // report (unlike a swap's, which are UNIT_DEPENDENCY_FILE).
+    for n in 0..6 {
+        let file = format!("mnt-m{n}.mount");
+        let name = file.clone();
+        match rng.below(12) {
+            0 => world.write(&file, b""),
+            1 => {} // No unit file: not-found.
+            _ => world.write(&file, gen_file(rng, &file, false).as_bytes()),
+        }
+        for d in 0..rng.below(3).saturating_sub(rng.below(2)) {
+            let dir = if rng.below(4) == 0 { format!("{file}.d") } else { format!("{name}.d") };
+            world.write(&format!("{dir}/{}0-x.conf", 5 - d), gen_file(rng, &file, true).as_bytes());
+        }
+        for _ in 0..rng.below(3).saturating_sub(1) {
+            gen_dependency_entry(rng, world, &file, &name);
+        }
+        names.push(name.into_bytes());
+    }
+    // Automount units of U2.4 (#235).
+    for n in 0..5 {
+        let file = format!("mnt-a{n}.automount");
+        let name = file.clone();
+        match rng.below(12) {
+            0 => world.write(&file, b""),
+            1 => {} // No unit file: not-found.
+            _ => world.write(&file, gen_file(rng, &file, false).as_bytes()),
+        }
+        for d in 0..rng.below(3).saturating_sub(rng.below(2)) {
+            let dir = if rng.below(4) == 0 { format!("{file}.d") } else { format!("{name}.d") };
+            world.write(&format!("{dir}/{}0-x.conf", 5 - d), gen_file(rng, &file, true).as_bytes());
+        }
+        for _ in 0..rng.below(3).saturating_sub(1) {
+            gen_dependency_entry(rng, world, &file, &name);
+        }
+        names.push(name.into_bytes());
+    }
+    // Crafted mount corners: a Where= that matches the unit name, with What=
+    // and the other [Mount] keys set (loads, every property shown); the same
+    // with no Where= (derived from the name, so it matches too); a Where= that
+    // does not match the name (bad-setting, properties still shown); a matching
+    // Where= but no What= (bad-setting, "What= missing"); a Where= on an API
+    // path (/proc) and the root (/) that mount_verify() would refuse but whose
+    // shown properties are unchanged; a What= needing fstab/devnode encoding
+    // and one needing path simplification; the empty resets of What=/Where=;
+    // and a mount with no [Mount] section at all (Where= derived).
+    world.write(
+        "mnt-mcraft1.mount",
+        b"[Mount]\nWhat=/dev/sdc1\nWhere=/mnt/mcraft1\nType=ext4\nOptions=rw,noatime\nSloppyOptions=yes\nLazyUnmount=yes\nForceUnmount=yes\nReadWriteOnly=yes\nDirectoryMode=0700\nTimeoutSec=30\n",
+    );
+    world.write("mnt-mderived.mount", b"[Mount]\nWhat=/dev/sdd1\nType=xfs\n");
+    world.write("mnt-mmismatch.mount", b"[Mount]\nWhat=/dev/sde1\nWhere=/mnt/other\n");
+    world.write("mnt-mnowhat.mount", b"[Mount]\nWhere=/mnt/mnowhat\nType=tmpfs\n");
+    world.write("proc-craft.mount", b"[Mount]\nWhat=proc\nWhere=/proc\nType=proc\n");
+    world.write("mnt-mlabelcraft.mount", b"[Mount]\nWhat=LABEL=rootfs\nWhere=/mnt/mlabelcraft\n");
+    world.write("mnt-msimpcraft.mount", b"[Mount]\nWhat=/dev//./sdf1\nWhere=/mnt//./msimpcraft\n");
+    world.write("mnt-mresetcraft.mount", b"[Mount]\nWhat=/dev/x\nWhat=\nWhere=/mnt/mresetcraft\n");
+    world.write("mnt-memptycraft.mount", b"[Unit]\nDescription=em\n");
+    // Crafted automount corners: a Where= that matches; no Where= (derived); a
+    // Where= mismatch (bad-setting); the root Where= (bad-setting); a reserved
+    // ExtraOptions= (bad-setting); a drop-in only; no [Automount] section.
+    world.write("mnt-acraft1.automount", b"[Automount]\nWhere=/mnt/acraft1\nExtraOptions=foo\nDirectoryMode=0711\nTimeoutIdleSec=10\n");
+    world.write("mnt-aderived.automount", b"[Automount]\nExtraOptions=bar\n");
+    world.write("mnt-amismatch.automount", b"[Automount]\nWhere=/mnt/other\n");
+    world.write("mnt-arootcraft.automount", b"[Automount]\nWhere=/\n");
+    world.write("mnt-areserved.automount", b"[Automount]\nWhere=/mnt/areserved\nExtraOptions=direct\n");
+    world.write("mnt-aemptycraft.automount", b"[Unit]\nDescription=ea\n");
+    for n in [
+        "mnt-mcraft1.mount", "mnt-mderived.mount", "mnt-mmismatch.mount", "mnt-mnowhat.mount", "proc-craft.mount",
+        "mnt-mlabelcraft.mount", "mnt-msimpcraft.mount", "mnt-mresetcraft.mount", "mnt-memptycraft.mount",
+        "mnt-acraft1.automount", "mnt-aderived.automount", "mnt-amismatch.automount", "mnt-arootcraft.automount",
+        "mnt-areserved.automount", "mnt-aemptycraft.automount",
     ] {
         names.push(n.as_bytes().to_vec());
     }
