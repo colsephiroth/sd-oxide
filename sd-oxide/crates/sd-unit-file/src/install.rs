@@ -2687,7 +2687,7 @@ impl InstallPaths {
 /// directories.
 // port: src/shared/install.c unit_file_revert tested=install_differential
 // port: src/basic/fs-util.c get_files_in_directory partial
-pub fn revert(paths: &InstallPaths, names: &[Vec<u8>], changes: &mut Vec<Change>) -> Result<(), i32> {
+pub fn revert(paths: &InstallPaths, names: &[Vec<u8>], changes: &mut Vec<Change>, warnings: &mut Warnings) -> Result<(), i32> {
     let mut todo: Vec<Vec<u8>> = Vec::new();
     for name in names {
         if resolve::parse(name).is_none() {
@@ -2758,7 +2758,7 @@ pub fn revert(paths: &InstallPaths, names: &[Vec<u8>], changes: &mut Vec<Change>
                 .collect(),
             _ => Vec::new(),
         };
-        if let Err(e) = remove_tree(item) {
+        if let Err(e) = remove_tree(item, warnings) {
             if e != ENOENT && r.is_ok() {
                 r = Err(e);
                 continue;
