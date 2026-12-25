@@ -24,19 +24,22 @@
 //!
 //! # Which conditions are tested
 //!
-//! Twenty-four of the thirty-seven types: `PathExists`, `PathExistsGlob`,
+//! Twenty-eight of the thirty-seven types: `PathExists`, `PathExistsGlob`,
 //! `PathIsDirectory`, `PathIsSymbolicLink`, `PathIsSocket`,
 //! `PathIsMountPoint`, `PathIsReadWrite`, `PathIsEncrypted`,
 //! `DirectoryNotEmpty`, `FileNotEmpty`, `FileIsExecutable`, `NeedsUpdate`,
 //! `KernelModuleLoaded`, `KernelCommandLine`, `Version` (`systemd` and the
 //! kernel), `OSRelease`, `MachineTag`, `Environment`, `User`, `Group`,
-//! `Host`, `Fraction`, `FirstBoot` and `CPUs`.
+//! `Host`, `Fraction`, `FirstBoot`, `CPUs`, `Architecture`, `Memory`,
+//! `ACPower` and `Firmware`.
 //!
 //! The others answer [`TestError::NotPorted`], and a list with one of them
-//! has no result: `Virtualization`, `Security`,
-//! `Capability`, `ACPower`, `Architecture`, `Firmware`, `Credential`,
-//! `ControlGroupController`, `Memory`, `CPUFeature`, the three
-//! `…Pressure`, and `Version` for `glibc`.
+//! has no result: `Virtualization`, `Security`, `Capability`, `Credential`,
+//! `ControlGroupController`, `CPUFeature`, the three `…Pressure`, and
+//! `Version` for `glibc`. `CPUFeature` needs the CPUID instruction (or
+//! `getauxval`), which cannot be read without `unsafe`; `/proc/cpuinfo`
+//! names it by different flags (`pclmul` vs `pclmulqdq`, `fma3` vs `fma`),
+//! so it cannot match upstream faithfully here.
 //!
 //! # Where this differs from upstream on purpose
 //!
@@ -71,6 +74,23 @@
 //! - patterns are matched as glibc 2.39 does in the "C" locale
 //!   (`sd_verified::fnmatch`). Upstream's manager runs in the locale of
 //!   its environment, where `?` can stand for one character of UTF-8.
+//! - `Architecture` reads `/proc/sys/kernel/arch` where upstream calls
+//!   `uname()`, as `facts.rs` does for `%a`; a `personality()` that changes
+//!   `uname()`'s machine is not seen;
+//! - `Memory` uses the same `physical_memory()` as the memory-scale
+//!   settings: it reads `MemTotal` of `/proc/meminfo` where upstream
+//!   multiplies `sysconf(_SC_PHYS_PAGES)` by the page size (the two agree
+//!   whenever `MemTotal` is a whole number of pages) and caps by the
+//!   unified `/sys/fs/cgroup/memory.max` where upstream caps by the root
+//!   control group's, so it is `partial`;
+//! - `ACPower` and `Firmware` read `/sys` directly, as upstream does, with
+//!   no condition root to redirect them. This environment has no power
+//!   supply and no firmware of its own, so `on_ac_power()` is only ever
+//!   observed to return `true` (its discharging-battery and USB-C
+//!   source-mode branches are never reached) and every `Firmware` sub-case
+//!   is only ever observed `false`. Both are tested against the host but
+//!   reach only one outcome here, so neither is counted among the types the
+//!   differential test proves reach both answers.
 //!
 //! To check: `tools/verus.sh`, and `tests/condition_differential.rs`
 //! against `systemd-analyze condition` of v263.
@@ -1548,6 +1568,352 @@ fn test_needs_update(parameter: &[u8], host: &Host) -> bool {
     }
 }
 
+// -- Architecture -------------------------------------------------------------
+
+/// The names `architecture_to_string()` gives, which `architecture_from_string()`
+/// turns back into an architecture; anything else is unknown.
+const ARCHITECTURE_NAMES: &[&[u8]] = &[
+    b"arm64", b"arm64-be", b"arm", b"arm-be", b"alpha", b"arc", b"arc-be", b"cris", b"x86-64", b"x86", b"ia64",
+    b"loongarch64", b"m68k", b"mips64-le", b"mips64", b"mips-le", b"mips", b"nios2", b"parisc64", b"parisc",
+    b"ppc64-le", b"ppc64", b"ppc", b"ppc-le", b"riscv32", b"riscv64", b"s390x", b"s390", b"sh64", b"sh", b"sparc64",
+    b"sparc", b"tilegx",
+];
+
+/// `native_architecture()`: the architecture this binary was built for, a
+/// compile-time constant, in `architecture_to_string()` form. Upstream's
+/// header `#error`s on an unknown arch; here an uncovered one yields an
+/// empty name, which never equals a real architecture.
+const fn native_architecture_name() -> &'static [u8] {
+    #[cfg(target_arch = "x86_64")]
+    {
+        b"x86-64"
+    }
+    #[cfg(target_arch = "x86")]
+    {
+        b"x86"
+    }
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    {
+        b"arm64"
+    }
+    #[cfg(all(target_arch = "aarch64", target_endian = "big"))]
+    {
+        b"arm64-be"
+    }
+    #[cfg(all(target_arch = "arm", target_endian = "little"))]
+    {
+        b"arm"
+    }
+    #[cfg(all(target_arch = "arm", target_endian = "big"))]
+    {
+        b"arm-be"
+    }
+    #[cfg(target_arch = "riscv64")]
+    {
+        b"riscv64"
+    }
+    #[cfg(target_arch = "riscv32")]
+    {
+        b"riscv32"
+    }
+    #[cfg(all(target_arch = "powerpc64", target_endian = "little"))]
+    {
+        b"ppc64-le"
+    }
+    #[cfg(all(target_arch = "powerpc64", target_endian = "big"))]
+    {
+        b"ppc64"
+    }
+    #[cfg(target_arch = "powerpc")]
+    {
+        b"ppc"
+    }
+    #[cfg(target_arch = "s390x")]
+    {
+        b"s390x"
+    }
+    #[cfg(target_arch = "loongarch64")]
+    {
+        b"loongarch64"
+    }
+    #[cfg(not(any(
+        target_arch = "x86_64",
+        target_arch = "x86",
+        target_arch = "aarch64",
+        target_arch = "arm",
+        target_arch = "riscv64",
+        target_arch = "riscv32",
+        target_arch = "powerpc64",
+        target_arch = "powerpc",
+        target_arch = "s390x",
+        target_arch = "loongarch64"
+    )))]
+    {
+        b""
+    }
+}
+
+/// `condition_test_architecture_parameter()`: whether this host's
+/// architecture (from `uname()`) equals the one `parameter` names. `native`
+/// is the build architecture; an unknown name is never ours.
+// port: src/shared/condition.c condition_test_architecture_parameter tested=condition_differential
+fn test_architecture_parameter(parameter: &[u8]) -> bool {
+    // uname_architecture(), as architecture_to_string() renders it.
+    let a = facts::uname_architecture_name();
+    if parameter == b"native" {
+        return a == native_architecture_name();
+    }
+    // architecture_from_string(): an unknown architecture is not ours; a
+    // known one equals this host only when it is this host's.
+    if !ARCHITECTURE_NAMES.contains(&parameter) {
+        return false;
+    }
+    a == parameter
+}
+
+// port: src/shared/condition.c condition_test_architecture tested=condition_differential
+fn test_architecture(parameter: &[u8]) -> bool {
+    test_architecture_parameter(parameter)
+}
+
+// -- Memory -------------------------------------------------------------------
+
+// port: src/shared/condition.c condition_test_memory tested=condition_differential
+fn test_memory(parameter: &[u8]) -> Result<bool, TestError> {
+    // physical_memory(): shared with the memory-scale settings; reads
+    // `MemTotal` and caps by the unified `/sys/fs/cgroup/memory.max`.
+    let m = crate::settings::physical_memory();
+    // default to >= check, if nothing is specified.
+    let (operator, at) = parse_compare_operator(parameter, 0, ORDER_ONLY).unwrap_or((CompareOperator::GreaterOrEqual, 0));
+    let k = parse::parse_size(parameter.get(at..).unwrap_or_default(), true)?;
+    Ok(test_order(m.cmp(&k) as i32, operator)?)
+}
+
+// -- ACPower ------------------------------------------------------------------
+
+/// `on_ac_power()`: true unless a battery is discharging and no non-battery
+/// supply is online. Reads `/sys/class/power_supply/*`, as upstream's
+/// `sd_device` enumerator does. The USB-C source-mode and discharging
+/// battery branches cannot be exercised here (this environment has no power
+/// supply), so this is `partial`.
+// port: src/shared/battery-util.c on_ac_power partial
+fn on_ac_power() -> bool {
+    let read_attr = |dir: &Path, attr: &str| -> Option<Vec<u8>> {
+        let v = fs::read(dir.join(attr)).ok()?;
+        // device_get_sysattr_*: the value with its trailing newline removed.
+        let end = v.iter().rposition(|c| !WHITESPACE.contains(c)).map_or(0, |i| i + 1);
+        v.get(..end).map(<[u8]>::to_vec)
+    };
+    let entries = match fs::read_dir("/sys/class/power_supply") {
+        Ok(d) => d,
+        Err(_) => return true, // No supplies enumerated: assume AC.
+    };
+    let mut found_ac_online = false;
+    let mut found_discharging_battery = false;
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        // Skipping a device whose `type` cannot be read matches upstream.
+        let Some(kind) = read_attr(&dir, "type") else {
+            continue;
+        };
+        if kind == b"USB" {
+            // Ignore a USB-C supply in source mode. Not reachable here.
+            if !usb_is_power_sink(&dir) {
+                continue;
+            }
+        }
+        if kind == b"Battery" {
+            if battery_is_discharging(&dir, &read_attr) {
+                found_discharging_battery = true;
+            }
+            continue;
+        }
+        // device_get_sysattr_unsigned("online"): a non-zero value is online.
+        match read_attr(&dir, "online").and_then(|v| std::str::from_utf8(&v).ok()?.trim().parse::<i64>().ok()) {
+            Some(n) if n > 0 => found_ac_online = true,
+            Some(_) => {}
+            None => continue,
+        }
+    }
+    // On AC if any non-battery supply is online, or (failing that) if no
+    // battery is discharging; only a discharging battery with nothing online
+    // counts as running from battery.
+    found_ac_online || !found_discharging_battery
+}
+
+/// `battery_is_discharging()`: a present battery whose `status` is
+/// `Discharging`, ignoring a device-scoped battery.
+// port: src/shared/battery-util.c battery_is_discharging partial
+fn battery_is_discharging(dir: &Path, read_attr: &dyn Fn(&Path, &str) -> Option<Vec<u8>>) -> bool {
+    if read_attr(dir, "scope").as_deref() == Some(b"Device") {
+        return false;
+    }
+    // device_get_sysattr_bool("present"): absent means assume present; a
+    // readable "0" means not present.
+    if let Some(present) = read_attr(dir, "present") {
+        if parse::parse_boolean(&present) == Some(false) {
+            return false;
+        }
+    }
+    match read_attr(dir, "status") {
+        // An unreadable status is assumed discharging.
+        None => true,
+        Some(s) => s == b"Discharging",
+    }
+}
+
+/// `device_is_power_sink()`: whether the USB-C port behind this supply is in
+/// sink mode. This environment has no such device, so this best-effort
+/// reading of the `power_role` of sibling `typec` ports is never exercised.
+// port: src/shared/battery-util.c device_is_power_sink partial
+fn usb_is_power_sink(dir: &Path) -> bool {
+    // The typec ports sit beside the power supply, under its parent device.
+    let Some(parent) = fs::canonicalize(dir).ok().and_then(|p| p.parent().map(Path::to_path_buf)) else {
+        return false;
+    };
+    let mut found_source = false;
+    let mut found_sink = false;
+    if let Ok(entries) = fs::read_dir(&parent) {
+        for entry in entries.flatten() {
+            if let Ok(role) = fs::read(entry.path().join("power_role")) {
+                if role.windows(8).any(|w| w == b"[source]") {
+                    found_source = true;
+                } else if role.windows(6).any(|w| w == b"[sink]") {
+                    found_sink = true;
+                }
+            }
+        }
+    }
+    // found_sink && !found_source: a port fixed in sink mode.
+    found_sink && !found_source
+}
+
+// port: src/shared/condition.c condition_test_ac_power tested=condition_differential
+fn test_ac_power(parameter: &[u8]) -> Result<bool, TestError> {
+    let want = parse::parse_boolean(parameter).ok_or(TestError::Errno(EINVAL))?;
+    Ok(on_ac_power() == want)
+}
+
+// -- Firmware -----------------------------------------------------------------
+
+const DTCOMPAT_FILE: &str = "/proc/device-tree/compatible";
+
+/// `delete_trailing_chars(s, WHITESPACE)`.
+fn delete_trailing_whitespace(s: &[u8]) -> &[u8] {
+    let end = s.iter().rposition(|c| !WHITESPACE.contains(c)).map_or(0, |i| i + 1);
+    s.get(..end).unwrap_or_default()
+}
+
+/// `condition_test_firmware_devicetree_compatible()`: whether the device
+/// tree's `compatible` list contains `dtcarg`. A missing or malformed file
+/// means incompatible.
+// port: src/shared/condition.c condition_test_firmware_devicetree_compatible partial
+fn firmware_devicetree_compatible(dtcarg: &[u8]) -> bool {
+    let data = match fs::read(DTCOMPAT_FILE) {
+        Ok(d) => d,
+        // Any error (including -ENOENT) is treated as incompatible.
+        Err(_) => return false,
+    };
+    // The file is one or more NUL-terminated strings, so its last byte is a
+    // NUL; anything else is an unknown format.
+    if data.last() != Some(&0) {
+        return false;
+    }
+    // strv_parse_nulstr(drop_trailing_nuls=false): split on NUL; the final
+    // empty element after the trailing NUL is not stored, but embedded
+    // empty strings are kept. strv_contains() then compares exactly.
+    let mut segs: Vec<&[u8]> = data.split(|&c| c == 0).collect();
+    segs.pop(); // the empty element from the trailing NUL
+    segs.contains(&dtcarg)
+}
+
+/// `condition_test_firmware_smbios_field()`: `FIELD<op>VALUE`, comparing a
+/// `/sys/class/dmi/id/FIELD` value with `VALUE`. `NotPorted` is never
+/// returned; an `Err(Errno)` is upstream's negative return (a malformed
+/// expression), and a missing field is `Ok(false)`.
+// port: src/shared/condition.c condition_test_firmware_smbios_field partial
+fn firmware_smbios_field(expression: &[u8]) -> Result<bool, TestError> {
+    let mut rest = Some(expression);
+    // extract_first_word(&field, COMPARE_OPERATOR_WITH_FNMATCH_CHARS, EXTRACT_RETAIN_SEPARATORS)
+    let field = next_word(&mut rest, Some(COMPARE_OPERATOR_WITH_FNMATCH_CHARS), ExtractFlags::RETAIN_SEPARATORS)?;
+    // r == 0 (no field) || isempty(expression): nothing left to compare.
+    let (Some(field), Some(word)) = (field, rest.filter(|w| !w.is_empty())) else {
+        return Err(TestError::Errno(EINVAL));
+    };
+    let field = delete_trailing_whitespace(&field);
+    // parse_compare_operator(COMPARE_ALLOW_FNMATCH|COMPARE_EQUAL_BY_STRING)
+    let Some((operator, at)) = parse_compare_operator(word, 0, FNMATCH_OR_STRING) else {
+        return Err(TestError::Errno(EINVAL));
+    };
+    // extract_first_word(&expected_value, NULL, EXTRACT_UNQUOTE)
+    let mut value_rest = Some(word.get(at..).unwrap_or_default());
+    let expected = next_word(&mut value_rest, None, ExtractFlags::UNQUOTE)?;
+    // r == 0 (no value) || !isempty(expression) (trailing junk).
+    let (Some(expected), true) = (expected, value_rest.is_none_or(<[u8]>::is_empty)) else {
+        return Err(TestError::Errno(EINVAL));
+    };
+    if !crate::command::filename_is_valid(field) {
+        return Err(TestError::Errno(EINVAL));
+    }
+    let path = [b"/sys/class/dmi/id/".as_slice(), field].concat();
+    let actual = match fs::read(to_path(&path)) {
+        Ok(v) => v,
+        Err(e) if errno(&e) == ENOENT => return Ok(false),
+        Err(e) => return Err(TestError::Errno(errno(&e))),
+    };
+    let actual = delete_trailing_whitespace(&actual);
+    Ok(version_or_fnmatch_compare(operator, actual, &expected)?)
+}
+
+/// The text between the outermost `(` already stripped and the final `)`,
+/// requiring the `)` to be the very last byte, as `strrchr(arg, ')')` with
+/// `*(end + 1) == '\0'` does. `None` is upstream's "malformed".
+fn paren_arg(arg: &[u8]) -> Option<&[u8]> {
+    match arg.iter().rposition(|&c| c == b')') {
+        Some(end) if end == arg.len() - 1 => arg.get(..end),
+        _ => None,
+    }
+}
+
+// port: src/shared/condition.c condition_test_firmware tested=condition_differential
+fn test_firmware(parameter: &[u8], host: &Host) -> Result<bool, TestError> {
+    if parameter == b"device-tree" {
+        return match fs::metadata("/sys/firmware/devicetree/") {
+            Ok(_) => Ok(true),
+            Err(_) => Ok(false),
+        };
+    }
+    if let Some(arg) = parameter.strip_prefix(b"device-tree-compatible(") {
+        // A malformed expression is incompatible, not an error.
+        return match paren_arg(arg) {
+            Some(dtc) => Ok(firmware_devicetree_compatible(dtc)),
+            None => Ok(false),
+        };
+    }
+    if parameter == b"uefi" {
+        return Ok(is_efi_boot(host));
+    }
+    if let Some(arg) = parameter.strip_prefix(b"smbios-field(") {
+        // Here a malformed expression is an error.
+        let Some(smbios) = paren_arg(arg) else {
+            return Err(TestError::Errno(EINVAL));
+        };
+        return firmware_smbios_field(smbios);
+    }
+    // An unsupported Firmware condition is false.
+    Ok(false)
+}
+
+/// `is_efi_boot()`: false in a container, else whether `/sys/firmware/efi/`
+/// exists.
+// port: src/basic/efivars.c is_efi_boot partial
+fn is_efi_boot(host: &Host) -> bool {
+    if in_container(host).unwrap_or(false) {
+        return false;
+    }
+    fs::metadata("/sys/firmware/efi/").is_ok()
+}
+
 /// `condition_test()` before the `!` is applied: whether the condition of
 /// type `kind` (`PathExists`, as `Condition::kind` has it) holds for
 /// `parameter`.
@@ -1585,6 +1951,10 @@ pub fn condition_test(kind: &str, parameter: &[u8], host: &Host) -> Result<bool,
         "Fraction" => test_fraction(parameter),
         "FirstBoot" => test_first_boot(parameter, host),
         "CPUs" => test_cpus(parameter),
+        "Architecture" => Ok(test_architecture(parameter)),
+        "Memory" => test_memory(parameter),
+        "ACPower" => test_ac_power(parameter),
+        "Firmware" => test_firmware(parameter, host),
         _ => Err(TestError::NotPorted),
     }
 }

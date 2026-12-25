@@ -3443,7 +3443,7 @@ fn read_number(path: &str) -> Option<u64> {
 /// `/sys/fs/cgroup`, with the manager's root group taken to be the top
 /// of that tree.
 // port: src/basic/limits-util.c physical_memory partial
-fn physical_memory() -> u64 {
+pub(crate) fn physical_memory() -> u64 {
     let total = std::fs::read_to_string("/proc/meminfo")
         .ok()
         .and_then(|m| {

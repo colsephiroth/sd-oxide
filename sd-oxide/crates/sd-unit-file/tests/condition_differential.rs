@@ -8,13 +8,14 @@
 //! the two summaries (`Asserts succeeded.`, `Conditions failed.`) and the
 //! exit status must match.
 //!
-//! The cases cover the nineteen types that are ported, each with its own
-//! generator: files of every kind below a scratch directory, a kernel
-//! command line in `$SYSTEMD_PROC_CMDLINE`, generated `os-release` and
-//! `machine-info` files (`$SYSTEMD_OS_RELEASE`,
-//! `$SYSTEMD_ETC_MACHINE_INFO`) whose values meet generated versions and
-//! `fnmatch()` patterns, this host's name, IDs, users, groups, modules and
-//! CPUs. A case is one to four lines, with `|` and `!` in front.
+//! The cases cover the ported types, each with its own generator: files of
+//! every kind below a scratch directory, a kernel command line in
+//! `$SYSTEMD_PROC_CMDLINE`, generated `os-release` and `machine-info` files
+//! (`$SYSTEMD_OS_RELEASE`, `$SYSTEMD_ETC_MACHINE_INFO`) whose values meet
+//! generated versions and `fnmatch()` patterns, this host's name, IDs,
+//! users, groups, modules and CPUs, and the hardware conditions
+//! (`Architecture`, `Memory`, `ACPower`, `Firmware`) read from this host. A
+//! case is one to four lines, with `|` and `!` in front.
 //!
 //! Not compared: what the parser says about a line it drops (`(cmdline):
 //! … path is not absolute`); the wording of those is not ported.
@@ -435,7 +436,8 @@ fn one(rng: &mut Rng, scratch: &Scratch, host: &HostFacts, env: &mut BTreeMap<St
             _ => format!("{d}/{}", rng.pick(&["data", "script", "to-dir", "dangling", "empty", "to-zero"])),
         }
     };
-    match rng.below(24) {
+    // Arms 18 and 28 fall through to CPUs.
+    match rng.below(29) {
         0 => ("PathExists".into(), path(rng)),
         1 => ("PathIsDirectory".into(), path(rng)),
         2 => ("PathIsSymbolicLink".into(), path(rng)),
@@ -657,6 +659,52 @@ fn one(rng: &mut Rng, scratch: &Scratch, host: &HostFacts, env: &mut BTreeMap<St
             };
             ("NeedsUpdate".into(), p)
         }
+        24 => {
+            // uname arch "x86-64" on this host; "native" and the matching
+            // name hold, every other known or unknown name does not.
+            let p = rng.pick(&[
+                "native", "x86-64", "x86", "arm64", "arm", "ppc64", "ppc64-le", "s390x", "mips", "riscv64", "sparc64",
+                "x86_64", "amd64", "frobnicate", "X86-64",
+            ]);
+            ("Architecture".into(), p.to_owned())
+        }
+        25 => {
+            // Firmware reads /sys directly; here every sub-case is false,
+            // and a malformed smbios expression is an error.
+            let p = rng.pick(&[
+                "device-tree",
+                "uefi",
+                "device-tree-compatible(foo)",
+                "device-tree-compatible(simple-bus)",
+                "device-tree-compatible(foo",
+                "smbios-field(sys_vendor=QEMU)",
+                "smbios-field(product_name$=*)",
+                "smbios-field(board_vendor!$=none)",
+                "smbios-field(chassis_type = 3)",
+                "smbios-field(x)",
+                "smbios-field()",
+                "smbios-field(bad/name=v)",
+                "smbios-field(sys_vendor=QEMU",
+                "smbios-field(sys vendor=x)",
+                "foobar",
+                "",
+            ]);
+            ("Firmware".into(), p.to_owned())
+        }
+        26 => {
+            // on_ac_power() is true here (no power supply); a boolean holds
+            // or not accordingly, and a non-boolean is an error.
+            ("ACPower".into(), rng.pick(&["yes", "no", "true", "false", "1", "0", "on", "off", "maybe", "x"]).to_owned())
+        }
+        27 => {
+            let op = rng.pick(&["<", "<=", "=", "==", "!=", "<>", ">=", ">", "", " "]);
+            // Sizes well clear of this host's memory, so the comparison is
+            // decided the same way on both sides regardless of page rounding.
+            let n = rng.pick(&[
+                "0", "1", "1K", "1M", "1G", "2G", "8G", "64G", "128G", "1T", "1P", "8E", "1024E", "x", "1Q", "-1", " 1G", "1G ",
+            ]);
+            ("Memory".into(), format!("{op}{n}"))
+        }
         _ => {
             let op = rng.pick(&["<", "<=", "=", "==", "!=", "<>", ">=", ">", "", "$=", " "]);
             let n = rng.pick(&["0", "1", "2", "3", "4", "5", "8", "64", "1000", "0x4", "0b100", "+0b100", "0b0b100", "0b -1", "0b +100", "0o4", "04", "+4", " 4", "4 ", "x", "", "-1", "4294967296"]);
@@ -683,7 +731,8 @@ fn generate(rng: &mut Rng, scratch: &Scratch, host: &HostFacts) -> Case {
     let lines = (0..n)
         .map(|_| {
             let (kind, parameter) = one(rng, scratch, host, &mut env);
-            let what = if rng.below(3) == 0 { "Assert" } else { "Condition" };
+            // Firmware has only a Condition form upstream, no AssertFirmware.
+            let what = if kind != "Firmware" && rng.below(3) == 0 { "Assert" } else { "Condition" };
             let marks = rng.pick(&["", "", "", "!", "|", "|!", "|", "!"]);
             // Specifiers are expanded: write a literal `%` as `%%`.
             format!("{what}{kind}={marks}{}", parameter.replace('%', "%%")).into_bytes()
@@ -812,15 +861,19 @@ fn cases(s: &Settings, scratch: &Scratch, n: usize) -> Vec<Case> {
     (0..n).map(|_| generate(&mut rng, scratch, &host)).collect()
 }
 
-/// The types `condition.rs` tests.
+/// The types `condition.rs` tests that reach both outcomes on this host.
 // `PathIsEncrypted` is left out: this environment has no dm-crypt device, so
 // the test can only ever observe the "not encrypted" result for it (its
 // evaluator is still exercised and compared, always giving `false`).
+// `Firmware` is left out for the same reason: with no firmware of its own
+// every sub-case is observed `false` (or an error for a malformed smbios
+// expression); the evaluator is still exercised and compared. `CPUFeature`
+// is not ported (it needs CPUID, which cannot be read without `unsafe`).
 const PORTED: &[&str] = &[
     "PathExists", "PathExistsGlob", "PathIsDirectory", "PathIsSymbolicLink", "PathIsSocket", "PathIsMountPoint",
     "PathIsReadWrite", "DirectoryNotEmpty", "FileNotEmpty", "FileIsExecutable", "NeedsUpdate", "KernelModuleLoaded",
     "KernelCommandLine", "Version", "OSRelease", "MachineTag", "Environment", "User", "Group", "Host", "Fraction",
-    "FirstBoot", "CPUs",
+    "FirstBoot", "CPUs", "Architecture", "Memory", "ACPower",
 ];
 
 /// How often each type held, did not hold and could not be tested, by the
