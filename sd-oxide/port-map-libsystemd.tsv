@@ -934,7 +934,7 @@ src/basic/hostname-util.c	get_default_hostname_raw	19	not-started
 src/basic/hostname-util.c	get_pretty_hostname	12	not-started
 src/basic/hostname-util.c	hostname_cleanup	27	not-started
 src/basic/hostname-util.c	hostname_is_valid	36	partial	sd_unit_file::parse::hostname_is_valid
-src/basic/hostname-util.c	is_localhost	13	not-started
+src/basic/hostname-util.c	is_localhost	13	tested	sd_unit_file::settings::Loader::in_addr_prefixes	settings_differential
 src/basic/hostname-util.c	machine_spec_valid	15	not-started
 src/basic/hostname-util.c	split_user_at_host	30	not-started
 src/basic/hostname-util.c	valid_ldh_char	5	tested	sd_unit_file::parse::hostname_is_valid	login_differential
@@ -952,7 +952,7 @@ src/basic/in-addr-util.c	in4_addr_is_localhost	4	not-started
 src/basic/in-addr-util.c	in4_addr_is_multicast	4	not-started
 src/basic/in-addr-util.c	in4_addr_is_non_local	4	not-started
 src/basic/in-addr-util.c	in4_addr_is_null	4	not-started
-src/basic/in-addr-util.c	in4_addr_mask	8	not-started
+src/basic/in-addr-util.c	in4_addr_mask	8	tested	sd_unit_file::settings::Loader::in_addr_prefixes	settings_differential
 src/basic/in-addr-util.c	in4_addr_netmask_to_prefixlen	4	not-started
 src/basic/in-addr-util.c	in4_addr_prefix_covers_full	21	not-started
 src/basic/in-addr-util.c	in4_addr_prefix_intersect	14	not-started
@@ -966,7 +966,7 @@ src/basic/in-addr-util.c	in6_addr_is_link_local_all_nodes	7	not-started
 src/basic/in-addr-util.c	in6_addr_is_loopback	3	not-started
 src/basic/in-addr-util.c	in6_addr_is_multicast	4	not-started
 src/basic/in-addr-util.c	in6_addr_is_null	4	not-started
-src/basic/in-addr-util.c	in6_addr_mask	19	not-started
+src/basic/in-addr-util.c	in6_addr_mask	19	tested	sd_unit_file::settings::Loader::in_addr_prefixes	settings_differential
 src/basic/in-addr-util.c	in6_addr_prefix_covers_full	21	not-started
 src/basic/in-addr-util.c	in6_addr_prefix_intersect	21	not-started
 src/basic/in-addr-util.c	in6_addr_prefixlen_to_netmask	19	not-started
@@ -986,7 +986,7 @@ src/basic/in-addr-util.c	in_addr_parse_prefixlen	14	not-started
 src/basic/in-addr-util.c	in_addr_port_ifindex_name_to_string	42	not-started
 src/basic/in-addr-util.c	in_addr_prefix_covers_full	17	not-started
 src/basic/in-addr-util.c	in_addr_prefix_from_string	36	not-started
-src/basic/in-addr-util.c	in_addr_prefix_from_string_auto_full	45	not-started
+src/basic/in-addr-util.c	in_addr_prefix_from_string_auto_full	45	tested	sd_unit_file::settings::Loader::in_addr_prefixes	settings_differential
 src/basic/in-addr-util.c	in_addr_prefix_intersect	14	not-started
 src/basic/in-addr-util.c	in_addr_prefix_range	47	not-started
 src/basic/in-addr-util.c	in_addr_prefix_to_string	18	not-started
@@ -1398,14 +1398,14 @@ src/basic/parse-util.c	parse_fd	10	not-started
 src/basic/parse-util.c	parse_fractional_part_u	24	partial	sd_unit_file::calendar::parse_fractional_part
 src/basic/parse-util.c	parse_ifindex	10	tested	libsystemd::device::parse_ifindex,libsystemd::login::parse_ifindex	device_differential,login_differential
 src/basic/parse-util.c	parse_ip_port	12	not-started
-src/basic/parse-util.c	parse_ip_port_range	18	not-started
+src/basic/parse-util.c	parse_ip_port_range	18	tested	sd_unit_file::settings::Loader::cgroup_socket_bind	settings_differential
 src/basic/parse-util.c	parse_loadavg_fixed_point	21	not-started
 src/basic/parse-util.c	parse_mode	15	tested	sd_unit_file::parse::parse_mode	settings_differential
 src/basic/parse-util.c	parse_mtu	24	not-started
 src/basic/parse-util.c	parse_nice	11	not-started
 src/basic/parse-util.c	parse_oom_score_adjust	12	not-started
 src/basic/parse-util.c	parse_pid	17	tested	libsystemd::daemon::pid_of	daemon_differential
-src/basic/parse-util.c	parse_range	27	tested	sd_unit_file::cpu_set::parse_range	settings_differential
+src/basic/parse-util.c	parse_range	27	tested	sd_unit_file::cpu_set::parse_range,sd_unit_file::settings::Loader::cgroup_socket_bind	settings_differential
 src/basic/parse-util.c	parse_sector_size	15	not-started
 src/basic/parse-util.c	parse_size	87	tested	sd_unit_file::parse::parse_size	settings_differential
 src/basic/parse-util.c	parse_tristate_full	14	not-started
@@ -1810,7 +1810,7 @@ src/basic/socket-util.c	getpeersec	22	not-started
 src/basic/socket-util.c	getsockname_pretty	9	not-started
 src/basic/socket-util.c	getsockopt_int	12	ported	libsystemd::sys::getsockopt_int
 src/basic/socket-util.c	ifname_valid_char	12	tested	sd_unit_file::settings::ifname_valid_char	settings_differential
-src/basic/socket-util.c	ifname_valid_full	27	tested	sd_unit_file::settings::ifname_valid	settings_differential
+src/basic/socket-util.c	ifname_valid_full	27	tested	sd_unit_file::settings::ifname_valid_full	settings_differential
 src/basic/socket-util.c	ip_tos_from_string	1	tested	sd_unit_file::settings::Loader::ip_tos	settings_differential
 src/basic/socket-util.c	ip_tos_to_string_alloc	1	not-started
 src/basic/socket-util.c	netlink_family_from_string	1	not-started

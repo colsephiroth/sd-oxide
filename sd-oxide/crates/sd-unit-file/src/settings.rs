@@ -16,22 +16,27 @@
 //! `settings_table.rs`. [`covers`] says which of those functions are
 //! ported; an assignment of any other key is kept out of the result and
 //! out of the diagnostics. Ported are all of `[Unit]`, all of
-//! `[Install]`, all 10 keys of `[Path]`, all 17 keys of `[Timer]`, 275 of
-//! the 304 keys of `[Service]` and 70 of the 80 of `[Slice]`. Of `[Socket]`
+//! `[Install]`, all 10 keys of `[Path]`, all 17 keys of `[Timer]`, 281 of
+//! the 304 keys of `[Service]` and 76 of the 80 of `[Slice]`. Of `[Socket]`
 //! the socket's own options are read: the eight `Listen*=` keys,
 //! `Symlinks=`, `FileDescriptorName=`, `Service=` and every scalar, string,
 //! timeout, `XAttr*=` and rate-limit option of the section (with `Accept=`,
 //! which `FileDescriptorName=` and the rate-limit defaults need). The four
 //! `Exec*=` commands (`config_parse_exec`) and the `ExecContext`,
 //! `CGroupContext` and `KillContext` keys the section shares with services
-//! are not read, nor are the sections of the other unit types. Not ported of
+//! are not read, nor are the sections of the other unit types. The cgroup
+//! network settings `IPAddressAllow=`/`IPAddressDeny=`,
+//! `SocketBindAllow=`/`SocketBindDeny=`, `RestrictNetworkInterfaces=` and
+//! `BindNetworkInterface=` are read for `[Service]` and `[Slice]`; `NFTSet=`
+//! is parsed by upstream but not read here, since `systemctl show` renders
+//! its `a(iiss)` property as "[unprintable]" and omits it without `--all`, so
+//! its value cannot be compared. Not ported of
 //! the covered sections, in the
 //! order of how often distributions use them: `SystemCallFilter=`,
 //! `SystemCallArchitectures=`,
-//! `SystemCallErrorNumber=`, `IPAddressAllow=` and
-//! `IPAddressDeny=`, `SocketBind*=`,
+//! `SystemCallErrorNumber=`,
 //! `LogFilterPatterns=`, the images
-//! and their policies, and the rest of the
+//! and their policies, `NFTSet=` and the rest of the
 //! cgroup BPF
 //! settings.
 //!
@@ -494,12 +499,14 @@ const PORTED: &[&str] = &[
     "config_parse_numa_mask",
     "config_parse_concurrency_max",
     "NULL",
+    "config_parse_bind_network_interface",
     "config_parse_bind_paths",
     "config_parse_bool",
     "config_parse_bus_name",
     "config_parse_capability_set",
     "config_parse_cg_cpu_weight",
     "config_parse_cg_weight",
+    "config_parse_cgroup_socket_bind",
     "config_parse_collect_mode",
     "config_parse_colon_separated_paths",
     "config_parse_cpu_quota",
@@ -535,6 +542,7 @@ const PORTED: &[&str] = &[
     "config_parse_exec_utmp_mode",
     "config_parse_exit_status",
     "config_parse_import_credential",
+    "config_parse_in_addr_prefixes",
     "config_parse_io_device_latency",
     "config_parse_io_device_weight",
     "config_parse_io_limit",
@@ -580,6 +588,7 @@ const PORTED: &[&str] = &[
     "config_parse_protect_proc",
     "config_parse_protect_system",
     "config_parse_reboot_parameter",
+    "config_parse_restrict_network_interfaces",
     "config_parse_rlimit",
     "config_parse_sec",
     "config_parse_sec_def_infinity",
@@ -718,8 +727,10 @@ const SOCKET_OPTION_KEYS: &[&str] = &[
 // The names of things.
 // ---------------------------------------------------------------------------
 
-/// The cgroup device and I/O device properties `systemctl show` prints for
-/// both a service and a slice ([`Unit::show`]).
+/// The cgroup device, I/O device and network properties `systemctl show`
+/// prints for both a service and a slice ([`Unit::show`]). `NFTSet` is not
+/// here: `systemctl show` renders its `a(iiss)` property as "[unprintable]"
+/// and omits it without `--all`, so its value is not observable.
 const DEVICE_IO_PROPERTIES: &[&str] = &[
     "DeviceAllow",
     "IODeviceWeight",
@@ -728,6 +739,12 @@ const DEVICE_IO_PROPERTIES: &[&str] = &[
     "IOReadIOPSMax",
     "IOWriteIOPSMax",
     "IODeviceLatencyTargetUSec",
+    "IPAddressAllow",
+    "IPAddressDeny",
+    "SocketBindAllow",
+    "SocketBindDeny",
+    "RestrictNetworkInterfaces",
+    "BindNetworkInterface",
 ];
 
 const SERVICE_TYPES: &[&str] = &["simple", "forking", "oneshot", "dbus", "notify", "notify-reload", "idle", "exec"];
@@ -891,13 +908,13 @@ fn ifname_valid_char(a: u8) -> bool {
     a > 32 && a < 127 && !matches!(a, b':' | b'/' | b'%')
 }
 
-/// `ifname_valid()` (`ifname_valid_full()` with no flags): a valid network
-/// interface name. A positive decimal (an ifindex) is refused because the
-/// `IFNAME_VALID_NUMERIC` flag is off, as are names of 16 bytes or more
-/// (`IFNAMSIZ`), `.`/`..`, `all`/`default`, names with a bad character and
-/// fully numeric names.
+/// `ifname_valid_full()`: a valid network interface name. A positive decimal
+/// (an ifindex) is refused because the `IFNAME_VALID_NUMERIC` flag is never
+/// set here, as are `.`/`..`, `all`/`default`, names with a bad character and
+/// fully numeric names. `alternative` is `IFNAME_VALID_ALTERNATIVE`: with it
+/// the length limit is `ALTIFNAMSIZ` (128), without it `IFNAMSIZ` (16).
 // port: src/basic/socket-util.c ifname_valid_full tested=settings_differential
-fn ifname_valid(p: &[u8]) -> bool {
+fn ifname_valid_full(p: &[u8], alternative: bool) -> bool {
     if p.is_empty() {
         return false;
     }
@@ -906,7 +923,7 @@ fn ifname_valid(p: &[u8]) -> bool {
     if atoi(p).is_ok_and(|i| i > 0) {
         return false;
     }
-    if p.len() >= 16 {
+    if p.len() >= if alternative { 128 } else { 16 } {
         return false;
     }
     if p == b"." || p == b".." || p == b"all" || p == b"default" {
@@ -920,6 +937,262 @@ fn ifname_valid(p: &[u8]) -> bool {
         numeric = numeric && c.is_ascii_digit();
     }
     !numeric
+}
+
+/// `ifname_valid()`: `ifname_valid_full()` with no flags.
+fn ifname_valid(p: &[u8]) -> bool {
+    ifname_valid_full(p, false)
+}
+
+// ---------------------------------------------------------------------------
+// The cgroup network settings: IPAddressAllow=/IPAddressDeny=,
+// SocketBindAllow=/SocketBindDeny=, RestrictNetworkInterfaces= and
+// BindNetworkInterface=. Ports of `src/shared/in-addr-prefix-util.c`,
+// `src/shared/parse-helpers.c` and the `src/basic/in-addr-util.c` helpers
+// they reach, for `systemctl show`. NFTSet= is not here: `systemctl show`
+// renders its `a(iiss)` property as "[unprintable]" and omits it without
+// `--all` (v263 has no formatter for the type), so its value is not
+// observable in the differential test.
+
+/// `AF_INET` on Linux.
+const AF_INET: i32 = 2;
+/// `AF_INET6` on Linux.
+const AF_INET6: i32 = 10;
+/// `AF_UNSPEC`.
+const AF_UNSPEC: i32 = 0;
+/// `IPPROTO_TCP`.
+const IPPROTO_TCP: i32 = 6;
+/// `IPPROTO_UDP`.
+const IPPROTO_UDP: i32 = 17;
+
+/// A parsed, masked IP address prefix (`struct in_addr_prefix`).
+enum InAddrPrefix {
+    V4([u8; 4], u8),
+    V6([u8; 16], u8),
+}
+
+/// `in4_addr_mask()`: zero the host bits of an IPv4 address. `prefixlen <= 32`.
+fn in4_addr_mask(addr: [u8; 4], prefixlen: u8) -> [u8; 4] {
+    let mask: u32 = if prefixlen == 0 { 0 } else { 0xffff_ffffu32 << (32 - u32::from(prefixlen)) };
+    (u32::from_be_bytes(addr) & mask).to_be_bytes()
+}
+
+/// `in6_addr_mask()`: zero the host bits of an IPv6 address. `prefixlen <= 128`.
+fn in6_addr_mask(mut addr: [u8; 16], prefixlen: u8) -> [u8; 16] {
+    let mut rem = prefixlen;
+    for b in addr.iter_mut() {
+        let mask: u8 = if rem >= 8 {
+            rem -= 8;
+            0xff
+        } else if rem > 0 {
+            let m = 0xffu8 << (8 - rem);
+            rem = 0;
+            m
+        } else {
+            0
+        };
+        *b &= mask;
+    }
+    addr
+}
+
+/// `in_addr_parse_prefixlen()`: `safe_atou8()` then a range check against the
+/// family's bit width. `None` on a parse failure or an out-of-range value.
+fn parse_prefixlen(s: &[u8], bits: u8) -> Option<u8> {
+    let flags = AtoFlags { refuse_plus_minus: false, refuse_leading_zero: false, refuse_leading_whitespace: false };
+    match parse::safe_atou(s, 0, &flags, 255) {
+        Ok(u) if u <= u64::from(bits) => Some(u as u8),
+        _ => None,
+    }
+}
+
+/// `in_addr_prefix_from_string_auto()` (with `PREFIXLEN_FULL`): `addr` or
+/// `addr/prefixlen`, the family detected by trying IPv4 then IPv6. The
+/// address is masked to the prefix length. `None` on any parse failure.
+fn parse_in_addr_prefix_auto(word: &[u8]) -> Option<InAddrPrefix> {
+    let (addr_part, len_part) = match word.iter().position(|&c| c == b'/') {
+        Some(i) => (word.get(..i)?, Some(word.get(i + 1..)?)),
+        None => (word, None),
+    };
+    if let Some(a) = socket_address::inet_pton4(addr_part) {
+        let plen = match len_part {
+            Some(l) => parse_prefixlen(l, 32)?,
+            None => 32,
+        };
+        Some(InAddrPrefix::V4(in4_addr_mask(a, plen), plen))
+    } else if let Some(a) = socket_address::inet_pton6(addr_part) {
+        let plen = match len_part {
+            Some(l) => parse_prefixlen(l, 128)?,
+            None => 128,
+        };
+        Some(InAddrPrefix::V6(in6_addr_mask(a, plen), plen))
+    } else {
+        None
+    }
+}
+
+/// `IN_ADDR_PREFIX_TO_STRING()`: `addr/prefixlen`, the address rendered by
+/// `in_addr_to_string()` (`inet_ntop`).
+fn render_in_addr_prefix(p: &InAddrPrefix) -> Vec<u8> {
+    let mut out = match p {
+        InAddrPrefix::V4([a, b, c, d], _) => format!("{a}.{b}.{c}.{d}").into_bytes(),
+        InAddrPrefix::V6(a, _) => socket_address::inet_ntop6(a),
+    };
+    out.push(b'/');
+    let plen = match p {
+        InAddrPrefix::V4(_, l) | InAddrPrefix::V6(_, l) => *l,
+    };
+    out.extend_from_slice(plen.to_string().as_bytes());
+    out
+}
+
+/// `is_localhost()`: the local host and domain names of RFC 6761 plus the
+/// `localdomain` redhatism, case-insensitively.
+fn is_localhost(s: &[u8]) -> bool {
+    let ends = |suf: &[u8]| s.len() >= suf.len() && s.get(s.len() - suf.len()..).is_some_and(|t| t.eq_ignore_ascii_case(suf));
+    s.eq_ignore_ascii_case(b"localhost")
+        || s.eq_ignore_ascii_case(b"localhost.")
+        || s.eq_ignore_ascii_case(b"localhost.localdomain")
+        || s.eq_ignore_ascii_case(b"localhost.localdomain.")
+        || ends(b".localhost")
+        || ends(b".localhost.")
+        || ends(b".localhost.localdomain")
+        || ends(b".localhost.localdomain.")
+}
+
+/// `af_from_ipv4_ipv6()`: `ipv4` and `ipv6` (lower case), else `AF_UNSPEC`.
+fn af_from_ipv4_ipv6(s: &[u8]) -> Option<i32> {
+    match s {
+        b"ipv4" => Some(AF_INET),
+        b"ipv6" => Some(AF_INET6),
+        _ => None,
+    }
+}
+
+/// `ip_protocol_from_tcp_udp()`: `tcp` and `udp` (lower case), else an error.
+fn ip_protocol_tcp_udp(s: &[u8]) -> Option<i32> {
+    match s {
+        b"tcp" => Some(IPPROTO_TCP),
+        b"udp" => Some(IPPROTO_UDP),
+        _ => None,
+    }
+}
+
+/// `parse_ip_port_range()` with `allow_zero`: a single port or a `low-high`
+/// range, each `0..=65535`, with `high >= low`. `None` on a parse failure.
+fn parse_ip_port_range(s: &[u8]) -> Option<(u16, u16)> {
+    let flags = AtoFlags { refuse_plus_minus: false, refuse_leading_zero: false, refuse_leading_whitespace: false };
+    let mut t = Some(s);
+    // parse_range(): extract_first_word(separators="-", DONT_COALESCE).
+    let low_word = match extract_first_word(&mut t, Some(b"-"), ExtractFlags::DONT_COALESCE_SEPARATORS) {
+        Ok(Some(w)) => w,
+        _ => return None,
+    };
+    let l = parse::safe_atou(&low_word, 0, &flags, u64::from(u32::MAX)).ok()?;
+    let h = match t {
+        // A single number with no dash.
+        None => l,
+        Some(rest) => {
+            // A trailing dash is an error.
+            if rest.is_empty() {
+                return None;
+            }
+            parse::safe_atou(rest, 0, &flags, u64::from(u32::MAX)).ok()?
+        }
+    };
+    if l > 65535 || h > 65535 || h < l {
+        return None;
+    }
+    Some((l as u16, h as u16))
+}
+
+/// `parse_socket_bind_item()` and the `SocketBindAllow=`/`SocketBindDeny=`
+/// branch of `systemctl show` (`a(iiqq)`): a single `[family:][protocol:]port`
+/// item rendered as `systemctl show` prints it (`[ipv4:|ipv6:][tcp|udp]SPEC`
+/// where SPEC is `any`, the port, or `min-max`). `None` on a parse failure.
+fn socket_bind_render(s: &[u8]) -> Option<Vec<u8>> {
+    if s.is_empty() {
+        return None;
+    }
+    let (mut af, mut proto, mut nr_ports, mut port_min) = (AF_UNSPEC, 0i32, 0u16, 0u16);
+    // The three token parsers, applied in order; once one succeeds the next
+    // token moves on to the next parser (parse_socket_bind_item()).
+    let mut stage = 0usize;
+    let mut last_failed = false;
+    let mut p = Some(s);
+    loop {
+        let token = match extract_first_word(&mut p, Some(b":"), ExtractFlags::DONT_COALESCE_SEPARATORS) {
+            Ok(Some(t)) => t,
+            // r == 0: no more tokens.
+            Ok(None) => {
+                last_failed = false;
+                break;
+            }
+            // r < 0.
+            Err(_) => return None,
+        };
+        if token.is_empty() {
+            return None;
+        }
+        loop {
+            if stage >= 3 {
+                break;
+            }
+            let ok = match stage {
+                0 => af_from_ipv4_ipv6(&token).map(|a| af = a).is_some(),
+                1 => ip_protocol_tcp_udp(&token).map(|pr| proto = pr).is_some(),
+                _ => {
+                    if token.as_slice() == b"any" {
+                        nr_ports = 0;
+                        port_min = 0;
+                        true
+                    } else if let Some((lo, hi)) = parse_ip_port_range(&token) {
+                        nr_ports = hi - lo + 1;
+                        port_min = lo;
+                        true
+                    } else {
+                        false
+                    }
+                }
+            };
+            stage += 1;
+            last_failed = !ok;
+            if ok {
+                break;
+            }
+        }
+        if stage >= 3 {
+            break;
+        }
+    }
+    // if (r < 0) return r: the last parser attempt failed.
+    if last_failed {
+        return None;
+    }
+    // if (p) return -EINVAL: the string was not fully consumed.
+    if p.is_some() {
+        return None;
+    }
+    let mut out = Vec::new();
+    match af {
+        AF_INET => out.extend_from_slice(b"ipv4:"),
+        AF_INET6 => out.extend_from_slice(b"ipv6:"),
+        _ => {}
+    }
+    match proto {
+        IPPROTO_TCP => out.extend_from_slice(b"tcp"),
+        IPPROTO_UDP => out.extend_from_slice(b"udp"),
+        _ => {}
+    }
+    if nr_ports == 0 {
+        out.extend_from_slice(b"any");
+    } else if nr_ports == 1 {
+        out.extend_from_slice(port_min.to_string().as_bytes());
+    } else {
+        let max = u32::from(port_min) + u32::from(nr_ports) - 1;
+        out.extend_from_slice(format!("{port_min}-{max}").as_bytes());
+    }
+    Some(out)
 }
 
 const NO_FLAGS: AtoFlags =
@@ -2644,6 +2917,197 @@ impl Loader<'_> {
         self.set("BindToDevice", Value::Str(p))
     }
 
+    /// `config_parse_in_addr_prefixes()` for `IPAddressAllow=`/`IPAddressDeny=`
+    /// (`ltype` `AF_UNSPEC`): a whitespace-separated list of address prefixes,
+    /// the shortcuts `any`, `localhost`, `link-local` and `multicast` (each a
+    /// pair of an IPv4 and an IPv6 prefix), accumulated into a set that masks
+    /// each address to its prefix length and drops duplicates
+    /// (`in_addr_prefix_add()`). An empty assignment clears the set; an invalid
+    /// prefix warns and is skipped; a syntax error warns and stops the line.
+    /// `systemctl show` renders the set as one line of the prefixes joined by
+    /// spaces (`property_get_ip_address_access()`), in the set's own order,
+    /// which is not deterministic across managers, so the differential test
+    /// compares the prefixes as a set.
+    // port: src/shared/in-addr-prefix-util.c config_parse_in_addr_prefixes tested=settings_differential
+    // port: src/shared/in-addr-prefix-util.c in_addr_prefix_add tested=settings_differential
+    // port: src/basic/in-addr-util.c in_addr_prefix_from_string_auto_full tested=settings_differential
+    // port: src/basic/in-addr-util.c in4_addr_mask tested=settings_differential
+    // port: src/basic/in-addr-util.c in6_addr_mask tested=settings_differential
+    // port: src/basic/hostname-util.c is_localhost tested=settings_differential
+    fn in_addr_prefixes(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.values.remove(key);
+            return Flow::Continue;
+        }
+        let mut list: Vec<Vec<u8>> = match self.unit.values.get(key) {
+            Some(Value::Strv(l)) => l.clone(),
+            _ => Vec::new(),
+        };
+        let add = |list: &mut Vec<Vec<u8>>, rendered: Vec<u8>| {
+            if !list.contains(&rendered) {
+                list.push(rendered);
+            }
+        };
+        let mut p = Some(value);
+        loop {
+            match extract_first_word(&mut p, None, ExtractFlags::NONE) {
+                Ok(Some(word)) => {
+                    let shortcut: Option<[InAddrPrefix; 2]> = if word == b"any" {
+                        Some([InAddrPrefix::V4([0, 0, 0, 0], 0), InAddrPrefix::V6([0; 16], 0)])
+                    } else if is_localhost(&word) {
+                        Some([
+                            InAddrPrefix::V4([127, 0, 0, 0], 8),
+                            InAddrPrefix::V6([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], 128),
+                        ])
+                    } else if word == b"link-local" {
+                        Some([
+                            InAddrPrefix::V4([169, 254, 0, 0], 16),
+                            InAddrPrefix::V6([0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 64),
+                        ])
+                    } else if word == b"multicast" {
+                        Some([
+                            InAddrPrefix::V4([224, 0, 0, 0], 4),
+                            InAddrPrefix::V6([0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 8),
+                        ])
+                    } else {
+                        None
+                    };
+                    match shortcut {
+                        Some(prefixes) => {
+                            for pref in &prefixes {
+                                add(&mut list, render_in_addr_prefix(pref));
+                            }
+                        }
+                        None => match parse_in_addr_prefix_auto(&word) {
+                            Some(pref) => add(&mut list, render_in_addr_prefix(&pref)),
+                            None => {
+                                self.warn(format!(
+                                    "Invalid address prefix is specified in {key}=, ignoring assignment: {}",
+                                    String::from_utf8_lossy(&word)
+                                ));
+                            }
+                        },
+                    }
+                }
+                Ok(None) => break,
+                // extract_first_word() < 0: warn and stop, keeping what was added.
+                Err(_) => {
+                    self.warn(format!("Invalid syntax, ignoring: {}", String::from_utf8_lossy(value)));
+                    break;
+                }
+            }
+        }
+        self.set(key, Value::Strv(list))
+    }
+
+    /// `config_parse_cgroup_socket_bind()` for `SocketBindAllow=`/
+    /// `SocketBindDeny=`: one `[family:][protocol:]port` item per assignment,
+    /// prepended to the list (`LIST_PREPEND`), duplicates kept. An empty
+    /// assignment clears the list; a parse failure warns and is ignored.
+    /// `systemctl show` prints one line per item, newest first.
+    // port: src/core/load-fragment.c config_parse_cgroup_socket_bind tested=settings_differential
+    // port: src/shared/parse-helpers.c parse_socket_bind_item tested=settings_differential
+    // port: src/basic/parse-util.c parse_ip_port_range tested=settings_differential
+    // port: src/basic/parse-util.c parse_range tested=settings_differential
+    fn cgroup_socket_bind(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.values.remove(key);
+            return Flow::Continue;
+        }
+        match socket_bind_render(value) {
+            Some(rendered) => {
+                let mut list: Vec<Vec<u8>> = match self.unit.values.get(key) {
+                    Some(Value::Strv(l)) => l.clone(),
+                    _ => Vec::new(),
+                };
+                list.insert(0, rendered);
+                self.set(key, Value::Strv(list))
+            }
+            None => self.warn(format!("Unable to parse {key}= assignment, ignoring: {}", String::from_utf8_lossy(value))),
+        }
+    }
+
+    /// `config_parse_restrict_network_interfaces()` for
+    /// `RestrictNetworkInterfaces=`: a whitespace/comma-separated list of
+    /// interface names, with an optional leading `~` that makes it a deny
+    /// list. The allow/deny flag is set from the first assignment that creates
+    /// the set and kept after; an assignment of the other list type removes
+    /// its names rather than adding them. An invalid name warns and is
+    /// skipped; a trailing extraction error warns and stops the line. An empty
+    /// assignment clears the set (the flag is kept). `systemctl show` prints
+    /// the line when the flag is an allow list or the set is non-empty, with a
+    /// `~` for a deny list; the set's order is not deterministic across
+    /// managers, so the differential test compares the names as a set.
+    // port: src/core/load-fragment.c config_parse_restrict_network_interfaces tested=settings_differential
+    fn restrict_network_interfaces(&mut self, value: &[u8]) -> Flow {
+        const KEY: &str = "RestrictNetworkInterfaces";
+        const ALLOW: &str = "RestrictNetworkInterfacesIsAllowList";
+        if value.is_empty() {
+            // Empty assignment resets the list (the flag is left as it was).
+            self.unit.values.remove(KEY);
+            return Flow::Continue;
+        }
+        let (is_allow_rule, rest) = match value.split_first() {
+            Some((b'~', tail)) => (false, tail),
+            _ => (true, value),
+        };
+        let mut set: Vec<Vec<u8>> = match self.unit.values.get(KEY) {
+            Some(Value::Strv(l)) => l.clone(),
+            _ => Vec::new(),
+        };
+        // set_isempty(): the flag is (re)initialized only when creating the set.
+        let allow_list = if set.is_empty() {
+            is_allow_rule
+        } else {
+            matches!(self.unit.values.get(ALLOW), Some(Value::Bool(true)))
+        };
+        let mut p = Some(rest);
+        loop {
+            match extract_first_word(&mut p, Some(b" \t\n\r,"), ExtractFlags::UNQUOTE) {
+                Ok(Some(word)) => {
+                    if !ifname_valid_full(&word, true) {
+                        self.warn(format!("Invalid interface name, ignoring: {}", String::from_utf8_lossy(&word)));
+                        continue;
+                    }
+                    if allow_list != is_allow_rule {
+                        if let Some(pos) = set.iter().position(|x| x == &word) {
+                            set.remove(pos);
+                        }
+                    } else if !set.contains(&word) {
+                        set.push(word);
+                    }
+                }
+                Ok(None) => break,
+                Err(_) => {
+                    self.warn(format!("Trailing garbage in RestrictNetworkInterfaces, ignoring: {}", String::from_utf8_lossy(rest)));
+                    break;
+                }
+            }
+        }
+        self.unit.values.insert(KEY, Value::Strv(set));
+        self.set(ALLOW, Value::Bool(allow_list))
+    }
+
+    /// `config_parse_bind_network_interface()` for `BindNetworkInterface=`:
+    /// a single interface name after `unit_full_printf()`. An empty value
+    /// clears it; an unresolved specifier or an invalid name warns and is
+    /// ignored. `systemctl show` prints it only when it is set.
+    // port: src/core/load-fragment.c config_parse_bind_network_interface tested=settings_differential
+    fn bind_network_interface(&mut self, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.values.remove("BindNetworkInterface");
+            return Flow::Continue;
+        }
+        let k = match self.full(value) {
+            Ok(k) => k,
+            Err(e) => return self.unresolved(value, e),
+        };
+        if !ifname_valid_full(&k, true) {
+            return self.warn(format!("Invalid interface name, ignoring: {}", String::from_utf8_lossy(&k)));
+        }
+        self.set("BindNetworkInterface", Value::Str(k))
+    }
+
     /// `config_parse_ip_tos()` for `IPTOS=` (`ip_tos_from_string()` with a
     /// fallback to a number): one of `low-delay`, `throughput`, `reliability`
     /// or `low-cost`, or a number from 0 to 255. An empty value resets to the
@@ -4124,6 +4588,10 @@ impl Loader<'_> {
             "config_parse_socket_service" => self.socket_service(value),
             "config_parse_socket_protocol" => self.socket_protocol(key, value),
             "config_parse_socket_bind" => self.socket_bind(key, value),
+            "config_parse_in_addr_prefixes" => self.in_addr_prefixes(key, value),
+            "config_parse_cgroup_socket_bind" => self.cgroup_socket_bind(key, value),
+            "config_parse_restrict_network_interfaces" => self.restrict_network_interfaces(value),
+            "config_parse_bind_network_interface" => self.bind_network_interface(value),
             "config_parse_socket_bindtodevice" => self.socket_bindtodevice(value),
             "config_parse_ip_tos" => self.ip_tos(key, value),
             "config_parse_socket_timestamping" => self.socket_timestamping(key, value),
@@ -6957,6 +7425,46 @@ impl Unit {
                 v.push(b' ');
                 v.extend_from_slice(&crate::timestamp::format_timespan(*usec, 1));
                 line("IODeviceLatencyTargetUSec", v);
+            }
+            // IPAddressAllow/IPAddressDeny ("a(iayu)"): the prefixes of the set
+            // joined by spaces on one line, printed only when the set is
+            // non-empty (property_get_ip_address_access()).
+            for key in ["IPAddressAllow", "IPAddressDeny"] {
+                if let Some(Value::Strv(l)) = self.values.get(key) {
+                    if !l.is_empty() {
+                        line(key, l.join(&b' '));
+                    }
+                }
+            }
+            // SocketBindAllow/SocketBindDeny ("a(iiqq)"): one line per item,
+            // newest first (the list is stored with the newest at the front).
+            for key in ["SocketBindAllow", "SocketBindDeny"] {
+                if let Some(Value::Strv(l)) = self.values.get(key) {
+                    for item in l {
+                        line(key, item.clone());
+                    }
+                }
+            }
+            // RestrictNetworkInterfaces ("(bas)"): the interface names joined
+            // by spaces, with a leading `~` for a deny list; printed when the
+            // flag is an allow list or the set is non-empty.
+            {
+                let allow = matches!(self.values.get("RestrictNetworkInterfacesIsAllowList"), Some(Value::Bool(true)));
+                let ifaces: &[Vec<u8>] = match self.values.get("RestrictNetworkInterfaces") {
+                    Some(Value::Strv(l)) => l.as_slice(),
+                    _ => &[],
+                };
+                if allow || !ifaces.is_empty() {
+                    let mut v = if allow { Vec::new() } else { b"~".to_vec() };
+                    v.extend_from_slice(&ifaces.join(&b' '));
+                    line("RestrictNetworkInterfaces", v);
+                }
+            }
+            // BindNetworkInterface ("s"): printed only when set.
+            if let Some(Value::Str(s)) = self.values.get("BindNetworkInterface") {
+                if !s.is_empty() {
+                    line("BindNetworkInterface", s.clone());
+                }
             }
         }
         if !service {
