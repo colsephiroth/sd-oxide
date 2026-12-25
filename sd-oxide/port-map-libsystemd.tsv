@@ -1809,9 +1809,9 @@ src/basic/socket-util.c	getpeerpidref	16	tested	libsystemd::sd_login::Login::pee
 src/basic/socket-util.c	getpeersec	22	not-started
 src/basic/socket-util.c	getsockname_pretty	9	not-started
 src/basic/socket-util.c	getsockopt_int	12	ported	libsystemd::sys::getsockopt_int
-src/basic/socket-util.c	ifname_valid_char	12	not-started
-src/basic/socket-util.c	ifname_valid_full	27	not-started
-src/basic/socket-util.c	ip_tos_from_string	1	not-started
+src/basic/socket-util.c	ifname_valid_char	12	tested	sd_unit_file::settings::ifname_valid_char	settings_differential
+src/basic/socket-util.c	ifname_valid_full	27	tested	sd_unit_file::settings::ifname_valid	settings_differential
+src/basic/socket-util.c	ip_tos_from_string	1	tested	sd_unit_file::settings::Loader::ip_tos	settings_differential
 src/basic/socket-util.c	ip_tos_to_string_alloc	1	not-started
 src/basic/socket-util.c	netlink_family_from_string	1	not-started
 src/basic/socket-util.c	netlink_family_to_string_alloc	1	not-started
