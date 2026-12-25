@@ -1539,6 +1539,27 @@ fn gen_value(rng: &mut Rng, parser: &str, key: &str) -> String {
             pick(rng, PATHS).to_owned()
         }
         "config_parse_exec" => pick(rng, EXECS).to_owned(),
+        // Swap.What= / Mount.What= (config_parse_mount_node): a device node,
+        // a file, a /sys path, a LABEL=/UUID=/PARTUUID=/PARTLABEL= spec (with
+        // quotes and bytes encode_devnode_name() must escape), a path to
+        // simplify, a specifier, and the odd non-path.
+        "config_parse_mount_node" => pick(
+            rng,
+            &[
+                "/dev/sda1", "/dev/sdb2", "/dev/disk/by-id/wwn-0x5", "/dev/mapper/vg-lv", "/swapfile", "/var/swap",
+                "/sys/block/sda", "/sys/devices/x", "/dev/", "/dev", "/dev//sdx1", "/dev/./sda", "/dev/../sda", "relative/path",
+                "", "LABEL=myswap", "UUID=1234-5678-90ab", "PARTUUID=abcd-ef01", "PARTLABEL=my-label", "LABEL=has space",
+                "UUID=\"quoted\"", "LABEL='single'", "LABEL=caf\u{e9}", "LABEL=a/b", "LABEL=a\\b", "LABEL=x\"y", "UUID=", "LABEL=",
+                "/dev/sd\\x2dx", "%t/swap", "/dev/%%", "/run/swap", "/dev/zram0", "LABEL=", "PARTLABEL=p/q",
+            ],
+        )
+        .to_owned(),
+        // Swap.Priority= (config_parse_swap_priority): -1..=32767.
+        "config_parse_swap_priority" => pick(
+            rng,
+            &["0", "1", "10", "-1", "-2", "-100", "32767", "32768", "100", "x", "", "+5", "0x10", " 3", "1.5", "99999999999", "-0", "010"],
+        )
+        .to_owned(),
         "config_parse_environ" => several(rng, ENVS),
         "config_parse_unit_cpu_set" | "config_parse_exec_cpu_affinity" | "config_parse_numa_mask" => {
             // The words that are not a set, and a node this host has.
@@ -1864,6 +1885,8 @@ fn gen_file(rng: &mut Rng, name: &str, dropin: bool) -> String {
         &["Unit", "Timer", "Install"]
     } else if name.ends_with(".socket") {
         &["Unit", "Socket", "Install"]
+    } else if name.ends_with(".swap") {
+        &["Unit", "Swap", "Install"]
     } else {
         &["Unit", "Install"]
     };
@@ -1874,6 +1897,7 @@ fn gen_file(rng: &mut Rng, name: &str, dropin: bool) -> String {
             "Path" => rng.below(if dropin { 4 } else { 7 }),
             "Timer" => rng.below(if dropin { 5 } else { 9 }),
             "Socket" => rng.below(if dropin { 5 } else { 9 }),
+            "Swap" => rng.below(if dropin { 4 } else { 6 }),
             _ => rng.below(3),
         };
         if n == 0 && rng.below(2) == 0 {
@@ -2522,6 +2546,54 @@ fn gen_world(rng: &mut Rng, world: &World, units: usize) -> Vec<Vec<u8>> {
           IPIngressFilterPath=relative\nIPIngressFilterPath=/ok\n",
     );
     for n in ["bpcraft1.service", "bpcraft2.service", "bpcraft3.service", "bpcraft4.slice", "bpcraft5.slice"] {
+        names.push(n.as_bytes().to_vec());
+    }
+    // Swap units of U2.5 (#236), last so the units above keep their files.
+    // Each gets random [Swap] assignments, sometimes a drop-in and a
+    // dependency directory. The names are device-node paths, so a chance
+    // What= that matches lets the unit load and a mismatch leaves it
+    // bad-setting; either way the device dependencies derived from What= are
+    // compared.
+    for n in 0..6 {
+        let file = format!("dev-swp{n}.swap");
+        let name = file.clone();
+        match rng.below(12) {
+            0 => world.write(&file, b""),
+            1 => {} // No unit file: not-found.
+            _ => world.write(&file, gen_file(rng, &file, false).as_bytes()),
+        }
+        for d in 0..rng.below(3).saturating_sub(rng.below(2)) {
+            let dir = if rng.below(4) == 0 { format!("{file}.d") } else { format!("{name}.d") };
+            world.write(&format!("{dir}/{}0-x.conf", 5 - d), gen_file(rng, &file, true).as_bytes());
+        }
+        for _ in 0..rng.below(3).saturating_sub(1) {
+            gen_dependency_entry(rng, world, &file, &name);
+        }
+        names.push(name.into_bytes());
+    }
+    // Crafted corners: a device What= whose name matches (loads, with the
+    // dev-….device and blockdev@… dependencies); a file What= (ordered after
+    // systemd-remount-fs.service, no device dependency); no What= at all, so
+    // it is derived from the unit name (loads, but no device dependency,
+    // since swap_add_device_dependencies() reads the fragment's What=); a
+    // LABEL= spec turned into a /dev/disk/by-label node whose name matches; a
+    // /sys path (device dependency but no blockdev@…); a What= that does not
+    // match the unit name (bad-setting, but the dependency is still derived);
+    // the empty reset of What= and Priority=; the swap-priority range edges;
+    // and a swap with no [Swap] section at all.
+    world.write("dev-sdcraft1.swap", b"[Swap]\nWhat=/dev/sdcraft1\nPriority=10\nOptions=discard\nTimeoutSec=30\n");
+    world.write("swapfilecraft.swap", b"[Unit]\nDescription=f\n[Swap]\nWhat=/swapfilecraft\nOptions=sw\n");
+    world.write("dev-swderived.swap", b"[Swap]\nPriority=7\nTimeoutSec=1min\n");
+    world.write("dev-disk-by\\x2dlabel-craft.swap", b"[Swap]\nWhat=LABEL=craft\nPriority=3\n");
+    world.write("sys-devices-craft.swap", b"[Swap]\nWhat=/sys/devices/craft\n");
+    world.write("mismatch-craft.swap", b"[Swap]\nWhat=/dev/othercraft\nPriority=2\n");
+    world.write("dev-resetcraft.swap", b"[Swap]\nWhat=/dev/x\nWhat=\nPriority=5\nPriority=\n");
+    world.write("dev-prcraft.swap", b"[Swap]\nWhat=/dev/prcraft\nPriority=-2\nPriority=40000\nPriority=32767\n");
+    world.write("dev-emptycraft.swap", b"[Unit]\nDescription=e\n");
+    for n in [
+        "dev-sdcraft1.swap", "swapfilecraft.swap", "dev-swderived.swap", "dev-disk-by\\x2dlabel-craft.swap",
+        "sys-devices-craft.swap", "mismatch-craft.swap", "dev-resetcraft.swap", "dev-prcraft.swap", "dev-emptycraft.swap",
+    ] {
         names.push(n.as_bytes().to_vec());
     }
     names

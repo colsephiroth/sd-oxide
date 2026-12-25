@@ -345,6 +345,16 @@ pub struct Unit {
     /// failed to parse, and the resolved defaults for one that merely failed
     /// `socket_verify()`.
     pub socket_extras: bool,
+    /// Whether `swap_add_extras()` ran, which it does only once the fragment
+    /// and drop-ins have loaded without a fatal error (`swap_load()` calls it
+    /// when `load_state == UNIT_LOADED`), before `swap_verify()`. It is what
+    /// resolves `What=` (from the fragment or, when unset, from the unit
+    /// name), so `systemctl show` prints `What=`, and a non-`-1` `Priority=`
+    /// and `Options=`, only for a `.swap` whose fragment loaded; a `.swap`
+    /// whose fragment failed to parse shows `Priority=-1` and no `What=` or
+    /// `Options=` (`swap_get_priority()`/`property_get_options()` read
+    /// `from_fragment`, which `swap_add_extras()` sets).
+    pub swap_extras: bool,
     /// A `.timer` unit's monotonic timer values, in the order the file gives
     /// them, as (the `…USec` base name `systemctl show` prints,
     /// e.g. `OnActiveUSec`, the value in µs). `systemctl show` prints them
@@ -714,7 +724,101 @@ pub fn covers(section: &str, key: &str) -> Option<bool> {
     // other contexts stay out. `ExecStartPre=` and its three relatives
     // (`config_parse_exec`) are not covered yet.
     let socket = section == "Socket" && (SOCKET_PORTED.contains(&item.parser) || SOCKET_OPTION_KEYS.contains(&key));
-    Some(ported || socket)
+    // The `[Swap]` section covers the swap's own options (`What=`,
+    // `Priority=`, `Options=`, `TimeoutSec=`), not the `ExecContext`,
+    // `CGroupContext` or `KillContext` it shares with services. The
+    // swap-only parsers (`config_parse_mount_node`, `config_parse_swap_priority`)
+    // are used by no other covered section, so a key is theirs by parser;
+    // `Options=` and `TimeoutSec=` reuse shared parsers
+    // (`config_parse_unit_string_printf`, `config_parse_sec_fix_0`) and so are
+    // named one by one in [`SWAP_OPTION_KEYS`]. (`config_parse_mount_node`
+    // is also `Mount.What=`, which is not covered yet.)
+    let swap = section == "Swap" && (SWAP_PORTED.contains(&item.parser) || SWAP_OPTION_KEYS.contains(&key));
+    Some(ported || socket || swap)
+}
+
+/// The `config_parse_*()` functions of the `[Swap]` section that are ported
+/// and are used by no other covered section, so a `[Swap]` key is covered
+/// whenever it uses one of them.
+const SWAP_PORTED: &[&str] = &["config_parse_mount_node", "config_parse_swap_priority"];
+
+/// The `[Swap]` option keys whose parser is shared with other sections
+/// (`config_parse_unit_string_printf` for `Options=`, `config_parse_sec_fix_0`
+/// for `TimeoutSec=`). Only these keys of those parsers are read for a swap.
+const SWAP_OPTION_KEYS: &[&str] = &["Options", "TimeoutSec"];
+
+/// `fstab_node_to_udev_node()`: a `LABEL=`/`UUID=`/`PARTUUID=`/`PARTLABEL=`
+/// specification becomes the matching `/dev/disk/by-…` node, any other value
+/// is returned unchanged.
+// port: src/shared/fstab-util.c fstab_node_to_udev_node tested=settings_differential
+fn fstab_node_to_udev_node(p: &[u8]) -> Vec<u8> {
+    for (prefix, by) in [
+        (b"LABEL=".as_slice(), b"label".as_slice()),
+        (b"UUID=".as_slice(), b"uuid".as_slice()),
+        (b"PARTUUID=".as_slice(), b"partuuid".as_slice()),
+        (b"PARTLABEL=".as_slice(), b"partlabel".as_slice()),
+    ] {
+        if let Some(rest) = p.strip_prefix(prefix) {
+            return tag_to_udev_node(rest, by);
+        }
+    }
+    p.to_vec()
+}
+
+/// `tag_to_udev_node()`: strip one layer of matching quotes, encode the rest
+/// with `encode_devnode_name()`, and join it under `/dev/disk/by-<by>/`.
+// port: src/shared/fstab-util.c tag_to_udev_node tested=settings_differential
+fn tag_to_udev_node(tagvalue: &[u8], by: &[u8]) -> Vec<u8> {
+    let unquoted = unquote(tagvalue);
+    let mut out = b"/dev/disk/by-".to_vec();
+    out.extend_from_slice(by);
+    out.push(b'/');
+    out.extend_from_slice(&encode_devnode_name(&unquoted));
+    out
+}
+
+/// `unquote()` from `fstab-util.c` with `QUOTES` (`"` and `'`): drop a single
+/// leading and trailing quote when they match, otherwise leave the value as
+/// it is. Does not care about escaping.
+fn unquote(s: &[u8]) -> Vec<u8> {
+    if let (Some(&first), Some(&last)) = (s.first(), s.last()) {
+        if s.len() >= 2 && matches!(first, b'"' | b'\'') && last == first {
+            return s.get(1..s.len() - 1).unwrap_or_default().to_vec();
+        }
+    }
+    s.to_vec()
+}
+
+/// `allow_listed_char_for_devnode()` with no additional characters.
+fn allow_listed_char_for_devnode(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || b"#+-.:=@_".contains(&c)
+}
+
+/// `encode_devnode_name()`: copy valid multi-byte UTF-8 runs as they are,
+/// and replace a backslash or any byte that is not allow-listed with a
+/// `\xHH` escape. (The udev buffer-truncation path does not apply: the
+/// callers size the buffer so it never truncates.)
+// port: src/basic/device-nodes.c encode_devnode_name tested=settings_differential
+fn encode_devnode_name(s: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(&c) = s.get(i) {
+        match utf8_char_len(s.get(i..).unwrap_or_default()) {
+            Some(n) if n > 1 => {
+                out.extend_from_slice(s.get(i..i + n).unwrap_or_default());
+                i += n;
+            }
+            _ => {
+                if c == b'\\' || !allow_listed_char_for_devnode(c) {
+                    out.extend_from_slice(format!("\\x{c:02x}").as_bytes());
+                } else {
+                    out.push(c);
+                }
+                i += 1;
+            }
+        }
+    }
+    out
 }
 
 /// The `config_parse_*()` functions of the `[Socket]` section that are
@@ -2349,6 +2453,7 @@ impl<'a> Loader<'a> {
                 socket_fdname: None,
                 socket_xattr: Vec::new(),
                 socket_extras: false,
+                swap_extras: false,
                 timer_monotonic: Vec::new(),
                 timer_calendar: Vec::new(),
                 log_extra_fields: Vec::new(),
@@ -2752,6 +2857,57 @@ impl Loader<'_> {
             }
         }
         Flow::Continue
+    }
+
+    /// `config_parse_mount_node()`: `Mount.What=` and `Swap.What=`. The value
+    /// is specifier-expanded (`unit_full_printf()`), a `LABEL=`/`UUID=`/…
+    /// prefix turned into a `/dev/disk/by-…` node
+    /// (`fstab_node_to_udev_node()`), then stored as a plain string
+    /// (`config_parse_string()`): an empty result clears it, and one at or
+    /// over `PATH_MAX` is refused with a warning. The stored path is not yet
+    /// simplified; `swap_add_extras()` does that in [`swap_loaded`].
+    // port: src/core/load-fragment.c config_parse_mount_node tested=settings_differential
+    fn mount_node(&mut self, key: &'static str, value: &[u8]) -> Flow {
+        let resolved = match self.full(value) {
+            Ok(k) => k,
+            Err(e) => return self.unresolved(value, e),
+        };
+        let path = fstab_node_to_udev_node(&resolved);
+        if path.len() >= path::PATH_MAX {
+            return self.warn(format!("Resolved mount path '{}' too long, ignoring.", String::from_utf8_lossy(&path)));
+        }
+        // config_parse_string(): an empty value removes the setting.
+        if path.is_empty() {
+            self.unit.values.remove(key);
+            return Flow::Continue;
+        }
+        self.set(key, Value::Str(path))
+    }
+
+    /// `config_parse_swap_priority()`: `Swap.Priority=`, a swap priority in
+    /// `-1..=32767` (the kernel owns anything below `-1`). An empty value
+    /// clears it (back to the `-1` default); anything out of range or not a
+    /// number is warned about and ignored.
+    // port: src/core/load-fragment.c config_parse_swap_priority tested=settings_differential
+    fn swap_priority(&mut self, value: &[u8]) -> Flow {
+        if value.is_empty() {
+            self.unit.values.remove("Priority");
+            return Flow::Continue;
+        }
+        let priority = match atoi(value) {
+            Ok(p) => p,
+            Err(_) => return self.warn(format!("Invalid swap priority '{}', ignoring.", String::from_utf8_lossy(value))),
+        };
+        if priority < -1 {
+            return self.warn(format!(
+                "Sorry, swap priorities smaller than -1 may only be assigned by the kernel itself, ignoring: {}",
+                String::from_utf8_lossy(value)
+            ));
+        }
+        if priority > 32767 {
+            return self.warn(format!("Swap priority out of range, ignoring: {}", String::from_utf8_lossy(value)));
+        }
+        self.set("Priority", Value::I32(priority))
     }
 
     /// `config_parse_path_spec()`: one entry for `PathExists=` and its like,
@@ -5261,6 +5417,8 @@ impl Loader<'_> {
                 }
             }
             "config_parse_unit_mounts_for" => self.mounts_for(key, value),
+            "config_parse_mount_node" => self.mount_node(key, value),
+            "config_parse_swap_priority" => self.swap_priority(value),
             "config_parse_path_spec" => self.path_spec(key, value),
             "config_parse_tags" => self.tags(value),
             "config_parse_exec_smack_process_label" => self.smack_process_label(value),
@@ -6902,6 +7060,114 @@ impl Loader<'_> {
         }
     }
 
+    /// `swap_verify()` and the parts of `swap_add_extras()` the differential
+    /// test observes, run once a `.swap`'s files have been read without a
+    /// fatal error (`swap_load()` reaches here only with `load_state ==
+    /// UNIT_LOADED`). `swap_add_extras()` resolves `What=` — from the
+    /// fragment, or from the unit name when the fragment leaves it unset —
+    /// and from a device `What=` derives the device dependencies
+    /// (`swap_add_device_dependencies()`). `swap_verify()` then refuses a
+    /// unit whose name does not match its `What=`. The implicit
+    /// `RequiresMountsFor` (`unit_add_mounts_for()`, UNIT_DEPENDENCY_IMPLICIT),
+    /// the default dependencies (`swap_add_default_dependencies()`,
+    /// UNIT_DEPENDENCY_DEFAULT) and the slice are added under origins the
+    /// differential test does not compare.
+    // port: src/core/swap.c swap_load partial
+    // port: src/core/swap.c swap_add_extras partial
+    // port: src/core/swap.c swap_add_device_dependencies tested=settings_differential
+    // port: src/core/swap.c swap_verify tested=settings_differential
+    // port: src/core/unit.c unit_add_node_dependency partial
+    // port: src/core/unit.c unit_add_blockdev_dependency tested=settings_differential
+    fn swap_loaded(&mut self) {
+        self.unit.swap_extras = true;
+        // swap_add_extras(): s->what from the fragment's What=, or, when it is
+        // unset, from the unit name (unit_name_to_path()). The fragment's
+        // What= (parameters_fragment.what), unsimplified, is what
+        // swap_add_device_dependencies() looks at.
+        let fragment_what = match self.unit.values.get("What") {
+            Some(Value::Str(w)) if !w.is_empty() => Some(w.clone()),
+            _ => None,
+        };
+        let what = match &fragment_what {
+            Some(w) => w.clone(),
+            None => match name::to_path_bytes(&self.unit.name) {
+                Ok(p) => p,
+                Err(_) => {
+                    // unit_name_to_path() failed: swap_add_extras() returns the
+                    // error and the unit does not load.
+                    self.unit.load_state = LoadState::Error;
+                    self.unit.load_error = EINVAL;
+                    return;
+                }
+            },
+        };
+        // path_simplify(s->what): What= is shown as the simplified path.
+        let what = path::simplify(&what);
+        self.unit.values.insert("What", Value::Str(what.clone()));
+        // swap_add_extras() calls unit_add_mounts_for(s->what) before the
+        // device dependencies. A What= that is not absolute (-EINVAL) or not
+        // normalized (-EPERM) fails it, so swap_add_extras() returns the error
+        // and the unit does not load — no device dependency is added, and
+        // swap_verify() is not reached.
+        const EPERM: i32 = 1;
+        if what.first() != Some(&b'/') {
+            self.unit.load_state = LoadState::Error;
+            self.unit.load_error = EINVAL;
+            return;
+        }
+        if !path::is_normalized(&what) {
+            self.unit.load_state = LoadState::Error;
+            self.unit.load_error = EPERM;
+            return;
+        }
+        // swap_add_device_dependencies(): only when the fragment set What=
+        // (it reads parameters_fragment.what, which is NULL otherwise).
+        if let Some(node) = &fragment_what {
+            self.swap_add_device_dependencies(node);
+        }
+        // swap_verify(): the unit's name must be the one What= yields.
+        match name::from_path_bytes(&what, b".swap") {
+            Ok(e) if e == self.unit.name => {}
+            Ok(_) => {
+                self.unit.load_state = LoadState::BadSetting;
+                self.unit.load_error = ENOEXEC;
+            }
+            Err(_) => {
+                self.unit.load_state = LoadState::Error;
+                self.unit.load_error = EINVAL;
+            }
+        }
+    }
+
+    /// `swap_add_device_dependencies()`: a device `What=` ties the swap to the
+    /// `.device` unit named for it (After + Requires, Wants in a user manager,
+    /// plus References — `unit_add_node_dependency()`) and, for a `/dev/`
+    /// path, to the blockdev target (`unit_add_blockdev_dependency()`); a
+    /// non-device What= orders the swap after systemd-remount-fs.service
+    /// instead. All with add_reference under a FILE origin.
+    /// `device_shall_be_bound_by()` is false for a swap, so the device
+    /// dependency stays Requires (never BindsTo). `node` is the unsimplified
+    /// fragment What=, as upstream passes it (unit_name_from_path() and
+    /// unit_name_path_escape() simplify it themselves).
+    fn swap_add_device_dependencies(&mut self, node: &[u8]) {
+        if path::is_device_path(node) {
+            if let Ok(device) = name::from_path_bytes(node, b".device") {
+                let want: &'static str = if self.scope == Scope::System { "Requires" } else { "Wants" };
+                let _ = self.add_dependency(&["After", want], &device);
+            }
+            // unit_add_blockdev_dependency(): only for a /dev/ path.
+            if path::startswith(node, b"/dev/").is_some() {
+                if let Ok(escaped) = name::path_escape(node) {
+                    if let Ok(target) = name::build_bytes(b"blockdev", Some(escaped.as_bytes()), b".target") {
+                        let _ = self.add_dependency(&["After"], &target);
+                    }
+                }
+            }
+        } else {
+            let _ = self.add_dependency(&["After"], b"systemd-remount-fs.service");
+        }
+    }
+
     fn flag(&self, prop: &str) -> bool {
         matches!(self.unit.values.get(prop), Some(Value::Bool(true)))
     }
@@ -7475,6 +7741,13 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
         l.unit.values.insert("DeferReactivation", Value::Bool(false));
         l.unit.values.insert("Result", str_value("success"));
     }
+    if suffix == "swap" {
+        // swap_init(): the values `systemctl show` prints whatever the load
+        // reaches. The timeout default is the manager's
+        // `defaults.timeout_start_usec`, 90s. `Result` is `success`.
+        l.unit.values.insert("TimeoutUSec", Value::Usec(90 * USEC_PER_SEC));
+        l.unit.values.insert("Result", str_value("success"));
+    }
     let perpetual = suffix == "slice" && l.perpetual_slice();
     match &found.fragment {
         // "don't allow perpetual units to ever be masked"
@@ -7532,6 +7805,9 @@ pub fn load(files: &UnitFiles, scope: Scope, name: &[u8], getenv: Getenv) -> Res
     }
     if suffix == "socket" {
         l.socket_loaded();
+    }
+    if suffix == "swap" {
+        l.swap_loaded();
     }
     if suffix == "slice" && l.unit.load_state == LoadState::Loaded && !name::slice_name_is_valid_bytes(&l.unit.name) {
         // slice_load(): slice_add_parent_slice() cannot name the parent
@@ -8086,6 +8362,42 @@ impl Unit {
             line("PollLimitIntervalUSec", format_timespan(reset_interval(interval("PollLimitIntervalUSec"))).into_bytes());
             line("PollLimitBurst", reset_burst(burst("PollLimitBurst"), if accept { 150 } else { 15 }).to_string().into_bytes());
         }
+        if self.name.ends_with(b".swap") {
+            // bus_swap_vtable. What= (offsetof Swap.what) and Options=
+            // (property_get_options(), from_fragment) are set by
+            // swap_add_extras(), so they print only once the fragment has
+            // loaded; a NULL string getter errors and the property is left
+            // out, so an unset What= or Options= prints nothing. Priority=
+            // (property_get_priority()) always prints, defaulting to -1 and
+            // reading the fragment's value only when swap_add_extras() ran
+            // and Priority= was set. TimeoutUSec= (the field, written during
+            // parsing) and Result= always print.
+            if self.swap_extras {
+                if let Some(Value::Str(w)) = self.values.get("What") {
+                    if !w.is_empty() {
+                        line("What", w.clone());
+                    }
+                }
+            }
+            let priority = match (self.swap_extras, self.values.get("Priority")) {
+                (true, Some(Value::I32(p))) => *p,
+                _ => -1,
+            };
+            line("Priority", priority.to_string().into_bytes());
+            if self.swap_extras {
+                if let Some(Value::Str(o)) = self.values.get("Options") {
+                    if !o.is_empty() {
+                        line("Options", o.clone());
+                    }
+                }
+            }
+            if let Some(text) = self.values.get("TimeoutUSec").and_then(|v| format_value("TimeoutUSec", v)) {
+                line("TimeoutUSec", text);
+            }
+            if let Some(text) = self.values.get("Result").and_then(|v| format_value("Result", v)) {
+                line("Result", text);
+            }
+        }
         // The cgroup device and I/O device settings, shown for both services
         // and slices. Each entry is its own `Name=value` line
         // (systemctl-show.c, one `bus_print_property_valuef()` per array
@@ -8536,6 +8848,14 @@ impl Unit {
                 "SmackLabelIPOut", "XAttrEntryPoint", "XAttrListen", "XAttrAccept", "TriggerLimitIntervalUSec",
                 "TriggerLimitBurst", "PollLimitIntervalUSec", "PollLimitBurst",
             ] {
+                names.push(n.to_owned());
+            }
+        }
+        if name.ends_with(b".swap") {
+            // bus_swap_vtable: the swap's own options. ControlPID, UID, GID
+            // and the ExecActivate/ExecDeactivate commands are runtime or
+            // exec state, not covered.
+            for n in ["What", "Priority", "Options", "TimeoutUSec", "Result"] {
                 names.push(n.to_owned());
             }
         }
