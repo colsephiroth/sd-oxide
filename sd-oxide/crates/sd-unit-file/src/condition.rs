@@ -31,11 +31,12 @@
 //! `KernelModuleLoaded`, `KernelCommandLine`, `Version` (`systemd` and the
 //! kernel), `OSRelease`, `MachineTag`, `Environment`, `User`, `Group`,
 //! `Host`, `Fraction`, `FirstBoot`, `CPUs`, `Architecture`, `Memory`,
-//! `ACPower`, `Firmware`, `Security`, `Capability`, `Credential` and
-//! `ControlGroupController`.
+//! `ACPower`, `Firmware`, `Security`, `Capability`, `Credential`,
+//! `ControlGroupController`, `MemoryPressure`, `CPUPressure` and
+//! `IOPressure`.
 //!
 //! The others answer [`TestError::NotPorted`], and a list with one of them
-//! has no result: `Virtualization`, `CPUFeature`, the three `…Pressure`,
+//! has no result: `Virtualization`, `CPUFeature`,
 //! `Version` for `glibc`, and `Security` for `cvm`. `CPUFeature` and the
 //! `Security=cvm` sub-case need the CPUID instruction (or `getauxval`),
 //! which cannot be read without `unsafe`; `/proc/cpuinfo` names CPU features
@@ -500,6 +501,7 @@ const ELOOP: i32 = 40;
 const EUNATCH: i32 = 49;
 const ENODATA: i32 = 61;
 const EBADMSG: i32 = 74;
+const ERANGE: i32 = 34;
 
 /// `STRINGIFY(PROJECT_VERSION)`: the version `ConditionVersion=systemd…`
 /// compares with.
@@ -2345,6 +2347,278 @@ fn test_security(parameter: &[u8], host: &Host) -> Result<bool, TestError> {
     })
 }
 
+// -- Pressure (MemoryPressure, CPUPressure, IOPressure) ------------------------
+
+/// `CGROUP_MASK_CPU`, `CGROUP_MASK_IO` and `CGROUP_MASK_MEMORY`: the bits of
+/// `CGroupController` that `condition_test_psi` asks `cg_mask_supported()`
+/// for in the cgroup (slice) form.
+const MASK_CPU: u32 = 1 << 0;
+const MASK_IO: u32 = 1 << 3;
+const MASK_MEMORY: u32 = 1 << 5;
+
+/// `LOADAVG_PRECISION_BITS`: the fractional bits of a `loadavg_t`, the
+/// fixed-point type PSI averages and the threshold are compared in.
+const LOADAVG_PRECISION_BITS: u32 = 11;
+
+/// Which average line the condition looks at.
+#[derive(Clone, Copy)]
+enum Avg {
+    /// `avg10`, the 10-second window (`/10sec`).
+    Ten,
+    /// `avg60`, the 1-minute window (`/1min`).
+    Sixty,
+    /// `avg300`, the 5-minute window (`/5min`), and the default.
+    ThreeHundred,
+}
+
+/// `store_loadavg_fixed_point()`: the `loadavg_t` for the integer part `i`
+/// and the two-digit fraction `f`, or `ERANGE` when a part is out of range.
+// port: src/basic/parse-util.c store_loadavg_fixed_point tested=condition_differential
+fn store_loadavg_fixed_point(i: u64, f: u64) -> Result<u64, i32> {
+    // Validate both parts before shifting, so the shifts cannot overflow.
+    if i > (u64::MAX >> LOADAVG_PRECISION_BITS) {
+        return Err(ERANGE);
+    }
+    if f >= 100 {
+        return Err(ERANGE);
+    }
+    // (i << 11) | DIV_ROUND_UP(f << 11, 100); f < 100 keeps the sum in range.
+    let frac = (f << LOADAVG_PRECISION_BITS).div_ceil(100);
+    Ok((i << LOADAVG_PRECISION_BITS) | frac)
+}
+
+/// `safe_atolu_full()` for a run of decimal digits, refusing a sign and any
+/// other character, as `parse_loadavg_fixed_point()` and the `total=` field
+/// parse their inputs. Empty or non-digit is `EINVAL`, overflow `ERANGE`.
+fn atolu(s: &[u8]) -> Result<u64, i32> {
+    if s.is_empty() || !s.iter().all(u8::is_ascii_digit) {
+        return Err(EINVAL);
+    }
+    let mut v: u64 = 0;
+    for &c in s {
+        v = v.checked_mul(10).and_then(|x| x.checked_add(u64::from(c - b'0'))).ok_or(ERANGE)?;
+    }
+    Ok(v)
+}
+
+/// `parse_loadavg_fixed_point()`: `I.F` (as the kernel writes each PSI
+/// average, e.g. `3.47`) as a `loadavg_t`.
+// port: src/basic/parse-util.c parse_loadavg_fixed_point tested=condition_differential
+fn parse_loadavg_fixed_point(s: &[u8]) -> Result<u64, i32> {
+    let dot = s.iter().position(|&c| c == b'.').ok_or(EINVAL)?;
+    let (i_str, rest) = s.split_at(dot);
+    let f_str = rest.get(1..).unwrap_or_default();
+    store_loadavg_fixed_point(atolu(i_str)?, atolu(f_str)?)
+}
+
+/// `is_pressure_supported()`: `Ok(false)` when any of the three
+/// `/proc/pressure` files is missing or the kernel reports PSI unsupported;
+/// `Ok(true)` when all three read; the read `errno` otherwise.
+// port: src/basic/psi-util.c is_pressure_supported partial
+fn is_pressure_supported() -> Result<bool, i32> {
+    // EOPNOTSUPP, as the kernel returns for a file present without PSI.
+    const EOPNOTSUPP: i32 = 95;
+    for p in ["/proc/pressure/cpu", "/proc/pressure/io", "/proc/pressure/memory"] {
+        match fs::read(p) {
+            Ok(_) => {}
+            Err(e) => {
+                let e = errno(&e);
+                if e == ENOENT || e == EOPNOTSUPP {
+                    return Ok(false);
+                }
+                return Err(e);
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// `read_resource_pressure_file()`: the fixed-point value of `field` on the
+/// `want` (`b"some"` or `b"full"`) line of a PSI file's `data`. `ENODATA`
+/// when that line is absent; `EINVAL` when the line lacks one of the four
+/// fields or one of them does not parse.
+// port: src/basic/psi-util.c read_resource_pressure_file partial
+fn pressure_line(data: &[u8], want: &[u8], field: Avg) -> Result<u64, i32> {
+    for line in data.split(|&c| c == b'\n') {
+        // first_word(line, want): the line's first whitespace-delimited word
+        // is exactly `want`.
+        let Some(after) = line.strip_prefix(want) else {
+            continue;
+        };
+        let rest = match after.first() {
+            None => after,
+            Some(c) if WHITESPACE.contains(c) => {
+                let i = after.iter().position(|c| !WHITESPACE.contains(c)).unwrap_or(after.len());
+                after.get(i..).unwrap_or_default()
+            }
+            Some(_) => continue,
+        };
+        // Each of avg10, avg60, avg300 and total must appear exactly once;
+        // a repeat or a parse failure is EINVAL, as upstream's is.
+        let (mut a10, mut a60, mut a300, mut total): (Option<u64>, Option<u64>, Option<u64>, Option<u64>) =
+            (None, None, None, None);
+        for tok in rest.split(|c| WHITESPACE.contains(c)).filter(|t| !t.is_empty()) {
+            if let Some(v) = tok.strip_prefix(b"avg10=") {
+                if a10.is_some() {
+                    return Err(EINVAL);
+                }
+                a10 = Some(parse_loadavg_fixed_point(v)?);
+            } else if let Some(v) = tok.strip_prefix(b"avg60=") {
+                if a60.is_some() {
+                    return Err(EINVAL);
+                }
+                a60 = Some(parse_loadavg_fixed_point(v)?);
+            } else if let Some(v) = tok.strip_prefix(b"avg300=") {
+                if a300.is_some() {
+                    return Err(EINVAL);
+                }
+                a300 = Some(parse_loadavg_fixed_point(v)?);
+            } else if let Some(v) = tok.strip_prefix(b"total=") {
+                if total.is_some() {
+                    return Err(EINVAL);
+                }
+                total = Some(atolu(v)?);
+            }
+        }
+        // field_filled != 15: not all four fields present.
+        let (Some(a10), Some(a60), Some(a300), Some(_total)) = (a10, a60, a300, total) else {
+            return Err(EINVAL);
+        };
+        return Ok(match field {
+            Avg::Ten => a10,
+            Avg::Sixty => a60,
+            Avg::ThreeHundred => a300,
+        });
+    }
+    Err(ENODATA)
+}
+
+/// `read_resource_pressure()` for `field`: read `path` and parse the
+/// preferred line, falling back from `full` to `some` on `ENODATA`, as
+/// `condition_test_psi` does.
+// port: src/basic/psi-util.c read_resource_pressure partial
+fn read_resource_pressure(path: &[u8], want_full: bool, field: Avg) -> Result<u64, i32> {
+    let data = fs::read(to_path(path)).map_err(|e| errno(&e))?;
+    match pressure_line(&data, if want_full { b"full" } else { b"some" }, field) {
+        Err(ENODATA) if want_full => pressure_line(&data, b"some", field),
+        other => other,
+    }
+}
+
+/// `cg_pid_get_path(getpid_cached())`: the unified-hierarchy path of this
+/// process, from the `0::` line of `/proc/self/cgroup`.
+// port: src/basic/cgroup-util.c cg_pid_get_path partial
+fn cg_self_path() -> Result<Vec<u8>, i32> {
+    let data = fs::read("/proc/self/cgroup").map_err(|e| errno(&e))?;
+    for line in data.split(|&c| c == b'\n') {
+        let Some(rest) = line.strip_prefix(b"0:") else {
+            continue;
+        };
+        let Some(colon) = rest.iter().position(|&c| c == b':') else {
+            continue;
+        };
+        let path = rest.get(colon + 1..).unwrap_or_default();
+        if path.starts_with(b"/../") {
+            return Err(EUNATCH);
+        }
+        let path = path.strip_suffix(b" (deleted)").unwrap_or(path);
+        return Ok(path.to_vec());
+    }
+    Err(ENODATA)
+}
+
+/// `condition_test_psi()`: whether the `memory`, `cpu` or `io` pressure
+/// named by `kind` is at or below the threshold in `parameter`
+/// (`[SLICE:]PERCENT[/TIMESPAN]`). A missing kernel (`/proc/pressure` or the
+/// cgroup controller absent) makes the condition hold, as upstream's does.
+// port: src/shared/condition.c condition_test_psi tested=condition_differential
+fn test_psi(kind: &str, parameter: &[u8]) -> Result<bool, TestError> {
+    // is_pressure_supported() == 0 (false) skips; an error, like upstream's
+    // `!` on a negative return, falls through and reads the files below.
+    if is_pressure_supported() == Ok(false) {
+        return Ok(true);
+    }
+    let pressure_type: &[u8] = match kind {
+        "MemoryPressure" => b"memory",
+        "CPUPressure" => b"cpu",
+        _ => b"io",
+    };
+
+    // extract_many_words(&p, ":", 0, &first, &second).
+    let mut p = Some(parameter);
+    let Some(first) = next_word(&mut p, Some(b":"), ExtractFlags::NONE)? else {
+        return Err(TestError::Errno(EINVAL));
+    };
+    let second = next_word(&mut p, Some(b":"), ExtractFlags::NONE)?;
+
+    // pressure_path, which line to prefer, and the percent/timespan text.
+    let (pressure_path, want_full, value): (Vec<u8>, bool, Vec<u8>) = match second {
+        // One word: the global system pressure. cpu reports no usable `full`
+        // line at system level, so it prefers `some`.
+        None => {
+            let path = [b"/proc/pressure/".as_slice(), pressure_type].concat();
+            (path, pressure_type != b"cpu", first)
+        }
+        // A slice: the controller's pressure file under the slice's cgroup.
+        Some(second) => {
+            let required = match kind {
+                "MemoryPressure" => MASK_MEMORY,
+                "CPUPressure" => MASK_CPU,
+                _ => MASK_IO,
+            };
+            let slice = strstrip(&first);
+            let mask = cg_mask_supported()?;
+            if mask & required != required {
+                return Ok(true);
+            }
+            let mut slice_path = crate::cgroup::slice_to_path(slice)?;
+            // We might run under the user manager: prefix the slice with our
+            // own cgroup, less a trailing init.scope.
+            let root_scope = cg_self_path()?;
+            let root = root_scope.strip_suffix(b"/init.scope").unwrap_or(&root_scope);
+            if !(root.is_empty() || root == b"/") {
+                slice_path = path::join(root, &slice_path);
+            }
+            let controller = [pressure_type, b".pressure"].concat();
+            (crate::cgroup::get_path(&slice_path, &controller), true, second)
+        }
+    };
+
+    // extract_many_words(&value, "/", 0, &third, &fourth).
+    let mut v = Some(value.as_slice());
+    let Some(third) = next_word(&mut v, Some(b"/"), ExtractFlags::NONE)? else {
+        return Err(TestError::Errno(EINVAL));
+    };
+    let fourth = next_word(&mut v, Some(b"/"), ExtractFlags::NONE)?;
+    let field = match fourth {
+        None => Avg::ThreeHundred,
+        Some(fourth) => {
+            // skip_leading_chars(fourth, WHITESPACE).
+            let i = fourth.iter().position(|c| !WHITESPACE.contains(c)).unwrap_or(fourth.len());
+            let timespan = fourth.get(i..).unwrap_or_default();
+            if timespan.starts_with(b"10sec") {
+                Avg::Ten
+            } else if timespan.starts_with(b"1min") {
+                Avg::Sixty
+            } else if timespan.starts_with(b"5min") {
+                Avg::ThreeHundred
+            } else {
+                return Err(TestError::Errno(EINVAL));
+            }
+        }
+    };
+
+    let permyriad = percent::parse_permyriad(strstrip(&third))?;
+    let limit = store_loadavg_fixed_point(permyriad / 100, permyriad % 100)?;
+
+    let current = match read_resource_pressure(&pressure_path, want_full, field) {
+        // The cgroup went away between the PSI check and here: skip.
+        Err(ENOENT) => return Ok(true),
+        other => other?,
+    };
+    Ok(current <= limit)
+}
+
 /// `condition_test()` before the `!` is applied: whether the condition of
 /// type `kind` (`PathExists`, as `Condition::kind` has it) holds for
 /// `parameter`.
@@ -2390,6 +2664,7 @@ pub fn condition_test(kind: &str, parameter: &[u8], host: &Host) -> Result<bool,
         "Capability" => test_capability(parameter),
         "Credential" => test_credential(parameter, host),
         "ControlGroupController" => test_control_group_controller(parameter),
+        "MemoryPressure" | "CPUPressure" | "IOPressure" => test_psi(kind, parameter),
         _ => Err(TestError::NotPorted),
     }
 }

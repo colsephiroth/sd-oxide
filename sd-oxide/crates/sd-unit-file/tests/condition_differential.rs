@@ -447,7 +447,7 @@ fn one(rng: &mut Rng, scratch: &Scratch, host: &HostFacts, env: &mut BTreeMap<St
         }
     };
     // Arms 18 and 28 fall through to CPUs.
-    match rng.below(33) {
+    match rng.below(34) {
         0 => ("PathExists".into(), path(rng)),
         1 => ("PathIsDirectory".into(), path(rng)),
         2 => ("PathIsSymbolicLink".into(), path(rng)),
@@ -789,6 +789,51 @@ fn one(rng: &mut Rng, scratch: &Scratch, host: &HostFacts, env: &mut BTreeMap<St
             ]);
             ("ControlGroupController".into(), p.to_owned())
         }
+        33 => {
+            // MemoryPressure / CPUPressure / IOPressure. The threshold is
+            // `[SLICE:]PERCENT[/TIMESPAN]`; the condition holds when the
+            // pressure is at or below it. The cases are built so the result
+            // cannot depend on the exact reading, which drifts between the
+            // two sides' reads (see the comment on PRESSURE below).
+            let kind = rng.pick(&["MemoryPressure", "CPUPressure", "IOPressure"]);
+            let timespan = rng.pick(&["", "", "/10sec", "/1min", "/5min"]);
+            let p = match rng.below(12) {
+                // Held: 100% is the maximum the kernel ever reports, so the
+                // pressure can never exceed it and the condition always holds,
+                // whatever either side reads and whichever window is chosen.
+                0..=2 => format!("100%{timespan}"),
+                3 => rng.pick(&["100.00%", "100.0%"]).to_owned(),
+                // Not held on a loaded resource: 0% over the default (5-minute)
+                // window. On this busy host cpu and io keep a 5-minute average
+                // comfortably above zero, so both sides read a value above the
+                // threshold and the comparison lands the same way. Memory
+                // pressure is idle (exactly 0.00), where 0% would hold — a
+                // boundary we avoid, so for memory use the always-held 100%.
+                4..=6 => {
+                    if kind == "MemoryPressure" {
+                        "100%".to_owned()
+                    } else {
+                        rng.pick(&["0%", "0.00%"]).to_owned()
+                    }
+                }
+                // Errors, with the same errno on both sides: a bad percentage
+                // (EINVAL), one out of range (ERANGE), and a bad timespan
+                // (EINVAL, before the percentage is even parsed).
+                7 => "x%".to_owned(),
+                8 => "101%".to_owned(),
+                9 => rng.pick(&["50%/9sec", "50%/2min", "10%/30sec"]).to_owned(),
+                // The cgroup (slice) form. There is no unified hierarchy at
+                // /sys/fs/cgroup here, so cg_mask_supported() fails and the
+                // condition errors (ENOENT) on both sides before any pressure
+                // file is read, whatever the slice or threshold.
+                _ => {
+                    let slice = rng.pick(&["system.slice", "user.slice", "foo.slice", "a-b.slice", "machine.slice", "init.scope"]);
+                    let val = rng.pick(&["50%", "100%", "0%", "50%/10sec"]);
+                    format!("{slice}:{val}")
+                }
+            };
+            (kind.to_owned(), p)
+        }
         _ => {
             let op = rng.pick(&["<", "<=", "=", "==", "!=", "<>", ">=", ">", "", "$=", " "]);
             let n = rng.pick(&["0", "1", "2", "3", "4", "5", "8", "64", "1000", "0x4", "0b100", "+0b100", "0b0b100", "0b -1", "0b +100", "0o4", "04", "+4", " 4", "4 ", "x", "", "-1", "4294967296"]);
@@ -957,6 +1002,14 @@ fn cases(s: &Settings, scratch: &Scratch, n: usize) -> Vec<Case> {
 // ever observed `false` here (no security modules, EFI or TPM), `measured-os`
 // reaches both outcomes through `$SYSTEMD_FORCE_MEASURE` and the
 // `systemd.tpm2_measured_os` kernel command line.
+// `MemoryPressure`, `CPUPressure` and `IOPressure` are compared on every
+// generated case but left out of this both-ways list: upstream's operator is
+// `current <= limit`, so the only reading-independent "held" is the 100%
+// threshold (the pressure can never exceed it). "Not held" needs the live
+// pressure above the threshold, which cpu and io reach at 0% on this busy
+// host but memory never does (its pressure is idle at 0.00). Their evaluators
+// are still exercised and compared (held at 100%, not held for cpu/io at 0%,
+// and errors for malformed values and the slice form).
 const PORTED: &[&str] = &[
     "PathExists", "PathExistsGlob", "PathIsDirectory", "PathIsSymbolicLink", "PathIsSocket", "PathIsMountPoint",
     "PathIsReadWrite", "DirectoryNotEmpty", "FileNotEmpty", "FileIsExecutable", "NeedsUpdate", "KernelModuleLoaded",
