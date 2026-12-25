@@ -1431,20 +1431,25 @@ fn search_dirs(
 }
 
 /// The directories below `$XDG_RUNTIME_DIR` and the user's configuration.
-struct UserDirs {
-    persistent_config: Vec<u8>,
-    persistent_control: Vec<u8>,
-    persistent_attached: Vec<u8>,
-    runtime_config: Option<Vec<u8>>,
-    runtime_control: Option<Vec<u8>>,
-    runtime_attached: Option<Vec<u8>>,
-    generator: Option<Vec<u8>>,
-    generator_early: Option<Vec<u8>>,
-    generator_late: Option<Vec<u8>>,
-    transient: Option<Vec<u8>>,
+/// `acquire_lookup_dirs()`, `acquire_generator_dirs()` and
+/// `acquire_transient_dir()` for `RUNTIME_SCOPE_USER`: the install path
+/// ([`crate::install::InstallPaths`]) reads these as upstream's
+/// `lookup_paths_init()` does for a user manager.
+pub(crate) struct UserDirs {
+    pub(crate) persistent_config: Vec<u8>,
+    pub(crate) persistent_control: Vec<u8>,
+    pub(crate) persistent_attached: Vec<u8>,
+    pub(crate) runtime_config: Option<Vec<u8>>,
+    pub(crate) runtime_control: Option<Vec<u8>>,
+    pub(crate) runtime_attached: Option<Vec<u8>>,
+    pub(crate) generator: Option<Vec<u8>>,
+    pub(crate) generator_early: Option<Vec<u8>>,
+    pub(crate) generator_late: Option<Vec<u8>>,
+    pub(crate) transient: Option<Vec<u8>>,
 }
 
-fn user_dirs(input: &PathInput) -> Result<UserDirs, PathError> {
+// port: src/libsystemd/sd-path/path-lookup.c acquire_lookup_dirs partial
+pub(crate) fn user_dirs(input: &PathInput) -> Result<UserDirs, PathError> {
     let config: Vec<u8> = match absolute(&input.xdg_config_home) {
         Some(e) => to_vec(e),
         None => match &input.home_dir {

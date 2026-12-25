@@ -8266,7 +8266,7 @@ src/libsystemd/sd-netlink/sd-netlink.c	time_callback	8	not-started
 src/libsystemd/sd-netlink/sd-netlink.c	timeout_compare	4	not-started
 src/libsystemd/sd-netlink/sd-netlink.c	timespan_to_timestamp	17	not-started
 src/libsystemd/sd-path/path-lookup.c	acquire_generator_dirs	39	partial	sd_unit_file::install::InstallPaths::new
-src/libsystemd/sd-path/path-lookup.c	acquire_lookup_dirs	60	partial	sd_unit_file::install::InstallPaths::new
+src/libsystemd/sd-path/path-lookup.c	acquire_lookup_dirs	60	partial	sd_unit_file::install::InstallPaths::new,sd_unit_file::resolve::user_dirs
 src/libsystemd/sd-path/path-lookup.c	acquire_transient_dir	17	partial	sd_unit_file::install::InstallPaths::new
 src/libsystemd/sd-path/path-lookup.c	config_directory_generic	16	not-started
 src/libsystemd/sd-path/path-lookup.c	generator_binary_paths_internal	34	tested	sd_unit_file::resolve::generator_paths	path_differential
@@ -10881,13 +10881,13 @@ src/shared/install.c	unit_file_enable	20	partial	sd_unit_file::install::enable
 src/shared/install.c	unit_file_exists_full	38	partial	sd_unit_file::install::Context::symlink_wants
 src/shared/install.c	unit_file_get_default	20	tested	sd_unit_file::install::get_default	install_differential
 src/shared/install.c	unit_file_get_list	70	not-started
-src/shared/install.c	unit_file_get_state	15	partial	sd_unit_file::install::unit_file_state
+src/shared/install.c	unit_file_get_state	15	partial	sd_unit_file::install::unit_file_state,sd_unit_file::install::unit_file_state_warn
 src/shared/install.c	unit_file_link	68	tested	sd_unit_file::install::link	install_differential
 src/shared/install.c	unit_file_list_free	6	not-started
 src/shared/install.c	unit_file_list_freep	1	not-started
 src/shared/install.c	unit_file_load	95	tested	sd_unit_file::install::Context::load	install_differential
 src/shared/install.c	unit_file_load_or_readlink	27	tested	sd_unit_file::install::Context::load_or_readlink	install_differential
-src/shared/install.c	unit_file_lookup_state	7	partial	sd_unit_file::install::unit_file_state
+src/shared/install.c	unit_file_lookup_state	7	partial	sd_unit_file::install::unit_file_state,sd_unit_file::install::unit_file_state_warn
 src/shared/install.c	unit_file_lookup_state_cached	74	partial	sd_unit_file::install::unit_file_state
 src/shared/install.c	unit_file_mask	34	tested	sd_unit_file::install::mask	install_differential
 src/shared/install.c	unit_file_preset	34	not-started

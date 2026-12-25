@@ -16,10 +16,13 @@
 //! `set-default` and `revert`, with the list of changes that `systemctl`
 //! prints.
 //!
-//! Not here yet: the user manager's own directories (a root directory
-//! cannot be combined with them, and `is-enabled` asks the running
-//! manager otherwise), the security labels upstream gives what it makes,
-//! and preset.
+//! All three scopes are built: the system manager (`systemd`), the units
+//! of all users (`--global`), and one user's manager (`--user`), whose
+//! search path lies below `$HOME` and `$XDG_RUNTIME_DIR` (a root directory
+//! cannot be combined with `--user`, which upstream refuses with `EINVAL`).
+//!
+//! Not here yet: the security labels upstream gives what it makes, and
+//! preset.
 //!
 //! What differs from upstream: symlinks are removed through the descriptor
 //! of the directory they are in, and without `/proc` that fails with
@@ -50,6 +53,7 @@ use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt}
 use std::path::{Component, Path, PathBuf};
 
 const ENOENT: i32 = 2;
+const ENXIO: i32 = 6;
 const EIO: i32 = 5;
 const EACCES: i32 = 13;
 const EXDEV: i32 = 18;
@@ -62,7 +66,6 @@ const EBADSLT: i32 = 57;
 const ENOLINK: i32 = 67;
 const EBADMSG: i32 = 74;
 const EBADFD: i32 = 77;
-const EOPNOTSUPP: i32 = 95;
 const EUCLEAN: i32 = 117;
 
 /// `UNIT_FILE_FOLLOW_SYMLINK_MAX`
@@ -80,30 +83,45 @@ pub(crate) fn errno(e: &io::Error) -> i32 {
 }
 
 /// The directories of a scope by what they are for: `LookupPaths` as
-/// `install.c` reads it. All of them start with the root directory.
+/// `install.c` reads it. For the system manager and `--global` all of them
+/// start with the root directory; for a user manager they lie below `$HOME`
+/// and `$XDG_RUNTIME_DIR` and there is no root directory. A directory that
+/// the scope does not have is an empty `Vec`, or `None`, and never matches a
+/// real path: `runtime_config`, `generator` and the runtime half of
+/// `control` are absent for a user without `$XDG_RUNTIME_DIR`, and
+/// `vendor_config` is absent for a user manager entirely (upstream leaves
+/// `lp->vendor_config` NULL there).
 #[derive(Debug, Clone)]
 pub struct InstallPaths {
     pub scope: Scope,
     pub lookup: LookupPaths,
     persistent_config: Vec<u8>,
+    /// Empty when the scope has no runtime configuration directory.
     runtime_config: Vec<u8>,
     /// `generator`, `generator_early`, `generator_late`
     generator: Vec<Vec<u8>>,
     transient: Option<Vec<u8>>,
     /// `persistent_control`, `runtime_control`
     control: Vec<Vec<u8>>,
+    /// Empty when the scope has no vendor directory (a user manager).
     vendor_config: Vec<u8>,
 }
 
 impl InstallPaths {
-    /// `lookup_paths_init()` for the system manager or for the units of
-    /// all users (`--global`). `EOPNOTSUPP` for one user's manager.
+    /// `lookup_paths_init()` for the system manager, for the units of all
+    /// users (`--global`), or for one user's manager (`--user`). A user
+    /// manager's directories come from [`resolve::user_dirs`], which resolves
+    /// `$XDG_CONFIG_HOME`/`$HOME` (`get_home_dir()`) and `$XDG_RUNTIME_DIR`
+    /// as upstream's `acquire_lookup_dirs()` does; a root directory is
+    /// refused for it by [`LookupPaths::new`] (`EINVAL`), as upstream does.
     // port: src/libsystemd/sd-path/path-lookup.c acquire_lookup_dirs partial
     // port: src/libsystemd/sd-path/path-lookup.c acquire_generator_dirs partial
     // port: src/libsystemd/sd-path/path-lookup.c acquire_transient_dir partial
     pub fn new(input: &PathInput) -> Result<InstallPaths, i32> {
         let lookup = LookupPaths::new(input).map_err(|e| match e {
             LookupError::Path(PathError::NoCwd(e)) => e,
+            // `get_home_dir()` failing leaves a user manager with no home.
+            LookupError::Path(PathError::NoHome) if input.scope == Scope::User => ENXIO,
             _ => EINVAL,
         })?;
         let below = |p: &[u8]| match &input.root {
@@ -136,7 +154,26 @@ impl InstallPaths {
                 control: Vec::new(),
                 vendor_config: below(b"/usr/lib/systemd/user"),
             }),
-            Scope::User => Err(EOPNOTSUPP),
+            Scope::User => {
+                // The user search path is relative to the home and runtime
+                // directories, never to a root directory (refused above).
+                let d = resolve::user_dirs(input).map_err(|e| match e {
+                    PathError::NoCwd(e) => e,
+                    PathError::NoHome => ENXIO,
+                    PathError::Invalid => EINVAL,
+                })?;
+                Ok(InstallPaths {
+                    scope: input.scope,
+                    lookup,
+                    persistent_config: d.persistent_config,
+                    runtime_config: d.runtime_config.unwrap_or_default(),
+                    generator: [d.generator, d.generator_early, d.generator_late].into_iter().flatten().collect(),
+                    transient: d.transient,
+                    control: [Some(d.persistent_control), d.runtime_control].into_iter().flatten().collect(),
+                    // A user manager has no vendor directory.
+                    vendor_config: Vec::new(),
+                })
+            }
         }
     }
 
@@ -1218,14 +1255,24 @@ impl<'a> Context<'a> {
 // port: src/shared/install.c unit_file_lookup_state partial
 // port: src/shared/install.c unit_file_get_state partial
 pub fn unit_file_state(paths: &InstallPaths, name: &[u8], getenv: Getenv) -> Result<UnitFileState, i32> {
+    // `is-enabled` logs the config-parse warnings to stderr; most callers
+    // have nowhere to put them, so they are discarded here.
+    let mut warnings = Warnings::new();
+    unit_file_state_warn(paths, name, getenv, &mut warnings)
+}
+
+/// As [`unit_file_state`], but the config-parse and symlink diagnostics that
+/// reading the unit file raises are appended to `warnings`, as upstream's
+/// `unit_file_get_state()` logs them. `systemctl` calls `unit_file_get_state`
+/// again after a `--user` `disable`, so those warnings surface a second time.
+// port: src/shared/install.c unit_file_lookup_state partial
+// port: src/shared/install.c unit_file_get_state partial
+pub fn unit_file_state_warn(paths: &InstallPaths, name: &[u8], getenv: Getenv, warnings: &mut Warnings) -> Result<UnitFileState, i32> {
     if resolve::parse(name).is_none() {
         return Err(EINVAL);
     }
     let mut ctx = Context { paths, getenv, infos: Vec::new() };
-    // `is-enabled` logs these warnings to stderr; nothing here compares
-    // them, so they are discarded.
-    let mut warnings = Warnings::new();
-    let i = ctx.discover(name, Search { load: true, follow_config_symlinks: true, dropin: false }, &mut warnings)?;
+    let i = ctx.discover(name, Search { load: true, follow_config_symlinks: true, dropin: false }, warnings)?;
     let info = ctx.infos.get(i).ok_or(EINVAL)?;
     let path = info.path.as_deref().ok_or(EINVAL)?;
     match info.mode {
@@ -1587,14 +1634,16 @@ enum Stop {
 
 impl InstallPaths {
     /// The directory a change goes to: `/etc/systemd/system` and the like,
-    /// or with `runtime` its counterpart below `/run`.
+    /// or with `runtime` its counterpart below `/run`. `ENXIO` when the scope
+    /// has no such directory, as upstream returns for a NULL `runtime_config`
+    /// (a user manager without `$XDG_RUNTIME_DIR`).
     // port: src/shared/install.c config_path_from_flags partial
-    fn config_path(&self, flags: Flags) -> &[u8] {
-        if flags.runtime {
-            &self.runtime_config
-        } else {
-            &self.persistent_config
+    fn config_path(&self, flags: Flags) -> Result<&[u8], i32> {
+        let dir = if flags.runtime { &self.runtime_config } else { &self.persistent_config };
+        if dir.is_empty() {
+            return Err(ENXIO);
         }
+        Ok(dir)
     }
 
     /// The path without the root directory in front, or as it is when it
@@ -1820,7 +1869,7 @@ impl InstallPaths {
 /// `unit_file_mask()`: a symlink to `/dev/null` for each name.
 // port: src/shared/install.c unit_file_mask tested=install_differential
 pub fn mask(paths: &InstallPaths, flags: Flags, names: &[Vec<u8>], changes: &mut Vec<Change>) -> Result<(), i32> {
-    let config_path = paths.config_path(flags);
+    let config_path = paths.config_path(flags)?;
     let mut ret = Ok(());
     for name in names {
         if resolve::parse(name).is_none() {
@@ -1837,7 +1886,7 @@ pub fn mask(paths: &InstallPaths, flags: Flags, names: &[Vec<u8>], changes: &mut
 /// symlinks that led to them.
 // port: src/shared/install.c unit_file_unmask tested=install_differential
 pub fn unmask(paths: &InstallPaths, flags: Flags, names: &[Vec<u8>], changes: &mut Vec<Change>, warnings: &mut Warnings) -> Result<(), i32> {
-    let config_path = paths.config_path(flags);
+    let config_path = paths.config_path(flags)?;
     let mut todo: Vec<&[u8]> = Vec::new();
     for name in names {
         if resolve::parse(name).is_none() {
@@ -1896,7 +1945,7 @@ pub fn unmask(paths: &InstallPaths, flags: Flags, names: &[Vec<u8>], changes: &m
 // port: src/shared/install.c in_search_path tested=install_differential
 // port: src/shared/install.c underneath_search_path tested=install_differential
 pub fn link(paths: &InstallPaths, flags: Flags, files: &[Vec<u8>], changes: &mut Vec<Change>) -> Result<(), i32> {
-    let config_path = paths.config_path(flags);
+    let config_path = paths.config_path(flags)?;
     let mut todo: Vec<(&[u8], &[u8])> = Vec::new();
     for file in files {
         if todo.iter().any(|(path, _)| path::equal(path, file)) {
@@ -2121,7 +2170,7 @@ pub fn disable(
     changes: &mut Vec<Change>,
     warnings: &mut Warnings,
 ) -> Result<bool, i32> {
-    let config_path = paths.config_path(flags);
+    let config_path = paths.config_path(flags)?;
     let mut ctx = Context { paths, getenv, infos: Vec::new() };
     let search = Search { load: true, follow_config_symlinks: true, dropin: false };
     let mut has_install_info = false;
@@ -2496,7 +2545,7 @@ fn do_enable(
     changes: &mut Vec<Change>,
     warnings: &mut Warnings,
 ) -> Result<bool, i32> {
-    let config_path = paths.config_path(flags);
+    let config_path = paths.config_path(flags)?;
     let mut ctx = Context { paths, getenv, infos: Vec::new() };
     let search = Search { load: true, follow_config_symlinks: true, dropin: false };
     for name in names_or_paths {
@@ -2598,7 +2647,7 @@ pub fn add_dependency(
     if resolve::parse(target).is_none() {
         return Err(failure(changes, EUCLEAN, target, None));
     }
-    let config_path = paths.config_path(flags);
+    let config_path = paths.config_path(flags)?;
     let mut ctx = Context { paths, getenv, infos: Vec::new() };
     // Nothing is read from the unit files.
     let search = Search { load: false, follow_config_symlinks: true, dropin: false };
@@ -2631,7 +2680,7 @@ pub fn set_default(paths: &InstallPaths, flags: Flags, name: &[u8], getenv: Gete
     let i = ctx.discover_and_check(name, Search { load: false, follow_config_symlinks: false, dropin: false }, changes, warnings)?;
     let path = ctx.infos.get(i).and_then(|info| info.path.clone()).ok_or(EINVAL)?;
     // In the persistent directory, with --runtime too.
-    let persistent = paths.config_path(Flags { runtime: false, ..flags });
+    let persistent = paths.config_path(Flags { runtime: false, ..flags })?;
     paths.create_symlink(&path, &join(persistent, DEFAULT_TARGET), flags.force, changes)
 }
 
