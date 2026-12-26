@@ -45,6 +45,7 @@ RUN printf 'Server = https://archive.archlinux.org/repos/%s/$repo/os/$arch\n' "$
       python meson ninja gperf python-jinja python-pyelftools \
       acl audit cryptsetup kmod libcap libelf libgcrypt libseccomp \
       libxcrypt lz4 openssl pam pcre2 util-linux xz zstd \
+      libffi \
       rust \
       mkosi qemu-base edk2-ovmf virtiofsd swtpm dosfstools mtools \
       e2fsprogs erofs-utils squashfs-tools cpio python-pefile systemd-ukify \

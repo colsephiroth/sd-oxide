@@ -48,10 +48,14 @@ PY
 dir=$(printf '%s\n' "$flags" | sed -n 1p)
 cflags=$(printf '%s\n' "$flags" | sed -n 2p)
 
+ffi_cflags=$(pkg-config --cflags libffi)
+ffi_libs=$(pkg-config --libs libffi)
+
 cd "$dir"
 # shellcheck disable=SC2086
-eval cc $cflags -c "$here/bus-oracle.c" -o "$out.o"
-cc "$out.o" "-Wl,-rpath,$build/src/shared" "$build/$shared" -o "$out.new"
+eval cc $cflags $ffi_cflags -c "$here/bus-oracle.c" -o "$out.o"
+# shellcheck disable=SC2086
+cc "$out.o" "-Wl,-rpath,$build/src/shared" "$build/$shared" $ffi_libs -o "$out.new"
 mv "$out.new" "$out"
 rm -f "$out.o"
 echo "$out"

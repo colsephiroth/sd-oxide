@@ -83,7 +83,9 @@
     clippy::manual_unwrap_or_default
 )]
 
-use sd_verified::bus_signature::{alignment, element_length_at, is_basic, is_pair, is_single, is_valid, size};
+use sd_verified::bus_signature::{
+    alignment, element_length_at, is_basic, is_container, is_pair, is_single, is_trivial, is_valid, is_valid_type, size,
+};
 #[cfg(verus_keep_ghost)]
 use sd_verified::bus_signature::valid_spec;
 use sd_verified::bus_wire::{align_to, get_u16, get_u32, get_u64, peek, signature_at, string_at, Kind};
@@ -104,6 +106,8 @@ pub const EINVAL: i32 = 22;
 pub const ERANGE: i32 = 34;
 
 pub const EBADMSG: i32 = 74;
+
+pub const EOPNOTSUPP: i32 = 95;
 
 /// `sizeof(BusMessageHeader)`.
 pub const HEADER_SIZE: usize = 16;
@@ -441,6 +445,50 @@ fn field_u32(fields: &[u8], ri: usize, big: bool) -> (r: Result<(u32, usize), i3
     match peek(fields, fields.len(), ri, 4, 4) {
         Some((at, end)) => Ok((get_u32(fields, at, big), end)),
         None => Err(EBADMSG),
+    }
+}
+
+/// The variable arguments a read by a type string consumes, in place of
+/// the C `va_list` that `sd_bus_message_read()` and `_readv()` take.
+/// Walking the type string, the reader asks for one `count` where C would
+/// `va_arg(ap, unsigned)` the number of array elements to read, and one
+/// `variant` where C would `va_arg(ap, const char*)` the contents of a
+/// variant; the output pointers of C become the [`Basic`] values the
+/// reader collects. The counts and the variants are taken in the order
+/// the reader meets arrays and variants.
+pub struct ReadArgs {
+    pub counts: Vec<u32>,
+    pub ci: usize,
+    pub variants: Vec<Vec<u8>>,
+    pub vi: usize,
+}
+
+impl ReadArgs {
+    pub fn new(counts: Vec<u32>, variants: Vec<Vec<u8>>) -> ReadArgs {
+        ReadArgs { counts, ci: 0, variants, vi: 0 }
+    }
+
+    /// The count for the next array; `EINVAL` if the plan runs out (a C
+    /// caller would read undefined bytes off the stack).
+    fn next_count(&mut self) -> (r: Result<u32, i32>) {
+        if self.ci < self.counts.len() {
+            let v = self.counts[self.ci];
+            self.ci = self.ci + 1;
+            Ok(v)
+        } else {
+            Err(EINVAL)
+        }
+    }
+
+    /// The contents signature for the next variant.
+    fn next_variant(&mut self) -> (r: Result<Vec<u8>, i32>) {
+        if self.vi < self.variants.len() {
+            let v = to_vec(self.variants[self.vi].as_slice());
+            self.vi = self.vi + 1;
+            Ok(v)
+        } else {
+            Err(EINVAL)
+        }
     }
 }
 
@@ -1213,6 +1261,529 @@ impl Message {
         }
         Ok(!first)
     }
+
+    /// `sd_bus_message_read()` and `sd_bus_message_readv()`: read the
+    /// sequence of values that the type string `types` describes, in place
+    /// of the variable argument list with [`ReadArgs`] (see there), each
+    /// basic value appended to `out`. Returns 1 when the whole type string
+    /// was read, 0 for an empty type string, or an `errno`.
+    ///
+    /// Upstream decodes the `va_list` in one stack frame with a home-grown
+    /// stack because the state of a `va_list` is undefined once a function
+    /// it was passed to returns. With the arguments in hand there is no
+    /// such limit, so this recurses on the complex types, with the depth
+    /// bounded as everywhere by the 128 open containers. The calls it makes
+    /// on the message, their order and their results are upstream's.
+    ///
+    /// Upstream's `n_loop <= 1` case, which returns 0 when the very first
+    /// value of the whole read is the end of a container, cannot be reached
+    /// here or there when the read starts outside an array (where a
+    /// `read_basic` or an `enter_container` of a named container never
+    /// returns 0); the differential starts every read at the message root.
+    // port: src/libsystemd/sd-bus/bus-message.c sd_bus_message_read tested=bus_message_differential
+    // port: src/libsystemd/sd-bus/bus-message.c sd_bus_message_readv tested=bus_message_differential
+    pub fn readv(&mut self, types: &[u8], args: &mut ReadArgs, out: &mut Vec<Basic>) -> (r: Result<i32, i32>)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).same_header(old(self)),
+            final(self).error_message == old(self).error_message,
+    {
+        if types.len() == 0 {
+            return Ok(0);
+        }
+        match self.read_seq(types, args, out) {
+            Ok(()) => Ok(1),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The body of [`Message::readv`] on one struct-contents signature:
+    /// each complete type of `types` read in turn, a container descended
+    /// into and left around its contents. A value that is not there (the
+    /// end of an array when more was asked for) is `ENXIO`, as upstream
+    /// returns after its first loop.
+    fn read_seq(&mut self, types: &[u8], args: &mut ReadArgs, out: &mut Vec<Basic>) -> (r: Result<(), i32>)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).same_header(old(self)),
+            final(self).error_message == old(self).error_message,
+            r.is_ok() ==> final(self).stack.len() == old(self).stack.len(),
+        decreases CONTAINER_DEPTH - old(self).stack.len(),
+    {
+        let mut i: usize = 0;
+        while i < types.len()
+            invariant
+                i <= types.len(),
+                self.wf(),
+                self.same_header(old(self)),
+                self.error_message == old(self).error_message,
+                self.stack.len() == old(self).stack.len(),
+            decreases types.len() - i,
+        {
+            let t = types[i];
+            let step: usize;
+            if is_basic(t) {
+                match self.read_basic(t) {
+                    Err(e) => {
+                        return Err(e);
+                    },
+                    Ok(None) => {
+                        return Err(ENXIO);
+                    },
+                    Ok(Some(v)) => {
+                        out.push(v);
+                    },
+                }
+                step = 1;
+            } else if t == b'a' {
+                let k = match element_length_at(types, i + 1, true, 0, 0) {
+                    Some(k) => k,
+                    None => {
+                        return Err(EINVAL);
+                    },
+                };
+                let s = slice_subrange(types, i + 1, i + 1 + k);
+                let count = match args.next_count() {
+                    Ok(c) => c,
+                    Err(e) => {
+                        return Err(e);
+                    },
+                };
+                match self.enter_container(b'a', Some(s)) {
+                    Err(e) => {
+                        return Err(e);
+                    },
+                    Ok(false) => {
+                        return Err(ENXIO);
+                    },
+                    Ok(true) => {},
+                }
+                let mut j: u32 = 0;
+                while j < count
+                    invariant
+                        self.wf(),
+                        self.same_header(old(self)),
+                        self.error_message == old(self).error_message,
+                        self.stack.len() == old(self).stack.len() + 1,
+                    decreases count - j,
+                {
+                    match self.read_seq(s, args, out) {
+                        Err(e) => {
+                            return Err(e);
+                        },
+                        Ok(()) => {},
+                    }
+                    j = j + 1;
+                }
+                match self.exit_container() {
+                    Err(e) => {
+                        return Err(e);
+                    },
+                    Ok(()) => {},
+                }
+                step = 1 + k;
+            } else if t == b'v' {
+                let s = match args.next_variant() {
+                    Ok(s) => s,
+                    Err(e) => {
+                        return Err(e);
+                    },
+                };
+                match self.enter_container(b'v', Some(s.as_slice())) {
+                    Err(e) => {
+                        return Err(e);
+                    },
+                    Ok(false) => {
+                        return Err(ENXIO);
+                    },
+                    Ok(true) => {},
+                }
+                match self.read_seq(s.as_slice(), args, out) {
+                    Err(e) => {
+                        return Err(e);
+                    },
+                    Ok(()) => {},
+                }
+                match self.exit_container() {
+                    Err(e) => {
+                        return Err(e);
+                    },
+                    Ok(()) => {},
+                }
+                step = 1;
+            } else if t == b'(' || t == b'{' {
+                let k = match element_length_at(types, i, true, 0, 0) {
+                    Some(k) => k,
+                    None => {
+                        return Err(EINVAL);
+                    },
+                };
+                if k < 2 {
+                    return Err(ERANGE);
+                }
+                let s = slice_subrange(types, i + 1, i + k - 1);
+                let x = if t == b'(' {
+                    TYPE_STRUCT
+                } else {
+                    TYPE_DICT_ENTRY
+                };
+                match self.enter_container(x, Some(s)) {
+                    Err(e) => {
+                        return Err(e);
+                    },
+                    Ok(false) => {
+                        return Err(ENXIO);
+                    },
+                    Ok(true) => {},
+                }
+                match self.read_seq(s, args, out) {
+                    Err(e) => {
+                        return Err(e);
+                    },
+                    Ok(()) => {},
+                }
+                match self.exit_container() {
+                    Err(e) => {
+                        return Err(e);
+                    },
+                    Ok(()) => {},
+                }
+                step = k;
+            } else {
+                return Err(EINVAL);
+            }
+            i += step;
+        }
+        Ok(())
+    }
+
+    /// `sd_bus_message_read_array()`: a fixed-type array read in one block.
+    /// `type` has to be trivial (a fixed-size basic type that needs no
+    /// conversion), and the message's byte order has to be the host's, or
+    /// the bytes could not be handed out as they are (`EOPNOTSUPP`). Gives
+    /// the span of the body the array covers and its size, or `Ok(None)` at
+    /// the end of the enclosing array, where upstream returns 0.
+    // port: src/libsystemd/sd-bus/bus-message.c sd_bus_message_read_array tested=bus_message_differential
+    pub fn read_array(&mut self, t: u8) -> (r: Result<Option<(Span, usize)>, i32>)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).same_header(old(self)),
+            final(self).error_message == old(self).error_message,
+    {
+        if !is_trivial(t) {
+            return Err(EINVAL);
+        }
+        let host_big = cfg!(target_endian = "big");
+        if self.big != host_big {
+            return Err(EOPNOTSUPP);
+        }
+        let single = [t];
+        match self.enter_container(b'a', Some(single.as_slice())) {
+            Err(e) => {
+                return Err(e);
+            },
+            Ok(false) => {
+                return Ok(None);
+            },
+            Ok(true) => {},
+        }
+        // The container just entered is the array; the check never fails.
+        if self.top.enclosing != b'a' {
+            return Err(EBADMSG);
+        }
+        let sz = self.array_len() as usize;
+        let a = match alignment(t) {
+            Some(a) => a,
+            None => {
+                return Err(EINVAL);
+            },
+        };
+        if sz == 0 {
+            let sp: Span = (self.rindex, 0);
+            match self.exit_container() {
+                Err(e) => {
+                    return Err(e);
+                },
+                Ok(()) => {},
+            }
+            return Ok(Some((sp, 0)));
+        }
+        let body = slice_subrange(self.blob.as_slice(), self.body_start, self.body_start + self.body_size);
+        let (at, end) = match peek(body, self.body_size, self.rindex, a, sz) {
+            Some(v) => v,
+            None => {
+                return Err(EBADMSG);
+            },
+        };
+        self.rindex = end;
+        let sp: Span = (at, sz);
+        match self.exit_container() {
+            Err(e) => {
+                return Err(e);
+            },
+            Ok(()) => {},
+        }
+        Ok(Some((sp, sz)))
+    }
+
+    /// `sd_bus_message_read_strv_extend()` and `sd_bus_message_read_strv()`:
+    /// an array of strings, object paths or signatures read as a list of
+    /// their spans. `ENXIO` unless the next value is such an array.
+    /// `Ok(None)` at the end of the enclosing array.
+    // port: src/libsystemd/sd-bus/bus-message.c sd_bus_message_read_strv tested=bus_message_differential
+    // port: src/libsystemd/sd-bus/bus-message.c sd_bus_message_read_strv_extend tested=bus_message_differential
+    pub fn read_strv(&mut self) -> (r: Result<Option<Vec<Span>>, i32>)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).same_header(old(self)),
+            final(self).error_message == old(self).error_message,
+    {
+        let (ty, contents) = match self.peek_type() {
+            Err(e) => {
+                return Err(e);
+            },
+            Ok(None) => (0u8, None),
+            Ok(Some(v)) => v,
+        };
+        let elem: u8 = match contents {
+            Some(c) => {
+                if ty == b'a' && c.len() == 1 && (c[0] == b's' || c[0] == b'o' || c[0] == b'g') {
+                    c[0]
+                } else {
+                    return Err(ENXIO);
+                }
+            },
+            None => {
+                return Err(ENXIO);
+            },
+        };
+        match self.enter_container(b'a', None) {
+            Err(e) => {
+                return Err(e);
+            },
+            Ok(false) => {
+                return Ok(None);
+            },
+            Ok(true) => {},
+        }
+        let mut out: Vec<Span> = Vec::new();
+        loop
+            invariant
+                self.wf(),
+                self.same_header(old(self)),
+                self.error_message == old(self).error_message,
+                self.stack.len() == old(self).stack.len() + 1,
+            decreases self.body_size - self.rindex,
+        {
+            match self.read_basic(elem) {
+                Err(e) => {
+                    return Err(e);
+                },
+                Ok(None) => {
+                    break;
+                },
+                Ok(Some(Basic::Str(sp))) => {
+                    out.push(sp);
+                },
+                Ok(Some(_)) => {
+                    return Err(EBADMSG);
+                },
+            }
+        }
+        match self.exit_container() {
+            Err(e) => {
+                return Err(e);
+            },
+            Ok(()) => {},
+        }
+        Ok(Some(out))
+    }
+
+    /// `sd_bus_message_verify_type()`: 1 if the next value has this type
+    /// and, where given, these contents, 0 if it does not, or an `errno`.
+    // port: src/libsystemd/sd-bus/bus-message.c sd_bus_message_verify_type tested=bus_message_differential
+    pub fn verify_type(&self, t: u8, contents: Option<&[u8]>) -> (r: Result<i32, i32>)
+        requires
+            self.wf(),
+    {
+        if t != 0 && !is_valid_type(t) {
+            return Err(EINVAL);
+        }
+        match contents {
+            Some(c) => {
+                if !is_valid(c, true) {
+                    return Err(EINVAL);
+                }
+            },
+            None => {},
+        }
+        if t == 0 && contents.is_none() {
+            return Err(EINVAL);
+        }
+        match contents {
+            Some(_) => {
+                if t != 0 && !is_container(t) {
+                    return Err(EINVAL);
+                }
+            },
+            None => {},
+        }
+        let (tt, cc) = match self.peek_type() {
+            Err(e) => {
+                return Err(e);
+            },
+            Ok(None) => {
+                return Ok(0);
+            },
+            Ok(Some(v)) => v,
+        };
+        if t != 0 && t != tt {
+            return Ok(0);
+        }
+        match contents {
+            Some(c) => {
+                match cc {
+                    Some(cv) => {
+                        if !bytes_eq(cv.as_slice(), c) {
+                            return Ok(0);
+                        }
+                    },
+                    None => {
+                        return Ok(0);
+                    },
+                }
+            },
+            None => {},
+        }
+        Ok(1)
+    }
+
+    /// `bus_message_get_arg_skip()`: rewind, then the type and contents of
+    /// the `i`th argument, skipping those before it, as long as every
+    /// argument up to it is a string kind or an array of one. `ENXIO` at
+    /// the first argument that is neither, or past the last.
+    // port: src/libsystemd/sd-bus/bus-message.c bus_message_get_arg_skip tested=bus_message_differential
+    fn get_arg_skip(&mut self, i: usize) -> (r: Result<(u8, Option<Vec<u8>>), i32>)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).same_header(old(self)),
+            final(self).error_message == old(self).error_message,
+    {
+        self.rewind(true);
+        let mut j: usize = 0;
+        loop
+            invariant
+                self.wf(),
+                self.same_header(old(self)),
+                self.error_message == old(self).error_message,
+                self.stack.len() == 0,
+            decreases self.body_size - self.rindex,
+        {
+            let (t, c) = match self.peek_type() {
+                Err(e) => {
+                    return Err(e);
+                },
+                Ok(None) => {
+                    return Err(ENXIO);
+                },
+                Ok(Some(v)) => v,
+            };
+            let understood = (t == b's' || t == b'o' || t == b'g') || (t == b'a' && (match &c {
+                Some(cv) => cv.len() == 1 && (cv[0] == b's' || cv[0] == b'o' || cv[0] == b'g'),
+                None => false,
+            }));
+            if !understood {
+                return Err(ENXIO);
+            }
+            if j >= i {
+                return Ok((t, c));
+            }
+            let before = self.rindex;
+            match self.skip(None) {
+                Err(e) => {
+                    return Err(e);
+                },
+                Ok(_) => {},
+            }
+            // Every argument takes at least one byte; the check is there so
+            // the loop is shown to end, as in `skip`.
+            if self.rindex <= before {
+                return Err(EBADMSG);
+            }
+            j = j + 1;
+        }
+    }
+
+    /// `bus_message_get_arg()`: the span of the `i`th argument, which has
+    /// to be a string, an object path or a signature.
+    // port: src/libsystemd/sd-bus/bus-message.c bus_message_get_arg tested=bus_message_differential
+    pub fn get_arg(&mut self, i: usize) -> (r: Result<Option<Span>, i32>)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).same_header(old(self)),
+            final(self).error_message == old(self).error_message,
+    {
+        let (t, _c) = match self.get_arg_skip(i) {
+            Ok(v) => v,
+            Err(e) => {
+                return Err(e);
+            },
+        };
+        if !(t == b's' || t == b'o' || t == b'g') {
+            return Err(ENXIO);
+        }
+        match self.read_basic(t) {
+            Ok(Some(Basic::Str(sp))) => Ok(Some(sp)),
+            Ok(Some(_)) => Err(EBADMSG),
+            Ok(None) => Err(ENXIO),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `bus_message_get_arg_strv()`: the strings of the `i`th argument,
+    /// which has to be an array of strings, object paths or signatures.
+    // port: src/libsystemd/sd-bus/bus-message.c bus_message_get_arg_strv tested=bus_message_differential
+    pub fn get_arg_strv(&mut self, i: usize) -> (r: Result<Option<Vec<Span>>, i32>)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).same_header(old(self)),
+            final(self).error_message == old(self).error_message,
+    {
+        let (t, c) = match self.get_arg_skip(i) {
+            Ok(v) => v,
+            Err(e) => {
+                return Err(e);
+            },
+        };
+        if t != b'a' {
+            return Err(ENXIO);
+        }
+        match c {
+            Some(cv) => {
+                if !(cv.len() == 1 && (cv[0] == b's' || cv[0] == b'o' || cv[0] == b'g')) {
+                    return Err(ENXIO);
+                }
+            },
+            None => {
+                return Err(ENXIO);
+            },
+        }
+        self.read_strv()
+    }
 }
 
 /// The fixed header and the header fields.
@@ -1776,6 +2347,69 @@ mod tests {
         assert_eq!(m.depth(), CONTAINER_DEPTH);
         assert!(m.rewind(true));
         assert_eq!(m.skip(None), Err(EBADMSG));
+    }
+
+    #[test]
+    fn read_by_a_type_string() {
+        let blob = call(b"sa(yu)v", &[
+            1, 0, 0, 0, b'x', 0, 0, 0, // "x"
+            16, 0, 0, 0, 0, 0, 0, 0, // 16 bytes of (yu), padded to 8
+            7, 0, 0, 0, 1, 0, 0, 0, // (7, 1)
+            8, 0, 0, 0, 2, 0, 0, 0, // (8, 2)
+            1, b'b', 0, 0, 5, 0, 0, 0, // variant b: true, as 5
+        ]);
+        let mut m = parse(blob, 0, false).unwrap();
+        // The whole message, read by its own signature.
+        let mut args = ReadArgs::new(vec![2], vec![b"b".to_vec()]);
+        let mut out = Vec::new();
+        assert_eq!(m.readv(b"sa(yu)v", &mut args, &mut out), Ok(1));
+        assert_eq!(out.len(), 6);
+        let Basic::Str(sp) = out[0] else { panic!() };
+        assert_eq!(m.body_span(sp), b"x");
+        assert_eq!(out[1..], [Basic::Byte(7), Basic::U32(1), Basic::Byte(8), Basic::U32(2), Basic::Bool(true)]);
+
+        // An empty type string reads nothing and returns 0.
+        m.rewind(true);
+        let mut args = ReadArgs::new(vec![], vec![]);
+        let mut out = Vec::new();
+        assert_eq!(m.readv(b"", &mut args, &mut out), Ok(0));
+        assert!(out.is_empty());
+
+        // Asking for one array element where two are present leaves the
+        // array unread and fails to leave it, as upstream does.
+        m.rewind(true);
+        let mut args = ReadArgs::new(vec![1], vec![]);
+        let mut out = Vec::new();
+        assert_eq!(m.readv(b"sa(yu)", &mut args, &mut out), Err(EBUSY));
+
+        // verify_type at the start.
+        m.rewind(true);
+        assert_eq!(m.verify_type(b's', None), Ok(1));
+        assert_eq!(m.verify_type(b'u', None), Ok(0));
+        assert_eq!(m.verify_type(b'a', Some(b"(yu)")), Ok(0)); // an array is not next, the s is
+    }
+
+    #[test]
+    fn read_an_array_and_strings() {
+        // A fixed-type array read as a block.
+        let mut m = parse(call(b"au", &[8, 0, 0, 0, 7, 0, 0, 0, 42, 0, 0, 0]), 0, false).unwrap();
+        let Ok(Some((sp, sz))) = m.read_array(b'u') else { panic!() };
+        assert_eq!(sz, 8);
+        assert_eq!(m.body_span(sp), &[7, 0, 0, 0, 42, 0, 0, 0]);
+        assert!(m.at_end(true));
+
+        // An array of strings as a list, and the first argument by index.
+        let mut m = parse(call(b"as", &[
+            14, 0, 0, 0, // 14 bytes
+            1, 0, 0, 0, b'a', 0, 0, 0, // "a"
+            1, 0, 0, 0, b'b', 0, // "b"
+        ]), 0, false).unwrap();
+        assert_eq!(m.verify_type(b'a', Some(b"s")), Ok(1));
+        let Ok(Some(v)) = m.read_strv() else { panic!() };
+        assert_eq!(v.iter().map(|sp| m.body_span(*sp).to_vec()).collect::<Vec<_>>(), [b"a".to_vec(), b"b".to_vec()]);
+        let Ok(Some(v)) = m.get_arg_strv(0) else { panic!() };
+        assert_eq!(v.len(), 2);
+        assert_eq!(m.get_arg(0), Err(ENXIO)); // the first argument is an array, not a string
     }
 
     #[test]
