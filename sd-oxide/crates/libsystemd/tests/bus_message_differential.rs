@@ -24,6 +24,7 @@
 mod common;
 use common::{hex, BusOracle, Rng};
 use sd_libsystemd::bus_message::{parse, Basic, Message};
+use sd_libsystemd::bus_message_builder::{Arg, Builder};
 use sd_verified::bus_signature;
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -651,4 +652,313 @@ fn notices_planted_bugs() {
     }
     eprintln!("planted bugs: differences per bug: {found:?}");
     assert!(found.iter().all(|n| *n > 0), "a planted bug went unnoticed: {found:?}");
+}
+
+// ---- the builder ----
+//
+// A build script is a sequence of calls that lay out a message:
+// `bus-oracle build ...` runs them through v263 and prints the bytes, and
+// `build_ours` runs the same through the Rust `Builder`. The two must
+// print the identical line: the return code of each call, then the wire
+// bytes once the message is sealed. Both sides then read the bytes v263
+// built, through the parser, and must agree there too.
+
+/// One operation of a build script.
+#[derive(Clone)]
+enum BOp {
+    /// dest, path, iface, member (`sd_bus_message_new_method_call`).
+    Call(Option<Vec<u8>>, Vec<u8>, Option<Vec<u8>>, Vec<u8>),
+    /// dest, path, iface, member (`sd_bus_message_new_signal_to`).
+    Signal(Option<Vec<u8>>, Vec<u8>, Vec<u8>, Vec<u8>),
+    Return(u32),
+    /// cookie, error name, optional message.
+    Error(u32, Vec<u8>, Option<Vec<u8>>),
+    /// A numeric basic value: type and its bits.
+    Num(u8, u64),
+    /// A string/object-path/signature value: type and its bytes.
+    Str(u8, Vec<u8>),
+    /// Open a container: type (`a`, `v`, `r`, `e`) and contents.
+    Open(u8, Vec<u8>),
+    Close,
+    /// `append_array`: element type and the laid-out bytes.
+    Array(u8, Vec<u8>),
+    Strv(Vec<Vec<u8>>),
+    Seal(u32),
+}
+
+fn opt_field(s: &Option<Vec<u8>>) -> String {
+    match s {
+        Some(v) => hex(v),
+        None => "-".to_owned(),
+    }
+}
+
+/// The `bus-oracle build` command for a script.
+fn oracle_cmd(ops: &[BOp]) -> String {
+    let mut s = String::from("build");
+    for op in ops {
+        s.push(' ');
+        match op {
+            BOp::Call(d, p, i, m) => write!(s, "call:{},{},{},{}", hex(p), opt_field(i), hex(m), opt_field(d)),
+            BOp::Signal(d, p, i, m) => write!(s, "signal:{},{},{},{}", hex(p), hex(i), hex(m), opt_field(d)),
+            BOp::Return(c) => write!(s, "return:{c}"),
+            BOp::Error(c, n, msg) => write!(s, "error:{c},{},{}", hex(n), opt_field(msg)),
+            BOp::Num(t, v) => write!(s, "A{}:{v}", *t as char),
+            BOp::Str(t, v) => write!(s, "A{}:{}", *t as char, hex(v)),
+            BOp::Open(t, c) => write!(s, "O{}:{}", *t as char, hex(c)),
+            BOp::Close => write!(s, "X"),
+            BOp::Array(t, d) => write!(s, "arr:{},{}", hex(&[*t]), hex(d)),
+            BOp::Strv(l) => {
+                s.push_str("strv:");
+                for (j, e) in l.iter().enumerate() {
+                    if j > 0 {
+                        s.push(',');
+                    }
+                    s.push_str(&hex(e));
+                }
+                Ok(())
+            }
+            BOp::Seal(c) => write!(s, "seal:{c}"),
+        }
+        .unwrap();
+    }
+    s
+}
+
+fn bcode(r: &Result<(), i32>) -> i32 {
+    match r {
+        Ok(()) => 0,
+        Err(e) => -e,
+    }
+}
+
+/// The line the Rust `Builder` prints for a script, in the same shape as
+/// `bus-oracle build`.
+fn build_ours(ops: &[BOp]) -> String {
+    let mut out = String::new();
+    let mut b: Option<Builder> = None;
+    let mut sealed = false;
+    let mut failed = false;
+    for (k, op) in ops.iter().enumerate() {
+        if k > 0 {
+            out.push(' ');
+        }
+        let code = match b.as_mut() {
+            None => {
+                // The first op makes the message.
+                let made = match op {
+                    BOp::Call(d, p, i, m) => Builder::new_method_call(d.as_deref(), p, i.as_deref(), m),
+                    BOp::Signal(d, p, i, m) => Builder::new_signal_to(d.as_deref(), p, i, m),
+                    BOp::Return(c) => Builder::new_method_return(*c),
+                    BOp::Error(c, n, msg) => Builder::new_method_error(*c, n, msg.as_deref()),
+                    _ => Err(22),
+                };
+                match made {
+                    Ok(x) => {
+                        b = Some(x);
+                        0
+                    }
+                    Err(e) => -e,
+                }
+            }
+            Some(bb) => match op {
+                BOp::Num(t, v) => bcode(&bb.append_basic(*t, Arg::Num(*v))),
+                BOp::Str(t, v) => bcode(&bb.append_basic(*t, Arg::Str(v))),
+                BOp::Open(t, c) => bcode(&bb.open_container(*t, c)),
+                BOp::Close => bcode(&bb.close_container()),
+                BOp::Array(t, d) => bcode(&bb.append_array(*t, d)),
+                BOp::Strv(l) => bcode(&bb.append_strv(l)),
+                BOp::Seal(c) => {
+                    let r = bb.seal(*c);
+                    if r.is_ok() {
+                        sealed = true;
+                    }
+                    bcode(&r)
+                }
+                // A constructor after the first is not a build op.
+                _ => -22,
+            },
+        };
+        write!(out, "{code}").unwrap();
+        if code < 0 {
+            failed = true;
+            break;
+        }
+    }
+    out.push_str(" | ");
+    if sealed && !failed {
+        match b {
+            Some(bb) => out.push_str(&hex(&bb.into_blob())),
+            None => out.push('E'),
+        }
+    } else {
+        out.push('E');
+    }
+    out
+}
+
+// Valid header-field strings and body values, so every op succeeds.
+const B_PATHS: &[&[u8]] = &[b"/", b"/a", b"/org/freedesktop/DBus", b"/a/b_c/d1"];
+const B_IFACES: &[&[u8]] = &[b"a.b", b"org.freedesktop.DBus", b"x.y.z9"];
+const B_MEMBERS: &[&[u8]] = &[b"m", b"GetAll", b"_x1"];
+const B_SERVICES: &[&[u8]] = &[b":1.42", b"a.b", b"org.freedesktop.DBus"];
+const B_STRINGS: &[&[u8]] = &[b"", b"a", b"hello", b"gr\xc3\xbc\xc3\x9f", b"\xe2\x82\xac"];
+const B_SIGS: &[&[u8]] = &[b"", b"s", b"u", b"a{sv}", b"(ii)", b"ai"];
+
+/// A single complete type with no file descriptor in it, so every value
+/// the builder lays out is supported (`h` is not ported).
+fn gen_single_nofd(rng: &mut Rng, depth: usize, allow_dict: bool) -> Vec<u8> {
+    for _ in 0..64 {
+        let mut s = Vec::new();
+        gen_single(rng, depth, allow_dict, &mut s);
+        if !s.contains(&b'h') {
+            return s;
+        }
+    }
+    vec![b'y']
+}
+
+/// Emit the ops for one value of the single complete type `t`.
+fn emit_value(rng: &mut Rng, t: &[u8], ops: &mut Vec<BOp>, depth: usize) {
+    match t[0] {
+        b'y' => ops.push(BOp::Num(b'y', rng.next() & 0xff)),
+        b'b' => ops.push(BOp::Num(b'b', rng.below(2) as u64)),
+        b'n' | b'q' => ops.push(BOp::Num(t[0], rng.next() & 0xffff)),
+        b'i' | b'u' => ops.push(BOp::Num(t[0], rng.next() & 0xffff_ffff)),
+        b'x' | b't' | b'd' => ops.push(BOp::Num(t[0], rng.next())),
+        b's' => ops.push(BOp::Str(b's', rng.pick::<[u8]>(B_STRINGS).to_vec())),
+        b'o' => ops.push(BOp::Str(b'o', rng.pick::<[u8]>(B_PATHS).to_vec())),
+        b'g' => ops.push(BOp::Str(b'g', rng.pick::<[u8]>(B_SIGS).to_vec())),
+        b'a' => {
+            let elem = &t[1..];
+            ops.push(BOp::Open(b'a', elem.to_vec()));
+            for _ in 0..[0, 0, 1, 1, 2, 3][rng.below(6)] {
+                if elem[0] == b'{' {
+                    let inner = &elem[1..elem.len() - 1];
+                    ops.push(BOp::Open(b'e', inner.to_vec()));
+                    emit_value(rng, &inner[..1], ops, depth);
+                    emit_value(rng, &inner[1..], ops, depth);
+                    ops.push(BOp::Close);
+                } else {
+                    emit_value(rng, elem, ops, depth);
+                }
+            }
+            ops.push(BOp::Close);
+        }
+        b'(' => {
+            let inner = &t[1..t.len() - 1];
+            ops.push(BOp::Open(b'r', inner.to_vec()));
+            emit_seq(rng, inner, ops, depth);
+            ops.push(BOp::Close);
+        }
+        b'v' => {
+            let s = if depth == 0 { vec![b'y'] } else { gen_single_nofd(rng, 2, false) };
+            ops.push(BOp::Open(b'v', s.clone()));
+            emit_value(rng, &s, ops, depth.saturating_sub(1));
+            ops.push(BOp::Close);
+        }
+        _ => ops.push(BOp::Num(b'y', 0)),
+    }
+}
+
+/// Emit the ops for a sequence of complete types.
+fn emit_seq(rng: &mut Rng, types: &[u8], ops: &mut Vec<BOp>, depth: usize) {
+    let mut i = 0;
+    while i < types.len() {
+        let l = bus_signature::element_length(&types[i..]).unwrap_or(1);
+        emit_value(rng, &types[i..i + l], ops, depth);
+        i += l;
+    }
+}
+
+fn gen_build(rng: &mut Rng) -> Vec<BOp> {
+    let mut ops = Vec::new();
+    let kind = rng.below(4);
+    let dest = if rng.chance(3) { Some(rng.pick::<[u8]>(B_SERVICES).to_vec()) } else { None };
+    match kind {
+        0 => {
+            let iface = if rng.chance(2) { Some(rng.pick::<[u8]>(B_IFACES).to_vec()) } else { None };
+            ops.push(BOp::Call(dest, rng.pick::<[u8]>(B_PATHS).to_vec(), iface, rng.pick::<[u8]>(B_MEMBERS).to_vec()));
+        }
+        1 => ops.push(BOp::Signal(
+            dest,
+            rng.pick::<[u8]>(B_PATHS).to_vec(),
+            rng.pick::<[u8]>(B_IFACES).to_vec(),
+            rng.pick::<[u8]>(B_MEMBERS).to_vec(),
+        )),
+        2 => ops.push(BOp::Return(1 + rng.below(100_000) as u32)),
+        _ => {
+            let msg = if rng.chance(2) { Some(rng.pick::<[u8]>(B_STRINGS).to_vec()) } else { None };
+            ops.push(BOp::Error(1 + rng.below(100_000) as u32, rng.pick::<[u8]>(B_IFACES).to_vec(), msg));
+        }
+    }
+
+    // The body. Now and then an append_array or append_strv, else a
+    // generated run of values of random single types.
+    if rng.chance(6) {
+        let t = *rng.pick::<u8>(&[&b'y', &b'n', &b'q', &b'i', &b'u', &b'x', &b't', &b'd']);
+        let k = bus_signature::size(t).unwrap_or(1);
+        let mut data = Vec::new();
+        for _ in 0..(rng.below(4) * k) {
+            data.push(rng.next() as u8);
+        }
+        ops.push(BOp::Array(t, data));
+    } else if rng.chance(6) {
+        let mut l = Vec::new();
+        for _ in 0..rng.below(4) {
+            l.push(rng.pick::<[u8]>(B_STRINGS).to_vec());
+        }
+        ops.push(BOp::Strv(l));
+    } else {
+        let mut sig = Vec::new();
+        for _ in 0..rng.below(4) {
+            let depth = 1 + rng.below(3);
+            sig.extend_from_slice(&gen_single_nofd(rng, depth, false));
+        }
+        emit_seq(rng, &sig, &mut ops, 3);
+    }
+
+    ops.push(BOp::Seal(1 + rng.below(100_000) as u32));
+    ops
+}
+
+/// The hex blob at the end of a `build`/`build_ours` line, as a `Case` for
+/// the parser, or `None` if the build failed.
+fn blob_of(line: &str) -> Option<Case> {
+    let tail = line.rsplit(" | ").next()?;
+    let hexpart = tail.strip_prefix('x')?;
+    let mut blob = Vec::with_capacity(hexpart.len() / 2);
+    let mut i = 0;
+    while i + 2 <= hexpart.len() {
+        blob.push(u8::from_str_radix(&hexpart[i..i + 2], 16).unwrap());
+        i += 2;
+    }
+    Some(Case { blob, n_fds: 0, ctrunc: false })
+}
+
+#[test]
+fn matches_upstream_on_built_messages() {
+    let Some(oracle) = BusOracle::from_env(20000) else { return };
+    let mut rng = Rng(oracle.seed ^ 0xb055_0004);
+    let scripts: Vec<Vec<BOp>> = (0..oracle.cases).map(|_| gen_build(&mut rng)).collect();
+    let commands: Vec<String> = scripts.iter().map(|s| oracle_cmd(s)).collect();
+    let ours: Vec<String> = scripts.iter().map(|s| build_ours(s)).collect();
+    let sealed = ours.iter().filter(|l| l.contains(" | x")).count();
+    eprintln!("built messages: {sealed} of {} sealed and serialized", ours.len());
+    oracle.compare("bus messages, built", &commands, &ours);
+}
+
+#[test]
+fn built_messages_read_back() {
+    // Each side reads the message v263 built: feed those bytes through the
+    // parser on both sides and compare, as the `parse` tests do.
+    let Some(oracle) = BusOracle::from_env(20000) else { return };
+    let mut rng = Rng(oracle.seed ^ 0xb055_0005);
+    let scripts: Vec<Vec<BOp>> = (0..oracle.cases).map(|_| gen_build(&mut rng)).collect();
+    let build_commands: Vec<String> = scripts.iter().map(|s| oracle_cmd(s)).collect();
+    let built = oracle.run(&build_commands.iter().map(|c| format!("{c}\n")).collect::<String>());
+    assert_eq!(built.len(), build_commands.len());
+    let cases: Vec<Case> = built.iter().filter_map(|l| blob_of(l)).collect();
+    eprintln!("read-back: {} of {} messages sealed", cases.len(), scripts.len());
+    compare(&oracle, "bus messages, built then read", &cases);
 }

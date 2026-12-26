@@ -42,8 +42,12 @@
 #include "bus-message.h"
 #include "bus-signature.h"
 #include "bus-type.h"
+#include "alloc-util.h"
 #include "log.h"
 #include "log-assert-critical.h"
+#include "macro.h"
+#include "string-util.h"
+#include "strv.h"
 
 static int unhex(char c) {
         if (c >= '0' && c <= '9')
@@ -329,6 +333,226 @@ static void do_parse(const char *a, const char *b, const char *c) {
         free(seen);
 }
 
+/* Builds a message from a sequence of operations and prints the bytes.
+ *
+ *   build OP OP OP ...
+ *
+ * Each OP is one whitespace-free token, "verb:payload", the payload a
+ * comma-separated list in which a string is "x" and hex digits or "-" for
+ * NULL. The output is the return code of each op, then, once the message
+ * is sealed, the wire bytes (header, fields padded to 8, body):
+ *
+ *   r0 r1 ... | x<hex>      all ops succeeded and the message is sealed
+ *   r0 ... rk | E           an op failed (rk < 0) or nothing was sealed
+ *
+ * Ops:
+ *   call:PATH,IFACE,MEMBER,DEST     sd_bus_message_new_method_call
+ *   signal:PATH,IFACE,MEMBER,DEST   sd_bus_message_new_signal_to
+ *   return:COOKIE                   sd_bus_message_new_method_return
+ *   error:COOKIE,NAME,MSG           sd_bus_message_new_method_error
+ *   A<type>:VALUE                   sd_bus_message_append_basic; VALUE is
+ *                                   decimal for a number, x<hex>/- for s,o,g
+ *   O<type>:CONTENTS                sd_bus_message_open_container (a,v,r,e)
+ *   X                               sd_bus_message_close_container
+ *   arr:<type>,x<hex>               sd_bus_message_append_array
+ *   strv:x<hex>,x<hex>,...          sd_bus_message_append_strv
+ *   seal:COOKIE                     sd_bus_message_seal
+ */
+
+/* The i-th comma-separated field of s, as bytes (NUL-terminated) or NULL;
+ * *ret_len its length. Returns false when there is no i-th field. */
+static bool nth_field(const char *s, unsigned i, char **ret, size_t *ret_len) {
+        const char *p = s;
+
+        for (unsigned k = 0; k < i; k++) {
+                p = strchr(p, ',');
+                if (!p)
+                        return false;
+                p++;
+        }
+        const char *end = strchr(p, ',');
+        size_t fl = end ? (size_t) (end - p) : strlen(p);
+        char *tmp = strndup(p, fl);
+        if (!tmp)
+                abort();
+        *ret = arg_bytes(tmp, ret_len);
+        free(tmp);
+        return true;
+}
+
+static int build_new(sd_bus_message **m, const char *verb, const char *payload) {
+        _cleanup_free_ char *path = NULL, *iface = NULL, *member = NULL, *dest = NULL, *name = NULL, *msg = NULL;
+
+        if (streq(verb, "call")) {
+                nth_field(payload, 0, &path, NULL);
+                nth_field(payload, 1, &iface, NULL);
+                nth_field(payload, 2, &member, NULL);
+                nth_field(payload, 3, &dest, NULL);
+                return sd_bus_message_new_method_call(bus, m, dest, path, iface, member);
+        }
+        if (streq(verb, "signal")) {
+                nth_field(payload, 0, &path, NULL);
+                nth_field(payload, 1, &iface, NULL);
+                nth_field(payload, 2, &member, NULL);
+                nth_field(payload, 3, &dest, NULL);
+                return sd_bus_message_new_signal_to(bus, m, dest, path, iface, member);
+        }
+        if (streq(verb, "return") || streq(verb, "error")) {
+                _cleanup_(sd_bus_message_unrefp) sd_bus_message *call = NULL;
+                uint64_t cookie = strtoull(payload, NULL, 10);
+                int r = sd_bus_message_new_method_call(bus, &call, NULL, "/", NULL, "x");
+                if (r < 0)
+                        return r;
+                r = sd_bus_message_seal(call, cookie, 0);
+                if (r < 0)
+                        return r;
+                if (streq(verb, "return"))
+                        return sd_bus_message_new_method_return(call, m);
+
+                nth_field(payload, 1, &name, NULL);
+                nth_field(payload, 2, &msg, NULL);
+                sd_bus_error e = SD_BUS_ERROR_NULL;
+                e.name = name;
+                e.message = msg;
+                return sd_bus_message_new_method_error(call, m, &e);
+        }
+        return -EINVAL;
+}
+
+static int build_op(sd_bus_message *m, const char *verb, const char *payload) {
+        char t = verb[1];
+
+        if (verb[0] == 'A') {
+                if (t == 's' || t == 'o' || t == 'g') {
+                        _cleanup_free_ char *s = NULL;
+                        nth_field(payload, 0, &s, NULL);
+                        return sd_bus_message_append_basic(m, t, s);
+                }
+                uint64_t u = strtoull(payload, NULL, 10);
+                switch (t) {
+                case 'y': { uint8_t v = (uint8_t) u; return sd_bus_message_append_basic(m, t, &v); }
+                case 'b': { int v = (int) u; return sd_bus_message_append_basic(m, t, &v); }
+                case 'n': { int16_t v = (int16_t) u; return sd_bus_message_append_basic(m, t, &v); }
+                case 'q': { uint16_t v = (uint16_t) u; return sd_bus_message_append_basic(m, t, &v); }
+                case 'i': { int32_t v = (int32_t) u; return sd_bus_message_append_basic(m, t, &v); }
+                case 'u': { uint32_t v = (uint32_t) u; return sd_bus_message_append_basic(m, t, &v); }
+                case 'x': { int64_t v = (int64_t) u; return sd_bus_message_append_basic(m, t, &v); }
+                case 't': { uint64_t v = u; return sd_bus_message_append_basic(m, t, &v); }
+                case 'd': { double v; memcpy(&v, &u, 8); return sd_bus_message_append_basic(m, t, &v); }
+                default: return -EINVAL;
+                }
+        }
+        if (verb[0] == 'O') {
+                _cleanup_free_ char *c = NULL;
+                nth_field(payload, 0, &c, NULL);
+                return sd_bus_message_open_container(m, t, c ?: "");
+        }
+        if (streq(verb, "X"))
+                return sd_bus_message_close_container(m);
+        if (streq(verb, "arr")) {
+                _cleanup_free_ char *tc = NULL, *data = NULL;
+                size_t dl = 0;
+                nth_field(payload, 0, &tc, NULL);
+                nth_field(payload, 1, &data, &dl);
+                if (!tc)
+                        return -EINVAL;
+                return sd_bus_message_append_array(m, tc[0], data, dl);
+        }
+        if (streq(verb, "strv")) {
+                _cleanup_strv_free_ char **l = NULL;
+                /* An empty payload is the empty list; "x" is one empty
+                 * string. */
+                if (payload[0] != 0)
+                        for (unsigned i = 0;; i++) {
+                                _cleanup_free_ char *s = NULL;
+                                if (!nth_field(payload, i, &s, NULL))
+                                        break;
+                                if (strv_extend(&l, s ?: "") < 0)
+                                        abort();
+                        }
+                return sd_bus_message_append_strv(m, l);
+        }
+        if (streq(verb, "seal")) {
+                uint64_t cookie = strtoull(payload, NULL, 10);
+                return sd_bus_message_seal(m, cookie, 0);
+        }
+        return -EINVAL;
+}
+
+static void put_blob(sd_bus_message *m) {
+        BusMessageBodyPart *part;
+        size_t i, fs = m->fields_size, pad;
+
+        putchar('x');
+        /* The 16-byte header. */
+        const uint8_t *h = (const uint8_t*) m->header;
+        for (i = 0; i < sizeof(BusMessageHeader); i++)
+                printf("%02x", h[i]);
+        /* The header fields and the padding up to the body. */
+        const uint8_t *f = BUS_MESSAGE_FIELDS(m);
+        for (i = 0; i < fs; i++)
+                printf("%02x", f[i]);
+        pad = ALIGN8(fs) - fs;
+        for (i = 0; i < pad; i++)
+                printf("00");
+        /* The body parts. */
+        MESSAGE_FOREACH_PART(part, i, m) {
+                if (part->is_zero || !part->data)
+                        for (size_t j = 0; j < part->size; j++)
+                                printf("00");
+                else {
+                        const uint8_t *b = part->data;
+                        for (size_t j = 0; j < part->size; j++)
+                                printf("%02x", b[j]);
+                }
+        }
+}
+
+static void do_build(char *first, char *save) {
+        _cleanup_(sd_bus_message_unrefp) sd_bus_message *m = NULL;
+        char *tok;
+        bool sealed = false, failed = false;
+        unsigned op = 0;
+
+        for (tok = first; tok; tok = strtok_r(NULL, " ", &save), op++) {
+                char *colon = strchr(tok, ':');
+                char verb[16] = {};
+                const char *payload = "";
+
+                if (colon) {
+                        size_t vl = (size_t) (colon - tok);
+                        if (vl >= sizeof(verb))
+                                vl = sizeof(verb) - 1;
+                        memcpy(verb, tok, vl);
+                        payload = colon + 1;
+                } else
+                        strncpy(verb, tok, sizeof(verb) - 1);
+
+                int r;
+                if (!m)
+                        r = build_new(&m, verb, payload);
+                else
+                        r = build_op(m, verb, payload);
+
+                if (op > 0)
+                        putchar(' ');
+                printf("%d", r);
+                if (r < 0) {
+                        failed = true;
+                        break;
+                }
+                if (streq(verb, "seal"))
+                        sealed = true;
+        }
+
+        printf(" | ");
+        if (sealed && !failed && m)
+                put_blob(m);
+        else
+                putchar('E');
+        putchar('\n');
+}
+
 int main(void) {
         char *line = NULL;
         size_t cap = 0;
@@ -340,6 +564,10 @@ int main(void) {
         log_set_max_level(LOG_CRIT);
         if (sd_bus_new(&bus) < 0)
                 return 3;
+        /* Fake a running connection so messages can be built offline, as
+         * test-bus-marshal.c does. Neither touches the bytes on the wire. */
+        bus->state = BUS_RUNNING;
+        bus->can_fds = true;
 
         while ((n = getline(&line, &cap, stdin)) >= 0) {
                 char *cmd, *a, *save = NULL;
@@ -360,6 +588,9 @@ int main(void) {
                         char *b = strtok_r(NULL, " ", &save), *c = strtok_r(NULL, " ", &save);
 
                         do_parse(a, b, c);
+                } else if (strcmp(cmd, "build") == 0) {
+                        /* `a` is the first op token; `save` holds the rest. */
+                        do_build(a, save);
                 } else {
                         fprintf(stderr, "unknown command %s\n", cmd);
                         return 2;
