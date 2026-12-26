@@ -16,7 +16,7 @@
 
 mod common;
 use common::{hex, BusOracle, Rng};
-use sd_verified::json::{self, Variant};
+use sd_verified::json::{self, JsonType, Variant};
 
 /// The flags the oracle formats with, in its order.
 const FORMATS: &[u32] = &[
@@ -298,6 +298,272 @@ fn matches_upstream_on_generated_texts() {
         assert!(count(e) > 0, "no text fails with errno {e}");
     }
     oracle.compare("json texts", &commands, &ours);
+}
+
+// --- The variant object: constructors and accessors (issue #308, L1.2).
+// `tools/oracle/json-oracle.c` builds the same variants through v263's
+// sd-json and prints the same accessor battery; every difference fails.
+
+fn type_name(t: JsonType) -> &'static str {
+    match t {
+        JsonType::String => "string",
+        JsonType::Integer => "integer",
+        JsonType::Unsigned => "unsigned",
+        JsonType::Real => "real",
+        JsonType::Number => "number",
+        JsonType::Boolean => "boolean",
+        JsonType::Array => "array",
+        JsonType::Object => "object",
+        JsonType::Null => "null",
+    }
+}
+
+/// `len:hex` of `v` formatted with flag 0, as `print_fmt0()` prints it.
+fn fmt0(v: &Variant) -> String {
+    let t = json::format(v, 0).unwrap();
+    format!("{}:{}", t.len(), &hex(&t)[1..])
+}
+
+fn bit(x: bool) -> u8 {
+    u8::from(x)
+}
+
+/// The battery of accessor results, matching the oracle's `dump_variant()`
+/// byte for byte (a leading space, no trailing newline).
+fn dump(v: &Variant, key: Option<&[u8]>) -> String {
+    let mut o = String::new();
+    o.push_str(&format!(" type={}", type_name(v.vtype())));
+    o.push_str(&format!(" null={}", bit(v.is_null())));
+    o.push_str(&format!(" bool={}", bit(v.is_boolean())));
+    o.push_str(&format!(" int={}", bit(v.is_integer())));
+    o.push_str(&format!(" uint={}", bit(v.is_unsigned())));
+    o.push_str(&format!(" real={}", bit(v.is_real())));
+    o.push_str(&format!(" num={}", bit(v.is_number())));
+    o.push_str(&format!(" str={}", bit(v.is_string())));
+    o.push_str(&format!(" arr={}", bit(v.is_array())));
+    o.push_str(&format!(" obj={}", bit(v.is_object())));
+    o.push_str(&format!(" neg={}", bit(v.is_negative())));
+    o.push_str(&format!(" barr={}", bit(v.is_blank_array())));
+    o.push_str(&format!(" bobj={}", bit(v.is_blank_object())));
+    o.push_str(&format!(" n={}", v.elements()));
+    o.push_str(&format!(" i={}", v.integer()));
+    o.push_str(&format!(" u={}", v.unsigned()));
+    o.push_str(&format!(" d={:016x}", v.real().to_bits()));
+    o.push_str(&format!(" b={}", bit(v.boolean())));
+    match v.string() {
+        Some(s) => o.push_str(&format!(" s={}", &hex(s)[1..])),
+        None => o.push_str(" s=-"),
+    }
+    o.push_str(&format!(" sorted={}", bit(v.is_sorted())));
+    match v.strv() {
+        Ok(words) => {
+            o.push_str(" strv=0:");
+            for (k, w) in words.iter().enumerate() {
+                if k > 0 {
+                    o.push(',');
+                }
+                o.push_str(&hex(w)[1..]);
+            }
+        }
+        Err(e) => o.push_str(&format!(" strv=-{e}")),
+    }
+    o.push_str(&format!(" fmt={}", fmt0(v)));
+    o.push_str(" idx=");
+    let n = v.elements();
+    if n == 0 {
+        o.push('-');
+    } else {
+        for i in 0..n {
+            if i > 0 {
+                o.push('|');
+            }
+            o.push_str(&fmt0(v.by_index(i).unwrap()));
+        }
+    }
+    o.push_str(" key=");
+    match key.and_then(|k| v.by_key(k)) {
+        Some(w) => o.push_str(&fmt0(w)),
+        None => o.push('-'),
+    }
+    o
+}
+
+/// The oracle's `acc`/`ctor` line for a value: `<lead> r=0` then the
+/// battery, or just `<lead> r=-E` for an error.
+fn probe_line(lead: &str, r: Result<&Variant, i32>, key: Option<&[u8]>) -> String {
+    match r {
+        Ok(v) => format!("{lead} r=0{}", dump(v, key)),
+        Err(e) => format!("{lead} r=-{e}"),
+    }
+}
+
+/// A constructor command and our matching line.
+fn ctor_case(command: String, built: Result<Variant, i32>) -> (String, String) {
+    let line = match &built {
+        Ok(v) => probe_line("ctor", Ok(v), None),
+        Err(e) => format!("ctor r=-{e}"),
+    };
+    (command, line)
+}
+
+/// Bit patterns of doubles that exercise `sd_json_variant_new_real()` and
+/// the number accessors: zeroes, ±inf, NaN, the representable boundaries of
+/// the integer types, and ordinary values.
+const REAL_BITS: &[u64] = &[
+    0x0000_0000_0000_0000, // +0.0
+    0x8000_0000_0000_0000, // -0.0
+    0x3ff0_0000_0000_0000, // 1.0
+    0xbff8_0000_0000_0000, // -1.5
+    0x4008_0000_0000_0000, // 3.0
+    0x7ff0_0000_0000_0000, // +inf
+    0xfff0_0000_0000_0000, // -inf
+    0x7ff8_0000_0000_0000, // NaN
+    0x43e0_0000_0000_0000, // 2^63
+    0xc3e0_0000_0000_0000, // -2^63
+    0x43f0_0000_0000_0000, // 2^64
+    0x43d0_0000_0000_0000, // 2^62
+    0x4340_0000_0000_0000, // 2^53
+    0x4340_0000_0000_0001, // 2^53 + a bit
+    0x3fd3_3333_3333_3333, // ~0.3
+    0x7fe0_0000_0000_0000, // large
+    0x0000_0000_0000_0001, // smallest subnormal
+    0x4059_0000_0000_0000, // 100.0
+    0xc059_0000_0000_0000, // -100.0
+];
+
+const INTS: &[i64] = &[0, 1, -1, 42, -42, i64::MAX, i64::MIN, 9007199254740992, 9007199254740993, -9007199254740993, 1000000, -7];
+
+const UINTS: &[u64] = &[0, 1, 42, u64::MAX, 9223372036854775807, 9223372036854775808, 9007199254740992, 9007199254740993, 18446744073709551610];
+
+/// Builds the constructor commands and our matching lines.
+fn ctor_cases(rng: &mut Rng) -> (Vec<String>, Vec<String>) {
+    let mut commands = Vec::new();
+    let mut ours = Vec::new();
+    let mut push = |tup: (String, String)| {
+        commands.push(tup.0);
+        ours.push(tup.1);
+    };
+
+    push(ctor_case("new_null".to_owned(), Ok(Variant::new_null())));
+    for b in [0u8, 1] {
+        push(ctor_case(format!("new_bool {b}"), Ok(Variant::new_boolean(b != 0))));
+    }
+    for &i in INTS {
+        push(ctor_case(format!("new_int {i}"), Ok(Variant::new_integer(i))));
+    }
+    for &u in UINTS {
+        push(ctor_case(format!("new_uint {u}"), Ok(Variant::new_unsigned(u))));
+    }
+    for &bits in REAL_BITS {
+        push(ctor_case(format!("new_real {bits:016x}"), Ok(Variant::new_real(f64::from_bits(bits)))));
+    }
+    // Random reals too.
+    for _ in 0..200 {
+        let bits = rng.next();
+        push(ctor_case(format!("new_real {bits:016x}"), Ok(Variant::new_real(f64::from_bits(bits)))));
+    }
+    // new_hex and new_array_bytes over random byte strings, empty included.
+    for _ in 0..200 {
+        let len = rng.below(10);
+        let bytes: Vec<u8> = (0..len).map(|_| rng.next() as u8).collect();
+        push(ctor_case(format!("new_hex {}", hex(&bytes)), Ok(Variant::new_hex(&bytes))));
+        push(ctor_case(format!("new_array_bytes {}", hex(&bytes)), Ok(Variant::new_array_bytes(&bytes))));
+    }
+    // new_id128 and new_uuid over random 16-byte IDs.
+    for _ in 0..100 {
+        let id: [u8; 16] = rng.bytes();
+        push(ctor_case(format!("new_id128 {}", hex(&id)), Ok(Variant::new_id128(&id))));
+        push(ctor_case(format!("new_uuid {}", hex(&id)), Ok(Variant::new_uuid(&id))));
+    }
+    // new_array_strv over lists of byte strings, some with invalid UTF-8
+    // (→ EUCLEAN) and the empty list.
+    let pieces: &[&[u8]] = &[b"a", b"", b"hello", b"\xc3\xa9", b"\xff", b"\xed\xa0\x80", b"x/y", b"\xc2\x80", b"ab", b"\xf0\x9f\x98\x80"];
+    for _ in 0..200 {
+        let count = rng.below(5);
+        let list: Vec<Vec<u8>> = (0..count).map(|_| rng.pick(pieces).to_vec()).collect();
+        let mut command = format!("new_array_strv {count}");
+        for s in &list {
+            command.push(' ');
+            command.push_str(&hex(s));
+        }
+        push(ctor_case(command, Variant::new_array_strv(&list)));
+    }
+    (commands, ours)
+}
+
+/// Builds the accessor commands (`acc`) from parsed texts and our matching
+/// lines. A bare real at the top level is left out: v263's parser does not
+/// round to the nearest double (`docs/upstream-issues.md`, entry 40), so
+/// the stored bits, and the number accessors read from them, legitimately
+/// differ from ours — see `new_real` for the real accessors tested on
+/// identical bits. A real nested in an array or object is still exercised,
+/// through `fmt`/`idx`, which compare the formatted text (equal in v263).
+fn acc_cases(rng: &mut Rng) -> (Vec<String>, Vec<String>) {
+    let mut commands = Vec::new();
+    let mut ours = Vec::new();
+    let keys: &[&[u8]] = &[b"a", b"b", b"k", b"key", b"", b"k00", b"k01", b"missing"];
+    let fixed: &[&[u8]] = &[
+        b"null", b"true", b"false", b"\"hello\"", b"\"\"", b"42", b"-7", b"18446744073709551615", b"9223372036854775807",
+        b"[]", b"{}", b"[1,2,3]", b"[\"a\",\"b\",\"c\"]", b"[\"a\",1]", b"{\"a\":1,\"b\":2}", b"{\"b\":1,\"a\":2}",
+        b"{\"a\":[1,2],\"c\":{\"d\":3}}", b"[[1],[2]]", b"\"x/y\"",
+    ];
+    for t in fixed {
+        if let Ok(v) = json::parse(t, 0).result {
+            if !matches!(v, Variant::Real(_)) {
+                let key: &[u8] = rng.pick(keys);
+                commands.push(format!("acc 0 {} {}", hex(t), hex(key)));
+                ours.push(probe_line("acc", Ok(&v), Some(key)));
+            }
+        }
+    }
+    for _ in 0..oracle_acc_count() {
+        let text = gen_text(rng);
+        let key: &[u8] = rng.pick(keys);
+        let keyarg = if rng.chance(2) { hex(key) } else { "-".to_owned() };
+        let want_key = if keyarg == "-" { None } else { Some(key) };
+        match json::parse(&text, 0).result {
+            Ok(v) if !matches!(v, Variant::Real(_)) => {
+                commands.push(format!("acc 0 {} {keyarg}", hex(&text)));
+                ours.push(probe_line("acc", Ok(&v), want_key));
+            }
+            // A text that fails to parse, or a bare real: use parse errors
+            // sparingly so the error branch of `acc` is covered too.
+            Err(e) if rng.chance(4) => {
+                commands.push(format!("acc 0 {} {keyarg}", hex(&text)));
+                ours.push(probe_line("acc", Err(e), want_key));
+            }
+            _ => {}
+        }
+    }
+    (commands, ours)
+}
+
+fn oracle_acc_count() -> usize {
+    std::env::var("SD_ORACLE_CASES").ok().and_then(|s| s.parse().ok()).unwrap_or(20000)
+}
+
+#[test]
+fn matches_upstream_on_variant_object() {
+    let Some(oracle) = BusOracle::json_from_env(0) else { return };
+    let mut rng = Rng(oracle.seed ^ 0x308);
+    let (mut commands, mut ours) = ctor_cases(&mut rng);
+    let (acc_commands, acc_ours) = acc_cases(&mut rng);
+    let ctors = commands.len();
+    commands.extend(acc_commands);
+    ours.extend(acc_ours);
+    let errs = ours.iter().filter(|l| l.contains(" r=-")).count();
+    let euclean = ours.iter().filter(|l| l.ends_with("r=-117") || l.contains("strv=-117")).count();
+    let strv_ok = ours.iter().filter(|l| l.contains(" strv=0:")).count();
+    eprintln!(
+        "json variant: {} cases ({ctors} constructors, {} accessors), {errs} errors, {euclean} EUCLEAN, {strv_ok} with a string list",
+        commands.len(),
+        commands.len() - ctors
+    );
+    // The corpus must exercise the interesting branches.
+    assert!(euclean > 0, "no new_array_strv with invalid UTF-8");
+    assert!(strv_ok > 0, "no array of strings");
+    assert!(errs > 0, "no error case");
+    oracle.compare("json variant object", &commands, &ours);
 }
 
 /// Whether two values are the same, but for the last bits of a real.
