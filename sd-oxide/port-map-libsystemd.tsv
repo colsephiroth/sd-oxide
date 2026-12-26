@@ -2885,7 +2885,7 @@ src/libsystemd/sd-bus/bus-match.c	value_node_test	52	not-started
 src/libsystemd/sd-bus/bus-message.c	adjust_pointer	11	not-started
 src/libsystemd/sd-bus/bus-message.c	bus_body_part_map	31	not-started
 src/libsystemd/sd-bus/bus-message.c	bus_body_part_unmap	14	not-started
-src/libsystemd/sd-bus/bus-message.c	bus_message_close_header	7	not-started
+src/libsystemd/sd-bus/bus-message.c	bus_message_close_header	7	partial	libsystemd::bus_message_builder::Builder::seal
 src/libsystemd/sd-bus/bus-message.c	bus_message_enter_array	38	tested	libsystemd::bus_message::Message::enter_container	bus_message_differential
 src/libsystemd/sd-bus/bus-message.c	bus_message_enter_dict_entry	27	tested	libsystemd::bus_message::Message::enter_container	bus_message_differential
 src/libsystemd/sd-bus/bus-message.c	bus_message_enter_struct	25	tested	libsystemd::bus_message::Message::enter_container	bus_message_differential
@@ -2897,22 +2897,22 @@ src/libsystemd/sd-bus/bus-message.c	bus_message_get_arg_strv	15	not-started
 src/libsystemd/sd-bus/bus-message.c	bus_message_get_blob	20	not-started
 src/libsystemd/sd-bus/bus-message.c	bus_message_make_log_fields	17	not-started
 src/libsystemd/sd-bus/bus-message.c	bus_message_new_synthetic_error	37	not-started
-src/libsystemd/sd-bus/bus-message.c	bus_message_open_array	52	not-started
-src/libsystemd/sd-bus/bus-message.c	bus_message_open_dict_entry	24	not-started
-src/libsystemd/sd-bus/bus-message.c	bus_message_open_struct	35	not-started
-src/libsystemd/sd-bus/bus-message.c	bus_message_open_variant	36	not-started
+src/libsystemd/sd-bus/bus-message.c	bus_message_open_array	52	partial	libsystemd::bus_message_builder::Builder::open_container
+src/libsystemd/sd-bus/bus-message.c	bus_message_open_dict_entry	24	partial	libsystemd::bus_message_builder::Builder::open_container
+src/libsystemd/sd-bus/bus-message.c	bus_message_open_struct	35	partial	libsystemd::bus_message_builder::Builder::open_container
+src/libsystemd/sd-bus/bus-message.c	bus_message_open_variant	36	partial	libsystemd::bus_message_builder::Builder::open_container
 src/libsystemd/sd-bus/bus-message.c	bus_message_ref_queued	9	not-started
 src/libsystemd/sd-bus/bus-message.c	bus_message_remarshal	65	not-started
 src/libsystemd/sd-bus/bus-message.c	bus_message_set_sender_driver	7	not-started
 src/libsystemd/sd-bus/bus-message.c	bus_message_set_sender_local	7	not-started
 src/libsystemd/sd-bus/bus-message.c	bus_message_unref_queued	12	not-started
 src/libsystemd/sd-bus/bus-message.c	find_part	31	not-started
-src/libsystemd/sd-bus/bus-message.c	message_append_basic	93	not-started
-src/libsystemd/sd-bus/bus-message.c	message_append_field_signature	26	not-started
-src/libsystemd/sd-bus/bus-message.c	message_append_field_string	27	not-started
-src/libsystemd/sd-bus/bus-message.c	message_append_field_uint32	15	not-started
+src/libsystemd/sd-bus/bus-message.c	message_append_basic	93	partial	libsystemd::bus_message_builder::Builder::append_basic
+src/libsystemd/sd-bus/bus-message.c	message_append_field_signature	26	partial	libsystemd::bus_message_builder::Builder::append_field_signature
+src/libsystemd/sd-bus/bus-message.c	message_append_field_string	27	partial	libsystemd::bus_message_builder::Builder::append_field_string
+src/libsystemd/sd-bus/bus-message.c	message_append_field_uint32	15	tested	libsystemd::bus_message_builder::Builder::append_field_uint32	bus_message_differential
 src/libsystemd/sd-bus/bus-message.c	message_append_part	22	not-started
-src/libsystemd/sd-bus/bus-message.c	message_append_reply_cookie	6	not-started
+src/libsystemd/sd-bus/bus-message.c	message_append_reply_cookie	6	partial	libsystemd::bus_message_builder::Builder::append_field_uint32
 src/libsystemd/sd-bus/bus-message.c	message_end_of_array	9	tested	libsystemd::bus_message::Message::end_of_array	bus_message_differential
 src/libsystemd/sd-bus/bus-message.c	message_end_of_signature	6	tested	libsystemd::bus_message::Message::end_of_signature	bus_message_differential
 src/libsystemd/sd-bus/bus-message.c	message_extend_body	66	not-started
@@ -2923,7 +2923,7 @@ src/libsystemd/sd-bus/bus-message.c	message_free_last_container	8	not-started
 src/libsystemd/sd-bus/bus-message.c	message_free_part	18	not-started
 src/libsystemd/sd-bus/bus-message.c	message_from_header	56	tested	libsystemd::bus_message::parse_header	bus_message_differential
 src/libsystemd/sd-bus/bus-message.c	message_get_last_container	7	not-started
-src/libsystemd/sd-bus/bus-message.c	message_new_reply	35	not-started
+src/libsystemd/sd-bus/bus-message.c	message_new_reply	35	partial	libsystemd::bus_message_builder::Builder::new_method_return
 src/libsystemd/sd-bus/bus-message.c	message_parse_fields	162	tested	libsystemd::bus_message::parse_header	bus_message_differential
 src/libsystemd/sd-bus/bus-message.c	message_peek_body	37	ported	sd_verified::bus_wire::peek
 src/libsystemd/sd-bus/bus-message.c	message_peek_field_signature	25	ported	sd_verified::bus_wire::signature_at
@@ -2938,18 +2938,18 @@ src/libsystemd/sd-bus/bus-message.c	message_skip_fields	86	tested	libsystemd::bu
 src/libsystemd/sd-bus/bus-message.c	part_make_space	28	not-started
 src/libsystemd/sd-bus/bus-message.c	part_zero	10	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_append	8	not-started
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_append_array	18	not-started
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_append_array	18	partial	libsystemd::bus_message_builder::Builder::append_array
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_append_array_iovec	27	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_append_array_memfd	62	not-started
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_append_array_space	31	not-started
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_append_basic	3	not-started
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_append_array_space	31	partial	libsystemd::bus_message_builder::Builder::append_array
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_append_basic	3	partial	libsystemd::bus_message_builder::Builder::append_basic
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_append_string_iovec	25	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_append_string_memfd	66	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_append_string_space	34	not-started
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_append_strv	15	not-started
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_append_strv	15	partial	libsystemd::bus_message_builder::Builder::append_strv
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_appendv	156	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_at_end	11	partial	libsystemd::bus_message::Message::at_end
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_close_container	14	not-started
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_close_container	14	partial	libsystemd::bus_message_builder::Builder::close_container
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_copy	59	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_enter_container	61	partial	libsystemd::bus_message::Message::enter_container
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_exit_container	19	partial	libsystemd::bus_message::Message::exit_container
@@ -2978,16 +2978,16 @@ src/libsystemd/sd-bus/bus-message.c	sd_bus_message_is_empty	4	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_is_method_call	13	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_is_method_error	8	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_is_signal	13	not-started
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_new	26	not-started
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_new_method_call	40	not-started
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_new	26	partial	libsystemd::bus_message_builder::Builder::new
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_new_method_call	40	partial	libsystemd::bus_message_builder::Builder::new_method_call
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_new_method_errno	11	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_new_method_errnof	13	not-started
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_new_method_error	23	not-started
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_new_method_error	23	partial	libsystemd::bus_message_builder::Builder::new_method_error
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_new_method_errorf	15	not-started
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_new_method_return	5	not-started
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_new_signal	8	not-started
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_new_signal_to	39	not-started
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_open_container	45	not-started
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_new_method_return	5	partial	libsystemd::bus_message_builder::Builder::new_method_return
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_new_signal	8	partial	libsystemd::bus_message_builder::Builder::new_signal_to
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_new_signal_to	39	partial	libsystemd::bus_message_builder::Builder::new_signal_to
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_open_container	45	partial	libsystemd::bus_message_builder::Builder::open_container
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_peek_type	79	partial	libsystemd::bus_message::Message::peek_type
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_read	8	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_read_array	46	not-started
@@ -2997,7 +2997,7 @@ src/libsystemd/sd-bus/bus-message.c	sd_bus_message_read_strv_extend	28	not-start
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_readv	153	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_ref	8	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_rewind	15	partial	libsystemd::bus_message::Message::rewind
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_seal	57	not-started
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_seal	57	partial	libsystemd::bus_message_builder::Builder::seal
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_sensitive	5	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_set_allow_interactive_authorization	6	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_set_auto_start	6	not-started

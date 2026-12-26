@@ -39,6 +39,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod bus_message;
+pub mod bus_message_builder;
 pub mod cabi;
 pub mod daemon;
 pub mod device;
