@@ -7810,7 +7810,7 @@ src/libsystemd/sd-json/sd-json.c	json_dashify	7	not-started
 src/libsystemd/sd-json/sd-json.c	json_format	157	partial	sd_verified::json::format_into
 src/libsystemd/sd-json/sd-json.c	json_format_string	38	partial	sd_verified::json::format_string
 src/libsystemd/sd-json/sd-json.c	json_log_internal	57	not-started
-src/libsystemd/sd-json/sd-json.c	json_object_keys_unique	26	tested	sd_verified::json::Variant::object	json_differential
+src/libsystemd/sd-json/sd-json.c	json_object_keys_unique	26	tested	sd_verified::json::Variant::new_object	json_differential
 src/libsystemd/sd-json/sd-json.c	json_parse_internal	315	partial	sd_verified::json::parse
 src/libsystemd/sd-json/sd-json.c	json_parse_number	86	tested	sd_verified::json::real_value,sd_verified::json::scan_number	json_differential
 src/libsystemd/sd-json/sd-json.c	json_parse_string	91	tested	sd_verified::json::parse_string	json_differential
@@ -7876,56 +7876,56 @@ src/libsystemd/sd-json/sd-json.c	sd_json_parse_with_source_continue	15	not-start
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_append_array	44	not-started
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_append_array_nodup	6	not-started
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_append_arrayb	11	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_boolean	18	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_by_index	19	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_by_key	3	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_by_key_full	56	not-started
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_boolean	18	tested	sd_verified::json::Variant::boolean	json_differential
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_by_index	19	tested	sd_verified::json::Variant::by_index	json_differential
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_by_key	3	tested	sd_verified::json::Variant::by_key	json_differential
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_by_key_full	56	tested	sd_verified::json::Variant::by_key_full	json_differential
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_dump	29	partial	sd_verified::json::format
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_elements	17	not-started
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_elements	17	tested	sd_verified::json::Variant::elements	json_differential
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_equal	62	not-started
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_filter	41	not-started
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_find	7	not-started
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_format	19	partial	sd_verified::json::format
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_get_source	10	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_has_type	32	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_integer	34	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_array	3	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_blank_array	5	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_blank_object	5	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_boolean	3	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_integer	3	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_negative	25	not-started
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_has_type	32	tested	sd_verified::json::Variant::has_type	json_differential
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_integer	34	tested	sd_verified::json::Variant::integer	json_differential
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_array	3	tested	sd_verified::json::Variant::is_array	json_differential
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_blank_array	5	tested	sd_verified::json::Variant::is_blank_array	json_differential
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_blank_object	5	tested	sd_verified::json::Variant::is_blank_object	json_differential
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_boolean	3	tested	sd_verified::json::Variant::is_boolean	json_differential
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_integer	3	tested	sd_verified::json::Variant::is_integer	json_differential
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_negative	25	tested	sd_verified::json::Variant::is_negative	json_differential
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_normalized	9	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_null	3	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_number	3	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_object	3	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_real	3	not-started
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_null	3	tested	sd_verified::json::Variant::is_null	json_differential
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_number	3	tested	sd_verified::json::Variant::is_number	json_differential
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_object	3	tested	sd_verified::json::Variant::is_object	json_differential
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_real	3	tested	sd_verified::json::Variant::is_real	json_differential
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_sensitive	6	not-started
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_sensitive_recursive	21	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_sorted	7	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_string	3	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_unsigned	3	not-started
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_sorted	7	tested	sd_verified::json::Variant::is_sorted	json_differential
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_string	3	tested	sd_verified::json::Variant::is_string	json_differential
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_is_unsigned	3	tested	sd_verified::json::Variant::is_unsigned	json_differential
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_merge_object	47	not-started
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_merge_objectb	11	not-started
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_array	25	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_array_bytes	29	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_array_strv	42	not-started
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_array_bytes	29	tested	sd_verified::json::Variant::new_array_bytes	json_differential
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_array_strv	42	tested	sd_verified::json::Variant::new_array_strv	json_differential
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_base32hex	9	not-started
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_base64	10	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_boolean	8	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_hex	9	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_id128	3	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_integer	15	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_null	5	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_object	57	partial	sd_verified::json::Variant::object
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_boolean	8	tested	sd_verified::json::Variant::new_boolean	json_differential
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_hex	9	tested	sd_verified::json::Variant::new_hex	json_differential
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_id128	3	tested	sd_verified::json::Variant::new_id128	json_differential
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_integer	15	tested	sd_verified::json::Variant::new_integer	json_differential
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_null	5	tested	sd_verified::json::Variant::new_null	json_differential
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_object	57	partial	sd_verified::json::Variant::new_object
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_octescape	9	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_real	21	partial	sd_verified::json::Variant::real
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_real	21	partial	sd_verified::json::Variant::new_real
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_string	3	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_stringn	26	partial	sd_verified::json::Variant::string
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_unsigned	15	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_uuid	3	not-started
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_stringn	26	partial	sd_verified::json::Variant::new_string
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_unsigned	15	tested	sd_verified::json::Variant::new_unsigned	json_differential
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_new_uuid	3	tested	sd_verified::json::Variant::new_uuid	json_differential
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_normalize	42	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_real	35	not-started
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_real	35	tested	sd_verified::json::Variant::real	json_differential
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_ref	13	not-started
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_sensitive	8	not-started
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_set_field	52	not-started
@@ -7938,14 +7938,14 @@ src/libsystemd/sd-json/sd-json.c	sd_json_variant_set_field_unsigned	8	not-starte
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_set_field_uuid	3	not-started
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_set_fieldb	11	not-started
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_sort	25	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_string	21	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_strv	44	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_type	23	not-started
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_string	21	tested	sd_verified::json::Variant::string	json_differential
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_strv	44	tested	sd_verified::json::Variant::strv	json_differential
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_type	23	tested	sd_verified::json::Variant::vtype	json_differential
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_unbase64	5	not-started
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_unhex	5	not-started
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_unref	13	not-started
 src/libsystemd/sd-json/sd-json.c	sd_json_variant_unref_many	5	not-started
-src/libsystemd/sd-json/sd-json.c	sd_json_variant_unsigned	34	not-started
+src/libsystemd/sd-json/sd-json.c	sd_json_variant_unsigned	34	tested	sd_verified::json::Variant::unsigned	json_differential
 src/libsystemd/sd-json/sd-json.c	unhex_ucs2	26	tested	sd_verified::json::unhex_ucs2	json_differential
 src/libsystemd/sd-login/sd-login.c	FD_TO_MONITOR	3	tested	libsystemd::sd_login::fd_to_monitor	login_differential
 src/libsystemd/sd-login/sd-login.c	MONITOR_TO_FD	3	tested	libsystemd::sd_login::monitor_to_fd	login_differential

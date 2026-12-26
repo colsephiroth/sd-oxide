@@ -22,7 +22,7 @@
 //!   it is an object or an array where the flags ask for one;
 //! - the errors of [`parse`] are `EINVAL`, `ELNRNG`, `ENODATA`,
 //!   `ENOTUNIQ` and `EUCLEAN`, `ENODATA` exactly for an empty text;
-//!   [`Variant::object`] returns `ENOTUNIQ` exactly for keys that
+//!   [`Variant::new_object`] returns `ENOTUNIQ` exactly for keys that
 //!   are strings and not all different;
 //! - [`format_string`] writes no byte below 0x20 and leaves what was
 //!   written before alone, so a string is one line of text without a raw
@@ -68,9 +68,15 @@
 
 use crate::ascii::{is_ws, starts_with};
 use crate::byte_order::all_distinct;
+use crate::byte_order::compare;
 #[cfg(verus_keep_ghost)]
 use crate::byte_order::{contents, distinct};
+use crate::bytes::bytes_eq;
+use crate::bytes::to_vec;
+use crate::hex::hexmem;
 use crate::hex::{hexchar, unhexchar};
+use crate::id128;
+use core::cmp::Ordering;
 #[cfg(verus_keep_ghost)]
 use crate::utf8::{lemma_utf8_no_nul, utf8_valid_spec};
 use crate::utf8::{char_len, push_utf8, utf8_valid};
@@ -728,7 +734,7 @@ impl Variant {
     /// `sd_json_variant_new_real()`: NaN and the infinities become null,
     /// and both zeros the positive one.
     // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_new_real partial
-    pub fn real(d: f64) -> (r: Variant)
+    pub fn new_real(d: f64) -> (r: Variant)
         ensures
             valid(r),
             r is Real || r is Null,
@@ -750,7 +756,7 @@ impl Variant {
     /// `sd_json_variant_new_stringn()` for bytes without a NUL: they must
     /// be valid UTF-8.
     // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_new_stringn partial
-    pub fn string(s: Vec<u8>) -> (r: Result<Variant, i32>)
+    pub fn new_string(s: Vec<u8>) -> (r: Result<Variant, i32>)
         ensures
             match r {
                 Ok(v) => v == Variant::String(s) && valid(v),
@@ -792,7 +798,7 @@ impl Variant {
     /// are nested is not looked at here; [`parse`] has the limit.
     // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_new_object partial
     // port: src/libsystemd/sd-json/sd-json.c json_object_keys_unique tested=json_differential
-    pub fn object(elements: Vec<Variant>) -> (r: Result<Variant, i32>)
+    pub fn new_object(elements: Vec<Variant>) -> (r: Result<Variant, i32>)
         ensures
             match r {
                 Ok(v) => v == Variant::Object(elements) && pairs_ok(elements@),
@@ -1348,7 +1354,7 @@ fn parse_internal(s: &[u8], flags: u32, lx: &mut Lexer) -> (r: Result<Variant, i
                 };
                 assert(outer@ =~= levels.drop_last());
                 let v = if object {
-                    match Variant::object(inner.elements) {
+                    match Variant::new_object(inner.elements) {
                         Ok(v) => v,
                         Err(e) => return Err(e),
                     }
@@ -1366,7 +1372,7 @@ fn parse_internal(s: &[u8], flags: u32, lx: &mut Lexer) -> (r: Result<Variant, i
                 if !(expect.takes_key() || expect.takes_value()) || toplevel && (must_be_object || must_be_array) {
                     return Err(EINVAL);
                 }
-                match Variant::string(string) {
+                match Variant::new_string(string) {
                     Ok(v) => v,
                     Err(e) => return Err(e),
                 }
@@ -1376,7 +1382,7 @@ fn parse_internal(s: &[u8], flags: u32, lx: &mut Lexer) -> (r: Result<Variant, i
                     return Err(EINVAL);
                 }
                 match token {
-                    Token::Real(from, to) => Variant::real(real_value(slice_subrange(s, from, to))),
+                    Token::Real(from, to) => Variant::new_real(real_value(slice_subrange(s, from, to))),
                     Token::Integer(i) => Variant::Integer(i),
                     Token::Unsigned(u) => Variant::Unsigned(u),
                     Token::Boolean(b) => Variant::Boolean(b),
@@ -1793,6 +1799,565 @@ pub fn format(v: &Variant, flags: u32) -> (r: Result<Vec<u8>, i32>)
         out.push(b'\n');
     }
     Ok(out)
+}
+
+/// `sd_json_variant_type_t`: the type of a value. `Number` is the
+/// pseudo-type [`Variant::has_type`] accepts for any of `Integer`,
+/// `Unsigned` and `Real`; [`Variant::vtype`] never returns it, as a stored
+/// value always has one of the concrete types.
+#[verifier::external_derive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JsonType {
+    String,
+    Integer,
+    Unsigned,
+    Real,
+    Number,
+    Boolean,
+    Array,
+    Object,
+    Null,
+}
+
+/// `(int64_t) d` as the x86-64 `cvttsd2si` instruction computes it, which
+/// is what upstream's casts compile to: the truncation toward zero when
+/// `d` lies in `[-2^63, 2^63)`, and the "integer indefinite" `INT64_MIN`
+/// for anything out of range (including the infinities and NaN, which the
+/// enum never holds). Rust's own `as` saturates instead, which would turn
+/// `2^63` into `i64::MAX` and so differ from upstream right at the edge.
+fn real_as_i64(d: f64) -> (r: i64) {
+    if -9223372036854775808.0f64 <= d && d < 9223372036854775808.0f64 {
+        d as i64
+    } else {
+        i64::MIN
+    }
+}
+
+/// `(uint64_t) d` for a `d` in range `[0, 2^64)`; out of range the only
+/// thing that matters is that the value does not round-trip to `d`, so `0`
+/// stands in for upstream's implementation-defined result there.
+fn real_as_u64(d: f64) -> (r: u64) {
+    if 0.0f64 <= d && d < 18446744073709551616.0f64 {
+        d as u64
+    } else {
+        0
+    }
+}
+
+impl Variant {
+    /// `sd_json_variant_new_null()`.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_new_null tested=json_differential
+    pub fn new_null() -> (r: Variant)
+        ensures
+            r == Variant::Null,
+    {
+        Variant::Null
+    }
+
+    /// `sd_json_variant_new_boolean()`.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_new_boolean tested=json_differential
+    pub fn new_boolean(b: bool) -> (r: Variant)
+        ensures
+            r == Variant::Boolean(b),
+    {
+        Variant::Boolean(b)
+    }
+
+    /// `sd_json_variant_new_integer()`.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_new_integer tested=json_differential
+    pub fn new_integer(i: i64) -> (r: Variant)
+        ensures
+            r == Variant::Integer(i),
+    {
+        Variant::Integer(i)
+    }
+
+    /// `sd_json_variant_new_unsigned()`.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_new_unsigned tested=json_differential
+    pub fn new_unsigned(u: u64) -> (r: Variant)
+        ensures
+            r == Variant::Unsigned(u),
+    {
+        Variant::Unsigned(u)
+    }
+
+    /// `sd_json_variant_new_hex()`: the bytes of `p` as a string of two
+    /// lower-case hex digits each, which is always valid UTF-8.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_new_hex tested=json_differential
+    pub fn new_hex(p: &[u8]) -> (r: Variant)
+        ensures
+            r is String,
+    {
+        Variant::String(hexmem(p))
+    }
+
+    /// `sd_json_variant_new_id128()`: the 32 lower-case hex digits of the
+    /// 128-bit ID as a string.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_new_id128 tested=json_differential
+    pub fn new_id128(id: &[u8; 16]) -> (r: Variant)
+        ensures
+            r is String,
+    {
+        let a = id128::to_string(id);
+        let mut s: Vec<u8> = Vec::new();
+        let mut k = 0;
+        while k < 32
+            invariant
+                k <= 32,
+            decreases 32 - k,
+        {
+            s.push(a[k]);
+            k += 1;
+        }
+        Variant::String(s)
+    }
+
+    /// `sd_json_variant_new_uuid()`: the ID as the 36 characters of a UUID
+    /// string.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_new_uuid tested=json_differential
+    pub fn new_uuid(id: &[u8; 16]) -> (r: Variant)
+        ensures
+            r is String,
+    {
+        let a = id128::to_uuid_string(id);
+        let mut s: Vec<u8> = Vec::new();
+        let mut k = 0;
+        while k < 36
+            invariant
+                k <= 36,
+            decreases 36 - k,
+        {
+            s.push(a[k]);
+            k += 1;
+        }
+        Variant::String(s)
+    }
+
+    /// `sd_json_variant_new_array_bytes()`: an array with one unsigned
+    /// element for each byte of `p`.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_new_array_bytes tested=json_differential
+    pub fn new_array_bytes(p: &[u8]) -> (r: Variant)
+        ensures
+            r is Array,
+    {
+        let mut e: Vec<Variant> = Vec::new();
+        let mut i = 0;
+        while i < p.len()
+            invariant
+                i <= p.len(),
+            decreases p.len() - i,
+        {
+            e.push(Variant::Unsigned(p[i] as u64));
+            i += 1;
+        }
+        Variant::Array(e)
+    }
+
+    /// `sd_json_variant_new_array_strv()`: an array of string elements, one
+    /// for each byte string in `l`. Each must be valid UTF-8, as JSON
+    /// strings are, or the result is `EUCLEAN`. (Upstream reads C strings,
+    /// which cannot hold an embedded NUL; `l` is expected to be free of
+    /// one.)
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_new_array_strv tested=json_differential
+    pub fn new_array_strv(l: &[Vec<u8>]) -> (r: Result<Variant, i32>)
+        ensures
+            match r {
+                Ok(v) => v is Array,
+                Err(e) => e == EUCLEAN,
+            },
+    {
+        let mut e: Vec<Variant> = Vec::new();
+        let mut i = 0;
+        while i < l.len()
+            invariant
+                i <= l.len(),
+            decreases l.len() - i,
+        {
+            let item: &[u8] = l[i].as_slice();
+            if !utf8_valid(item) {
+                return Err(EUCLEAN);
+            }
+            e.push(Variant::String(to_vec(item)));
+            i += 1;
+        }
+        Ok(Variant::Array(e))
+    }
+
+    /// `sd_json_variant_type()`: the type of this value. Never `Number`.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_type tested=json_differential
+    pub fn vtype(&self) -> (r: JsonType)
+        ensures
+            r != JsonType::Number,
+    {
+        match self {
+            Variant::Null => JsonType::Null,
+            Variant::Boolean(_) => JsonType::Boolean,
+            Variant::Integer(_) => JsonType::Integer,
+            Variant::Unsigned(_) => JsonType::Unsigned,
+            Variant::Real(_) => JsonType::Real,
+            Variant::String(_) => JsonType::String,
+            Variant::Array(_) => JsonType::Array,
+            Variant::Object(_) => JsonType::Object,
+        }
+    }
+
+    /// `sd_json_variant_has_type()`: whether this value is of `t`, allowing
+    /// the conversions upstream allows — the three number types to one
+    /// another where the value survives the round trip, any of them to the
+    /// pseudo-type `Number`.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_has_type tested=json_differential
+    pub fn has_type(&self, t: JsonType) -> bool {
+        let rt = self.vtype();
+        if rt == t {
+            return true;
+        }
+        if t == JsonType::Number {
+            return rt == JsonType::Integer || rt == JsonType::Unsigned || rt == JsonType::Real;
+        }
+        match self {
+            Variant::Integer(i) =>
+                match t {
+                    JsonType::Unsigned => *i >= 0,
+                    JsonType::Real => real_as_i64(*i as f64) == *i,
+                    _ => false,
+                },
+            Variant::Unsigned(u) =>
+                match t {
+                    JsonType::Integer => *u <= i64::MAX as u64,
+                    JsonType::Real => real_as_u64(*u as f64) == *u,
+                    _ => false,
+                },
+            Variant::Real(d) =>
+                match t {
+                    JsonType::Integer => (real_as_i64(*d) as f64) == *d,
+                    JsonType::Unsigned => (real_as_u64(*d) as f64) == *d,
+                    _ => false,
+                },
+            _ => false,
+        }
+    }
+
+    /// `sd_json_variant_is_string()`.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_is_string tested=json_differential
+    pub fn is_string(&self) -> bool {
+        self.has_type(JsonType::String)
+    }
+
+    /// `sd_json_variant_is_integer()`.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_is_integer tested=json_differential
+    pub fn is_integer(&self) -> bool {
+        self.has_type(JsonType::Integer)
+    }
+
+    /// `sd_json_variant_is_unsigned()`.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_is_unsigned tested=json_differential
+    pub fn is_unsigned(&self) -> bool {
+        self.has_type(JsonType::Unsigned)
+    }
+
+    /// `sd_json_variant_is_real()`.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_is_real tested=json_differential
+    pub fn is_real(&self) -> bool {
+        self.has_type(JsonType::Real)
+    }
+
+    /// `sd_json_variant_is_number()`.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_is_number tested=json_differential
+    pub fn is_number(&self) -> bool {
+        self.has_type(JsonType::Number)
+    }
+
+    /// `sd_json_variant_is_boolean()`.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_is_boolean tested=json_differential
+    pub fn is_boolean(&self) -> bool {
+        self.has_type(JsonType::Boolean)
+    }
+
+    /// `sd_json_variant_is_array()`.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_is_array tested=json_differential
+    pub fn is_array(&self) -> bool {
+        self.has_type(JsonType::Array)
+    }
+
+    /// `sd_json_variant_is_object()`.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_is_object tested=json_differential
+    pub fn is_object(&self) -> bool {
+        self.has_type(JsonType::Object)
+    }
+
+    /// `sd_json_variant_is_null()`.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_is_null tested=json_differential
+    pub fn is_null(&self) -> bool {
+        self.has_type(JsonType::Null)
+    }
+
+    /// `sd_json_variant_is_negative()`: a real or signed integer below
+    /// zero. An unsigned is never negative, and anything else answers
+    /// false too.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_is_negative tested=json_differential
+    pub fn is_negative(&self) -> bool {
+        match self {
+            Variant::Real(d) => *d < 0.0f64,
+            Variant::Integer(i) => *i < 0,
+            _ => false,
+        }
+    }
+
+    /// `sd_json_variant_is_blank_object()`: null, or an object with no
+    /// elements.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_is_blank_object tested=json_differential
+    pub fn is_blank_object(&self) -> bool {
+        self.is_null() || (self.is_object() && self.elements() == 0)
+    }
+
+    /// `sd_json_variant_is_blank_array()`: null, or an array with no
+    /// elements.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_is_blank_array tested=json_differential
+    pub fn is_blank_array(&self) -> bool {
+        self.is_null() || (self.is_array() && self.elements() == 0)
+    }
+
+    /// `sd_json_variant_elements()`: how many elements an array or object
+    /// has (for an object, keys and values both), and zero for anything
+    /// else.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_elements tested=json_differential
+    pub fn elements(&self) -> usize {
+        match self {
+            Variant::Array(e) => e.len(),
+            Variant::Object(e) => e.len(),
+            _ => 0,
+        }
+    }
+
+    /// `sd_json_variant_by_index()`: the element at `index` of an array or
+    /// object, or `None` when there is none or this is neither.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_by_index tested=json_differential
+    pub fn by_index(&self, index: usize) -> (r: Option<&Variant>) {
+        match self {
+            Variant::Array(e) =>
+                if index < e.len() {
+                    Some(&e[index])
+                } else {
+                    None
+                },
+            Variant::Object(e) =>
+                if index < e.len() {
+                    Some(&e[index])
+                } else {
+                    None
+                },
+            _ => None,
+        }
+    }
+
+    /// `sd_json_variant_by_key_full()`: the key and value of an object
+    /// whose key string is `key`, searched linearly. `None` when this is
+    /// not an object or has no such key.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_by_key_full tested=json_differential
+    pub fn by_key_full(&self, key: &[u8]) -> (r: Option<(&Variant, &Variant)>) {
+        match self {
+            Variant::Object(e) => {
+                let n = e.len();
+                let pairs = n / 2;
+                let mut p = 0;
+                while p < pairs
+                    invariant
+                        p <= pairs,
+                        pairs == n / 2,
+                        n == e.len(),
+                    decreases pairs - p,
+                {
+                    let ki = 2 * p;
+                    assert(ki + 1 < n);
+                    let is_match = match &e[ki] {
+                        Variant::String(s) => bytes_eq(s.as_slice(), key),
+                        _ => false,
+                    };
+                    if is_match {
+                        return Some((&e[ki], &e[ki + 1]));
+                    }
+                    p += 1;
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// `sd_json_variant_by_key()`: the value of an object at key `key`, or
+    /// `None`.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_by_key tested=json_differential
+    pub fn by_key(&self, key: &[u8]) -> (r: Option<&Variant>) {
+        match self.by_key_full(key) {
+            Some((_, v)) => Some(v),
+            None => None,
+        }
+    }
+
+    /// `sd_json_variant_string()`: the bytes of a string value, or `None`
+    /// for anything else.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_string tested=json_differential
+    pub fn string(&self) -> (r: Option<&[u8]>) {
+        match self {
+            Variant::String(s) => Some(s.as_slice()),
+            _ => None,
+        }
+    }
+
+    /// `sd_json_variant_boolean()`: the value of a boolean, and false for
+    /// anything else.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_boolean tested=json_differential
+    pub fn boolean(&self) -> bool {
+        match self {
+            Variant::Boolean(b) => *b,
+            _ => false,
+        }
+    }
+
+    /// `sd_json_variant_integer()`: the value of a number as a signed
+    /// integer, when it fits and survives the conversion, and zero
+    /// otherwise.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_integer tested=json_differential
+    pub fn integer(&self) -> i64 {
+        match self {
+            Variant::Integer(i) => *i,
+            Variant::Unsigned(u) =>
+                if *u <= i64::MAX as u64 {
+                    *u as i64
+                } else {
+                    0
+                },
+            Variant::Real(d) => {
+                let converted = real_as_i64(*d);
+                if (converted as f64) == *d {
+                    converted
+                } else {
+                    0
+                }
+            }
+            _ => 0,
+        }
+    }
+
+    /// `sd_json_variant_unsigned()`: the value of a number as an unsigned
+    /// integer, when it fits and survives the conversion, and zero
+    /// otherwise.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_unsigned tested=json_differential
+    pub fn unsigned(&self) -> u64 {
+        match self {
+            Variant::Integer(i) =>
+                if *i >= 0 {
+                    *i as u64
+                } else {
+                    0
+                },
+            Variant::Unsigned(u) => *u,
+            Variant::Real(d) => {
+                let converted = real_as_u64(*d);
+                if (converted as f64) == *d {
+                    converted
+                } else {
+                    0
+                }
+            }
+            _ => 0,
+        }
+    }
+
+    /// `sd_json_variant_real()`: the value of a number as a real, when it
+    /// survives the conversion, and zero otherwise.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_real tested=json_differential
+    pub fn real(&self) -> f64 {
+        match self {
+            Variant::Real(d) => *d,
+            Variant::Integer(i) => {
+                let converted = *i as f64;
+                if real_as_i64(converted) == *i {
+                    converted
+                } else {
+                    0.0f64
+                }
+            }
+            Variant::Unsigned(u) => {
+                let converted = *u as f64;
+                if real_as_u64(converted) == *u {
+                    converted
+                } else {
+                    0.0f64
+                }
+            }
+            _ => 0.0f64,
+        }
+    }
+
+    /// `sd_json_variant_is_sorted()`: true unless this is an object with
+    /// more than one key whose keys are not in strictly ascending `strcmp`
+    /// order. Only the top level is looked at.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_is_sorted tested=json_differential
+    pub fn is_sorted(&self) -> bool {
+        match self {
+            Variant::Object(e) => {
+                let n = e.len();
+                let pairs = n / 2;
+                let mut p = 1;
+                while p < pairs
+                    invariant
+                        1 <= p,
+                        pairs == n / 2,
+                        n == e.len(),
+                    decreases pairs - p,
+                {
+                    assert(2 * p < n);
+                    let prev: &[u8] = match &e[2 * p - 2] {
+                        Variant::String(s) => s.as_slice(),
+                        _ => [].as_slice(),
+                    };
+                    let cur: &[u8] = match &e[2 * p] {
+                        Variant::String(s) => s.as_slice(),
+                        _ => [].as_slice(),
+                    };
+                    if compare(prev, cur) != Ordering::Less {
+                        return false;
+                    }
+                    p += 1;
+                }
+                true
+            }
+            _ => true,
+        }
+    }
+
+    /// `sd_json_variant_strv()`: the strings of an array of strings. An
+    /// array with a non-string element gives `EINVAL`; so does a value
+    /// that is neither null nor an array. Null, like `NULL`, gives the
+    /// empty list.
+    // port: src/libsystemd/sd-json/sd-json.c sd_json_variant_strv tested=json_differential
+    pub fn strv(&self) -> (r: Result<Vec<Vec<u8>>, i32>) {
+        if self.is_null() {
+            return Ok(Vec::new());
+        }
+        match self {
+            Variant::Array(e) => {
+                let n = e.len();
+                let mut out: Vec<Vec<u8>> = Vec::new();
+                let mut i = 0;
+                while i < n
+                    invariant
+                        i <= n,
+                        n == e.len(),
+                    decreases n - i,
+                {
+                    match &e[i] {
+                        Variant::String(s) => out.push(to_vec(s.as_slice())),
+                        _ => return Err(EINVAL),
+                    }
+                    i += 1;
+                }
+                Ok(out)
+            }
+            _ => Err(EINVAL),
+        }
+    }
 }
 
 } // verus!
