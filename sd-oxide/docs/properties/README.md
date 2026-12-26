@@ -103,7 +103,7 @@ when it no longer matches the tables.
 | Module | proved | stated | wanted | contradicted | trusted |
 |---|---|---|---|---|---|
 | [ascii](ascii.md) | 4 | 0 | 1 | 0 | 0 |
-| [bus_message](bus_message.md) | 10 | 0 | 3 | 6 | 0 |
+| [bus_message](bus_message.md) | 11 | 0 | 3 | 6 | 0 |
 | [bus_names](bus_names.md) | 5 | 0 | 0 | 2 | 0 |
 | [bus_signature](bus_signature.md) | 6 | 0 | 0 | 2 | 0 |
 | [bus_wire](bus_wire.md) | 5 | 0 | 0 | 1 | 0 |
@@ -151,5 +151,5 @@ when it no longer matches the tables.
 | [utf8](utf8.md) | 3 | 0 | 1 | 0 | 0 |
 | [vercmp](vercmp.md) | 1 | 0 | 1 | 0 | 0 |
 | [words](words.md) | 4 | 0 | 5 | 1 | 0 |
-| all | 241 | 0 | 92 | 26 | 18 |
+| all | 242 | 0 | 92 | 26 | 18 |
 <!-- end of index -->

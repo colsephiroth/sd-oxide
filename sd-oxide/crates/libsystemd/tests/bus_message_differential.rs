@@ -23,7 +23,7 @@
 
 mod common;
 use common::{hex, BusOracle, Rng};
-use sd_libsystemd::bus_message::{parse, Basic, Message};
+use sd_libsystemd::bus_message::{parse, Basic, Message, ReadArgs};
 use sd_verified::bus_signature;
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -651,4 +651,434 @@ fn notices_planted_bugs() {
     }
     eprintln!("planted bugs: differences per bug: {found:?}");
     assert!(found.iter().all(|n| *n > 0), "a planted bug went unnoticed: {found:?}");
+}
+
+// ---- reading by a type string (issue #324) ----
+//
+// A message is built with a known signature while its read plan is
+// recorded (the number of elements of each array and the contents of each
+// variant, in the order the reader meets them); the message is read by
+// that signature with `sd_bus_message_read()` on 263 (through the oracle's
+// `read` command, which builds the va_list with libffi) and with ours, and
+// the values extracted, the return code and the final read position are
+// compared. `read_array`, `read_strv`, `verify_type` and the `get_arg`
+// functions have their own commands and comparisons. 0 differences.
+
+/// A little- or big-endian method call to `/a`, member `m`, with this
+/// signature and body (as the library's own tests build one).
+fn call(signature: &[u8], body: &[u8], big: bool) -> Vec<u8> {
+    let mut w = Writer { out: Vec::new(), big, n_fds: 0, sloppy: usize::MAX };
+    // Fields: path, member, signature.
+    w.out.extend_from_slice(&[1, 1, b'o', 0]);
+    w.string(b"/a");
+    w.align(8);
+    w.out.extend_from_slice(&[3, 1, b's', 0]);
+    w.string(b"m");
+    w.align(8);
+    w.out.push(8);
+    w.out.extend_from_slice(&[1, b'g', 0, signature.len() as u8]);
+    w.out.extend_from_slice(signature);
+    w.out.push(0);
+    let fields = w.out;
+    let mut m = Writer { out: Vec::new(), big, n_fds: 0, sloppy: usize::MAX };
+    m.out.extend_from_slice(&[if big { b'B' } else { b'l' }, 1, 0, 1]);
+    m.u32(body.len() as u32);
+    m.u32(1);
+    m.u32(fields.len() as u32);
+    m.out.extend_from_slice(&fields);
+    m.align(8);
+    m.out.extend_from_slice(body);
+    m.out
+}
+
+/// A random single complete type without a file descriptor (`h`), so no
+/// descriptors have to be set up.
+fn gen_rsingle(rng: &mut Rng, depth: usize, allow_dict: bool, out: &mut Vec<u8>) {
+    const RBASIC: &[u8] = b"ybnqiuxtdsog";
+    let kind = if depth == 0 { 0 } else { rng.below(11) };
+    match kind {
+        0..=4 => out.push(RBASIC[rng.below(RBASIC.len())]),
+        5 => out.push(b'v'),
+        6 | 7 => {
+            out.push(b'a');
+            gen_rsingle(rng, depth - 1, true, out);
+        }
+        8 | 9 => {
+            out.push(b'(');
+            for _ in 0..1 + rng.below(3) {
+                gen_rsingle(rng, depth - 1, false, out);
+            }
+            out.push(b')');
+        }
+        _ => {
+            if allow_dict {
+                out.push(b'{');
+                out.push(RBASIC[rng.below(RBASIC.len())]);
+                gen_rsingle(rng, depth - 1, false, out);
+                out.push(b'}');
+            } else {
+                out.push(b'd');
+            }
+        }
+    }
+}
+
+const RSTRINGS: &[&[u8]] = &[b"", b"a", b"hello", b"\xe2\x82\xac"];
+const RPATHS: &[&[u8]] = &[b"/", b"/a", b"/a/b_c/d1"];
+const RSIGS: &[&[u8]] = &[b"", b"s", b"u", b"ai", b"(ii)", b"a{sv}"];
+
+/// Writes a valid body for a signature while recording the read plan.
+struct Plan {
+    w: Writer,
+    counts: Vec<u32>,
+    variants: Vec<Vec<u8>>,
+}
+
+impl Plan {
+    fn values(&mut self, rng: &mut Rng, sig: &[u8]) {
+        let mut i = 0;
+        while i < sig.len() {
+            let l = bus_signature::element_length(&sig[i..]).unwrap();
+            self.value(rng, &sig[i..i + l]);
+            i += l;
+        }
+    }
+
+    fn value(&mut self, rng: &mut Rng, t: &[u8]) {
+        match t[0] {
+            b'y' => self.w.out.push(rng.next() as u8),
+            b'b' => self.w.u32(rng.below(2) as u32),
+            b'n' | b'q' => self.w.u16(rng.next() as u16),
+            b'i' | b'u' => self.w.u32(rng.next() as u32),
+            b'x' | b't' | b'd' => self.w.u64(rng.next()),
+            b's' => self.w.string(rng.pick::<[u8]>(RSTRINGS)),
+            b'o' => self.w.string(rng.pick::<[u8]>(RPATHS)),
+            b'g' => self.w.signature(rng.pick::<[u8]>(RSIGS)),
+            b'a' => {
+                let count = [0u32, 0, 1, 1, 2, 3][rng.below(6)];
+                self.counts.push(count);
+                self.w.u32(0);
+                let at = self.w.out.len() - 4;
+                self.w.align(bus_signature::alignment(t[1]).unwrap_or(1));
+                let start = self.w.out.len();
+                for _ in 0..count {
+                    self.value(rng, &t[1..]);
+                }
+                let len = (self.w.out.len() - start) as u32;
+                self.w.set_u32(at, len);
+            }
+            b'v' => {
+                let mut inner = Vec::new();
+                gen_rsingle(rng, 2, false, &mut inner);
+                self.variants.push(inner.clone());
+                self.w.signature(&inner);
+                self.values(rng, &inner);
+            }
+            b'(' => {
+                self.w.align(8);
+                self.values(rng, &t[1..t.len() - 1]);
+            }
+            b'{' => {
+                self.w.align(8);
+                self.values(rng, &t[1..t.len() - 1]);
+            }
+            _ => unreachable!("{:?}", core::str::from_utf8(t)),
+        }
+    }
+}
+
+struct ReadCase {
+    blob: Vec<u8>,
+    sig: Vec<u8>,
+    counts: Vec<u32>,
+    variants: Vec<Vec<u8>>,
+}
+
+fn gen_read_case(rng: &mut Rng) -> ReadCase {
+    let big = rng.chance(2);
+    let mut sig = Vec::new();
+    for _ in 0..rng.below(5) {
+        let depth = 1 + rng.below(3);
+        gen_rsingle(rng, depth, false, &mut sig);
+    }
+    let mut p = Plan { w: Writer { out: Vec::new(), big, n_fds: 0, sloppy: usize::MAX }, counts: Vec::new(), variants: Vec::new() };
+    p.values(rng, &sig);
+    let blob = call(&sig, &p.w.out, big);
+    ReadCase { blob, sig, counts: p.counts, variants: p.variants }
+}
+
+fn is_basic_type(t: u8) -> bool {
+    matches!(t, b'y' | b'b' | b'n' | b'q' | b'i' | b'u' | b'x' | b't' | b'd' | b's' | b'o' | b'g' | b'h')
+}
+
+/// The basic type of each value a read by `types` with this plan extracts,
+/// in order; mirrors the oracle's `sim()` and the reader's walk.
+fn arg_types(types: &[u8], counts: &[u32], variants: &[Vec<u8>]) -> Vec<u8> {
+    fn walk(sig: &[u8], counts: &[u32], ci: &mut usize, variants: &[Vec<u8>], vi: &mut usize, chars: &mut Vec<u8>) {
+        let mut pos = 0;
+        while pos < sig.len() {
+            let t = sig[pos];
+            if is_basic_type(t) {
+                chars.push(t);
+                pos += 1;
+            } else if t == b'a' {
+                let k = bus_signature::element_length(&sig[pos + 1..]).unwrap();
+                let cnt = counts[*ci];
+                *ci += 1;
+                for _ in 0..cnt {
+                    walk(&sig[pos + 1..pos + 1 + k], counts, ci, variants, vi, chars);
+                }
+                pos += 1 + k;
+            } else if t == b'v' {
+                let s = variants[*vi].clone();
+                *vi += 1;
+                walk(&s, counts, ci, variants, vi, chars);
+                pos += 1;
+            } else if t == b'(' || t == b'{' {
+                let k = bus_signature::element_length(&sig[pos..]).unwrap();
+                walk(&sig[pos + 1..pos + k - 1], counts, ci, variants, vi, chars);
+                pos += k;
+            } else {
+                break;
+            }
+        }
+    }
+    let mut chars = Vec::new();
+    let (mut ci, mut vi) = (0, 0);
+    walk(types, counts, &mut ci, variants, &mut vi, &mut chars);
+    chars
+}
+
+fn rstate(m: &Message, out: &mut String) {
+    write!(out, " r={} n={} e={},{}", m.rindex, m.depth(), u8::from(m.at_end(false)), u8::from(m.at_end(true))).unwrap();
+}
+
+/// The `read` command for a message read by `types` with this plan.
+fn read_command(blob: &[u8], types: &[u8], counts: &[u32], variants: &[Vec<u8>]) -> String {
+    let mut s = format!("read {} 0 0 {} {}", hex(blob), hex(types), counts.len());
+    for c in counts {
+        write!(s, " {c}").unwrap();
+    }
+    write!(s, " {}", variants.len()).unwrap();
+    for v in variants {
+        write!(s, " {}", hex(v)).unwrap();
+    }
+    s
+}
+
+/// Our line for the `read` command.
+fn ours_read(blob: &[u8], types: &[u8], counts: &[u32], variants: &[Vec<u8>]) -> String {
+    let mut m = match parse(blob.to_vec(), 0, false) {
+        Ok(m) => m,
+        Err(e) => return format!("E{}", -e),
+    };
+    m.rewind(true);
+    let mut args = ReadArgs::new(counts.to_vec(), variants.to_vec());
+    let mut out = Vec::new();
+    let r = m.readv(types, &mut args, &mut out);
+    let rc = code(&r, |v| *v);
+    let mut s = format!("read r={rc}");
+    if rc == 1 {
+        let chars = arg_types(types, counts, variants);
+        assert_eq!(chars.len(), out.len(), "the walk and the reader disagree on how many values");
+        for (t, v) in chars.iter().zip(&out) {
+            write!(s, " {}:", *t as char).unwrap();
+            match (*t, v) {
+                (b'y', Basic::Byte(x)) => write!(s, "{x}"),
+                (b'b', Basic::Bool(x)) => write!(s, "{}", u8::from(*x)),
+                (b'n' | b'q', Basic::U16(x)) => write!(s, "{x}"),
+                (b'i' | b'u', Basic::U32(x)) => write!(s, "{x}"),
+                (b'h', Basic::Fd(x)) => write!(s, "{x}"),
+                (b'x' | b't' | b'd', Basic::U64(x)) => write!(s, "{x:x}"),
+                (b's' | b'o' | b'g', Basic::Str(sp)) => write!(s, "{}", hex(m.body_span(*sp))),
+                _ => write!(s, "?"),
+            }
+            .unwrap();
+        }
+    }
+    rstate(&m, &mut s);
+    s
+}
+
+#[test]
+fn matches_upstream_on_reads_by_a_type_string() {
+    let Some(oracle) = BusOracle::from_env(8000) else { return };
+    let mut rng = Rng(oracle.seed ^ 0xb055_0010);
+    let mut commands = Vec::new();
+    let mut ours = Vec::new();
+    for _ in 0..oracle.cases {
+        let c = gen_read_case(&mut rng);
+        // The whole message, read by its own signature.
+        commands.push(read_command(&c.blob, &c.sig, &c.counts, &c.variants));
+        ours.push(ours_read(&c.blob, &c.sig, &c.counts, &c.variants));
+        // One basic type too many: the read runs off the end (ENXIO).
+        // (A basic consumes no count or variant, so the plan still walks.)
+        let mut extra = c.sig.clone();
+        extra.push(b"ybnqiuxtds"[rng.below(10)]);
+        commands.push(read_command(&c.blob, &extra, &c.counts, &c.variants));
+        ours.push(ours_read(&c.blob, &extra, &c.counts, &c.variants));
+        // A basic type that does not match the one on the wire: the read
+        // stops there with ENXIO. The type string stays the same shape, so
+        // the plan is still consistent with it.
+        if let Some(pos) = c.sig.iter().position(|t| matches!(t, b'y' | b'b' | b'n' | b'q' | b'i' | b'u' | b'x' | b't' | b'd' | b's' | b'o' | b'g')) {
+            let mut wrong = c.sig.clone();
+            wrong[pos] = if wrong[pos] == b'u' { b's' } else { b'u' };
+            commands.push(read_command(&c.blob, &wrong, &c.counts, &c.variants));
+            ours.push(ours_read(&c.blob, &wrong, &c.counts, &c.variants));
+        }
+        // An empty type string reads nothing.
+        if rng.chance(4) {
+            commands.push(read_command(&c.blob, b"", &[], &[]));
+            ours.push(ours_read(&c.blob, b"", &[], &[]));
+        }
+    }
+    eprintln!("reads by a type string: {} commands", commands.len());
+    oracle.compare("reads by a type string", &commands, &ours);
+}
+
+// ---- read_array, read_strv, verify_type, get_arg ----
+
+const TRIVIAL: &[u8] = b"ybnqiuxtd";
+
+fn ours_readarray(blob: &[u8], t: u8) -> String {
+    let mut m = match parse(blob.to_vec(), 0, false) {
+        Ok(m) => m,
+        Err(e) => return format!("E{}", -e),
+    };
+    m.rewind(true);
+    let r = m.read_array(t);
+    let rc = code(&r, |v| if v.is_some() { 1 } else { 0 });
+    let mut s = format!("readarray r={rc}");
+    if let Ok(Some((sp, sz))) = &r {
+        write!(s, " sz={sz} {}", if *sz == 0 { "-".to_owned() } else { hex(m.body_span(*sp)) }).unwrap();
+    }
+    rstate(&m, &mut s);
+    s
+}
+
+fn ours_readstrv(blob: &[u8]) -> String {
+    let mut m = match parse(blob.to_vec(), 0, false) {
+        Ok(m) => m,
+        Err(e) => return format!("E{}", -e),
+    };
+    m.rewind(true);
+    let r = m.read_strv();
+    let rc = code(&r, |v| if v.is_some() { 1 } else { 0 });
+    let mut s = format!("readstrv r={rc}");
+    if let Ok(Some(v)) = &r {
+        for sp in v {
+            write!(s, " {}", hex(m.body_span(*sp))).unwrap();
+        }
+    }
+    rstate(&m, &mut s);
+    s
+}
+
+fn ours_verify(blob: &[u8], t: u8, contents: Option<&[u8]>) -> String {
+    let mut m = match parse(blob.to_vec(), 0, false) {
+        Ok(m) => m,
+        Err(e) => return format!("E{}", -e),
+    };
+    m.rewind(true);
+    format!("verify r={}", code(&m.verify_type(t, contents), |v| *v))
+}
+
+fn ours_arg(blob: &[u8], i: usize, strv: bool) -> String {
+    let mut m = match parse(blob.to_vec(), 0, false) {
+        Ok(m) => m,
+        Err(e) => return format!("E{}", -e),
+    };
+    let mut s;
+    if strv {
+        let r = m.get_arg_strv(i);
+        s = format!("arg r={}", code(&r, |v| if v.is_some() { 1 } else { 0 }));
+        if let Ok(Some(v)) = &r {
+            for sp in v {
+                write!(s, " {}", hex(m.body_span(*sp))).unwrap();
+            }
+        }
+    } else {
+        let r = m.get_arg(i);
+        s = format!("arg r={}", code(&r, |v| if v.is_some() { 1 } else { 0 }));
+        if let Ok(Some(sp)) = &r {
+            write!(s, " {}", hex(m.body_span(*sp))).unwrap();
+        }
+    }
+    s
+}
+
+#[test]
+fn matches_upstream_on_read_array_strv_verify_arg() {
+    let Some(oracle) = BusOracle::from_env(8000) else { return };
+    let mut rng = Rng(oracle.seed ^ 0xb055_0011);
+    let mut commands = Vec::new();
+    let mut ours = Vec::new();
+    for _ in 0..oracle.cases {
+        let c = gen_read_case(&mut rng);
+
+        // read_array of every trivial type, plus a container type (EINVAL)
+        // and, for a big-endian message, EOPNOTSUPP.
+        for &t in TRIVIAL.iter().chain(b"asv") {
+            commands.push(format!("readarray {} 0 0 {}", hex(&c.blob), t as char));
+            ours.push(ours_readarray(&c.blob, t));
+        }
+
+        // read_strv and the first argument.
+        commands.push(format!("readstrv {} 0 0", hex(&c.blob)));
+        ours.push(ours_readstrv(&c.blob));
+        for i in [0usize, 1, 2] {
+            commands.push(format!("arg {} 0 0 {i} s", hex(&c.blob)));
+            ours.push(ours_arg(&c.blob, i, false));
+            commands.push(format!("arg {} 0 0 {i} v", hex(&c.blob)));
+            ours.push(ours_arg(&c.blob, i, true));
+        }
+
+        // verify_type with the first type, a mismatch, a container with
+        // contents, and the invalid-argument combinations.
+        let first = c.sig.first().copied().unwrap_or(0);
+        for (t, contents) in [
+            (first, None),
+            (b'u', None),
+            (b'a', Some(&b"s"[..])),
+            (0u8, None),
+            (b'y', Some(&b"s"[..])),
+            (b'z', None),
+        ] {
+            let ct = contents.map_or("-".to_owned(), hex);
+            let tt = if t == 0 { "-".to_owned() } else { (t as char).to_string() };
+            commands.push(format!("verify {} 0 0 {tt} {ct}", hex(&c.blob)));
+            ours.push(ours_verify(&c.blob, t, contents));
+        }
+    }
+
+    // A few arrays of a single trivial type, where read_array does its work.
+    for _ in 0..oracle.cases / 4 {
+        let big = rng.chance(2);
+        let t = TRIVIAL[rng.below(TRIVIAL.len())];
+        let sig = [b'a', t];
+        let mut p = Plan { w: Writer { out: Vec::new(), big, n_fds: 0, sloppy: usize::MAX }, counts: Vec::new(), variants: Vec::new() };
+        p.values(&mut rng, &sig);
+        let blob = call(&sig, &p.w.out, big);
+        commands.push(format!("readarray {} 0 0 {}", hex(&blob), t as char));
+        ours.push(ours_readarray(&blob, t));
+        commands.push(format!("readstrv {} 0 0", hex(&blob)));
+        ours.push(ours_readstrv(&blob));
+    }
+
+    // Arrays of strings, for read_strv and get_arg_strv.
+    for _ in 0..oracle.cases / 4 {
+        let big = rng.chance(2);
+        let elem = *rng.pick::<u8>(&[&b's', &b'o', &b'g']);
+        let sig = [b'a', elem];
+        let mut p = Plan { w: Writer { out: Vec::new(), big, n_fds: 0, sloppy: usize::MAX }, counts: Vec::new(), variants: Vec::new() };
+        p.values(&mut rng, &sig);
+        let blob = call(&sig, &p.w.out, big);
+        commands.push(format!("readstrv {} 0 0", hex(&blob)));
+        ours.push(ours_readstrv(&blob));
+        commands.push(format!("arg {} 0 0 0 v", hex(&blob)));
+        ours.push(ours_arg(&blob, 0, true));
+    }
+
+    eprintln!("read_array/strv/verify/arg: {} commands", commands.len());
+    oracle.compare("read_array/strv/verify/arg", &commands, &ours);
 }

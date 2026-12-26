@@ -6334,9 +6334,9 @@ src/libsystemd/sd-bus/bus-message.c	bus_message_enter_dict_entry	27	tested	libsy
 src/libsystemd/sd-bus/bus-message.c	bus_message_enter_struct	25	tested	libsystemd::bus_message::Message::enter_container	bus_message_differential
 src/libsystemd/sd-bus/bus-message.c	bus_message_enter_variant	38	tested	libsystemd::bus_message::Message::enter_container	bus_message_differential
 src/libsystemd/sd-bus/bus-message.c	bus_message_from_malloc	40	tested	libsystemd::bus_message::parse	bus_message_differential
-src/libsystemd/sd-bus/bus-message.c	bus_message_get_arg	12	not-started
-src/libsystemd/sd-bus/bus-message.c	bus_message_get_arg_skip	33	not-started
-src/libsystemd/sd-bus/bus-message.c	bus_message_get_arg_strv	15	not-started
+src/libsystemd/sd-bus/bus-message.c	bus_message_get_arg	12	tested	libsystemd::bus_message::Message::get_arg	bus_message_differential
+src/libsystemd/sd-bus/bus-message.c	bus_message_get_arg_skip	33	tested	libsystemd::bus_message::Message::get_arg_skip	bus_message_differential
+src/libsystemd/sd-bus/bus-message.c	bus_message_get_arg_strv	15	tested	libsystemd::bus_message::Message::get_arg_strv	bus_message_differential
 src/libsystemd/sd-bus/bus-message.c	bus_message_get_blob	20	not-started
 src/libsystemd/sd-bus/bus-message.c	bus_message_make_log_fields	17	not-started
 src/libsystemd/sd-bus/bus-message.c	bus_message_new_synthetic_error	37	not-started
@@ -6432,12 +6432,12 @@ src/libsystemd/sd-bus/bus-message.c	sd_bus_message_new_signal	8	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_new_signal_to	39	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_open_container	45	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_peek_type	79	partial	libsystemd::bus_message::Message::peek_type
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_read	8	not-started
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_read_array	46	not-started
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_read	8	tested	libsystemd::bus_message::Message::readv	bus_message_differential
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_read_array	46	tested	libsystemd::bus_message::Message::read_array	bus_message_differential
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_read_basic	103	partial	libsystemd::bus_message::Message::read_basic
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_read_strv	12	not-started
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_read_strv_extend	28	not-started
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_readv	153	not-started
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_read_strv	12	tested	libsystemd::bus_message::Message::read_strv	bus_message_differential
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_read_strv_extend	28	tested	libsystemd::bus_message::Message::read_strv	bus_message_differential
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_readv	153	tested	libsystemd::bus_message::Message::readv	bus_message_differential
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_ref	8	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_rewind	15	partial	libsystemd::bus_message::Message::rewind
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_seal	57	not-started
@@ -6450,7 +6450,7 @@ src/libsystemd/sd-bus/bus-message.c	sd_bus_message_set_priority	10	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_set_sender	8	not-started
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_skip	122	partial	libsystemd::bus_message::Message::skip
 src/libsystemd/sd-bus/bus-message.c	sd_bus_message_unref	10	not-started
-src/libsystemd/sd-bus/bus-message.c	sd_bus_message_verify_type	19	not-started
+src/libsystemd/sd-bus/bus-message.c	sd_bus_message_verify_type	19	tested	libsystemd::bus_message::Message::verify_type	bus_message_differential
 src/libsystemd/sd-bus/bus-message.c	type_stack_pop	21	not-started
 src/libsystemd/sd-bus/bus-message.c	type_stack_push	18	not-started
 src/libsystemd/sd-bus/bus-message.c	validate_nul	7	ported	sd_verified::bus_wire::validate_nul

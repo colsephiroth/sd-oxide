@@ -27,11 +27,35 @@
  *                  skipped through and left. After each pass the read
  *                  position, the open containers and
  *                  sd_bus_message_at_end()
+ *   read BLOB N C TYPES NC c... NV v...
+ *                  a message of these bytes (as parse), rewound, then read
+ *                  by the type string TYPES through sd_bus_message_read():
+ *                  NC array counts c (decimal), each the number of elements
+ *                  to read from an array, and NV variant signatures v (hex),
+ *                  taken in the order the reader meets arrays and variants.
+ *                  The va_list is built with libffi. Prints the return
+ *                  code, the values read when it is 1, and the read
+ *                  position, open containers and sd_bus_message_at_end().
+ *   readarray BLOB N C T
+ *                  the message read by sd_bus_message_read_array() of the
+ *                  trivial type T (one byte): the code, the bytes and size,
+ *                  and the state.
+ *   readstrv BLOB N C
+ *                  the message read by sd_bus_message_read_strv(): the code,
+ *                  the strings, and the state.
+ *   verify BLOB N C T CONTENTS
+ *                  sd_bus_message_verify_type() of type T (one byte, or "-")
+ *                  and CONTENTS (hex, or "-") at the read position.
+ *   arg BLOB N C I K
+ *                  bus_message_get_arg() (K=s) or bus_message_get_arg_strv()
+ *                  (K=v) of the Ith argument: the code and the string(s).
  */
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include <ffi.h>
 
 #include "sd-bus.h"
 
@@ -329,6 +353,409 @@ static void do_parse(const char *a, const char *b, const char *c) {
         free(seen);
 }
 
+/* A message parsed from the command's first three arguments, with file
+ * descriptors opened for it. Returns the message or NULL (and prints the
+ * error), and the descriptors seen, which the caller frees. */
+static sd_bus_message* read_message(const char *a, const char *b, const char *c, int **ret_seen, size_t *ret_n_fds) {
+        size_t size, n_fds = b ? (size_t) atoi(b) : 0;
+        bool ctrunc = c && atoi(c) != 0;
+        void *buffer = arg_bytes(a, &size);
+        int *fds = NULL, *seen = NULL, r;
+        sd_bus_message *m = NULL;
+
+        if (n_fds > 0) {
+                fds = calloc(n_fds, sizeof(int));
+                seen = calloc(n_fds, sizeof(int));
+                if (!fds || !seen)
+                        abort();
+                for (size_t i = 0; i < n_fds; i++) {
+                        fds[i] = seen[i] = open("/dev/null", O_RDONLY|O_CLOEXEC);
+                        if (fds[i] < 0)
+                                abort();
+                }
+        }
+
+        r = bus_message_from_malloc(bus, buffer, size, fds, n_fds, ctrunc, NULL, &m);
+        if (r < 0) {
+                printf("E%d\n", r);
+                for (size_t i = 0; i < n_fds; i++)
+                        close(fds[i]);
+                free(fds);
+                free(seen);
+                free(buffer);
+                *ret_seen = NULL;
+                *ret_n_fds = 0;
+                return NULL;
+        }
+        *ret_seen = seen;
+        *ret_n_fds = n_fds;
+        return m;
+}
+
+static void put_basic(char t, const void *slot, const int *seen, size_t n_fds) {
+        union {
+                uint8_t u8;
+                uint16_t u16;
+                uint32_t u32;
+                uint64_t u64;
+                int i;
+                const char *s;
+        } v;
+
+        memcpy(&v, slot, sizeof(v));
+        printf(" %c:", t);
+        switch (t) {
+        case 'y':
+                printf("%u", v.u8);
+                break;
+        case 'b':
+                printf("%d", v.i);
+                break;
+        case 'n':
+        case 'q':
+                printf("%u", v.u16);
+                break;
+        case 'i':
+        case 'u':
+                printf("%u", v.u32);
+                break;
+        case 'h': {
+                size_t j;
+                for (j = 0; j < n_fds; j++)
+                        if (seen[j] == v.i)
+                                break;
+                printf("%zu", j);
+                break;
+        }
+        case 'x':
+        case 't':
+        case 'd':
+                printf("%llx", (unsigned long long) v.u64);
+                break;
+        default:
+                put_hex(v.s, v.s ? strlen(v.s) : 0);
+        }
+}
+
+#define ARG_CAP 8192
+
+typedef union {
+        void *p;
+        unsigned u;
+} ArgVal;
+
+typedef union {
+        uint8_t u8;
+        uint16_t u16;
+        uint32_t u32;
+        uint64_t u64;
+        int i;
+        const char *s;
+} OutSlot;
+
+typedef struct {
+        ffi_type **atypes;
+        ArgVal *argval;
+        int nargs;
+        OutSlot *outslot;
+        char *out_types;
+        int out_n;
+        const unsigned *counts;
+        size_t ncounts, ci;
+        char **variants; /* NUL-terminated signatures */
+        size_t nvariants, vi;
+        int error;
+} SimCtx;
+
+/* Walks one struct-contents signature exactly as sd_bus_message_readv()
+ * consumes its va_list, recording each argument's ffi type and value: a
+ * void* to an output slot for each basic value, an unsigned count for each
+ * array (before its elements), a char* for each variant (before its
+ * contents). */
+static void sim(SimCtx *s, const char *sig, size_t n) {
+        size_t pos = 0;
+
+        while (pos < n && !s->error) {
+                char t = sig[pos];
+                size_t k = 1;
+
+                if (strchr("ybnqiuxtdsogh", t)) {
+                        if (s->nargs >= ARG_CAP || s->out_n >= ARG_CAP) {
+                                s->error = 1;
+                                return;
+                        }
+                        int slot = s->out_n++;
+                        s->out_types[slot] = t;
+                        s->argval[s->nargs].p = &s->outslot[slot];
+                        s->atypes[s->nargs] = &ffi_type_pointer;
+                        s->nargs++;
+                        k = 1;
+                } else if (t == 'a') {
+                        size_t el;
+                        if (signature_element_length(sig + pos + 1, &el) < 0) {
+                                s->error = 2;
+                                return;
+                        }
+                        if (s->ci >= s->ncounts || s->nargs >= ARG_CAP) {
+                                s->error = 3;
+                                return;
+                        }
+                        unsigned cnt = s->counts[s->ci++];
+                        s->argval[s->nargs].u = cnt;
+                        s->atypes[s->nargs] = &ffi_type_uint;
+                        s->nargs++;
+                        for (unsigned e = 0; e < cnt && !s->error; e++)
+                                sim(s, sig + pos + 1, el);
+                        k = 1 + el;
+                } else if (t == 'v') {
+                        if (s->vi >= s->nvariants || s->nargs >= ARG_CAP) {
+                                s->error = 4;
+                                return;
+                        }
+                        char *vs = s->variants[s->vi++];
+                        s->argval[s->nargs].p = vs;
+                        s->atypes[s->nargs] = &ffi_type_pointer;
+                        s->nargs++;
+                        sim(s, vs, strlen(vs));
+                        k = 1;
+                } else if (t == '(' || t == '{') {
+                        if (signature_element_length(sig + pos, &k) < 0 || k < 2) {
+                                s->error = 5;
+                                return;
+                        }
+                        sim(s, sig + pos + 1, k - 2);
+                } else {
+                        s->error = 6;
+                        return;
+                }
+                pos += k;
+        }
+}
+
+static void do_read(char **save) {
+        char *a = strtok_r(NULL, " ", save);
+        char *b = strtok_r(NULL, " ", save);
+        char *c = strtok_r(NULL, " ", save);
+        char *types_a = strtok_r(NULL, " ", save);
+        char *nc_a = strtok_r(NULL, " ", save);
+        size_t types_len = 0;
+        char *types = arg_bytes(types_a, &types_len);
+        size_t ncounts = nc_a ? (size_t) atoi(nc_a) : 0;
+        unsigned *counts = calloc(ncounts ? ncounts : 1, sizeof(unsigned));
+        if (!counts)
+                abort();
+        for (size_t i = 0; i < ncounts; i++) {
+                char *t = strtok_r(NULL, " ", save);
+                counts[i] = t ? (unsigned) strtoul(t, NULL, 10) : 0;
+        }
+        char *nv_a = strtok_r(NULL, " ", save);
+        size_t nvariants = nv_a ? (size_t) atoi(nv_a) : 0;
+        char **variants = calloc(nvariants ? nvariants : 1, sizeof(char*));
+        if (!variants)
+                abort();
+        for (size_t i = 0; i < nvariants; i++) {
+                char *t = strtok_r(NULL, " ", save);
+                variants[i] = arg_bytes(t, NULL);
+                if (!variants[i])
+                        variants[i] = calloc(1, 1);
+        }
+
+        int *seen = NULL;
+        size_t n_fds = 0;
+        sd_bus_message *m = read_message(a, b, c, &seen, &n_fds);
+        if (!m)
+                goto cleanup;
+
+        (void) sd_bus_message_rewind(m, true);
+
+        ffi_type **atypes = calloc(ARG_CAP, sizeof(ffi_type*));
+        ArgVal *argval = calloc(ARG_CAP, sizeof(ArgVal));
+        OutSlot *outslot = calloc(ARG_CAP, sizeof(OutSlot));
+        char *out_types = calloc(ARG_CAP, 1);
+        if (!atypes || !argval || !outslot || !out_types)
+                abort();
+
+        /* The two fixed arguments: the message and the type string. */
+        sd_bus_message *marg = m;
+        const char *targ = types ?: "";
+        argval[0].p = marg;
+        atypes[0] = &ffi_type_pointer;
+        argval[1].p = (void*) targ;
+        atypes[1] = &ffi_type_pointer;
+
+        SimCtx s = {
+                .atypes = atypes, .argval = argval, .nargs = 2,
+                .outslot = outslot, .out_types = out_types, .out_n = 0,
+                .counts = counts, .ncounts = ncounts, .ci = 0,
+                .variants = variants, .nvariants = nvariants, .vi = 0,
+                .error = 0,
+        };
+        sim(&s, targ, types_len);
+
+        int rc;
+        if (s.error) {
+                /* The plan did not match the type string; say so loudly so
+                 * a difference cannot hide. */
+                printf("read sim-error=%d\n", s.error);
+                sd_bus_message_unref(m);
+                free(atypes); free(argval); free(outslot); free(out_types);
+                goto cleanup;
+        }
+
+        void **avalues = calloc(s.nargs, sizeof(void*));
+        if (!avalues)
+                abort();
+        for (int i = 0; i < s.nargs; i++)
+                avalues[i] = &argval[i];
+
+        ffi_cif cif;
+        if (ffi_prep_cif_var(&cif, FFI_DEFAULT_ABI, 2, s.nargs, &ffi_type_sint, atypes) != FFI_OK) {
+                printf("read ffi-error\n");
+                free(avalues);
+                sd_bus_message_unref(m);
+                free(atypes); free(argval); free(outslot); free(out_types);
+                goto cleanup;
+        }
+        ffi_call(&cif, FFI_FN(sd_bus_message_read), &rc, avalues);
+
+        printf("read r=%d", rc);
+        if (rc == 1)
+                for (int i = 0; i < s.out_n; i++)
+                        put_basic(out_types[i], &outslot[i], seen, n_fds);
+        put_state(m);
+        putchar('\n');
+
+        free(avalues);
+        sd_bus_message_unref(m);
+        free(atypes); free(argval); free(outslot); free(out_types);
+
+cleanup:
+        free(seen);
+        free(types);
+        free(counts);
+        for (size_t i = 0; i < nvariants; i++)
+                free(variants[i]);
+        free(variants);
+}
+
+static void do_readarray(char **save) {
+        char *a = strtok_r(NULL, " ", save);
+        char *b = strtok_r(NULL, " ", save);
+        char *c = strtok_r(NULL, " ", save);
+        char *t_a = strtok_r(NULL, " ", save);
+        char type = t_a ? t_a[0] : 0;
+        int *seen = NULL;
+        size_t n_fds = 0;
+        sd_bus_message *m = read_message(a, b, c, &seen, &n_fds);
+        if (!m)
+                return;
+        (void) sd_bus_message_rewind(m, true);
+        const void *ptr = NULL;
+        size_t sz = 0;
+        int r = sd_bus_message_read_array(m, type, &ptr, &sz);
+        printf("readarray r=%d", r);
+        if (r == 1) {
+                printf(" sz=%zu ", sz);
+                put_hex(sz ? ptr : NULL, sz);
+        }
+        put_state(m);
+        putchar('\n');
+        sd_bus_message_unref(m);
+        free(seen);
+}
+
+static void do_readstrv(char **save) {
+        char *a = strtok_r(NULL, " ", save);
+        char *b = strtok_r(NULL, " ", save);
+        char *c = strtok_r(NULL, " ", save);
+        int *seen = NULL;
+        size_t n_fds = 0;
+        sd_bus_message *m = read_message(a, b, c, &seen, &n_fds);
+        if (!m)
+                return;
+        (void) sd_bus_message_rewind(m, true);
+        char **strv = NULL;
+        int r = sd_bus_message_read_strv(m, &strv);
+        printf("readstrv r=%d", r);
+        if (r == 1 && strv)
+                for (char **p = strv; *p; p++) {
+                        putchar(' ');
+                        put_hex(*p, strlen(*p));
+                }
+        put_state(m);
+        putchar('\n');
+        if (strv)
+                for (char **p = strv; *p; p++)
+                        free(*p);
+        free(strv);
+        sd_bus_message_unref(m);
+        free(seen);
+}
+
+static void do_verify(char **save) {
+        char *a = strtok_r(NULL, " ", save);
+        char *b = strtok_r(NULL, " ", save);
+        char *c = strtok_r(NULL, " ", save);
+        char *t_a = strtok_r(NULL, " ", save);
+        char *co_a = strtok_r(NULL, " ", save);
+        char type = (t_a && strcmp(t_a, "-") != 0) ? t_a[0] : 0;
+        char *contents = (co_a && strcmp(co_a, "-") != 0) ? arg_bytes(co_a, NULL) : NULL;
+        int *seen = NULL;
+        size_t n_fds = 0;
+        sd_bus_message *m = read_message(a, b, c, &seen, &n_fds);
+        if (!m) {
+                free(contents);
+                return;
+        }
+        (void) sd_bus_message_rewind(m, true);
+        int r = sd_bus_message_verify_type(m, type, contents);
+        printf("verify r=%d\n", r);
+        sd_bus_message_unref(m);
+        free(seen);
+        free(contents);
+}
+
+static void do_arg(char **save) {
+        char *a = strtok_r(NULL, " ", save);
+        char *b = strtok_r(NULL, " ", save);
+        char *c = strtok_r(NULL, " ", save);
+        char *i_a = strtok_r(NULL, " ", save);
+        char *k_a = strtok_r(NULL, " ", save);
+        unsigned i = i_a ? (unsigned) strtoul(i_a, NULL, 10) : 0;
+        char kind = k_a ? k_a[0] : 's';
+        int *seen = NULL;
+        size_t n_fds = 0;
+        sd_bus_message *m = read_message(a, b, c, &seen, &n_fds);
+        if (!m)
+                return;
+        if (kind == 'v') {
+                char **strv = NULL;
+                int r = bus_message_get_arg_strv(m, i, &strv);
+                printf("arg r=%d", r);
+                if (r >= 0 && strv)
+                        for (char **p = strv; *p; p++) {
+                                putchar(' ');
+                                put_hex(*p, strlen(*p));
+                        }
+                putchar('\n');
+                if (strv)
+                        for (char **p = strv; *p; p++)
+                                free(*p);
+                free(strv);
+        } else {
+                const char *str = NULL;
+                int r = bus_message_get_arg(m, i, &str);
+                printf("arg r=%d", r);
+                if (r >= 0) {
+                        putchar(' ');
+                        put_hex(str, str ? strlen(str) : 0);
+                }
+                putchar('\n');
+        }
+        sd_bus_message_unref(m);
+        free(seen);
+}
+
 int main(void) {
         char *line = NULL;
         size_t cap = 0;
@@ -349,6 +776,24 @@ int main(void) {
                 cmd = strtok_r(line, " ", &save);
                 if (!cmd)
                         continue;
+                /* The reading commands take their arguments from save
+                 * themselves. */
+                if (strcmp(cmd, "read") == 0) {
+                        do_read(&save);
+                        continue;
+                } else if (strcmp(cmd, "readarray") == 0) {
+                        do_readarray(&save);
+                        continue;
+                } else if (strcmp(cmd, "readstrv") == 0) {
+                        do_readstrv(&save);
+                        continue;
+                } else if (strcmp(cmd, "verify") == 0) {
+                        do_verify(&save);
+                        continue;
+                } else if (strcmp(cmd, "arg") == 0) {
+                        do_arg(&save);
+                        continue;
+                }
                 a = strtok_r(NULL, " ", &save);
                 if (strcmp(cmd, "sig") == 0)
                         do_sig(a);
